@@ -1,3 +1,4 @@
+import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
 import { proposePiFix, solePiFixSource, supportsPiSourceFix } from "./fix-pi.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
@@ -314,7 +315,7 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
-  retryPublication?: boolean; pi?: boolean; engineWorkspace?: string; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
+  retryPublication?: boolean; pi?: boolean; engineWorkspace?: string; engineReceipt?: string; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
@@ -438,7 +439,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const variantCap = Number(options.variantBudget ?? DEFAULT_VARIANT_BUDGET_USD);
     if (!Number.isFinite(variantCap) || variantCap <= 0) throw new UsageError("--variant-budget must be a positive number of USD.");
     if (options.retryPublication && (!options.pr || options.test?.length || options.sandbox || options.sourceFile ||
-        options.includeFile?.length || options.reasoning || options.ready || options.variants)) {
+        options.includeFile?.length || options.reasoning || options.ready || options.variants || options.engineReceipt)) {
       throw new UsageError("--retry-publication republishes the saved fix as a draft. Drop options that change the fix or its checks.");
     }
     const sandbox = sandboxSpec({ ...options, sandboxProfile: undefined });
@@ -447,6 +448,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const attached = Boolean(options.computer || options.engineUrl);
     if (options.engineWorkspace && (!attached || !isAbsolute(options.engineWorkspace))) {
       throw new UsageError("--engine-workspace requires an attached engine and an absolute path on that engine.");
+    }
+    if (options.engineReceipt !== undefined && (!attached || !REMOTE_PI_VERIFICATION_SESSION.safeParse(options.engineReceipt).success)) {
+      throw new UsageError("--engine-receipt requires an attached engine and a valid saved session ID.");
     }
     const requirePi = attached || options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
     const storedFinding = deps.loadFinding(id, options.dbPath);
@@ -589,7 +593,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const outcomeBase = { finding: finding.id, branch };
     // A Maven or Gradle dependency finding with a fixed version is a version edit: make it directly, with no model call, and
     // leave the cases it cannot decide (a parent or BOM outside the repository, a variable, a range) to the model.
-    const direct = inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
+    const direct = options.engineReceipt || inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
       ? { applied: false as const, reason: undefined } : directJavaBump(tree, finding);
     let thread: ThreadOutcome;
     if (direct.applied) {
@@ -603,7 +607,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
       };
       if (attached) piInput.requestProposal = (head, digest, signal) => proposeFixOnAttachedPi(
-        () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal,
+        () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal, options.engineReceipt,
       );
       proposal = await (deps.proposePiFix ?? proposePiFix)(piInput);
       thread = proposal;
@@ -931,6 +935,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--host <host>", "Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin)")
     .option("--bitbucket-url <url>", "Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL)")
     .option("--repo <dir>", "Git repository the finding is in (default: the current directory)")
+    .option("--engine-receipt <id>", "Recover a pinned remediation proposal from an attached engine without requesting inference")
     .option("--engine-workspace <path>", "Absolute path to the pinned checkout on the attached engine")
     .option("--base <branch>", "Branch to start from and open the pull request against (default: the remote's default branch)")
     .option("--test <command>", "Check to run after the change; repeat for several. A failing check makes the pull request a draft", collect)

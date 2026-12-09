@@ -21,7 +21,7 @@ import { describeWebConsoleRuntime } from "./operator-services.js";
 import { applyPendingConfiguration, configure, reloadConnection } from "./console-gateway-configuration.js";
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
 import { exportWorker, nativeSavedMessages, privateTranscript, resume, save, search } from "./console-gateway-saved.js";
-import { proposeConsoleSourceFix } from "./console-source-remediation.js";
+import { proposeConsoleSourceFix, readConsoleSourceFix } from "./console-source-remediation.js";
 import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
 import { preflightConsoleSourceReview, type SourceReviewPreflight } from "./console-source-review.js";
@@ -393,6 +393,11 @@ export class ConsoleGateway {
   async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
     const managed = await this.#sourceReviewReadySession(id);
     return startConsoleSourceReview(this.#host, managed, input, signal);
+  }
+
+  savedSourceFixStatus(id: string) {
+    if (!isValidSessionId(id)) throw new ConsoleGatewayError("Invalid saved thread ID.", 400);
+    return readConsoleSourceFix(this.#options.dbPath, id);
   }
 
   savedSourceVerificationStatus(id: string) {

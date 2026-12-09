@@ -2765,6 +2765,8 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--host <host>` | — | Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin) |
 | `--bitbucket-url <url>` | — | Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL) |
 | `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
+| `--engine-receipt <id>` | — | Recover a pinned remediation proposal from an attached engine without requesting inference |
+| `--engine-workspace <path>` | — | Absolute path to the pinned checkout on the attached engine |
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
 | `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
 | `--ready` | — | Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft |
@@ -3325,6 +3327,7 @@ Exit codes:
 | `--scan <id>` | — | Only findings of this scan (id prefix) |
 | `--limit <n>` | — | Check at most this many findings in this run; the next run continues with the rest |
 | `--force` | — | Check findings again that already have a verdict |
+| `--engine-receipt <session>` | — | Recover an attached verification for the original findings without a new model request |
 | `--apply` | — | Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status) |
 | `--batch <n>` | `1` | Findings in one file that share a thread (1 to 5) |
 | `--concurrency <n>` | `1` | Threads at the same time (1 to 3) |

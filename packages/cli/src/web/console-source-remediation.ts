@@ -5,9 +5,24 @@ import type { FixPolicy } from "@0/engine/shared";
 import { proposePiFix } from "../commands/fix-pi.js";
 import { defaultFixDeps } from "../commands/fix.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { remotePiFixInput, remotePiFixResult } from "../remote-pi-fix.js";
+import { remotePiFixInput, remotePiFixReceipt, remotePiFixResult } from "../remote-pi-fix.js";
 import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
+
+function receiptId(sessionId: string): string {
+  return "pi-remediation-" + createHash("sha256").update(sessionId).digest("hex");
+}
+
+export function readConsoleSourceFix(dbPath: string | undefined, sessionId: string) {
+  const db = new osecDB(dbPath);
+  try {
+    const row = db.getScan(receiptId(sessionId));
+    if (!row) throw new ConsoleGatewayError("No pinned remediation has been accepted.", 404);
+    const summary = typeof row.summary === "string" ? JSON.parse(row.summary) : undefined;
+    const receipt = remotePiFixReceipt.safeParse(summary);
+    return receipt.success ? receipt.data : { state: "unresolved" as const };
+  } finally { db.close(); }
+}
 
 export async function proposeConsoleSourceFix(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal: AbortSignal) {
   const request = remotePiFixInput.safeParse(input);
@@ -31,7 +46,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
     throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
   }
   const bounded = boundedConsoleSourceRuntime(runtime);
-  const id = "pi-remediation-" + createHash("sha256").update(managed.savedId ?? managed.id).digest("hex");
+  const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
   try {
@@ -54,7 +69,8 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
       costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown,
       error: "Pinned remediation was interrupted or the session changed.",
     });
-    db.completeScan(id, { source: "pi-pinned-remediation", proposal });
+    db.completeScan(id, { source: "pi-pinned-remediation", state: "complete", workspace: workspacePath,
+      findingId: finding.id, head, payloadDigest, proposal });
     return proposal;
   } finally {
     db.close();

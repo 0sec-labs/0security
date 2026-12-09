@@ -223,6 +223,10 @@ export async function handleWebConsoleApiRequest(
         const page = params.has("before") || params.has("limit") ? badRequest(() => parseMessagePage(params)) : undefined;
         json(res, 200, gateway.savedTranscript(id, { ...(page?.before !== undefined ? { before: page.before } : {}), ...(page ? { limit: page.limit } : {}), ...(window !== undefined ? { window } : {}) }));
       }
+      else if (id && parts[2] === "source-review" && parts[3] === "fix-status" && parts.length === 4 && method === "GET") {
+        if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained remediation receipts.", 403);
+        json(res, 200, gateway.savedSourceFixStatus(id));
+      }
       else if (id && parts[2] === "source-review" && parts[3] === "verify-status" && parts.length === 4 && method === "GET") {
         if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained verification receipts.", 403);
         json(res, 200, gateway.savedSourceVerificationStatus(id));

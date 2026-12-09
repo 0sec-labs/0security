@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
-import { REMOTE_PI_FIX_CAPABILITY, remotePiFixInput, remotePiFixResult } from "../remote-pi-fix.js";
+import { REMOTE_PI_FIX_CAPABILITY, remotePiFixInput, remotePiFixReceipt, remotePiFixResult } from "../remote-pi-fix.js";
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import type { PiFixInput, PiFixOutcome } from "./fix-pi.js";
 
@@ -9,7 +9,7 @@ const response = z.object({ proposal: remotePiFixResult });
 
 export async function proposeFixOnAttachedPi(
   open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput,
-  head: string, payloadDigest: string, signal: AbortSignal,
+  head: string, payloadDigest: string, signal: AbortSignal, receiptId?: string,
 ): Promise<PiFixOutcome> {
   const failure = { failed: true, timedOut: false, budgetExhausted: false };
   const { finding, model, provider, reasoning, budget } = input;
@@ -28,8 +28,21 @@ export async function proposeFixOnAttachedPi(
   let id: string | undefined;
   let route: string | undefined;
   let dispatched = false;
+  const recover = async (connection: ConsoleClient, receipt: string, cancellation: AbortSignal): Promise<PiFixOutcome> => {
+    const saved = remotePiFixReceipt.parse(await connection.request("GET",
+      `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(receipt)}/source-review/fix-status`, undefined, cancellation));
+    if (saved.workspace !== workspace || saved.findingId !== finding.id || saved.head !== head || saved.payloadDigest !== payloadDigest) {
+      return { ...unspent, error: "The retained remediation receipt does not match this finding and pinned workspace." };
+    }
+    return saved.proposal;
+  };
   try {
     client = await open();
+    if (receiptId) {
+      return await recover(client, receiptId, signal).catch(() => ({
+        ...failure, costUnknown: true, error: `Engine remediation receipt unavailable for session ${receiptId}.`,
+      }));
+    }
     if (!await client.supportsCapability?.(REMOTE_PI_FIX_CAPABILITY)) {
       return { ...unspent, error: "The selected engine lacks pinned source remediation support." };
     }
@@ -43,6 +56,10 @@ export async function proposeFixOnAttachedPi(
     dispatched = true;
     return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, payload.data, signal)).proposal;
   } catch (error) {
+    if (dispatched && id && client && !signal.aborted) {
+      try { return await recover(client, id, AbortSignal.timeout(2000)); }
+      catch { /* A missing receipt never authorizes another proposal request. */ }
+    }
     if (dispatched) return { ...failure, costUnknown: true, error: `Engine remediation response unavailable for session ${id}.` };
     return { ...unspent, error: error instanceof Error ? error.message : String(error) };
   } finally {

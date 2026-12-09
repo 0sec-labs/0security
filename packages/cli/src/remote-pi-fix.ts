@@ -24,3 +24,8 @@ export const remotePiFixResult = z.object({
   sourceHead: head.optional(),
   proposal: z.object({ payloadDigest: digest, output: z.string().max(48 * 1024) }).strict().optional(),
 }).strict();
+
+export const remotePiFixReceipt = z.object({
+  state: z.literal("complete"),
+  workspace: z.string(), findingId: z.string(), head, payloadDigest: digest, proposal: remotePiFixResult,
+});

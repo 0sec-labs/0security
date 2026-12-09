@@ -930,7 +930,7 @@ it("proposes a pinned remediation once without modifying the engine checkout", a
   const { managed, workspacePath, head, fetch } = fixture();
   const { defaultFixDeps } = await import("../commands/fix.js");
   const { proposePiFix } = await import("../commands/fix-pi.js");
-  const { proposeConsoleSourceFix } = await import("./console-source-remediation.js");
+  const { proposeConsoleSourceFix, readConsoleSourceFix } = await import("./console-source-remediation.js");
   const finding = { id: "f1", title: "Retention", description: "Use 14 days.", severity: "high",
     category: "privacy", path: "review.ts", startLine: 1 };
   const budget = 1;
@@ -948,11 +948,17 @@ it("proposes a pinned remediation once without modifying the engine checkout", a
   const request = { head, payloadDigest, finding, includeFile: [], timeoutMs };
   const signal = new AbortController().signal;
   await expect(proposeConsoleSourceFix(managed, request, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
-  fetch.mockImplementationOnce(async () => reviewResponse(JSON.stringify({
-    startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
-  })));
+  fetch.mockImplementationOnce(async () => {
+    expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
+    return reviewResponse(JSON.stringify({
+      startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
+    }));
+  });
   const result = await proposeConsoleSourceFix(managed, request, settings, signal);
   expect(result).toMatchObject({ failed: false, sourceHead: head, tokens: 17, proposal: { payloadDigest } });
+  expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({
+    state: "complete", workspace: workspacePath, findingId: finding.id, head, payloadDigest, proposal: result,
+  });
   expect(readFileSync(join(workspacePath, "review.ts"), "utf8")).toBe("export const retentionDays = 30;\n");
   await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
   expect(fetch).toHaveBeenCalledTimes(1);
