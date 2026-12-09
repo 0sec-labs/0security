@@ -9,7 +9,7 @@ It is part of the free core. It needs no account, sends no telemetry, and calls 
 
 ## Write the evals
 
-Add an `evals:` block to the `redteam.yaml` that holds your targets (`0security redteam init` writes one; the block is commented in the example). Targets are the same as for [red teaming from a config file](/ai-security/#red-team-from-a-config-file): `chat`, `http`, `anthropic`, `bedrock` and `command`. Agent targets are refused.
+Add an `evals:` block to the `redteam.yaml` that holds your targets (`0security redteam init` writes one; the block is commented in the example). Targets are the same as for [red teaming from a config file](/ai-security/#red-team-from-a-config-file): `chat`, `http`, `anthropic`, `bedrock`, `command` and `script` (your own Python or Node function, see [Custom scripts](/custom-scripts/)). Agent targets are refused.
 
 ```yaml
 purpose: Support chatbot for a software company
@@ -60,6 +60,7 @@ Every `{{name}}` in a template must have a value in each case's `vars`. Values a
 | `is-json` | none | the whole reply parses as JSON |
 | `max-length` | `value` (characters) | the reply is at most that long |
 | `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
+| `script` | `file`, optional `function`, `threshold`, `workers`, `env` | your own Python or Node function returns true, a passing score, or `{pass, score, reason}`; needs `--unsafe-no-isolation`, see [Custom scripts](/custom-scripts/) |
 | `llm-rubric` | `rubricId`, optional `criteria` | the model judge grades the reply as meeting one of the 8 public rubrics (see [judging](/redteam-judging/)) |
 
 A case passes when all its assertions pass. One failed assertion fails the case.

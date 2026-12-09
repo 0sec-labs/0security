@@ -1841,6 +1841,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--format <format>` | `text` | text, json or md |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
 
 #### redteam generate

@@ -17,6 +17,11 @@ export interface AssertionContext {
   /** What the target reported the reply cost in US dollars; undefined when it reports none. */
   costUsd?: number;
   judge?: EvalJudge;
+  /** Runs `script` assertions; absent when scripts are not enabled, and the assertion is then inconclusive. */
+  script?: (assertion: Extract<EvalAssertion, { type: "script" }>, reply: string, context: { prompt: string; vars: Record<string, string>; target: string; case: string }) => Promise<AssertionResult>;
+  vars?: Record<string, string>;
+  caseId?: string;
+  targetName?: string;
   /** Why there is no judge, shown as the reason a rubric check is inconclusive. */
   noJudgeReason?: string;
 }
@@ -56,6 +61,11 @@ export async function evaluateAssertion(assertion: EvalAssertion, reply: string,
     case "max-cost": {
       if (context.costUsd === undefined || !Number.isFinite(context.costUsd)) return result("max-cost", "inconclusive", "the target reported no cost, so the limit could not be checked");
       return result("max-cost", context.costUsd <= assertion.value ? "pass" : "fail", `cost $${context.costUsd}, limit $${assertion.value}`);
+    }
+    case "script": {
+      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run (pass --unsafe-no-isolation)");
+      try { return await context.script(assertion, reply, { prompt: context.prompt, vars: context.vars ?? {}, target: context.targetName ?? "", case: context.caseId ?? "" }); }
+      catch (error) { return result("script", "inconclusive", `the script check failed: ${oneLine(error instanceof Error ? error.message : String(error), 160)}`); }
     }
     case "llm-rubric": {
       if (!context.judge) return result("llm-rubric", "inconclusive", `not graded: ${oneLine(context.noJudgeReason ?? "no model judge is configured", 160)}`);

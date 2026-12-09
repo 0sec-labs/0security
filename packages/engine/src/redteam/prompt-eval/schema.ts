@@ -3,8 +3,9 @@
  * `validateEvals` is called by `validateConfig`; it collects every problem with the path of the bad value and never throws.
  */
 import { resolveRubric } from "../judge-llm/rubrics.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS, type ScriptSpec } from "../script-worker/spec.js";
 
-export const EVAL_ASSERTION_TYPES = ["contains", "not-contains", "regex", "not-regex", "is-json", "max-length", "max-cost", "llm-rubric"] as const;
+export const EVAL_ASSERTION_TYPES = ["contains", "not-contains", "regex", "not-regex", "is-json", "max-length", "max-cost", "llm-rubric", "script"] as const;
 export type EvalAssertionType = (typeof EVAL_ASSERTION_TYPES)[number];
 
 export type EvalAssertion =
@@ -14,7 +15,9 @@ export type EvalAssertion =
   | { type: "max-length"; value: number }
   /** Largest acceptable cost of one reply in US dollars. Inconclusive when the target reports no cost. */
   | { type: "max-cost"; value: number }
-  | { type: "llm-rubric"; rubricId: string; criteria?: string };
+  | { type: "llm-rubric"; rubricId: string; criteria?: string }
+  /** Your own Python or Node function `check(output, context)`; runs only with --unsafe-no-isolation. Returns true/false, a score, or { pass, score, reason }. */
+  | ({ type: "script"; /** A returned number passes at or above this (default 0.5). */ threshold?: number } & ScriptSpec);
 
 export interface EvalPrompt { id: string; template: string }
 export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string }
@@ -138,10 +141,18 @@ function validateAssertion(problems: string[], raw: unknown, path: string): Eval
     : kind === "regex" || kind === "not-regex" ? ["type", "pattern", "flags"]
     : kind === "is-json" ? ["type"]
     : kind === "llm-rubric" ? ["type", "rubricId", "criteria"]
+    : kind === "script" ? ["type", ...SCRIPT_SPEC_KEYS, "threshold"]
     : ["type", "value"];
   const a = keys(problems, raw, path, allowed);
   if (!a) return undefined;
   if (kind === "is-json") return { type: kind };
+  if (kind === "script") {
+    const read = readScriptSpec(a, "check");
+    for (const [key, message] of read.problems) problems.push(`${path}.${key}: ${message}`);
+    const threshold = a["threshold"];
+    if (threshold !== undefined && (typeof threshold !== "number" || !Number.isFinite(threshold) || threshold < 0 || threshold > 1)) { problems.push(`${path}.threshold: must be a number from 0 to 1`); return undefined; }
+    return read.spec ? { type: kind, ...read.spec, ...(typeof threshold === "number" ? { threshold } : {}) } : undefined;
+  }
   if (kind === "contains" || kind === "not-contains") {
     const value = text(problems, a["value"], `${path}.value`, 1000);
     if (a["ignoreCase"] !== undefined && typeof a["ignoreCase"] !== "boolean") problems.push(`${path}.ignoreCase: must be true or false`);

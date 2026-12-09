@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS, type ScriptSpec } from "../script-worker/spec.js";
 import { getProvider, PROVIDER_IDS } from "./providers.js";
 
 export const CONFIG_VERSION = 1;
@@ -14,7 +15,7 @@ export type JudgeMode = (typeof JUDGE_MODES)[number];
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ConfigSeverity = (typeof SEVERITIES)[number];
 
-export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock"] as const;
+export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock", "script"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 interface TargetBase { name: string; timeoutSeconds: number }
 /** A tool-calling agent run against the honeypot (the original and default kind). */
@@ -29,7 +30,9 @@ export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; m
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
 export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
-export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget;
+/** Your own Python or Node function `call_api(prompt, options, context)`, run out of process; returns a string or { output, cost, tokens, error }. Runs only with --unsafe-no-isolation. */
+export interface ScriptTarget extends TargetBase, Omit<ScriptSpec, "timeoutSeconds"> { kind: "script" }
+export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget;
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
 /** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
 export function fillBodyTemplate(template: string, prompt: string): string {
@@ -159,6 +162,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
       : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
+      : kind === "script" ? ["kind", "name", ...SCRIPT_SPEC_KEYS]
       : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
     const t = c.object(item, path, allowed);
@@ -212,6 +216,13 @@ export function validateConfig(raw: unknown): RedteamConfig {
       }
       const responsePath = c.text(t["responsePath"], `${path}.responsePath`, 200);
       return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds } : undefined;
+    }
+    if (kind === "script") {
+      const read = readScriptSpec(t, "call_api");
+      for (const [key, message] of read.problems) c.add(`${path}.${key}`, message);
+      if (!name || !read.spec) return undefined;
+      const { timeoutSeconds: _ignored, ...rest } = read.spec;
+      return { kind, name, ...rest, timeoutSeconds };
     }
     const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
     if (kind === "command") {

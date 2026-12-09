@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- Custom `script` assertions and `script` targets (`kind: script`) in `redteam evals` and `redteam run --config`: your own Python or Node function, run in a persistent out-of-process worker (`workers`, timeouts, bounded restarts, allowlisted environment, files confined to the config folder). Not sandboxed: `redteam evals` needs the new `--unsafe-no-isolation` flag for them. See [Custom scripts](/custom-scripts/).
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
