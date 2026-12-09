@@ -1637,6 +1637,9 @@ describe("operator-approved workspace configuration", () => {
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs -c core.fsmonitor=false ls-files --stage -- ../retention.ts",
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs -c core.fsmonitor=false ls-files --stage -- retention.ts other.ts",
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD~1 -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree -l HEAD -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree -l HEAD -- retention.ts other.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree -l HEAD -- retention.ts > output",
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- ../retention.ts",
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- retention.ts other.ts",
       "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- retention.ts > output",
@@ -1709,16 +1712,23 @@ describe("operator-approved workspace configuration", () => {
     { approved: false, mixed: false, quoted: true, byteLimited: true },
     { approved: true, mixed: false, quoted: true, stagedDiff: true },
     { approved: false, mixed: true, quoted: true, stagedDiff: true },
-  ])("enforces a finite workspace read allow-list (approved=$approved, mixed catalog=$mixed, quoted=$quoted, search=$search, byte limit=$byteLimited, staged diff=$stagedDiff)", async ({ approved, mixed, quoted, search, byteLimited, stagedDiff }) => {
+    { approved: true, mixed: false, treeSize: true },
+    { approved: false, mixed: false, treeSize: true },
+  ])("enforces a finite workspace read allow-list (approved=$approved, mixed catalog=$mixed, quoted=$quoted, search=$search, byte limit=$byteLimited, staged diff=$stagedDiff, tree size=$treeSize)", async ({ approved, mixed, quoted, search, byteLimited, stagedDiff, treeSize }) => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-read-")));
     const path = quoted ? "rétention [EU] (draft).ts" : "retention.ts";
     writeFileSync(join(directory, path), "export const retentionDays = 30;\n");
-    if (stagedDiff) {
+    if (stagedDiff || treeSize) {
       execFileSync("git", ["init", "--quiet", "--template=", directory]);
       execFileSync("git", ["-C", directory, "add", "--", path]);
-      writeFileSync(join(directory, path), "export const retentionDays = 999;\n");
+      if (treeSize) {
+        execFileSync("git", ["-C", directory, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+          "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Add retention fixture"]);
+      }
+      if (stagedDiff) writeFileSync(join(directory, path), "export const retentionDays = 999;\n");
     }
     const command = stagedDiff ? `GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- '${path}'`
+      : treeSize ? `GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree -l HEAD -- ${path}`
       : byteLimited ? `head -c 32 -- '${path}'` : search ? `grep -Fn -- 'retentionDays = 30' '${path}'` : quoted ? `cat -- '${path}'` : "cat ./retention.ts";
     const runtime = new ScriptedRuntime([
       { content: [
@@ -1759,7 +1769,8 @@ describe("operator-approved workspace configuration", () => {
         ] : []),
         { type: "tool_result", tool_use_id: "compound-read", is_error: true },
       ]);
-      if (approved) expect(JSON.stringify(receipt)).toContain("retentionDays = 30");
+      if (approved && treeSize) expect(JSON.stringify(receipt)).toMatch(/100644 blob [0-9a-f]+ +33/);
+      if (approved && !treeSize) expect(JSON.stringify(receipt)).toContain("retentionDays = 30");
       if (stagedDiff) expect(JSON.stringify(receipt)).not.toContain("retentionDays = 999");
     } finally {
       scheduler.mockRestore();

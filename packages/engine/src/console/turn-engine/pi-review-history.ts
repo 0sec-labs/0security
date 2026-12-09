@@ -49,7 +49,7 @@ export function isPiWorkspaceRead(call: ToolCall): boolean {
     ?? /^grep -Fn -- '[a-zA-Z0-9_ .:/=-]{1,128}' /.exec(command)
     ?? /^GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff (?:--cached --no-ext-diff --no-textconv|--no-ext-diff --no-textconv HEAD~1 HEAD) -- /.exec(command)
     ?? /^GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs -c core\.fsmonitor=false ls-files --stage -- /.exec(command)
-    ?? /^GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- /.exec(command)
+    ?? /^GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree (?:-l )?HEAD -- /.exec(command)
     ?? /^GIT_NO_LAZY_FETCH=1 git --no-pager cat-file blob HEAD:/.exec(command)
     ?? /^sed -n '[1-9][0-9]{0,5}(?:,[1-9][0-9]{0,5})?p' (?:-- )?/.exec(command);
   if (!prefix) return false;
