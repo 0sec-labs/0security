@@ -2121,3 +2121,41 @@ describe("optional native turn allowance", () => {
     expect(state.summary).toContain("max turns (2)");
   });
 });
+
+it("schedules defensive worker status and inbox operations through Pi", async () => {
+  const { CHECK_MESSAGES_TOOL, REPORT_STATUS_TOOL } = await import("./tools/subagents.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-coordination-")));
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "status", name: "report_status", input: { status: "Reviewing retention settings" } },
+      { type: "tool_use", id: "bad-status", name: "report_status", input: { status: 42 } },
+      { type: "tool_use", id: "inbox", name: "check_messages", input: {} },
+      { type: "tool_use", id: "bad-offset", name: "check_messages", input: { peer_offset: -1 } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Review finished." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-coordination", maxTurns: 2, tools: [REPORT_STATUS_TOOL, CHECK_MESSAGES_TOOL],
+        agentMessaging: { selfId: "A-1", selfRole: "child", parentId: "Main-1", siblingChannelEnabled: false,
+          operatorChannelEnabled: false, projectPath: folder, homeDir: folder },
+      },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({ tool_use_id: "status", is_error: false, content: expect.stringContaining("Reviewing retention settings") }),
+      expect.objectContaining({ tool_use_id: "bad-status", is_error: true, content: expect.stringContaining("non-empty") }),
+      expect.objectContaining({ tool_use_id: "inbox", is_error: false, content: expect.stringContaining("No new messages") }),
+      expect.objectContaining({ tool_use_id: "bad-offset", is_error: true, content: expect.stringContaining("non-negative safe integer") }),
+    ]);
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

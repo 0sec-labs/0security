@@ -32,12 +32,19 @@ export interface TurnToolsHost {
   publishSavedFinding: ReturnType<typeof createFindingIngest>["publishSavedFinding"];
 }
 
+const hostValidatedWorkerTools = new Map([
+  ["finding", "finding"],
+  ["report_status", "worker status"],
+  ["check_messages", "worker inbox"],
+]);
+
 function isPiDefensiveWorkerTool(name: string): boolean {
-  return name === "finding" || name === "load_skill" || piCodeIndexReadSchemas.has(name);
+  return hostValidatedWorkerTools.has(name) || name === "load_skill" || piCodeIndexReadSchemas.has(name);
 }
 
 function workerToolLabel(name: string): string {
-  if (name === "finding") return "finding";
+  const hostLabel = hostValidatedWorkerTools.get(name);
+  if (hostLabel) return hostLabel;
   if (name === "bash") return "workspace read";
   if (name === "str_replace") return "workspace edit";
   if (name === "load_skill") return "skill lookup";
@@ -45,14 +52,14 @@ function workerToolLabel(name: string): string {
 }
 
 function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>): boolean {
-  if (block.name === "finding") return true;
+  if (hostValidatedWorkerTools.has(block.name)) return true;
   if (block.name === "load_skill") return block.input.skill_id === undefined || typeof block.input.skill_id === "string";
   return piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success === true;
 }
 
-// The host validates and persists findings from the original provider input.
+// Keep the existing host validation and result messages for these tools.
 function workerToolParameters(tool: NativeToolDef) {
-  return tool.name === "finding"
+  return hostValidatedWorkerTools.has(tool.name)
     ? { type: "object" as const, properties: {}, additionalProperties: true }
     : tool.input_schema;
 }
