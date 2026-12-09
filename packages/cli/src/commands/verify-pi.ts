@@ -57,12 +57,13 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const head = await headBefore();
   if (!COMMIT.test(head) || (await git(["rev-parse", "--show-prefix"])).toString().trim() || !await clean()) return undefined;
   const authorized = new Set(paths);
+  const includeConfiguration = apply && paths.some(isIaCYamlPath);
   const tree = (await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", head, "--", ...(apply ? [] : paths)])).toString("utf8");
   const blobs = new Map<string, { oid: string; bytes: number }>();
   let total = 0;
   for (const row of tree.split("\0").filter(Boolean)) {
     const pathStart = row.indexOf("\t");
-    if (apply && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1)))) continue;
+    if (apply && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration))) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match) return undefined;
     const [, oid, size, path] = match;
@@ -122,7 +123,7 @@ export async function verifyOnPi(input: {
   const scope = fullSnapshot ? "Only supported committed source files were supplied."
     : "Only cited files were supplied.";
   const prompt = verifyPrompt(claims, { sourceProvided: true }) + "\n" + scope
-    + " Return uncertain if the claim depends on other files. Cite a current path and line for each conclusive verdict.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
+    + " Return uncertain if the claim depends on files, templates, or actions outside the supplied snapshot. Cite a current path and line for each conclusive verdict.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
   if (!await snapshot.isCurrent().catch(() => false)) return undefined;
   const outcome = await runBoundedPiText({ ...input, signal, system: SYSTEM, prompt, label: "Pi verification", maxOutputTokens: OUTPUT_LIMIT }, createRuntime);
   if (outcome?.reply === undefined) return outcome;

@@ -87,8 +87,9 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
 it.each([
   { path: "infra/service.yaml", source: "apiVersion: v1\nkind: Service\nmetadata: {name: fixture}\n", admitted: true },
   { path: ".github/workflows/check.yml", source: "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n", admitted: true },
+  { path: "infra/pod.yaml", source: "apiVersion: v1\nkind: Pod\nmetadata: {name: fixture}\n", admitted: true, incomplete: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
-])("advises from committed configuration when supported ($path)", async ({ path, source, admitted }) => {
+])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
   try {
     const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null",
@@ -96,10 +97,15 @@ it.each([
     git("init", "-q");
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), source);
+    writeFileSync(join(root, "settings.ts"), "export const fixture = true;\n");
+    if (incomplete) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
     git("add", ".");
     git("commit", "-qm", "Configuration");
     const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {
-      expect(JSON.stringify(messages)).toContain(`1: ${source.split("\n")[0]}`);
+      const snapshot = JSON.stringify(messages);
+      expect(snapshot).toContain(`1: ${source.split("\n")[0]}`);
+      if (incomplete) expect(snapshot).not.toContain("export const fixture");
+      else expect(snapshot).toContain("export const fixture");
       expect(tools).toEqual([]);
       return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
     });
@@ -116,7 +122,12 @@ it.each([
       expect(executeNative).toHaveBeenCalledOnce();
       expect(result).toMatchObject({ reply: "verdict", evidence: { head: git("rev-parse", "HEAD") } });
       expect(result?.evidence?.lines.has(path)).toBe(true);
-      expect(result?.evidence?.applyCurrent).toBeUndefined();
+      if (incomplete) expect(result?.evidence?.applyCurrent).toBeUndefined();
+      else {
+        expect(result?.evidence?.applyCurrent?.()).toBe(true);
+        writeFileSync(join(root, "settings.ts"), "// changed after verification\n");
+        expect(result?.evidence?.applyCurrent?.()).toBe(false);
+      }
     } else {
       expect(result).toBeUndefined();
       expect(createRuntime).not.toHaveBeenCalled();
