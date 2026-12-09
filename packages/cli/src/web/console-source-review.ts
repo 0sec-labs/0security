@@ -322,13 +322,19 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText({ ...request, reasoning: reasoningEffort }, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: 10_000,
+  const preflightResult = await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
     },
   }, run);
-  if (maximumCostUsd === undefined || !ready() || options.signal?.aborted) throw notReady();
+  if (!ready() || options.signal?.aborted) throw notReady();
+  if (maximumCostUsd === undefined) {
+    if (preflightResult?.budgetExhausted) {
+      throw new ConsoleGatewayError(`The pinned source review does not fit its $${budget} model budget.`, 403);
+    }
+    throw notReady();
+  }
   try {
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }

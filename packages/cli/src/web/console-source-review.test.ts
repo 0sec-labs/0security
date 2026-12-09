@@ -228,7 +228,9 @@ describe("server-owned bounded source review preflight", () => {
     await expect(preflightConsoleSourceReview(managed, { ...request, workspacePath })).rejects.toMatchObject({ statusCode: 400 });
     await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["../review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
     await expect(preflightConsoleSourceReview(managed, { ...request, head: "f".repeat(40) })).rejects.toMatchObject({ statusCode: 409 });
-    await expect(preflightConsoleSourceReview({ ...managed, costCeilingUsd: 0.000001 }, request)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(preflightConsoleSourceReview({ ...managed, costCeilingUsd: 0.000001 }, request)).rejects.toMatchObject({
+      statusCode: 403, message: expect.stringContaining("model budget"),
+    });
     await expect(preflightConsoleSourceReview({ ...managed, configuration: Promise.resolve() }, request)).rejects.toMatchObject({ statusCode: 409 });
     writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 90;\n");
     await expect(preflightConsoleSourceReview(managed, request)).rejects.toMatchObject({ statusCode: 409 });
@@ -449,6 +451,10 @@ describe("durable server-owned bounded source review", () => {
     host.options.sourceReviewCostCapUsd = 0.25;
     expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({
       state: "blocked", error: expect.stringContaining("$0.25"),
+    });
+    const constrained = { ...managed, costCeilingUsd: 0.000001 };
+    expect(await startConsoleSourceReview(host, constrained, { version: 1 })).toMatchObject({
+      state: "blocked", error: expect.stringContaining("model budget"),
     });
     const ledger = new CoverageLedger(host.options.dbPath);
     try { expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))).toBeUndefined(); }
