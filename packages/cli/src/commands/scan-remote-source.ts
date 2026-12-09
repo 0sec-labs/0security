@@ -16,10 +16,11 @@ import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
+const PARTIAL_PR_CAPABILITY = "source-review-partial-pr-v1";
 const COMMITTED_DIFF_CAPABILITY = "source-review-committed-diff-v1";
 export const SOURCE_REVIEW_COVERAGE_CAPABILITY = "source-review-coverage-v1";
 export const SOURCE_REVIEW_RETRY_CAPABILITY = "source-review-retry-v1";
-type SourceSelection = { head: string; base?: string; paths: readonly string[]; committedDiff?: true };
+type SourceSelection = { head: string; base?: string; paths: readonly string[]; committedDiff?: true; partialPr?: true };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
 export const REPOSITORY_CONTEXT_CAPABILITY = "source-review-repo-context-v1";
@@ -107,6 +108,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     { changedPaths: ctx.scope, allowUnrelatedChanges });
   const selectionForDiff = (head: string, base: string | undefined, paths: readonly string[]): SourceSelection => ({
     head, base, paths, ...(committedDiff ? { committedDiff: true } : {}),
+    ...(pr && customMatchers && paths.length < new Set(ctx.scope).size ? { partialPr: true } : {}),
   });
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
   if (localScanner || customMatchers) {
@@ -114,7 +116,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     const paths = selectionPaths();
     if (customMatchers && ctx.options.diff) {
       const changedPaths = new Set(ctx.scope);
-      if (!pinnedDiff || (pr && paths.length !== changedPaths.size) || paths.some(path => !changedPaths.has(path))) return;
+      if (!pinnedDiff || paths.some(path => !changedPaths.has(path))) return;
     }
     const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
@@ -140,6 +142,7 @@ export async function tryAttachedSourceReview(
 ): Promise<PassResult | undefined> {
   const requiredCapabilities = [
     remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.committedDiff ? COMMITTED_DIFF_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY,
+    ...(selection?.partialPr ? [PARTIAL_PR_CAPABILITY] : []),
     ...(remoteBatch && selection?.base ? [REMOTE_BATCH_DIFF_CAPABILITY] : []),
     ...(engineRules ? [ENGINE_RULES_CAPABILITY] : []),
     ...(remoteScanners ? [REMOTE_SCANNERS_CAPABILITY] : []),
@@ -225,8 +228,8 @@ export async function tryAttachedSourceReview(
   }
   const operatorInterrupted = isInterrupted();
   const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
-    && (state.base === undefined ? !selection.committedDiff : state.base === selection.base)
-    && (state.pathsDigest === undefined ? !selection.committedDiff : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
+    && (state.base === undefined ? !(selection.committedDiff || selection.partialPr) : state.base === selection.base)
+    && (state.pathsDigest === undefined ? !(selection.committedDiff || selection.partialPr) : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
   const reportId = matchesSelection && state?.state === "complete" ? state.reportId : undefined;
   const report = reportId ? await ctx.deps.loadReport(client, reportId, AbortSignal.timeout(5_000)).catch(error => {
     if (error instanceof ConsoleRequestError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
@@ -251,7 +254,7 @@ export async function tryAttachedSourceReview(
       && JSON.stringify(receipt.prepass.tools) === JSON.stringify(scannerLeads.tools)))
     && (!(remoteWorkspace?.prepass || remoteBatchPrepass || pinnedPrepass) || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
-    && (!selection || (matchesSelection && receipt.base === selection.base))
+    && (!selection || (matchesSelection && receipt.base === selection.base && receipt.partialPr === selection.partialPr))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);

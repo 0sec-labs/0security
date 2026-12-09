@@ -608,7 +608,7 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it.each(["full", "subset", "dirty omitted file"])("retains an exact plain diff selection (%s)", async caseName => {
+  it.each(["full", "subset", "partial PR", "dirty omitted file"])("retains a pinned standalone diff selection (%s)", async caseName => {
     const { managed, head: base, fetch, workspacePath, git } = fixture();
     writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 20;\n");
     const omitted = join(workspacePath, "omitted.ts");
@@ -618,7 +618,8 @@ describe("durable server-owned bounded source review", () => {
     const head = git("rev-parse", "HEAD");
     writeFileSync(join(workspacePath, "draft.ts"), "export const draft = true;\n");
     const host = jobHost();
-    const request = { version: 1, head, base, paths: ["review.ts"], committedDiff: true };
+    const pr = caseName === "partial PR";
+    const request = { version: 1, head, base, paths: ["review.ts"], ...(pr ? { partialPr: true } : { committedDiff: true }) };
     if (caseName === "dirty omitted file") {
       writeFileSync(omitted, "export const excluded = false;\n");
       await expect(startConsoleSourceReview(host, managed, request)).resolves.toMatchObject({ state: "ineligible" });
@@ -629,10 +630,13 @@ describe("durable server-owned bounded source review", () => {
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
     await managed.turn;
     const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
-    expect(JSON.stringify(body.input)).not.toContain("addedLines");
+    expect(JSON.stringify(body.input).includes("addedLines")).toBe(pr);
     expect(JSON.stringify(body.input)).not.toContain("omitted.ts");
-    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", head, base, opened: 1, pathsDigest: sourceReviewPathsDigest(["review.ts"]) });
-    const { committedDiff, ...prRequest } = request;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(done).toMatchObject({ state: "complete", head, base, opened: 1, pathsDigest: sourceReviewPathsDigest(["review.ts"]) });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath).sourceReview?.partialPr).toBe(pr ? true : undefined);
+    const { committedDiff, partialPr, ...prRequest } = request;
     await expect(startConsoleSourceReview(host, managed, prRequest)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
   });

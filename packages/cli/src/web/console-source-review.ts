@@ -34,6 +34,7 @@ const requestSchema = z.object({
   head: revision.optional(),
   base: revision.optional(),
   committedDiff: z.literal(true).optional(),
+  partialPr: z.literal(true).optional(),
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
@@ -62,6 +63,7 @@ const requestSchema = z.object({
   paths: pathList.optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !input.committedDiff || (input.base && !input.remoteBatch), "A committed diff needs an exact standalone selection")
+  .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
   .refine(input => !input.retryOnce || !input.remoteBatch, "A batch retry is managed by the caller")
@@ -89,6 +91,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.committedDiff) return "committed-diff-v1";
+  if (request.partialPr) return "partial-pr-v1";
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
@@ -199,6 +202,7 @@ export async function prepareConsoleSourceReview(
   retryOnce?: true;
   coverageFollowups?: number;
   selectionKey?: string;
+  partialPr?: true;
 }> {
   const request = validateSourceReviewInput(input);
   const { head, base, remoteWorkspace, remoteDiff, remoteFiles, paths: requestedPaths } = request;
@@ -261,7 +265,7 @@ export async function prepareConsoleSourceReview(
   if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
 
   const requiresPatch = Boolean((base && !request.remoteBatch && !request.committedDiff) || request.remoteBatchPr || remoteDiff?.pr);
-  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr }) : undefined;
+  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
@@ -313,7 +317,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

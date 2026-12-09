@@ -579,16 +579,17 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher partial PR", "custom matcher older engine PR", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head: originalHead, commit, dbPath } = committed();
-      const partial = mode === "custom matcher partial diff";
+      const partialPr = mode === "custom matcher partial PR" || mode === "custom matcher older engine PR";
+      const partial = mode === "custom matcher partial diff" || partialPr;
       if (partial) writeFileSync(join(dir, "notes.unreviewed"), "Release notes.\n");
       const head = partial ? commit() : originalHead;
       const dirtyPr = mode === "dirty pinned PR";
-      const committedDiff = mode === "dirty committed diff" || mode === "custom matcher diff" || partial || mode === "custom matcher inconsistent diff";
-      const pr = mode === "pinned PR" || dirtyPr || mode === "wrong PR base";
+      const committedDiff = mode === "dirty committed diff" || mode === "custom matcher diff" || mode === "custom matcher partial diff" || mode === "custom matcher inconsistent diff";
+      const pr = partialPr || mode === "pinned PR" || dirtyPr || mode === "wrong PR base";
       if (dirtyPr || committedDiff) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
       const scoped = pr || committedDiff || mode === "pinned diff" || mode === "wrong revision";
       const returnedHead = mode === "wrong revision" ? base : head;
@@ -617,7 +618,7 @@ describe("bounded committed-source scan", () => {
           severity: "low", category: "broken-access-control", path: "app.js", startLine: 1, fingerprint: "fixture", cwe: [] }], total: 1,
       });
       Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1")
-        || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
+        || (mode === "custom matcher partial PR" && id === "source-review-partial-pr-v1") || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
         || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") || (mode === "known SARIF" && id === "source-review-known-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
@@ -631,10 +632,10 @@ describe("bounded committed-source scan", () => {
         const state = path.endsWith("/start") ? (mode === "ineligible" ? "ineligible" : "running") : mode === "unresolved" ? "unresolved" : "complete";
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: incomplete ? 0 : 1,
           ...(incomplete ? { error: "Invalid review response from Bearer fixture-sensitive-token." } : {}),
-          ...(committedDiff ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
+          ...(committedDiff || partialPr ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head: returnedHead, ...(partialPr ? { partialPr: true } : {}), ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
       await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
@@ -648,16 +649,16 @@ describe("bounded committed-source scan", () => {
         expect(process.exitCode ?? 0).toBe(0);
       }
       if (mode === "worker triage flags") expect(f.err).toContain("--triage applies to batched scans, so this scan has no triage stage.");
-      expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start")), f.err.join("\n")).toEqual(mode === "older engine known SARIF" || mode === "custom matcher inconsistent diff" ? [] : [
-        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(known ? { known: [expect.objectContaining({ path: "app.js", ruleId: "retention" })] } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(matchers && !committedDiff ? { head, base: undefined, paths: ["app.js"] } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}) } : {}) }],
+      expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start")), f.err.join("\n")).toEqual(mode === "older engine known SARIF" || mode === "custom matcher inconsistent diff" || mode === "custom matcher older engine PR" ? [] : [
+        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(known ? { known: [expect.objectContaining({ path: "app.js", ruleId: "retention" })] } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(matchers && !committedDiff && !partialPr ? { head, base: undefined, paths: ["app.js"] } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}), ...(partialPr ? { partialPr: true } : {}) } : {}) }],
       ]);
-      expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible" || mode === "older engine known SARIF" || mode === "custom matcher inconsistent diff");
+      expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible" || mode === "older engine known SARIF" || mode === "custom matcher inconsistent diff" || mode === "custom matcher older engine PR");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || (committedDiff && mode !== "custom matcher inconsistent diff") || mode === "local console" || mode === "custom scanner" || mode === "custom matchers" || mode === "known SARIF") {
+      if (mode === "custom matcher partial PR" || workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || (committedDiff && mode !== "custom matcher inconsistent diff") || mode === "local console" || mode === "custom scanner" || mode === "custom matchers" || mode === "known SARIF") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
-          sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}) }, fileCoverage: { opened: 1 } });
+          sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}), ...(partialPr ? { partialPr: true } : {}) }, fileCoverage: { opened: 1 } });
       } else if (incomplete) {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({
           status: "failed", costUsd: 0.02, tokens: 15,
