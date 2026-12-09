@@ -12,10 +12,11 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 function setup(count: number, scanBudgetUsd: number, options: LedgerCoordinatorOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), "coord-pool-"));
   dirs.push(dir);
-  const ledger = new CoverageLedger(join(dir, "db.sqlite"));
+  const dbPath = join(dir, "db.sqlite");
+  const ledger = new CoverageLedger(dbPath);
   const units = Array.from({ length: count }, (_, i) => ({ id: `u${i}`, kind: "exec", path: `f${i}.js`, startLine: 1, batch: i }));
   const scan = ledger.createScan({ folder: "/repo", label: "/repo", gitHead, batchSize: 1, budgetUsd: scanBudgetUsd }, units);
-  return { ledger, scan, coordinator: new LedgerCoordinator(ledger, { leaseTtlMs: 1_000, ...options }) };
+  return { dbPath, ledger, scan, coordinator: new LedgerCoordinator(ledger, { leaseTtlMs: 1_000, ...options }) };
 }
 
 describe("budget pool of one run", () => {
@@ -91,4 +92,39 @@ describe("excludeBatches", () => {
     expect(last.budgetShareUsd).toBeCloseTo(10, 6);
     ledger.close();
   });
+});
+
+it("counts settled spend and unresolved reservations across attached batch sessions", () => {
+  const { dbPath, ledger } = setup(1, 1);
+  const batchKey = "b".repeat(64);
+  const create = (session: string, key: string) => ledger.createScan({
+    attachedSessionId: session, attachedBatchKey: key, folder: "/repo", label: "/repo", gitHead,
+    batchSize: 1, budgetUsd: 1, executionMode: "pinned-source",
+  }, [{ id: "u", kind: "other", path: "file.ts", batch: 0 }]);
+  try {
+    const coordinator = new LedgerCoordinator(ledger, { leaseTtlMs: 1_000 });
+    const settled = create("settled", batchKey);
+    const running = create("running", batchKey);
+    const unrelated = create("other", "c".repeat(64));
+    const hold = (scanId: string) => coordinator.claimPinnedSource({ scanId, gitHead, nowMs: 1_000, maxBudgetUsd: 0.4 })!;
+    const first = hold(settled.id);
+    hold(running.id);
+    hold(unrelated.id);
+    expect(ledger.attachedBatchExposureUsd(batchKey)).toBeCloseTo(0.8);
+    ledger.transaction(() => {
+      ledger.addSpend(settled.id, 0.125);
+      ledger.closeLease(first.leaseId, "completed", 1_001);
+    });
+    expect(ledger.attachedBatchExposureUsd(batchKey)).toBeCloseTo(0.525);
+    expect(ledger.attachedBatchExposureUsd("c".repeat(64))).toBeCloseTo(0.4);
+    expect(ledger.attachedBatchExposureUsd("d".repeat(64))).toBe(0);
+    const reopened = new CoverageLedger(dbPath);
+    try {
+      expect(reopened.attachedBatchExposureUsd(batchKey)).toBeCloseTo(0.525);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    ledger.close();
+  }
 });
