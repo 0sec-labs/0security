@@ -1,4 +1,4 @@
-import { isCanonicalResponsesRoute } from "./canonical-responses-route.js";
+import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
 import { engineRulesDigest } from "../remote-batch-plan.js";
@@ -152,17 +152,21 @@ export function configuredEngineRulesDigest(rules: readonly string[] | undefined
   return createHash("sha256").update(JSON.stringify(packs)).digest("hex");
 }
 
+type SourceReviewBinding = ReturnType<NonNullable<ManagedSession["runtime"]>["exportPrivateWorkerBinding"]>;
+
+function isQualifiedSourceReviewRoute(binding: SourceReviewBinding): boolean {
+  return isCanonicalResponsesRoute(binding.provider, binding) || isQualifiedAzureChatRoute(binding)
+    || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages"
+      && binding.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com");
+}
+
 /** Clone the captured connection with request limits and automatic retries disabled. */
 export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>, model?: string, outputCap = 4096) {
   const identity = runtime.connectionIdentity();
   const reasoningEffort = runtime.reasoningConfiguration()?.effort;
   try {
     const binding = runtime.exportPrivateWorkerBinding();
-    // The provider must enforce the output ceiling on this exact endpoint.
-    const endpoint = binding.baseUrl.replace(/\/$/, "");
-    const qualified = isCanonicalResponsesRoute(binding.provider, binding)
-      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com");
-    if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
+    if (!isQualifiedSourceReviewRoute(binding) || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
       || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
     const cap = Math.min(runtime.outputTokenLimit ?? 0, outputCap);
     binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
@@ -175,7 +179,7 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
       delete binding.reasoningEffort;
     }
     const runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
-    if (switchModel ? runtimeForReview.resolvedModel() !== model
+    if (switchModel ? runtimeForReview.resolvedModel() !== model || !isQualifiedSourceReviewRoute(runtimeForReview.exportPrivateWorkerBinding())
       : runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
     return runtimeForReview;
   } catch { throw notReady(); }

@@ -3,7 +3,7 @@ import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { resolveContextLimit } from "../state/context-window.js";
-import { isCanonicalAzureV1 } from "../web/canonical-responses-route.js";
+import { isQualifiedAzureChatRoute } from "../web/canonical-responses-route.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
@@ -34,10 +34,7 @@ export function supportsBoundedPiOutputCap(
     if (wire !== "chat_completions") return false;
     try {
       const binding = runtime?.exportPrivateWorkerBinding();
-      return binding?.provider === "azure" && binding.wireApi === wire
-        && binding.model.toLowerCase() === "deepseek-v4-pro" && isCanonicalAzureV1(binding.baseUrl)
-        && !!binding.apiKey && binding.apiKey !== "entra-id"
-        && binding.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() !== "entra";
+      return !!binding && binding.wireApi === wire && isQualifiedAzureChatRoute(binding);
     } catch { return false; }
   }
   return !uncappedSubscription(provider)

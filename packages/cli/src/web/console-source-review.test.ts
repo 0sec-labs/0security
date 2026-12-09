@@ -17,7 +17,7 @@ import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
-import { configuredEngineRulesDigest, preflightConsoleSourceReview } from "./console-source-review.js";
+import { boundedConsoleSourceRuntime, configuredEngineRulesDigest, preflightConsoleSourceReview } from "./console-source-review.js";
 
 vi.mock("../console-execution.js", () => ({ consoleExecutionProfile: () => "local" }));
 
@@ -220,6 +220,22 @@ describe("server-owned bounded source review preflight", () => {
     const result = preflightConsoleSourceReview(managed, request);
     if (qualified) await expect(result).resolves.toMatchObject({ model: "gpt-5.6-sol", maximumCostUsd: expect.any(Number) });
     else await expect(result).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("admits the qualified Azure Chat deployment and refuses a model switch outside that qualification", async () => {
+    const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: "DeepSeek-V4-Pro", timeout: 1000,
+      env: { AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_BASE_URL: "https://fixture.services.ai.azure.com/openai/v1",
+        AZURE_OPENAI_WIRE_API: "chat_completions", AZURE_OPENAI_AUTH: "key", ZERO_LLM_FALLBACK: "" } });
+    const { managed, request, fetch } = fixture({ runtime });
+    await expect(preflightConsoleSourceReview(managed, request)).resolves.toMatchObject({
+      model: "DeepSeek-V4-Pro", maximumCostUsd: expect.any(Number),
+    });
+    const bounded = boundedConsoleSourceRuntime(runtime, undefined, 72);
+    expect(bounded.resolvedWireApi()).toBe("chat_completions");
+    expect(bounded.outputTokenLimit).toBe(72);
+    expect(bounded.connectionIdentity()).toBe(runtime.connectionIdentity());
+    expect(() => boundedConsoleSourceRuntime(runtime, "gpt-5.4", 72)).toThrow();
     expect(fetch).not.toHaveBeenCalled();
   });
 
