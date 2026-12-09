@@ -201,9 +201,9 @@ describe.each(grants)("granted transport: $name", (grant) => {
 describe("the facade moves a live runtime onto a transport grant in place", () => {
   const grant = grants[0]!;
   const env = { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ANTHROPIC_API_KEY: "sk-ant-0123456789" };
-  for (const mode of ["pi-ai", "legacy"] as const) { // `legacy` is a deprecated no-op: both run on pi-ai
-    it(`${mode}: useGrantedProviderTransport keeps the object, validates first and then sends through the relay`, async () => {
-      const rt = new ApiRuntime({ type: "api", timeout: 5_000, provider: "anthropic", model: "claude-sonnet-4-5", env: { ...env, ZERO_RUNTIME: mode } });
+  {
+    it(`useGrantedProviderTransport keeps the object, validates first and then sends through the relay`, async () => {
+      const rt = new ApiRuntime({ type: "api", timeout: 5_000, provider: "anthropic", model: "claude-sonnet-4-5", env });
       const t = transport(grant, () => responsesReply("granted"));
       expect(() => rt.useGrantedProviderTransport(t, { model: "not-granted" })).toThrow("Model is outside the explicit provider transport grant");
       expect(rt.resolvedProvider()).toBe("anthropic");
@@ -217,10 +217,9 @@ describe("the facade moves a live runtime onto a transport grant in place", () =
     });
   }
 
-  it("the factory serves a grant with pi-ai and ZERO_RUNTIME=legacy is ignored", () => {
+  it("the factory serves a grant with pi-ai", () => {
     const t = transport(grant, () => responsesReply("x"));
     expect(new ApiRuntime(config(grant, t)).resolvedProvider()).toBe("chatgpt-codex");
-    expect(new ApiRuntime(config(grant, t, { env: { ZERO_RUNTIME: "legacy" } })).resolvedProvider()).toBe("chatgpt-codex");
     // A grant never falls back to a direct client when its selection is invalid: it fails closed.
     expect(() => new ApiRuntime(config(grant, t, { model: "not-granted" }))).toThrow("Model is outside the explicit provider transport grant");
   });

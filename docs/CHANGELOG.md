@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Removed
+
+- `ZERO_RUNTIME` is gone. It already did nothing since 0.49.0 (pi-ai serves every route); the one-time `ZERO_RUNTIME=legacy` warning is removed too. Unset it if you still set it; nothing else changes. (`ZERO_RUNTIME_TRACE` stays.)
+
 ## [0.49.0] - 2026-12-10
 
 ### Highlights

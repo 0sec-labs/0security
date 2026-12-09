@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import { __resetLegacyRuntimeWarningForTests } from "../api-runtime.js";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import type { NativeMessage, NativeToolDef } from "../types.js";
 import { createRuntime, createNativeApiRuntime, runtimeFromPrivateWorkerBinding } from "../index.js";
@@ -243,20 +242,11 @@ describe("route resolution and registry opt-in", () => {
     expect(() => new PiAiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "k", model: "m", cyberAccessProgram: "standard", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } })).toThrow(/Cyber access program requires/);
   });
 
-  it("pi-ai serves every route; ZERO_RUNTIME is a deprecated no-op and `legacy` warns once", () => {
+  it("pi-ai serves every route", () => {
     const base = { type: "api" as const, timeout: 1, provider: "anthropic" as const, apiKey: "sk-ant-x", model: "claude-sonnet-4-5", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } };
-    __resetLegacyRuntimeWarningForTests();
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    try {
-      for (const value of [undefined, "auto", "pi-ai", "legacy", "legacy"]) {
-        const rt = createNativeApiRuntime({ ...base, env: { ...base.env, ...(value ? { ZERO_RUNTIME: value } : {}) } });
-        expect(rt.resolvedProvider()).toBe("anthropic");
-        expect(rt.resolvedModel()).toBe("claude-sonnet-4-5");
-      }
-      const warnings = stderr.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("ZERO_RUNTIME=legacy"));
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toMatch(/removed/);
-    } finally { stderr.mockRestore(); }
+    const rt = createNativeApiRuntime(base);
+    expect(rt.resolvedProvider()).toBe("anthropic");
+    expect(rt.resolvedModel()).toBe("claude-sonnet-4-5");
     // Azure, kimi, qwen, z-ai, OpenCode, grants and access programs all construct on pi.
     const azure = { ...base, provider: "azure" as const, apiKey: "az_x", model: "gpt-5", env: { ...base.env, AZURE_OPENAI_API_KEY: "az_x", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } };
     expect(createNativeApiRuntime(azure).resolvedProvider()).toBe("azure");
