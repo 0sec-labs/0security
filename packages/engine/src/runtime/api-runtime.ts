@@ -25,21 +25,17 @@ import { PiAiRuntime } from "./pi/runtime.js";
 
 export class ApiRuntime implements Runtime, NativeRuntime {
   readonly type = "api" as const;
-  #impl: PiAiRuntime;
-  #config: RuntimeConfig;
+  readonly #impl: PiAiRuntime;
 
-  constructor(config: RuntimeConfig);
-  constructor(config: RuntimeConfig, wrapped: { impl: PiAiRuntime });
-  constructor(config: RuntimeConfig, wrapped?: { impl: PiAiRuntime }) {
-    this.#impl = wrapped?.impl ?? new PiAiRuntime(config);
-    this.#config = config;
+  constructor(config: RuntimeConfig | { impl: PiAiRuntime }, wrapped?: { impl: PiAiRuntime }) {
+    this.#impl = wrapped?.impl ?? ("impl" in config ? config.impl : new PiAiRuntime(config));
     // Opt-in trace (no secrets).
     if (process.env["ZERO_RUNTIME_TRACE"] === "1") process.stderr.write(`[runtime] implementation=pi-ai provider=${this.#impl.resolvedProvider() ?? "?"} model=${this.#impl.resolvedModel() ?? "?"}\n`);
   }
 
   static fromPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding): ApiRuntime {
     // Bindings stored by the removed legacy runtime (no runtimeKind, or "legacy") carry the same fields and are served by pi-ai.
-    return new ApiRuntime(binding.config, { impl: PiAiRuntime.fromPrivateWorkerBinding(binding) });
+    return new ApiRuntime({ impl: PiAiRuntime.fromPrivateWorkerBinding(binding) });
   }
 
   // ── NativeRuntime / Runtime ──
@@ -53,7 +49,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   finishInvocation(): Promise<void> { return Promise.resolve(); }
   async forkForSubagent(timeoutMs: number, selection?: SubagentModelSelection): Promise<ApiRuntime> {
     const child = await this.#impl.forkForSubagent(timeoutMs, selection);
-    return new ApiRuntime(this.#config, { impl: child });
+    return new ApiRuntime({ impl: child });
   }
   accessibleModels(): string[] { return this.#impl.accessibleModels(); }
   resolvedModel(): string { return this.#impl.resolvedModel(); }
@@ -91,7 +87,6 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
     // The selection is validated against the grant before changing the live runtime.
     this.#impl.useGrantedProviderTransport(transport, selection);
-    this.#config = { ...this.#config, providerTransport: transport, provider: transport.provider, ...selection };
   }
   setCyberAccessProgram(value: CyberAccessProgram | null): void { this.#impl.setCyberAccessProgram(value); }
   getCyberAccessProgram(): CyberAccessProgram | undefined { return this.#impl.getCyberAccessProgram(); }
