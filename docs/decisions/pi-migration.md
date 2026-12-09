@@ -15,4 +15,6 @@ A live GPT-6 Luna comparison of finding-only rounds in a broader worker catalog 
 
 Live GPT-6 Luna rescans passed over an authenticated loopback engine with separate CLI and engine databases. Both the mirrored checkout and the engine-only path reviewed two initial batches, rescanned one selected unit, and resumed it at zero cost. The engine-only fixture hid the checkout from the CLI process while the engine retained access. These runs used a single machine.
 
+A packaged GPT-6 Luna remediation run used a saved finding citing lines 1–2. Pi changed the retention setting on line 2, created a commit in the disposable worktree, and left the original checkout unchanged. The run used local publication only. A separate configuration verification run preserved the finding when the model reported a claim mismatch. These checks cover range handling and the suppression guard. Hosted publication and remote remediation still need qualification.
+
 An unresolved reservation is evidence of possible spend. Reading or resuming a saved run must never authorize a replacement request while its usage receipt is unresolved. An advisory verification must never grant authority to suppress a finding without a complete pinned source snapshot.
