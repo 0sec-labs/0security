@@ -36,6 +36,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
         const prompt = JSON.stringify(messages);
         expect(prompt).toContain("1: export const retentionDays = 20;");
         expect(prompt).not.toMatch(/load_skill|DIRTY_FIXTURE/);
+        if (mode === "apply stale citation") expect(prompt).not.toContain("settings.ts:42");
         if (mode === "apply" || mode === "wide apply") expect(prompt).toContain("UNRELATED_FIXTURE");
         else expect(prompt).not.toContain("UNRELATED_FIXTURE");
         expect(tools).toEqual([]);
@@ -60,7 +61,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
       const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : model, budget: mode === "budget" ? 0.0001 : mode === "wide apply budget fallback" ? 0.09 : 0.3,
         timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation" || mode === "large cited file" || wide, findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
-      if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
+      if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged") {
         expect(result).toBeUndefined();
         expect(createRuntime).not.toHaveBeenCalled();
       } else if (mode === "disabled model") {
@@ -71,7 +72,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
         expect(executeNative).not.toHaveBeenCalled();
       } else {
         expect(executeNative).toHaveBeenCalledOnce();
-        if (mode === "apply unrelated dirty") {
+        if (mode === "apply unrelated dirty" || mode === "apply stale citation") {
           expect(result?.evidence?.head).toBe(head);
           expect(result?.evidence?.applyCurrent).toBeUndefined();
         }

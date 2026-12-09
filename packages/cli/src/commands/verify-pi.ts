@@ -163,15 +163,18 @@ export async function verifyOnPi(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, "source-and-config") }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
+  function hasCurrentCitation(finding: VerifyPromptFinding, snapshot: VerificationSnapshot): boolean {
+    const { path, startLine, endLine } = finding;
+    const lineCount = snapshot.lines.get(path!) ?? 0;
+    return startLine !== undefined && Number.isSafeInteger(startLine) && startLine >= 1 && startLine <= lineCount
+      && (endLine === undefined || (Number.isSafeInteger(endLine) && endLine >= startLine && endLine <= lineCount));
+  }
   async function assess(snapshot: VerificationSnapshot): Promise<PiVerificationOutcome | undefined> {
     const claims = findings.map(finding => {
-      const { path, startLine, endLine, ...claim } = finding;
-      const lineCount = snapshot.lines.get(path!) ?? 0;
-      if (Number.isSafeInteger(startLine) && startLine! >= 1 && startLine! <= lineCount
-          && (endLine === undefined || (Number.isSafeInteger(endLine) && endLine >= startLine! && endLine <= lineCount))) return finding;
-      return { ...claim, path };
+      if (hasCurrentCitation(finding, snapshot)) return finding;
+      const { startLine: _start, endLine: _end, ...claim } = finding;
+      return claim;
     });
-    if (snapshot.applyCurrent && claims.some(claim => claim.startLine === undefined)) return undefined;
     const scope = snapshot.applyCurrent ? "Only supported committed source files were supplied."
       : snapshot.excerpts.size ? "Only cited files or excerpts around the cited lines were supplied. Line number gaps indicate omitted content."
         : "Only cited files were supplied.";
@@ -196,7 +199,7 @@ export async function verifyOnPi(input: {
   }
   if (input.apply) {
     const full = await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined);
-    if (full) {
+    if (full && findings.every(finding => hasCurrentCitation(finding, full))) {
       const result = await assess(full);
       const expanded = Buffer.byteLength(full.encoded) > SOURCE_LIMIT;
       const declinedBeforeDispatch = result?.contextExceeded || (result?.budgetExhausted && result.costUsd === 0 && result.tokens === 0);
