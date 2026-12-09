@@ -458,9 +458,10 @@ export class ToolExecutor {
       };
     }
     const allowed = names.filter(name => isWorkflowAgentToolAllowed(name.trim()));
+    const previouslyLoaded = new Set(allowed.map(name => name.trim()).filter(name => registry.isLoaded(name)));
     const result = registry.load(allowed);
     const unavailable = names.map(name => name.trim()).filter(name => name && !isWorkflowAgentToolAllowed(name));
-    return { success: true, output: formatLoadResult({ ...result, unknown: [...new Set([...result.unknown, ...unavailable])] }) };
+    return { success: true, output: formatLoadResult({ ...result, unknown: [...new Set([...result.unknown, ...unavailable])] }, previouslyLoaded) };
   }
 
   /** `finding`: no `id` saves a new finding; an `id` updates that finding's status. */

@@ -87,7 +87,7 @@ export interface LoadToolResult {
 export const listToolsDef: ToolDefinition = {
   name: LIST_TOOLS_NAME,
   description:
-    "Find additional specialist and connected tools available to load this session. Optionally filter by a keyword. Use load_tool to make the ones you need callable.",
+    "Find additional tools by name or keyword. Call entries marked [loaded] directly. Use load_tool to make an unloaded tool callable.",
   parameters: {
     query: {
       type: "string",
@@ -102,11 +102,11 @@ export const listToolsDef: ToolDefinition = {
 export const loadToolDef: ToolDefinition = {
   name: LOAD_TOOL_NAME,
   description:
-    "Load one or more deferred tools by exact name so they enter your tool set and become callable on your next turn. Discover names with list_tools first. Load only what you need.",
+    "Load needed tools by exact name. On the next model request, call the loaded tools directly by name. Use list_tools when you need to find a name.",
   parameters: {
     names: {
       type: "array",
-      description: "Exact tool names to load (from list_tools).",
+      description: "Exact names of unloaded tools to make callable.",
       items: { type: "string" },
     },
   },
@@ -217,7 +217,7 @@ export function formatToolCatalog(entries: readonly DeferredCatalogEntry[], quer
       : e.description;
     return `- ${e.name}${e.loaded ? " [loaded]" : ""} — ${desc}`;
   });
-  const header = `${entries.length} loadable tool(s)${query && query.trim() ? ` matching "${query.trim()}"` : ""}. Call load_tool with the exact names you need:`;
+  const header = `${entries.length} deferred tool(s)${query && query.trim() ? ` matching "${query.trim()}"` : ""}. Call [loaded] tools directly. Use load_tool for the others:`;
   const footer = entries.length > shown.length
     ? `\n… and ${entries.length - shown.length} more (narrow with a query).`
     : "";
@@ -225,13 +225,13 @@ export function formatToolCatalog(entries: readonly DeferredCatalogEntry[], quer
 }
 
 /** Format a `load_tool` result as model-facing text. */
-export function formatLoadResult(result: LoadToolResult): string {
+export function formatLoadResult(result: LoadToolResult, previouslyLoaded: ReadonlySet<string> = new Set()): string {
   const parts: string[] = [];
-  if (result.loaded.length > 0) {
-    parts.push(
-      `Loaded ${result.loaded.length} tool(s), callable on your next turn: ${result.loaded.join(", ")}.`,
-    );
-  }
+  const alreadyAvailable = result.loaded.filter(name => previouslyLoaded.has(name));
+  const newlyLoaded = result.loaded.filter(name => !previouslyLoaded.has(name));
+  if (newlyLoaded.length) parts.push(`Loaded ${newlyLoaded.length} tool(s): ${newlyLoaded.join(", ")}.`);
+  if (alreadyAvailable.length) parts.push(`Already available: ${alreadyAvailable.join(", ")}.`);
+  if (result.loaded.length) parts.push("Call these tools directly from the current tool list.");
   if (result.unknown.length > 0) {
     parts.push(
       `Not found (use list_tools for exact names): ${result.unknown.join(", ")}.`,
