@@ -1,3 +1,4 @@
+import { UsageError } from "./output.js";
 import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -14,7 +15,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage } from "./scan-pi-source.js";
@@ -34,19 +35,32 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
+export async function captureScopedWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
+  if (!scope || options.diff || options.engineUrl || options.computer || options.repoIgnores
+    || (options.batches !== "on" && options.resume === undefined)) return;
+  return pinWorktreeSource(folder, scope);
+}
+
+export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource): Promise<void> {
+  const current = await pinWorktreeSource(folder, source.files.map(file => file.path));
+  if (current?.head !== source.head || current.worktreeDigest !== source.worktreeDigest) {
+    throw new UsageError("The selected worktree files changed during batch planning. Retry the scan.");
+  }
+}
+
 export async function localPinnedBatchBase(folder: string, options: ScanOptions, scope: readonly string[] | undefined): Promise<string | undefined> {
   if (!options.diff) return;
   const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review" });
   if (diff && scope && new Set(scope).size === diff.paths.length && diff.paths.every(path => scope.includes(path))) return diff.base;
 }
 
-export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false): string | undefined {
-  const scannerSettings = options.scanner?.length ? {
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string): string | undefined {
+  const scannerSettings = options.scanner?.length || worktreeDigest ? {
     scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
-  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
+  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(worktreeDigest ? [{ worktreeDigest }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
@@ -62,15 +76,17 @@ export async function runPinnedSourceBatch(input: {
   setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
-  steering?: Steering; prePass?: PrePassLeads;
+  steering?: Steering; prePass?: PrePassLeads; worktreeSource?: PinnedScanSource;
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
   if (!deps.runPiSourceScan || !files.length) return;
-  const source = input.remoteOnly && setup.scan.gitHead
+  const source = input.worktreeSource
+    ? { ...input.worktreeSource, files: input.worktreeSource.files.filter(file => files.includes(file.path)) }
+    : input.remoteOnly && setup.scan.gitHead
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
     : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
-  if (!source || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
+  if (!source || source.files.length !== files.length || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
   const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";
   const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
   if (localPr && !prDiff) return;
@@ -164,7 +180,7 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
+    sourceReview: { runner: "pi", head: source.head, ...("worktreeDigest" in source && source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
     fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: result.fileCoverage?.rounds ?? { allowed: coverageAllowed, used: coverageUsed } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
@@ -209,7 +225,7 @@ export function pinnedBatchRunner(
         let pinned: PinnedBatchRun | undefined;
         try {
           pinned = await runPinnedSourceBatch({
-            setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, model: modelField(ctx.options).model,
+            setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, worktreeSource: ctx.worktreeSource, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx) } : ctx.deps,
@@ -234,7 +250,7 @@ export function pinnedBatchRunner(
       // An ineligible worker must not downgrade while another has yet to reserve or decline.
       while (!dispatched && checking.size) await Promise.all([...checking]);
       if (ordinaryStarted) return;
-      if (ctx.remoteOnly || workbenchSourceRevision(setup.scan.folder, ctx.options.diff) || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
+      if (ctx.remoteOnly || ctx.worktreeSource || workbenchSourceRevision(setup.scan.folder, ctx.options.diff) || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
         return blocked("The pending batch is ineligible for bounded source review and its scan has durable execution state.");
       }
       ordinaryStarted = true;

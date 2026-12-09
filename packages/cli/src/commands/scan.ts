@@ -57,7 +57,9 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings, savedPinnedCoverage } from "./scan-pi-batch.js";
+import type { PinnedScanSource } from "../scan-pinned-source.js";
+import { withPinnedPrepassSource } from "../scan-pinned-prepass.js";
+import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { assertWorktreeBatchUnchanged, captureScopedWorktreeBatch, eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings, savedPinnedCoverage } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
@@ -346,7 +348,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-export interface PassContext { remoteOnly?: boolean; engineRulesDigest?: string; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { remoteOnly?: boolean; engineRulesDigest?: string; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: PinnedScanSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -735,7 +737,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
-    coverage: { ...coverage, ...priorPinnedCoverage, ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
+    coverage: { ...coverage, ...priorPinnedCoverage, ...(ctx.worktreeSource?.worktreeDigest ? { pinnedWorktree: { head: ctx.worktreeSource.head, digest: ctx.worktreeSource.worktreeDigest } } : {}), ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
     ...(customLeads.length ? { customLeads } : {}),
     ...ctx.extras,
   };
@@ -984,14 +986,18 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff), pinnedBase = workbenchSource?.base ?? (before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined);
-    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase) && (deps.runPiSourceScan || options.engineUrl || options.computer) && (before?.size === 0 || workbenchSource) && total === 1 && !pocImage));
+    const pinnedBatchEligible = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase)
+      && (deps.runPiSourceScan || options.engineUrl || options.computer) && total === 1 && !pocImage));
+    const worktreeBatch = pinnedBatchEligible && before?.size ? await captureScopedWorktreeBatch(resolved.folder, scope, options) : undefined;
+    const preferPinnedBatches = pinnedBatchEligible && Boolean(before?.size === 0 || workbenchSource || worktreeBatch);
+    const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     batched = await planBatchedScan({
-      pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource)), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
+      pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: batchSettingsKey(), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
-      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths, err: deps.err,
+      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths ?? worktreeBatch?.files.map(file => file.path), err: deps.err,
     });
     const scopedDirtySource = !!before?.size && !options.diff;
     const bounded = await tryPiSourceReview({
@@ -1020,9 +1026,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (!pinnedBatch) await openClient();
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
-    let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
+    const worktreeSource = pinnedBatch ? worktreeBatch : undefined;
+    if (worktreeSource) await assertWorktreeBatchUnchanged(resolved.folder, worktreeSource);
+    let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : worktreeSource
+      ? await withPinnedPrepassSource(worktreeSource, folder => runPrePassFor(deps, folder, options)) : await runPrePassFor(deps, resolved.folder, options);
     if (pinnedBatch && options.rules?.length
-      && batched?.scan.attachedSelectionKey !== pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource))) {
+      && batched?.scan.attachedSelectionKey !== batchSettingsKey()) {
       throw new UsageError("The custom rules changed during scan preparation. Retry with the original rule files.");
     }
     if (prePass) extras.prepassTools = prePass.tools;
@@ -1035,7 +1044,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check")) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
     const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
-    const ctx: PassContext = { ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), openClient, pinnedBatch, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
+    const ctx: PassContext = { ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
     await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline }); if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
@@ -1122,7 +1131,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity (critical, high, medium, low, info)")
     .option("--passes <n>", `Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to ${MAX_PASSES}`, "1")
     .option("--diff <ref>", "Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing")
-    .option("--only-files <list>", "Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume")
+    .option("--only-files <list>", "Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; repeat the same list when resuming a pinned batch, and do not combine it with --diff")
     .option("--prepass-timeout <seconds>", "Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan")
     .option("--use-engine-rules", "Use the engine operator’s configured rule pack with an explicit Semgrep or OpenGrep scanner on an engine-only checkout")
     .option("--prepass <mode>", "auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them", "auto")

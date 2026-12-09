@@ -113,7 +113,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
     const planned = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
     const expected = input.scope ?? input.pinnedManifestPaths;
     if (planned.size !== expected.length || expected.some(path => !planned.has(path) || !input.pinnedManifestPaths!.includes(path))) {
-      throw new UsageError("The selected batches do not match the pinned workbench snapshot.");
+      throw new UsageError("The selected batches do not match the pinned source snapshot.");
     }
   }
   const summaryText = inventorySummaryText(inventory.summary);

@@ -94,6 +94,7 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   notReached: Record<string, number>;
   batches: { total: number; reviewed: number; pending: number };
   pinnedDiff?: { base: string; head: string };
+  pinnedWorktree?: { head: string; digest: string };
   prepass?: { tools: readonly string[]; leads: number; batches: number };
   policyVerdicts?: Array<{ id: string; title: string; source: "org" | "policy"; verdict: CommittedPolicyVerdict["verdict"] | "incomplete"; evidence?: string; path?: string; line?: number; reviewedBatches: number; totalBatches: number }>;
   /** Current invocation only, including retries. Costs stay null when any attempted thread did not report cost. */

@@ -755,6 +755,46 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("pins scoped worktree batches and requires the same captured bytes on resume", async () => {
+    const { dir, head, dbPath } = committed(3);
+    const list = join(folder(), "selected.txt");
+    writeFileSync(list, "route-0.js\nroute-2.js\n");
+    const route = join(dir, "route-0.js");
+    const original = readFileSync(route, "utf8");
+    const captured = original + "\n// Review fixture retention policy.\n";
+    writeFileSync(route, captured);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set(["route-0.js"]);
+    f.deps.gitHead = async () => head;
+    f.deps.prePass = vi.fn(async prepassFolder => {
+      expect(prepassFolder).not.toBe(dir);
+      expect(readFileSync(join(prepassFolder, "route-0.js"), "utf8")).toBe(captured);
+      return undefined;
+    });
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      expect(input.source).toMatchObject({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      for (const file of input.source.files) {
+        if (file.path === "route-0.js") expect(file.content).toBe(captured);
+      }
+      return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.01 };
+    });
+    const config = { dbPath, onlyFiles: list, batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", prepass: "auto" };
+    await runScan(dir, options(config), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", coverage: { pinnedWorktree: { head, digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } });
+    const calls = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    expect(calls).toBeGreaterThan(1);
+    expect(f.deps.prePass).toHaveBeenCalled();
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    writeFileSync(route, original + "\n// Changed since capture.\n");
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(calls);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("runs local policy batches with operator context and retains verdicts on resume", async () => {
     const { dir, head, dbPath } = committed(3);
     const policy = join(folder(), "auth.md");
