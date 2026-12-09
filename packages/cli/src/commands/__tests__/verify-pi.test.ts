@@ -11,7 +11,7 @@ vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }))
 const modelEnabled = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: modelEnabled }));
 
-it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
+it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation", "large cited file"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -21,7 +21,8 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
       git("init", "-q");
       writeFileSync(join(root, "untouched.ts"), "// UNRELATED_FIXTURE\n");
       if (mode === "symlink") symlinkSync("untouched.ts", path);
-      else writeFileSync(path, "export const retentionDays = 20;\n");
+      else writeFileSync(path, "export const retentionDays = 20;\n"
+        + (mode === "large cited file" ? "// bounded fixture padding\n".repeat(4000) + "// OMITTED_FIXTURE\n" : ""));
       git("add", "."); git("commit", "-qm", "Settings");
       const head = git("rev-parse", "HEAD");
       if (mode === "assume unchanged") git("update-index", "--assume-unchanged", "settings.ts");
@@ -35,6 +36,11 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
         if (mode === "apply") expect(prompt).toContain("UNRELATED_FIXTURE");
         else expect(prompt).not.toContain("UNRELATED_FIXTURE");
         expect(tools).toEqual([]);
+        if (mode === "large cited file") {
+          expect(prompt).toContain("13: // bounded fixture padding");
+          expect(prompt).not.toContain("14: // bounded fixture padding");
+          expect(prompt).not.toContain("OMITTED_FIXTURE");
+        }
         if (mode === "changed during dispatch") writeFileSync(path, "// CHANGED_FIXTURE\n");
         return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn",
           ...(mode.startsWith("unknown spend") ? { timedOut: mode === "unknown spend on timeout" } : { usage: { inputTokens: 100, outputTokens: 10 } }) };
@@ -47,7 +53,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
       }));
       modelEnabled.mockReturnValue(mode !== "disabled model");
       const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
-        timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
+        timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation" || mode === "large cited file", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
       if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
         expect(result).toBeUndefined();
@@ -64,6 +70,10 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
           expect(result?.evidence?.head).toBe(head);
           expect(result?.evidence?.applyCurrent).toBeUndefined();
         }
+        if (mode === "large cited file") {
+          expect(result?.evidence?.excerpts).toEqual(new Map([["settings.ts", [[1, 13]]]]));
+          expect(result?.evidence?.applyCurrent).toBeUndefined();
+        }
         if (mode.startsWith("unknown spend")) {
           expect(result).toMatchObject({ costUnknown: true });
           expect(result?.timedOut ?? false).toBe(mode === "unknown spend on timeout");
@@ -76,7 +86,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
           expect(result?.evidence?.applyCurrent?.()).toBe(true);
           writeFileSync(path, "export const retentionDays = 30;\n");
           expect(result?.evidence?.applyCurrent?.()).toBe(false);
-        } else expect(result).toMatchObject({ reply: "verdict", tokens: 110, evidence: { head, lines: new Map([["settings.ts", 1]]) } });
+        } else expect(result).toMatchObject({ reply: "verdict", tokens: 110, evidence: { head, lines: new Map([["settings.ts", mode === "large cited file" ? 4002 : 1]]) } });
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

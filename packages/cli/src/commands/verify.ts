@@ -326,7 +326,9 @@ function readVerdicts(thread: ThreadOutcome, group: VerifyCandidate[]) {
   if (!thread.evidence) return parsed;
   const citesSource = (text?: string) => {
     const citation = firstCitation(text);
-    return citation && citation.line >= 1 && citation.line <= (thread.evidence!.lines.get(citation.path) ?? 0);
+    if (!citation || citation.line < 1 || citation.line > (thread.evidence!.lines.get(citation.path) ?? 0)) return false;
+    const ranges = thread.evidence!.excerpts?.get(citation.path);
+    return !ranges || ranges.some(([start, end]) => citation.line >= start && citation.line <= end);
   };
   for (const [id, result] of parsed) {
     if (result.verdict !== "uncertain" && (!citesSource(result.reasoning)

@@ -83,6 +83,18 @@ describe("bounded Pi verification", () => {
     expect(report.applied).toBe(0);
   });
 
+  it.each([52, 81])("validates line %s against what the excerpt actually supplied", async line => {
+    const h = harness([cand("a")], () => undefined);
+    h.deps.piVerify = async () => ({
+      tokens: 15, costUsd: 0.03, evidence: { head: "a".repeat(40), lines: new Map([["src/a.ts", 100]]),
+        excerpts: new Map([["src/a.ts", [[49, 73]]]]) },
+      reply: block({ finding: "a", verdict: "false-positive", confidence: "high", claim_matches_code: true,
+        control: `src/a.ts:${line}`, reasoning: `Control at src/a.ts:${line}.` }),
+    });
+    await runVerify([], options(), h.deps);
+    expect(h.saved.get("a")).toMatchObject({ verdict: line === 52 ? "false-positive" : "uncertain", sourceScope: "finding-files" });
+  });
+
   it("uses the pinned provider default and records the model resolved by Pi", async () => {
     const h = harness([cand("a")], () => undefined, { env: { ZERO_SELECTED_PROVIDER: "anthropic" } });
     h.deps.piVerify = async ({ model }) => {
