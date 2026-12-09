@@ -213,3 +213,5 @@ At `c2c21371a`, the standalone worker smoke passed on macOS ARM64 and in a netwo
 The host worker now checks that it can inspect its own process identity before spawning. A minimal Linux image without `ps` gives an explicit prerequisite error before launching a worker. The same ARM64 artifact passed checkpoint restoration and confirmed exit in the image that supplies `ps`. All 22 host console process and session regressions passed.
 
 Installing only `procps` and its package dependencies into the minimal Bun 1.3.14 ARM64 image resolved the host worker prerequisite. With networking disabled and the process running as UID 1000, the compiled CLI passed bootstrap, database writes, scoped checkpoint restoration and confirmed exit. This isolates the runtime package dependency from the full release image.
+
+At `f3599ac8e`, the repository build regenerated the engine, CLI, web assets, and Node release bundle. The Node bundle passed embedded dashboard setup, onboarding persistence after restart, and all seven local provider fixtures. Architecture, enterprise boundary, and egress inventory checks passed.
