@@ -1135,6 +1135,31 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("keeps more than 512 dirty source files on the pinned Pi route", async () => {
+    const { dir, head, dbPath } = committed();
+    const paths = Array.from({ length: 520 }, (_, index) => `draft-${String(index).padStart(3, "0")}.js`);
+    for (const path of paths) writeFileSync(join(dir, path), "export const staged = true;\n");
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set(paths);
+    f.deps.gitHead = async () => head;
+    const reviewed = new Set<string>();
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(beforeDispatch?.(0.03)).toBe(true);
+      expect(source.files.length).toBeLessThanOrEqual(40);
+      const files = source.files.map(file => file.path);
+      files.forEach(path => reviewed.add(path));
+      return { findings: [], reviewed: files, costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "auto", prepass: "off", concurrency: "3", retries: "0", coverageRounds: "0" };
+    await runScan(dir, options(config), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", coverage: { pinnedWorktree: { head } } });
+    expect(reviewed).toEqual(new Set(["app.js", ...paths]));
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("runs local policy batches with operator context and retains verdicts on resume", async () => {
     const { dir, head, dbPath } = committed(3);
     const policy = join(folder(), "auth.md");

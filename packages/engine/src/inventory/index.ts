@@ -163,13 +163,15 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
   return found;
 }
 
+export const DEFAULT_INVENTORY_LIMITS = Object.freeze({ files: 20_000, bytes: 96 * 1024 * 1024 });
+
 /** The units of a folder: entry points first (by path and line), then the `other` units by directory. */
 export function buildInventory(root: string, options: InventoryOptions = {}): Inventory {
   const maxFileBytes = options.maxFileBytes ?? 512 * 1024;
-  const maxFiles = options.maxFiles ?? 20_000;
+  const maxFiles = options.maxFiles ?? DEFAULT_INVENTORY_LIMITS.files;
   const maxEntryUnits = options.maxEntryUnits ?? 3000;
   const otherChunk = Math.max(1, options.otherChunk ?? 25);
-  let bytesLeft = options.maxTotalBytes ?? 96 * 1024 * 1024;
+  let bytesLeft = options.maxTotalBytes ?? DEFAULT_INVENTORY_LIMITS.bytes;
   const summary: InventorySummary = { sourceFiles: 0, entryPoints: 0, otherUnits: 0, byKind: {}, directories: [], skipped: { tooLarge: [], unreadable: 0, walkLimit: false, unitLimit: false, tooLargeCount: 0, unitLimitFiles: 0, byteLimitFiles: 0 } };
   const files = walk(root, { maxFiles, maxFileBytes, ...(options.only ? { only: options.only } : {}) }, summary);
   summary.sourceFiles = files.length;

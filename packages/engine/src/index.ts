@@ -355,7 +355,7 @@ export { isGitHubWorkflowPath, isReviewableGitHubWorkflow } from "./inventory/gi
 export { isIaCYamlPath, isReviewableIaCYaml, MAX_IAC_YAML_BYTES } from "./inventory/iac-yaml.js";
 export { isSourceFileName as isInventorySourceFile } from "./inventory/matchers.js";
 export { isRecoverableOutputCap } from "./agent/native-loop.js";
-export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
+export { DEFAULT_INVENTORY_LIMITS, buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
 export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";
 
 export { realpathLoose } from "./hooks/real-path.js";

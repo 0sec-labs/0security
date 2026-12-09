@@ -3,12 +3,11 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpat
 import { join } from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
-import { untrustedGitConfig } from "@0/engine";
+import { DEFAULT_INVENTORY_LIMITS, untrustedGitConfig } from "@0/engine";
 
 const exec = promisify(execFile);
 export const MAX_PINNED_SOURCE_FILES = 40;
 export const MAX_PINNED_SOURCE_BYTES = 64 * 1024;
-const WORKTREE_BATCH_CAPTURE = { files: 512, bytes: 4 * 1024 * 1024 };
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 export interface PinnedScanSource {
@@ -192,8 +191,20 @@ export function fitsPinnedInferenceSource(files: PinnedScanSource["files"]): boo
 }
 
 /** Capture selected worktree bytes without writing to Git or reading through symlinks. */
-export async function pinWorktreeSource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<PinnedScanSource | undefined> {
-  const limits = mode === "batch" ? WORKTREE_BATCH_CAPTURE : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_PINNED_SOURCE_BYTES };
+export function pinWorktreeSource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<PinnedScanSource | undefined> {
+  return captureWorktreeSource(folder, paths, mode);
+}
+
+/** Recheck against an existing digest without retaining a second copy of the snapshot. */
+export async function worktreeSnapshotMatches(folder: string, source: PinnedScanSource): Promise<boolean> {
+  if (!source.worktreeDigest) return false;
+  return Boolean(await captureWorktreeSource(folder, source.files.map(file => file.path), "batch", source));
+}
+
+async function captureWorktreeSource(
+  folder: string, paths: readonly string[], mode: "single" | "batch", expected?: Pick<PinnedScanSource, "head" | "worktreeDigest">,
+): Promise<PinnedScanSource | undefined> {
+  const limits = mode === "batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_PINNED_SOURCE_BYTES };
   if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
@@ -201,10 +212,15 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
     const { run, resolve } = pinnedGit(root);
     if (decode(await run("rev-parse", "--show-prefix")).trim()) return;
     const head = await resolve("HEAD");
-    if (!SHA.test(head)) return;
-    const capture = () => {
+    if (!SHA.test(head) || (expected && expected.head !== head)) return;
+    const sorted = [...paths].sort();
+    const capture = (retain: boolean) => {
       let remaining = limits.bytes;
-      return [...paths].sort().map(path => {
+      const files: Array<{ path: string; content: string }> = [];
+      const hash = createHash("sha256");
+      // Hash the existing JSON array encoding one file at a time for older resume receipts.
+      hash.update("[");
+      for (const [index, path] of sorted.entries()) {
         const full = join(root, path);
         if (realpathSync(full) !== full) throw new Error("Selected source is a symlink.");
         const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -226,14 +242,17 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
           const content = bytes.subarray(0, length);
           if (content.includes(0)) throw new Error("Selected source is binary.");
           remaining -= length;
-          return { path, content: decode(content) };
+          const file = { path, content: decode(content) };
+          if (index > 0) hash.update(",");
+          hash.update(JSON.stringify(file));
+          if (retain) files.push(file);
         } finally { closeSync(fd); }
-      });
+      }
+      return { files, worktreeDigest: hash.update("]").digest("hex") };
     };
-    const digest = (files: ReturnType<typeof capture>) => createHash("sha256").update(JSON.stringify(files)).digest("hex");
-    const files = capture();
-    const worktreeDigest = digest(files);
-    if (head !== await resolve("HEAD") || worktreeDigest !== digest(capture())) return;
-    return { head, worktreeDigest, files };
+    const snapshot = capture(!expected);
+    const verifiedDigest = expected?.worktreeDigest ?? capture(false).worktreeDigest;
+    if (snapshot.worktreeDigest !== verifiedDigest || head !== await resolve("HEAD")) return;
+    return { head, ...snapshot };
   } catch { return undefined; }
 }

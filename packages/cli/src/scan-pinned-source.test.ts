@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { pinScanSource, pinWorktreeSource } from "./scan-pinned-source.js";
+import { pinScanSource, pinWorktreeSource, worktreeSnapshotMatches } from "./scan-pinned-source.js";
 
 const folders: string[] = [];
 function repo() {
@@ -99,4 +100,21 @@ it("captures modified and untracked source with a stable digest and rejects syml
   expect(git("status", "--porcelain")).toBe(status);
   write("retention.ts", "export const days = 60;");
   expect((await pinWorktreeSource(folder, ["retention.ts", "draft.ts"]))?.worktreeDigest).not.toBe(snapshot?.worktreeDigest);
+});
+
+it("captures inventory-sized worktrees while preserving the existing resume digest", async () => {
+  const { folder, write, commit } = repo();
+  write("base.ts", "export const base = true;");
+  const head = commit();
+  const content = `export const message = "${"a".repeat(8200)}";\n`;
+  const paths = Array.from({ length: 520 }, (_, index) => `draft-${String(index).padStart(3, "0")}.ts`);
+  for (const path of paths) write(path, content);
+  const snapshot = await pinWorktreeSource(folder, paths, "batch");
+  const files = paths.map(path => ({ path, content }));
+  const worktreeDigest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+  expect(snapshot).toMatchObject({ head, worktreeDigest });
+  expect(snapshot?.files).toEqual(files);
+  expect(await worktreeSnapshotMatches(folder, snapshot!)).toBe(true);
+  write(paths[0]!, "export const changed = true;");
+  expect(await worktreeSnapshotMatches(folder, snapshot!)).toBe(false);
 });

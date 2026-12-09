@@ -18,7 +18,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { fitsPinnedInferenceSource, pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
+import { fitsPinnedInferenceSource, pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage } from "./scan-pi-source.js";
@@ -49,8 +49,7 @@ async function captureWorktreeBatch(folder: string, scope: readonly string[] | u
 }
 
 export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource, stage = "batch planning"): Promise<void> {
-  const current = await pinWorktreeSource(folder, source.files.map(file => file.path), "batch");
-  if (current?.head !== source.head || current.worktreeDigest !== source.worktreeDigest) {
+  if (!await worktreeSnapshotMatches(folder, source)) {
     throw new UsageError(`The selected worktree files changed during ${stage}. Retry the scan.`);
   }
 }
