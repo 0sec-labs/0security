@@ -2161,8 +2161,15 @@ describe("runScan", () => {
       expect(defaultScanModel({}, clean({ OPENAI_API_KEY: "sk-test" }))).toBe(DEFAULT_SCAN_MODEL);
       expect(defaultScanModel({}, clean({ OPENAI_API_KEY: "sk-test", ANTHROPIC_API_KEY: "sk-ant-test" }))).toBe(DEFAULT_SCAN_MODEL);
       expect(defaultScanModel({}, clean({ ZERO_CODEX_AUTH_JSON_PATH: codexLogin(), ANTHROPIC_API_KEY: "sk-ant-test" }))).toBe(DEFAULT_SCAN_MODEL);
-      expect(defaultScanModel({}, clean({ AZURE_OPENAI_API_KEY: "azure-test" }))).toBe(DEFAULT_SCAN_MODEL);
       expect(scanModelField({}, clean({ OPENAI_API_KEY: "sk-test" }))).toEqual({ model: DEFAULT_SCAN_MODEL });
+    });
+
+    it("leaves model selection to Azure when only an Azure deployment is configured", () => {
+      const env = clean({ AZURE_OPENAI_API_KEY: "azure-test", AZURE_OPENAI_MODEL: "private-deployment" });
+      expect(defaultScanModel({}, env)).toBeUndefined();
+      expect(scanModelField({}, env)).toEqual({});
+      expect(scanModelLabel({}, env)).toBe("private-deployment");
+      expect(scanModelField({ model: DEFAULT_SCAN_MODEL }, env)).toEqual({ model: DEFAULT_SCAN_MODEL });
     });
 
     it("keeps the OpenAI default when this shell sees no credential (saved connection or remote engine)", () => {

@@ -1,4 +1,4 @@
-import { describeProviderSelection, isAdmittedSmolvmWorkbench, providerSelectionLine } from "@0/engine";
+import { DEFAULT_OPENAI_MODEL, describeProviderSelection, isAdmittedSmolvmWorkbench, providerSelectionLine } from "@0/engine";
 
 /** One line near scan start: the provider and model this shell resolves, and why. It cannot see the settings of a console that was already running, so it says so. A selection the engine rejects is reported by the engine, so nothing is printed then. */
 export function announceProvider(
@@ -14,10 +14,10 @@ export function announceProvider(
 }
 
 /** Chosen by measurement: on the same one-file scan it finished in 26s and $0.0014 and recorded its finding first try; glm-5.3-flash took minutes and rejected a dozen `finding` calls. */
-export const DEFAULT_SCAN_MODEL = "gpt-6-luna";
+export const DEFAULT_SCAN_MODEL = DEFAULT_OPENAI_MODEL;
 
-/** Providers that serve `DEFAULT_SCAN_MODEL` under that id. Azure deployments are often named after the OpenAI model, so it keeps the old default. */
-const OPENAI_FAMILY = new Set(["openai", "chatgpt-codex", "azure"]);
+/** These providers accept the shared default model ID. Azure resolves its own deployment name. */
+const OPENAI_DEFAULT_PROVIDERS = new Set(["openai", "chatgpt-codex"]);
 
 /**
  * The model to request when `--model` is absent. A pinned provider other than OpenAI, `--provider` or `ZERO_MODEL` means the operator
@@ -37,7 +37,7 @@ export function defaultScanModel(options: { provider?: string | undefined }, env
   if (options.provider || env["ZERO_MODEL"]?.trim() || (pinned && pinned !== "openai")) return undefined;
   if (pinned) return DEFAULT_SCAN_MODEL;
   const ambient = ambientScanProvider(env);
-  return ambient && !OPENAI_FAMILY.has(ambient.provider) ? undefined : DEFAULT_SCAN_MODEL;
+  return ambient && !OPENAI_DEFAULT_PROVIDERS.has(ambient.provider) ? undefined : DEFAULT_SCAN_MODEL;
 }
 
 /** The provider and model the engine would pick from this shell's credentials for an unpinned scan, or undefined when it sees none. */
