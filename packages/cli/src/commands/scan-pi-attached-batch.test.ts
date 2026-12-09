@@ -35,7 +35,7 @@ it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant a
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05,
+    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });
