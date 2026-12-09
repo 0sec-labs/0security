@@ -55,7 +55,7 @@ import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
 import { planKeyRoute, sessionHeaders } from "./key-routes.js";
-import { planGrantRoute } from "./transport.js";
+import { boundedOpenAiChatPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
@@ -919,12 +919,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions"
         && this.route?.zeroProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase)) {
         const adapt = options.onPayload;
-        options.onPayload = async (body, selected) => {
-          const payload = (await adapt?.(body, selected)) ?? body;
-          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
-          const { max_tokens: _legacyCap, ...fields } = payload as Record<string, unknown>;
-          return { ...fields, max_completion_tokens: maxTokens, stream_options: { include_usage: true } };
-        };
+        options.onPayload = async (body, selected) => boundedOpenAiChatPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
 
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();

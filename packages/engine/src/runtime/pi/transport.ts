@@ -136,11 +136,27 @@ export function proxyAdmissionBlock(env: Readonly<NodeJS.ProcessEnv>): () => voi
   };
 }
 
+/** Send exactly one bounded Chat Completions limit and request streamed usage. */
+export function boundedOpenAiChatPayload(payload: unknown, maxTokens: number) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
+  const { max_tokens: _legacyCap, max_output_tokens: _responsesCap, ...fields } = payload as Record<string, unknown>;
+  return { ...fields, max_completion_tokens: maxTokens, stream_options: { include_usage: true } };
+}
+
 /** The plan for a relayed route; undefined for any other route. */
 export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePlan | undefined {
   const auth = route.auth;
   if (auth?.kind !== "grant") return undefined;
   const relay = createRelayFetch({ provider: route.zeroProvider, model: route.model, transport: auth.transport, ...(auth.proxy ? { blocked: proxyAdmissionBlock(ctx.env) } : {}) });
+  if (route.api === "openai-completions" && route.zeroProvider === "openai" && !auth.proxy
+    && auth.transport.wireApi === "chat_completions" && route.model === "gpt-4o-mini") {
+    return {
+      baseFetch: relay, transformsBody: true, retainsReasoning: false,
+      options: {
+        onPayload: async (body, model) => boundedOpenAiChatPayload((await ctx.innerOnPayload?.(body, model)) ?? body, ctx.maxTokens),
+      },
+    };
+  }
   if (route.api !== "openai-responses") return planJsonWire(route, { ...ctx, baseFetch: relay, admit: async () => {} });
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",

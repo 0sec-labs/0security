@@ -1,4 +1,4 @@
-import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
+import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
 import type { ConsoleRuntimeSelection, ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import type { WorkbenchProviderGrant } from "@0/engine";
 import type { RelayProvider } from "./remote-provider-relay.js";
@@ -43,13 +43,13 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   const route = runtime.workbenchBrokerRoute();
   let wireApi: "chat_completions" | undefined;
   if (!supportsLocalRelayRoute(provider, route)) {
-    if (provider !== "azure" || route.wireApi !== "chat_completions" || models.length !== 1
-      || !isQualifiedAzureChatRoute(runtime.exportPrivateWorkerBinding())) {
-      throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Azure Chat Completions deployment.");
+    const binding = route.wireApi === "chat_completions" && models.length === 1 ? runtime.exportPrivateWorkerBinding() : undefined;
+    if (!binding || !(isQualifiedAzureChatRoute(binding) || isQualifiedOpenAiChatRoute(binding))) {
+      throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Chat Completions deployment.");
     }
     wireApi = "chat_completions";
   }
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson: wireApi === "chat_completions", signal });
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson: provider === "azure" && wireApi === "chat_completions", signal });
   return { info, ...(wireApi ? { wireApi } : {}), grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
 

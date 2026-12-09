@@ -78,7 +78,7 @@ describe("remote execution / local provider relay", () => {
     brokers.push(broker);
     const model = "DeepSeek-V4-Pro";
     const approval = { epoch: "epoch-1", provider: "azure", wireApi: "chat_completions", model, models: [model] } as const;
-    expect(() => broker.create({ ...approval, models: [model, "other"] })).toThrow(/qualified Azure/);
+    expect(() => broker.create({ ...approval, models: [model, "other"] })).toThrow(/one qualified model/);
     const grant = broker.create(approval);
     const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({
       id: "chat-1", model, choices: [{ index: 0, message: { role: "assistant", content: "Retention summary" }, finish_reason: "length" }],
@@ -110,6 +110,55 @@ describe("remote execution / local provider relay", () => {
         { kind: "end" },
       ] });
       expect(await result).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 19, outputTokens: 24 } });
+    } finally { host.close(); }
+  });
+
+  it.each([false, true])("keeps streamed OpenAI Chat Completions bounded on the relay (cancel=%s)", async cancelled => {
+    const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" });
+    brokers.push(broker);
+    const model = "gpt-4o-mini";
+    const grant = broker.create({ epoch: "epoch-1", provider: "openai", wireApi: "chat_completions", model, models: [model] });
+    const sessionId = "openai-chat-review";
+    const runtime = broker.boundedRuntime(grant.id, sessionId, broker.runtime(grant.id, sessionId), 24);
+    const abort = new AbortController();
+    const pending = runtime.executeNative("Review the configuration.", [{ role: "user", content: [{ type: "text", text: "Summarize retention." }] }], [], undefined, abort.signal);
+    let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+    await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+    const body = JSON.parse(request!.body);
+    expect(body).toMatchObject({ model, stream: true, max_completion_tokens: 24, stream_options: { include_usage: true } });
+    expect(body).not.toHaveProperty("max_tokens");
+    expect(body).not.toHaveProperty("store");
+    for (const cap of [{ max_completion_tokens: 25 }, { max_tokens: 1 }, { max_output_tokens: 1 }]) {
+      expect(() => broker.request(grant.id, sessionId, { provider: "openai", model, body: JSON.stringify({ ...body, ...cap }) }, undefined, 24)).toThrow(/bounded output allowance/);
+    }
+    if (cancelled) {
+      abort.abort();
+      expect(await pending).toMatchObject({ cancelled: true });
+      expect(broker.poll(grant.id).cancelled).toContain(request!.requestId);
+      expect(broker.poll(grant.id).requests).toEqual([]);
+      return;
+    }
+    const fields = { id: "chatcmpl-relay", object: "chat.completion.chunk", created: 1700000000, model };
+    const events = [
+      { ...fields, choices: [{ index: 0, delta: { role: "assistant", content: "Retention summary" }, finish_reason: null }] },
+      { ...fields, choices: [{ index: 0, delta: {}, finish_reason: "length" }] },
+      { ...fields, choices: [], usage: { prompt_tokens: 31, completion_tokens: 24, total_tokens: 55 } },
+    ];
+    const payload = events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n";
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(payload, { headers: { "content-type": "text/event-stream" } }));
+    const host = createWorkbenchProviderBroker({ provider: "openai", models: [model], wireApi: "chat_completions",
+      baseUrl: "https://api.openai.com/v1", resolveCredentials: async () => ({ accessToken: "host-only-key" }), fetchImpl });
+    try {
+      const response = await host.request({ provider: "openai", model, body: request!.body });
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("https://api.openai.com/v1/chat/completions",
+        expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer host-only-key" }) }));
+      expect(request!.body).not.toContain("host-only-key");
+      broker.events(grant.id, request!.requestId, { epoch: "epoch-1", sessionId, events: [
+        { kind: "headers", status: response.status, contentType: response.headers.get("content-type") },
+        { kind: "chunk", data: Buffer.from(await response.arrayBuffer()).toString("base64") },
+        { kind: "end" },
+      ] });
+      expect(await pending).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 31, outputTokens: 24 } });
     } finally { host.close(); }
   });
 

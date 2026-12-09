@@ -35,8 +35,10 @@ export class RemoteProviderRelayBroker {
     const value = grantInput.parse(input);
     if (this.#disposed || value.epoch !== this.epoch) throw new ProviderRelayError("Provider relay engine epoch changed.", 409);
     if (!value.models.includes(value.model) || new Set(value.models).size !== value.models.length) throw new ProviderRelayError("Provider relay requires an exact model allowlist.");
-    if (value.wireApi && (value.provider !== "azure" || value.models.length !== 1 || value.model.toLowerCase() !== "deepseek-v4-pro")) {
-      throw new ProviderRelayError("Chat Completions requires the qualified Azure deployment.");
+    if (value.wireApi) {
+      const qualified = (value.provider === "azure" && value.model.toLowerCase() === "deepseek-v4-pro")
+        || (value.provider === "openai" && value.model === "gpt-4o-mini");
+      if (!qualified || value.models.length !== 1) throw new ProviderRelayError("Chat Completions requires one qualified model.");
     }
     for (const [id,state] of this.#grants) if (Date.parse(state.grant.expiresAt) <= Date.now()) this.close(id);
     if (this.#grants.size >= 32) throw new ProviderRelayError("Provider relay grant limit reached.", 429);
@@ -96,18 +98,24 @@ export class RemoteProviderRelayBroker {
     if (state.requests.size >= 4) throw new ProviderRelayError("Local model request limit reached.", 429);
     if (Buffer.byteLength(envelope.body) > 4 * 1024 * 1024) throw new ProviderRelayError("Local model request exceeds 4 MiB.", 413);
     const body = JSON.parse(envelope.body) as Record<string, unknown>;
-    if (state.grant.wireApi === "chat_completions") {
-      if (!body || body.model !== envelope.model || body.stream !== undefined || body.store !== undefined || body.background !== undefined
-        || !Array.isArray(body.messages) || !Number.isSafeInteger(body.max_tokens) || Number(body.max_tokens) < 1) {
+    const chat = state.grant.wireApi === "chat_completions";
+    const streamedChat = chat && state.grant.provider === "openai";
+    const capField = streamedChat ? "max_completion_tokens" : chat ? "max_tokens" : "max_output_tokens";
+    if (chat) {
+      if (!body || body.model !== envelope.model || body.stream !== (streamedChat ? true : undefined)
+        || body.store !== undefined || body.background !== undefined || !Array.isArray(body.messages)
+        || !Number.isSafeInteger(body[capField]) || Number(body[capField]) < 1
+        || (streamedChat && (body.stream_options as { include_usage?: unknown } | undefined)?.include_usage !== true)) {
         throw new ProviderRelayError("Invalid granted Chat Completions request.");
       }
     } else if (!body || body.model !== envelope.model || body.background === true || body.store === true || !Array.isArray(body.input)) {
       throw new ProviderRelayError("Invalid granted Responses request.");
     }
-    if (outputCap !== undefined) {
-      const requestedCap = state.grant.wireApi === "chat_completions" ? body.max_tokens : body.max_output_tokens;
-      if (typeof requestedCap !== "number" || !Number.isSafeInteger(requestedCap) || requestedCap < 1 || requestedCap > outputCap
-        || body.max_completion_tokens !== undefined || (state.grant.wireApi === "chat_completions" && body.max_output_tokens !== undefined)) {
+    if (outputCap !== undefined || streamedChat) {
+      const requestedCap = body[capField];
+      const alternateCap = ["max_tokens", "max_completion_tokens", "max_output_tokens"].some(field => field !== capField && body[field] !== undefined);
+      if (typeof requestedCap !== "number" || !Number.isSafeInteger(requestedCap) || requestedCap < 1
+        || requestedCap > (outputCap ?? Infinity) || alternateCap) {
         throw new ProviderRelayError("Provider relay request exceeds its bounded output allowance.");
       }
     }
