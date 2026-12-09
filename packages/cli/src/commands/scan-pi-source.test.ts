@@ -276,17 +276,28 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive
     git("add", "app.js");
     git("commit", "-qm", "Change authentication setting");
     const head = git("rev-parse", "HEAD");
+    const prior = join(repo, "previous.sarif");
+    await writeFile(prior, JSON.stringify({ version: "2.1.0", runs: [{
+      tool: { driver: { name: "Fixture scanner" } },
+      results: [["app.js", "IN_SCOPE_ADVISORY"], ["other.js", "OUTSIDE_SCOPE_ADVISORY"]].map(([uri, text]) => ({
+        ruleId: "other", level: "note", message: { text },
+        locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } }],
+      })),
+    }] }));
     const port = (server.address() as { port: number }).port;
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
       "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", "sarif",
-      "--fail-on", "high", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+      "--fail-on", "high", "--known", prior, "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
     { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     expect(run.code, run.stderr).toBe(1);
     expect(requests).toHaveLength(1);
     const body = JSON.parse(requests[0]!);
     expect(body.tools ?? []).toEqual([]);
-    expect(JSON.stringify(body.input)).toContain("addedLines");
+    const sent = JSON.stringify(body.input);
+    expect(sent).toContain("addedLines");
+    expect(sent).toContain("IN_SCOPE_ADVISORY");
+    expect(sent).not.toContain("OUTSIDE_SCOPE_ADVISORY");
     const sarif = JSON.parse(run.stdout);
     expect(sarif.runs[0].results).toHaveLength(1);
     expect(sarif.runs[0].results[0].locations[0].physicalLocation).toMatchObject({
