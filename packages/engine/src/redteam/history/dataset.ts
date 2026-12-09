@@ -42,11 +42,11 @@ export function confineDatasetPath(path: string, baseDir: string, fs: DatasetFs 
   return current;
 }
 
-function checkName(name: string): string {
+export function checkName(name: string): string {
   if (!NAME.test(name) || FORBIDDEN.has(name)) return fail(`dataset: bad column name ${JSON.stringify(name.slice(0, 40))}; use letters, digits and underscores`);
   return name;
 }
-function checkValue(value: unknown, where: string): string {
+export function checkValue(value: unknown, where: string): string {
   const text = typeof value === "string" ? value : typeof value === "number" || typeof value === "boolean" ? String(value) : value === null || value === undefined ? "" : fail(`dataset: ${where} must be text, a number or a boolean`);
   if (text.length > DATASET_LIMITS.fieldChars) return fail(`dataset: ${where} is longer than ${DATASET_LIMITS.fieldChars} characters`);
   if (text.includes("\0")) return fail(`dataset: ${where} has a NUL byte`);
@@ -65,7 +65,7 @@ function rowFrom(raw: unknown, where: string): DatasetRow {
 }
 
 /** RFC 4180 CSV: quoted fields, doubled quotes, CRLF, a BOM. Blank lines are skipped. */
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, delimiter = ","): string[][] {
   const rows: string[][] = []; let row: string[] = []; let field = ""; let quoted = false; let touched = false;
   const push = () => { row.push(field); field = ""; touched = true; };
   const endRow = () => { push(); if (!(row.length === 1 && row[0] === "")) { rows.push(row); if (rows.length > DATASET_LIMITS.rows + 1) fail(`dataset: more than ${DATASET_LIMITS.rows} rows`); } row = []; touched = false; };
@@ -76,7 +76,7 @@ export function parseCsv(text: string): string[][] {
       if (ch === '"') { if (body[i + 1] === '"') { field += '"'; i++; } else quoted = false; } else field += ch;
       if (field.length > DATASET_LIMITS.fieldChars) fail(`dataset: a field is longer than ${DATASET_LIMITS.fieldChars} characters`);
     } else if (ch === '"' && field === "") quoted = true;
-    else if (ch === ",") push();
+    else if (ch === delimiter) push();
     else if (ch === "\n" || ch === "\r") { if (ch === "\r" && body[i + 1] === "\n") i++; endRow(); }
     else { field += ch; if (field.length > DATASET_LIMITS.fieldChars) fail(`dataset: a field is longer than ${DATASET_LIMITS.fieldChars} characters`); }
   }

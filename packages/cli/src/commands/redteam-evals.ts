@@ -9,33 +9,40 @@
  * one judge request to the endpoint the config's judge names (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { buildResults, createOpenAiCompatibleJudge, configHash, DatasetError, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
+import { buildResults, createOpenAiCompatibleJudge, configHash, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
 import { loadConfig, type ConfiguredExtras } from "./redteam-config-run.js";
 import { buildTargetSender, isRemoteReplyTarget } from "./redteam-targets.js";
+import { expandForCli, validationProblems, type EvalsDatasetOptions } from "./redteam-evals-datasets.js";
 import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./redteam-chat-target.js";
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number }
+export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel">;
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 
 /** Returns the exit code: 0 all targets pass at or above the threshold, 1 a target is below it, 2 inconclusive or misconfigured. */
-export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = defaultRunDeps, extras: EvalExtras = extrasDefault): Promise<number> {
+export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = defaultRunDeps, extras: EvalExtras = extrasDefault): Promise<number> {
   const format = options.format ?? "text";
   if (!["text", "json", "md"].includes(format)) throw new UsageError("--format must be one of: text, json, md.");
   if (options.minPass !== undefined && (!Number.isFinite(options.minPass) || options.minPass < 0 || options.minPass > 1)) throw new UsageError("--min-pass must be a number from 0 to 1.");
   const config: RedteamConfig = loadConfig(options.config, deps.readText);
   const declared = config.evals;
   if (!declared) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
-  let evals = declared; const datasetNotes: string[] = [];
-  try { const expanded = expandDatasets(declared, dirname(resolve(options.config))); evals = expanded.evals; datasetNotes.push(...expanded.notes); }
-  catch (error) { if (error instanceof DatasetError) throw new UsageError(`${options.config}: ${stripControl(error.message).slice(0, 240)}`); throw error; }
+  const expanded = await expandForCli(declared, dirname(resolve(options.config)), options.config, options, extras.fetch as unknown as RemoteFetch);
+  const evals = expanded.evals; const datasetNotes = expanded.notes;
+  if (options.validate || options.validateDataset) {
+    const problems = validationProblems(evals);
+    if (problems.length) { deps.out(`${[...datasetNotes, ...problems.map(p => `problem: ${p}`)].join("\n")}\n`); return 2; }
+    deps.out(`${[...datasetNotes, `${evals.cases.length} case${evals.cases.length === 1 ? "" : "s"} x ${evals.prompts.length} prompt${evals.prompts.length === 1 ? "" : "s"} would run; nothing was sent to any target`].join("\n")}\n`);
+    return 0;
+  }
   const minPass = options.minPass ?? evals.thresholds.minPass;
 
   const named = options.target;
@@ -123,6 +130,12 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--format <format>", "text, json or md", "text")
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
+    .option("--filter-tag <tag>", "Run only dataset rows with this tag (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
+    .option("--first <n>", "Run only the first n dataset rows (after --filter-tag)", (value: string) => Number(value))
+    .option("--sample <n>", "Run a random sample of n dataset rows; reproducible with --seed", (value: string) => Number(value))
+    .option("--seed <value>", "Seed for --sample (default 0), so the same rows are chosen every run")
+    .option("--validate", "Check the config and expand its datasets (with the flags above), then stop without running any target")
+    .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target")
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
-    .action(async (options: EvalsCliOptions) => { process.exitCode = await runRedteamEvals(options, deps); });
+    .action(async (options: EvalsRunOptions) => { process.exitCode = await runRedteamEvals(options, deps); });
 }

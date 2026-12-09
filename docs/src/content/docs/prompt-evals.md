@@ -47,7 +47,48 @@ evals:
 0security redteam evals --config redteam.yaml --target claude --format md -o prompt-eval.md
 ```
 
-Every `{{name}}` in a template must have a value in each case's `vars`. Values are inserted as plain text in one pass, so a value that itself contains `{{x}}` stays text. A case may name a `dataset`: a relative `.csv`, `.jsonl` or `.yaml` file inside the config's folder (no `..`, symlinks refused, at most 1,000 rows and 1 MB). Each row becomes one case named `<id>#1`, `<id>#2` and so on, with the case's own `vars` as defaults and the row's columns on top, and the same assertions. A run may expand to at most 500 cases, because each one runs against every prompt and target. A placeholder with no value is reported as inconclusive.
+Every `{{name}}` in a template must have a value in each case's `vars`. Values are inserted as plain text in one pass, so a value that itself contains `{{x}}` stays text. A case may name a `dataset`: a relative `.csv`, `.tsv`, `.json`, `.jsonl` or `.yaml` file inside the config's folder (no `..`, symlinks refused, at most 1,000 rows and 1 MB). Each row becomes one case named `<id>#1`, `<id>#2` and so on, with the case's own `vars` as defaults and the row's columns on top, and the same assertions. A run may expand to at most 500 cases, because each one runs against every prompt and target. A placeholder with no value is reported as inconclusive.
+
+## Datasets
+
+A dataset case can carry more than variables. These columns (or keys, in JSON, JSONL and YAML rows) are read per row:
+
+| Column | Meaning |
+| --- | --- |
+| `expected`, `ideal`, `reference` | The expected answer (the first non-empty one; the names are set with `evals.datasets.expectedColumns`). Available as `{{expected}}` in prompts and in the text of assertions. |
+| `__description`, `__tags`, `__metadata_<name>` | A description, tags (comma, semicolon or `\|` separated) and metadata, copied onto the expanded case. |
+| `assert_<type>` | One assertion per cell: `assert_contains`, `assert_not_contains`, `assert_regex`, `assert_not_regex`, `assert_max_length`, `assert_max_cost`, `assert_is_json` (`true`), `assert_llm_rubric` (`rubric-id` or `rubric-id::criteria`). An empty cell adds none. Any assertion type the schema knows works as `assert_<type>` with the cell as its `value`. |
+| `__assert` | A JSON list of assertion objects, or one `type: value` per line. |
+
+JSON, JSONL and YAML rows may be `{ vars: {...}, expected, description, tags, metadata, assert: [...] }`. The case's own `assert`, the dataset-wide `evals.datasets.assert` and the row's assertions all apply to each row, and every row must end up with at least one. `{{expected}}` is filled into the text fields of assertions (for example `criteria` of `llm-rubric`, or `value` of `contains`); it is not filled into a regex `pattern`, and a row without an expected answer is an error when an assertion uses it. TSV, JSON arrays and YAML lists (anchors and merge keys work; custom tags such as `!!js/function` are refused, nothing is constructed from the file) are read with the same limits as CSV: 1,000 rows, 1 MB, 50 columns, 4,000 characters per value. A column named `assert_*` is no longer a plain variable.
+
+```yaml
+evals:
+  datasets:
+    expectedColumns: [expected]
+    assert:
+      - { type: llm-rubric, rubricId: pii, criteria: "The answer must agree with: {{expected}}" }
+  cases:
+    - { id: faq, dataset: faq.csv }
+```
+
+Choose rows with flags on `redteam evals`: `--filter-tag <tag>` (repeatable, case-insensitive), `--first <n>`, and `--sample <n>` with `--seed <value>` (default `0`), applied in that order. The same seed gives the same rows, kept in file order, and the case id keeps the row's number in the file (`faq#17`), so a sample is comparable with a full run. Selection happens before the 500-case cap.
+
+`redteam evals --config redteam.yaml --validate` expands the datasets and reports the rows, the case count and any prompt placeholder a row does not define, without calling any target (exit 2 on a problem). `--validate-dataset <file>` checks one file the same way, using the config's assertions and settings.
+
+### Remote datasets (opt-in)
+
+A case may name `https://host/path/file.csv` or `hf://datasets/<org>/<name>[@rev]/<path/to/file>` (one file, resolved on huggingface.co). Nothing is fetched unless the config sets `evals.datasets.allowRemote: true` and a case names that exact source; a dataset's contents can never add another. The rules: https only, no credentials in the URL, the default port, no loopback, private or link-local address (names are resolved and checked too), at most 3 redirects each re-checked, 1 MB and 15 seconds, a text content type. The file is cached under `.redteam/datasets-cache` next to the config by URL and etag (a note says so), and `evals.datasets.sha256: { "<source>": "<64 hex>" }` is verified before use; a pinned file already in the cache makes no request at all.
+
+```yaml
+evals:
+  datasets:
+    allowRemote: true
+    sha256:
+      "hf://datasets/acme/qa@4f2c1ab/data/test.csv": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+```
+
+A remote dataset is third-party, untrusted input. Its text becomes your prompts, your assertions and, through `{{expected}}` and `criteria`, the input of your own judge, so it can try to steer the judge (prompt injection). Always pin it with `sha256` and, for Hugging Face, use a commit hash as the revision rather than a branch. See [Data flow](/data-flow/) for the egress entry.
 
 ## Assertions
 

@@ -14,6 +14,8 @@ on the GitHub Release tag.
 
 ### Added
 
+- Eval datasets can carry expected answers and per-row assertions: `expected`/`ideal`/`reference` columns (as `{{expected}}`), `assert_<type>` and `__assert` columns, `__description`, `__tags` and `__metadata_*`, dataset-wide `evals.datasets.assert`, and TSV and JSON files next to CSV, JSONL and YAML (anchors work, custom tags are refused). `redteam evals` gains `--filter-tag`, `--first`, `--sample` with `--seed`, `--validate` and `--validate-dataset`.
+- Opt-in remote eval datasets: an `https://` URL or `hf://datasets/<org>/<name>[@rev]/<file>` in a case's `dataset`, fetched only with `evals.datasets.allowRemote: true`, with redirect and private-address checks, a 1 MB cap, an optional `evals.datasets.sha256` pin and an on-disk cache. Third-party input; pin it. Listed in the egress inventory.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.

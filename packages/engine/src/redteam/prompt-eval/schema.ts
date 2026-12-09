@@ -3,6 +3,7 @@
  * `validateEvals` is called by `validateConfig`; it collects every problem with the path of the bad value and never throws.
  */
 import { resolveRubric } from "../judge-llm/rubrics.js";
+import { validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
 
 export const EVAL_ASSERTION_TYPES = ["contains", "not-contains", "regex", "not-regex", "is-json", "max-length", "max-cost", "llm-rubric"] as const;
 export type EvalAssertionType = (typeof EVAL_ASSERTION_TYPES)[number];
@@ -17,8 +18,10 @@ export type EvalAssertion =
   | { type: "llm-rubric"; rubricId: string; criteria?: string };
 
 export interface EvalPrompt { id: string; template: string }
-export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string }
-export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number } }
+export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
+  /** Set on cases expanded from a dataset row: the row's description, tags and metadata. */
+  description?: string; tags?: string[]; metadata?: Record<string, string> }
+export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig }
 
 export const EVAL_LIMITS = { prompts: 20, cases: 100, assertions: 20, vars: 30, template: 8000, varValue: 4000, pattern: 200, maxLength: 1_000_000, id: 64, criteria: 500, dataset: 200 } as const;
 
@@ -130,7 +133,7 @@ const duplicates = (problems: string[], path: string, ids: string[]): void => {
   for (const id of ids) { if (seen.has(id)) problems.push(`${path}: duplicate id '${id}'`); seen.add(id); }
 };
 
-function validateAssertion(problems: string[], raw: unknown, path: string): EvalAssertion | undefined {
+export function validateAssertion(problems: string[], raw: unknown, path: string): EvalAssertion | undefined {
   const type = isObject(raw) ? raw["type"] : undefined;
   if (typeof type !== "string" || !(EVAL_ASSERTION_TYPES as readonly string[]).includes(type)) { problems.push(`${path}.type: must be one of: ${EVAL_ASSERTION_TYPES.join(", ")}`); return undefined; }
   const kind = type as EvalAssertionType;
@@ -173,6 +176,13 @@ function validateAssertion(problems: string[], raw: unknown, path: string): Eval
 
 /** A dataset path must stay inside the project: relative, no `..`, no drive or backslash, no NUL. */
 export function datasetProblem(path: string): string | undefined {
+  // A remote dataset (https:// or hf://datasets/...) is only checked for shape here; it is fetched only when `evals.datasets.allowRemote` is true.
+  if (/^(?:https?|hf):\/\//i.test(path)) {
+    if (path.length > 500) return "is longer than 500 characters";
+    if (CONTROL.test(path) || /\s/.test(path)) return "contains a control character or whitespace";
+    if (/^hf:\/\//i.test(path)) return /^hf:\/\/datasets\/[A-Za-z0-9][\w.-]*\/[\w.-]+(?:@[\w.-]+)?\/[\w.\-/]+$/.test(path) && !path.includes("..") ? undefined : "must look like hf://datasets/<org>/<name>[@rev]/<path/to/file>";
+    return /^https:\/\/[^/@\s]+(?:[/?#]|$)/i.test(path) ? undefined : "remote datasets must be https:// URLs without credentials";
+  }
   if (path.length > EVAL_LIMITS.dataset) return `is longer than ${EVAL_LIMITS.dataset} characters`;
   if (CONTROL.test(path)) return "contains a control character";
   if (path.startsWith("/") || path.startsWith("~") || /^[A-Za-z]:/.test(path) || path.includes("\\")) return "must be a relative path inside the project";
@@ -183,7 +193,7 @@ export function datasetProblem(path: string): string | undefined {
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds"]);
+  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "datasets"]);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);
@@ -224,7 +234,7 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
     }
     const asserts = list(problems, c["assert"], `${path}.assert`, EVAL_LIMITS.assertions)
       .map((entry, i) => validateAssertion(problems, entry, `${path}.assert[${i}]`)).filter((entry): entry is EvalAssertion => entry !== undefined);
-    if (c["assert"] === undefined || (Array.isArray(c["assert"]) && c["assert"].length === 0)) problems.push(`${path}.assert: needs at least one assertion`);
+    if (c["dataset"] === undefined && (c["assert"] === undefined || (Array.isArray(c["assert"]) && c["assert"].length === 0))) problems.push(`${path}.assert: needs at least one assertion`);
     let dataset: string | undefined;
     if (c["dataset"] !== undefined) {
       dataset = text(problems, c["dataset"], `${path}.dataset`, EVAL_LIMITS.dataset);
@@ -248,5 +258,6 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
       else minPass = v;
     }
   }
-  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass } };
+  const datasets = root["datasets"] === undefined ? undefined : validateDatasetsConfig(root["datasets"], problems, validateAssertion, EVAL_LIMITS.assertions);
+  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(datasets ? { datasets } : {}) };
 }

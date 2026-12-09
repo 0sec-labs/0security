@@ -1841,6 +1841,12 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--format <format>` | `text` | text, json or md |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--filter-tag <tag>` | — | Run only dataset rows with this tag (repeatable) |
+| `--first <n>` | — | Run only the first n dataset rows (after --filter-tag) |
+| `--sample <n>` | — | Run a random sample of n dataset rows; reproducible with --seed |
+| `--seed <value>` | — | Seed for --sample (default 0), so the same rows are chosen every run |
+| `--validate` | — | Check the config and expand its datasets (with the flags above), then stop without running any target |
+| `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
 
 #### redteam generate

@@ -751,6 +751,19 @@
       "disable": "Do not run `redteam evals`, or name only command targets and no llm-rubric assertions."
     },
     {
+      "id": "redteam-eval-datasets-remote",
+      "class": "operator",
+      "destinations": [
+        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default"
+      ],
+      "files": [
+        "packages/engine/src/redteam/prompt-eval/dataset-remote.ts"
+      ],
+      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content.",
+      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps; the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
+      "disable": "Leave `allowRemote` unset (the default), or use a local dataset file."
+    },
+    {
       "id": "redteam-http-target",
       "class": "operator",
       "destinations": [

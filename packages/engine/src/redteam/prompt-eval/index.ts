@@ -3,3 +3,8 @@ export { combine as combineAssertions, evaluateAssertion, REGEX_INPUT_CAP, type 
 export { EVAL_TEXT_CLIP, judgeFromModel, runEvals, type EvalCell, type EvalSendResult, type EvalTargetRun, type RunEvalOptions } from "./run.js";
 export { buildResults, EVAL_RESULTS_SCHEMA, exitCodeFor, renderEvalReport, renderEvalMarkdown, renderEvalText, summarizeTargets, type EvalFormat, type EvalResults, type TargetSummary, type TargetVerdict } from "./report.js";
 export { EXPANDED_CASE_LIMIT, expandDatasets, type ExpandedEvals } from "./datasets.js";
+export { DEFAULT_EXPECTED_COLUMNS, validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
+export { ASSERT_COLUMN_BUILDERS, DATASET_EXTENSIONS, loadDatasetRows, parseDatasetText, rowFromRecord, type EvalDatasetRow, type LoadColumns } from "./dataset-load.js";
+export { selectRows, seededRandom, type DatasetSelectOptions } from "./dataset-select.js";
+export { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, isRemoteDataset, REMOTE_LIMITS, validateRemoteUrl, type RemoteDataset, type RemoteFetch, type RemoteOptions } from "./dataset-remote.js";
+export { fetchRemoteDatasets, type ExpandOptions } from "./datasets.js";
