@@ -8,6 +8,18 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.49.0",
+    date: "2026-12-10",
+    title: "One model runtime, scans that start and finish faster, and red-team evals",
+    summary: "pi-ai now serves every model provider and the old built-in client is gone. A scan with no model stops at once with a clear message, large scans run four batches at a time, and red-team runs can be evaluated, kept and compared. Several defaults change, so read the breaking notes before you upgrade.",
+    highlights: [
+      { icon: "Plug", title: "Breaking: one model runtime", text: "pi-ai serves every route and the legacy provider client is deleted. ZERO_RUNTIME does nothing, the Azure region probe, ZERO_REGION_OVERRIDE and ZERO_TRACE_NATIVE_RESPONSES are removed, and the kimi default base URL is https://api.kimi.com/coding. With no --model, the scan model now follows the key you have, and a scan with no model exits 2 with a message that says how to connect one." },
+      { icon: "Gauge", title: "Faster, clearer scans", text: "A scan of more than 10 batches runs four at a time and prints an expected wall time. Units a thread left unopened are finished in the same run, and a partial scan names what is left. --triage only reorders unless you pass --triage-min." },
+      { icon: "ShieldAlert", title: "Red-team evals and run history", text: "redteam evals checks prompts, with inputs from a dataset file. Runs are saved and compared, redteam serve shows them in a local read-only page, and the catalog gains 19 strategies, 43 plugins and HTTP, Anthropic and Bedrock targets." },
+      { icon: "ShieldCheck", title: "Findings you can rely on in CI", text: "findings list --rejected shows what a model rejected and why. Bitbucket Code Insights and GitHub code scanning never pass a scan that did not finish, SARIF keeps critical findings critical, and Foxguard is quieter on Java and Spring. Extension scripts get a Windows sandbox, and the CI templates moved to deploy/ci." },
+    ],
+  },
+  {
     version: "0.48.1",
     date: "2026-12-05",
     title: "The Linux scanner runs on Ubuntu 22.04, Debian 12 and Amazon Linux 2023",
