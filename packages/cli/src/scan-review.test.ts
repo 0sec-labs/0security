@@ -159,3 +159,32 @@ describe("followUpText", () => {
     expect(followUpText(Array.from({ length: 50 }, (_, i) => `f${i}.js`), 40)).toContain("and 10 more");
   });
 });
+
+describe("shell loops", () => {
+  const files = ["src/a/x/A.java", "src/a/x/B.java", "src/a/y/C.java", "src/a/z/D.java"];
+  const unopened = (command: string, folder?: string) => unopenedFiles(files, JSON.stringify({ command }), folder);
+
+  it("reads a nested for loop whose inner segment starts with do", () => {
+    expect(unopened('for d in x y; do for f in src/a/x/*.java src/a/y/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+    expect(unopened("for f in src/a/x/A.java; do\n  do cat -n \"$f\"\ndone")).toEqual(["src/a/x/B.java", "src/a/y/C.java", "src/a/z/D.java"]);
+  });
+  it("expands the loop variable in a glob, braces included", () => {
+    expect(unopened('for d in x y; do for f in src/a/$d/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+    expect(unopened('for d in {x,z}; do cat src/a/${d}/*.java; done')).toEqual(["src/a/y/C.java"]);
+  });
+  it("expands the loop variable in the root of a find", () => {
+    expect(unopened('for d in x y; do for f in $(find src/a/$d -maxdepth 1 -type f | sort); do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+  });
+  it("treats an unknown variable as a wildcard", () => {
+    expect(unopened('for f in src/a/$D/*.java; do cat "$f"; done')).toEqual([]);
+    expect(unopened('for f in $(find src/a/$D -type f); do cat "$f"; done')).toEqual([]);
+  });
+  it("follows a cd before the loop", () => {
+    expect(unopened('cd /app/src && for d in x y; do for f in a/$d/*.java; do cat "$f"; done; done', "/app")).toEqual(["src/a/z/D.java"]);
+    expect(unopened('cd src/a && for d in x; do cat $d/*.java; done')).toEqual(["src/a/y/C.java", "src/a/z/D.java"]);
+  });
+  it("still reports a file no loop reached", () => {
+    expect(unopened('for d in x; do for f in src/a/$d/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/y/C.java", "src/a/z/D.java"]);
+    expect(unopened('for d in x y; do ls src/a/$d; done')).toEqual(files);
+  });
+});
