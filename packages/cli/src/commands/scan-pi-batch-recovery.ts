@@ -40,13 +40,14 @@ export async function recoverAttachedBatchReceipts(
         `/api/console/saved/${encodeURIComponent(binding.sessionId)}/source-review/status`, undefined, timeout));
       if (status.sessionId !== binding.sessionId || status.head !== scan.gitHead || status.base !== scan.gitBase || status.pathsDigest !== binding.pathsDigest
           || status.files !== binding.files || status.usage.costUsd > lease.budgetShareUsd) continue;
-      const report = await ctx.deps.loadReport(client, status.reportId);
+      if (timeout.aborted || ctx.interrupt?.requested() || Date.now() >= ctx.deadline) break;
+      const report = await ctx.deps.loadReport(client, status.reportId, timeout);
       const source = report.sourceReview;
       if (!source || source.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase || source.files !== binding.files
           || source.reviewed !== status.opened || status.opened > binding.files) continue;
       const reviewed = status.opened === binding.files && report.scanStatus === "complete"
         && !status.cancelled && !status.timedOut && !status.budgetExhausted && status.usage.costUsd > 0;
-      if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) break;
+      if (timeout.aborted || ctx.interrupt?.requested() || Date.now() >= ctx.deadline) break;
       const units = lease.unitIds.map(id => byId.get(id)).filter(unit => unit !== undefined);
       if (units.length !== lease.unitIds.length) continue;
       const [batch] = pendingBatches(units, scan.attachedSelectionKey?.startsWith("remote-batches:")

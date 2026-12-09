@@ -510,7 +510,7 @@ describe("bounded committed-source scan", () => {
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
       if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || mode === "local console" || mode === "custom scanner") {
-        expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);
+        expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr ? { base } : {}) }, fileCoverage: { opened: 1 } });
       } else if (mode === "wrong revision" || mode === "wrong PR base") {
@@ -1266,10 +1266,15 @@ describe("bounded committed-source scan", () => {
       }
       throw new Error(`Unexpected request: ${method} ${path}`);
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]), scanStatus: partial ? "failed" : "complete",
-      startedAt: new Date(0).toISOString(), completedAt: new Date(1).toISOString(),
-      sourceReview: { runner: "pi", head, files, reviewed: 1 },
-      ...(partial ? { fileCoverage: { inScope: files, opened: 1, unopened: ["route-1.js"], unopenedCount: 1, rounds: { allowed: 2, used: 1 } } } : {}) }) as never);
+    f.deps.loadReport = vi.fn<ScanDeps["loadReport"]>(async (_client, id, signal) => {
+      expect(id).toBe(reportId);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(signal?.aborted).toBe(false);
+      return { ...storedReport([storedFinding]), scanStatus: partial ? "failed" : "complete",
+        startedAt: new Date(0).toISOString(), completedAt: new Date(1).toISOString(),
+        sourceReview: { runner: "pi", head, files, reviewed: 1 },
+        ...(partial ? { fileCoverage: { inScope: files, opened: 1, unopened: ["route-1.js"], unopenedCount: 1, rounds: { allowed: 2, used: 1 } } } : {}) } as never;
+    });
     const config = { computer: "attached", dbPath, batchSize: "2", prepass: "off", budget: "0.2" };
     await runScan(dir, options({ ...config, batches: "on" }), f.deps);
     const ledger = new CoverageLedger(dbPath);
@@ -1304,7 +1309,7 @@ describe("bounded committed-source scan", () => {
     }
     await runScan(dir, resume, f.deps);
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
-    expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);
+    expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
     expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02,
       findings: [{ id: "f1" }] });
   });

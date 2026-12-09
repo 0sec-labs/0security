@@ -109,7 +109,7 @@ export interface ScanDeps {
   now(): Date;
   writeBytes(path: string, bytes: Uint8Array): void;
   /** The findings stored under a thread id, as the shared report type, from the engine the thread ran on. */
-  loadReport(client: ConsoleClient, threadId: string): Promise<ScanReport>;
+  loadReport(client: ConsoleClient, threadId: string, signal?: AbortSignal): Promise<ScanReport>;
   /** True when a model can be reached from this process (environment and saved connections only, no network). Optional: without it the scan always starts a console. */
   modelUsable?(options: { provider?: string | undefined; model?: string | undefined }): Promise<boolean>;
   /** True when the Codex CLI is installed, so `codex login` is a way in. Only asked when no model is connected. */
@@ -167,8 +167,8 @@ export const defaultScanDeps: ScanDeps = {
   now: () => new Date(),
   writeBytes: (path, bytes) => writeFileSync(path, bytes, { mode: 0o600 }),
   metrics: record => appendRunMetric(record),
-  async loadReport(client, threadId) {
-    const report = asJson(await client.request("GET", `/api/scans/${encodeURIComponent(threadId)}/export?format=json`));
+  async loadReport(client, threadId, signal) {
+    const report = asJson(await client.request("GET", `/api/scans/${encodeURIComponent(threadId)}/export?format=json`, undefined, signal));
     if (!Array.isArray(report.findings)) throw new Error("The engine returned no report for this scan.");
     return report as unknown as ScanReport;
   },
