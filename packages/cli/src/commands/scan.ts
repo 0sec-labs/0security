@@ -59,7 +59,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
 import type { PinnedScanSource } from "../scan-pinned-source.js";
 import { withPinnedPrepassSource } from "../scan-pinned-prepass.js";
-import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { assertWorktreeBatchUnchanged, captureScopedWorktreeBatch, eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings, savedPinnedCoverage } from "./scan-pi-batch.js";
+import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { assertWorktreeBatchUnchanged, captureWorktreeBatch, eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings, savedPinnedCoverage } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
@@ -988,7 +988,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff), pinnedBase = workbenchSource?.base ?? (before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined);
     const pinnedBatchEligible = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase)
       && (deps.runPiSourceScan || options.engineUrl || options.computer) && total === 1 && !pocImage));
-    const worktreeBatch = pinnedBatchEligible && before?.size ? await captureScopedWorktreeBatch(resolved.folder, scope, options) : undefined;
+    const worktreeBatch = pinnedBatchEligible && before?.size ? await captureWorktreeBatch(resolved.folder, scope, options) : undefined;
     const preferPinnedBatches = pinnedBatchEligible && Boolean(before?.size === 0 || workbenchSource || worktreeBatch);
     const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest);
     let connecting: Promise<ConsoleClient> | undefined;

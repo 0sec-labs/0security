@@ -755,7 +755,7 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
-  it("pins scoped worktree batches and requires the same captured bytes on resume", async () => {
+  it.each(["scoped", "automatic"])("pins %s worktree batches and requires the same captured bytes on resume", async mode => {
     const { dir, head, dbPath } = committed(3);
     const list = join(folder(), "selected.txt");
     writeFileSync(list, "route-0.js\nroute-2.js\n");
@@ -779,7 +779,8 @@ describe("bounded committed-source scan", () => {
       }
       return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.01 };
     });
-    const config = { dbPath, onlyFiles: list, batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", prepass: "auto" };
+    const config = { dbPath, ...(mode === "scoped" ? { onlyFiles: list, batches: "on" } : { batches: "auto" }),
+      batchSize: "1", retries: "0", coverageRounds: "0", prepass: "auto" };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", coverage: { pinnedWorktree: { head, digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } });

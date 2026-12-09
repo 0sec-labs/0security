@@ -6,7 +6,9 @@ import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { rulePackDigests, tagCustomFindings } from "../scan-rules.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
-import type { Batch } from "@0/engine";
+import { buildInventory, type Batch } from "@0/engine";
+import { inventoryOptions, matcherFlags } from "../inventory-options.js";
+import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js";
@@ -35,10 +37,12 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
-export async function captureScopedWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
-  if (!scope || options.diff || options.engineUrl || options.computer || options.repoIgnores
-    || (options.batches !== "on" && options.resume === undefined)) return;
-  return pinWorktreeSource(folder, scope);
+export async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
+  if (options.diff || options.engineUrl || options.computer || options.repoIgnores || options.batches === "off") return;
+  const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
+  if (options.batches !== "on" && options.resume === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
+  const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
+  return pinWorktreeSource(folder, files);
 }
 
 export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource): Promise<void> {
@@ -60,7 +64,7 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
   if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(worktreeDigest ? [{ worktreeDigest }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(worktreeDigest ? [{ worktreeDigest }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
