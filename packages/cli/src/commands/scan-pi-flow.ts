@@ -10,7 +10,7 @@ import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource } from "../workbench-pinned-source.js";
-import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
+import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinWorktreeSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
@@ -34,7 +34,7 @@ interface PiSourceReview {
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
-  scope?: string[]; steering: Steering; eligible: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
+  scope?: string[]; steering: Steering; eligible: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
@@ -48,7 +48,7 @@ export async function tryPiSourceReview(input: {
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
-  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff && options.prepass === "off";
+  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff && (options.prepass === "off" || !options.repoIgnores);
   if (input.allowUnrelatedChanges && !allowUnrelatedChanges) return {};
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
@@ -59,10 +59,10 @@ export async function tryPiSourceReview(input: {
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
-  const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
+  let prePass: PiSourceReview["prePass"];
 
   const context = boundedSteeringContext(steering.context);
-  const leads = prePass?.result ? scopedPrepassLeads(source, prePass.result) : undefined;
+  let leads: ReturnType<typeof scopedPrepassLeads> | undefined;
   const controller = new AbortController();
   const interrupt = trapInterrupts(undefined, () => controller.abort());
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
@@ -74,7 +74,8 @@ export async function tryPiSourceReview(input: {
   const unitIds = source.files.map(file => file.path);
   const folder = resolved.roots.at(-1) ?? resolved.folder;
   let interruptExitCode: number | undefined;
-  const deadline = Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
+  const timeoutMs = scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
+  let deadline = Date.now() + timeoutMs;
   const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
     ...(paths ? { coverageFollowup: true } : {}),
     source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
@@ -84,7 +85,13 @@ export async function tryPiSourceReview(input: {
     ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
   });
   try {
-    result = await run(budget, ceiling => {
+    if (options.prepass !== "off") {
+      const scan = (folder: string) => input.runPrePass(folder, controller.signal);
+      prePass = { result: allowUnrelatedChanges ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
+      leads = prePass.result ? scopedPrepassLeads(source, prePass.result) : undefined;
+      deadline = Date.now() + timeoutMs;
+    }
+    if (!controller.signal.aborted) result = await run(budget, ceiling => {
       if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
       if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
         assertLocalEngineAvailable(options.dbPath);
@@ -128,7 +135,7 @@ export async function tryPiSourceReview(input: {
       coverageUsed = continued.rounds;
     }
   } catch (error) {
-    if (!dispatched) throw error;
+    if (!dispatched && !controller.signal.aborted) throw error;
   } finally {
     interruptExitCode = interrupt.exitCode();
     interrupt.dispose();
@@ -136,7 +143,7 @@ export async function tryPiSourceReview(input: {
   const stopped = interruptExitCode !== undefined;
   if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
   if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
-  if (!result) return { prePass };
+  if (!result) return allowUnrelatedChanges ? {} : { prePass };
 
   const held = attempt.reservation;
   const threadId = held?.claim.runId ?? randomUUID();

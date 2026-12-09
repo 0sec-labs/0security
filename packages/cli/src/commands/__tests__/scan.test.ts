@@ -176,6 +176,46 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, dirtyPath), "utf8")).toBe("export const retentionDays = 60;\n");
   });
 
+  it("runs the prepass and Pi on the same captured dirty source", async () => {
+    const { dir, head, dbPath } = committed(1);
+    const captured = "export const retentionDays = 60;\n";
+    const updated = "export const retentionDays = 90;\n";
+    writeFileSync(join(dir, "app.js"), captured);
+    const selected = join(folder(), "selection.txt");
+    writeFileSync(selected, "app.js\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([" M app.js"]);
+    let snapshotFolder = "";
+    f.deps.prePass = vi.fn(async (folder, scanners, rules, scanOptions) => {
+      snapshotFolder = folder;
+      expect(scanners).toEqual(["foxguard"]);
+      expect(rules).toEqual([]);
+      expect(scanOptions).toMatchObject({ timeoutSeconds: 3, signal: expect.any(AbortSignal) });
+      expect(folder).not.toBe(dir);
+      expect(readFileSync(join(folder, "app.js"), "utf8")).toBe(captured);
+      expect(existsSync(join(folder, "route-0.js"))).toBe(false);
+      writeFileSync(join(dir, "app.js"), updated);
+      return { tools: ["foxguard"], total: 1, leads: [{ tool: "foxguard", ruleId: "fixture", title: "Fixture",
+        description: "Review the retention setting.", severity: "low", category: "broken-access-control",
+        path: "app.js", startLine: 1, cwe: [], fingerprint: "fixture" }] };
+    });
+    f.deps.runPiSourceScan = vi.fn(async ({ source, leads, beforeDispatch }) => {
+      expect(source).toEqual({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/), files: [{ path: "app.js", content: captured }] });
+      expect(leads).toEqual([{ path: "app.js", line: 1, rule: "fixture" }]);
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, onlyFiles: selected, scanner: ["foxguard"], prepassTimeout: "3" }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      status: "complete", sourceReview: { head, reviewed: 1, prepass: { tools: ["foxguard"], leads: 1 } },
+    });
+    expect(existsSync(snapshotFolder)).toBe(false);
+    expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
+  });
+
   it.each(["recovered", "unmetered", "disabled"])("runs pinned PR coverage follow-ups only for the missed files (%s)", async mode => {
     const { dir, head, base, dbPath } = committed(1);
     const f = fakes(finishedSnapshot());

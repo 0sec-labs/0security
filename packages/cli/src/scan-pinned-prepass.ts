@@ -16,10 +16,8 @@ export function scopedPrepassLeads(source: PinnedScanSource, prepass?: PrePassLe
   }).slice(0, 60);
 }
 
-/** Scan the exact regular blobs approved for the model, in a private directory with repository scanner config disabled. */
-export async function runPinnedPrepass(
-  source: PinnedScanSource, signal?: AbortSignal, scanners = parseScannerList(undefined), rules: string[] = [],
-): Promise<{ tools: string[]; leads: PinnedPrepassLead[] }> {
+/** Materialize only the captured files for static scanners. */
+export async function withPinnedPrepassSource<T>(source: PinnedScanSource, scan: (folder: string) => Promise<T>): Promise<T> {
   const folder = mkdtempSync(resolve(tmpdir(), "0-pinned-prepass-"));
   try {
     for (const file of source.files) {
@@ -31,9 +29,18 @@ export async function runPinnedPrepass(
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
       writeFileSync(destination, file.content, { mode: 0o600, flag: "wx" });
     }
-    const prepass = await runPrePass(folder, scanners, rules, { signal, timeoutSeconds: 10, repoIgnores: false });
-    return { tools: prepass?.tools ?? [], leads: scopedPrepassLeads(source, prepass) };
+    return await scan(folder);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+}
+
+/** Scan the exact regular blobs approved for the model with repository scanner config disabled. */
+export async function runPinnedPrepass(
+  source: PinnedScanSource, signal?: AbortSignal, scanners = parseScannerList(undefined), rules: string[] = [],
+): Promise<{ tools: string[]; leads: PinnedPrepassLead[] }> {
+  return withPinnedPrepassSource(source, async folder => {
+    const prepass = await runPrePass(folder, scanners, rules, { signal, timeoutSeconds: 10, repoIgnores: false });
+    return { tools: prepass?.tools ?? [], leads: scopedPrepassLeads(source, prepass) };
+  });
 }

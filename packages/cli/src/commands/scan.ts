@@ -118,7 +118,7 @@ export interface ScanDeps {
   /** What `git status` lists in the folder, or undefined when it is not a git work tree. A scan must leave it as it found it. */
   changedFiles(folder: string): Promise<Set<string> | undefined>;
   /** Run the chosen pattern scanners on the folder for leads, or undefined when none is installed or all fail. With `rules` (absolute paths, passed to scanners that take them) it throws when such a scanner is missing or cannot run them. */
-  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean; timeoutSeconds?: number; skipped?: PrePassSkip[] }): Promise<PrePassLeads | undefined>;
+  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean; timeoutSeconds?: number; skipped?: PrePassSkip[]; signal?: AbortSignal }): Promise<PrePassLeads | undefined>;
   /** The files that differ from a git ref (added, copied, modified, renamed), relative to the folder. Throws when the ref is not valid there. */
   diffFiles(folder: string, ref: string): Promise<string[]>;
   /** The full id a `--skill` name stands for, or the name itself when no installed skill has it. Throws a UsageError when several do. Optional: without it the name is used as given. */
@@ -178,7 +178,7 @@ export const defaultScanDeps: ScanDeps = {
       return new Set(stdout.split("\n").filter(Boolean));
     } catch { return undefined; }
   },
-  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores, ...(options?.timeoutSeconds !== undefined ? { timeoutSeconds: options.timeoutSeconds } : {}), ...(options?.skipped ? { skipped: options.skipped } : {}) }),
+  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores, signal: options?.signal, ...(options?.timeoutSeconds !== undefined ? { timeoutSeconds: options.timeoutSeconds } : {}), ...(options?.skipped ? { skipped: options.skipped } : {}) }),
   resolveSkill: resolveSkillId,
   async diffFiles(folder, ref) {
     const args = ["-C", folder, ...untrustedGitConfig(folder)];
@@ -785,11 +785,11 @@ async function pickTier(resolved: ResolvedTarget, target: string, options: ScanO
 }
 
 /** The pre-pass as the main scan runs it: main's isolation arguments, and the warning when --repo-ignores lets the folder's own ignore files in. */
-async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions, skipped?: PrePassSkip[]): Promise<PrePassLeads | undefined> {
+async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions, skipped?: PrePassSkip[], signal?: AbortSignal): Promise<PrePassLeads | undefined> {
   if (options.repoIgnores) deps.err("warning: --repo-ignores makes the pre-pass scanners read configuration and ignore files from the scanned folder (.foxguard.yml, .semgrepignore, .gitleaks.toml, .gitleaksignore, .trivyignore, osv-scanner.toml, .checkov.yaml). A change under review can use them to hide findings. Inline suppressions such as gitleaks:allow, nosemgrep and trivy:ignore apply with or without this flag.");
   const scanners = parseScannerList(options.scanner);
   const rules = resolveRulePaths(options.rules);
-  const extra = prePassExtras(options, skipped);
+  const extra = signal ? { ...prePassExtras(options, skipped), signal } : prePassExtras(options, skipped);
   return extra ? deps.prePass(folder, scanners, rules, extra) : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
 }
 
@@ -993,11 +993,11 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths, err: deps.err,
     });
-    const scopedDirtySource = !!before?.size && !options.diff && options.prepass === "off";
+    const scopedDirtySource = !!before?.size && !options.diff && (options.prepass === "off" || !options.repoIgnores);
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
       eligible: !batched && (before?.size === 0 || scopedDirtySource) && total === 1 && !pocImage, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: resolved.folder === "/workspace" && !batched && total === 1 && !pocImage,
-      runPrePass: () => runPrePassFor(deps, resolved!.folder, options),
+      runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
     });
     if (bounded.review) {
       const { outcome, merged, report } = bounded.review;
