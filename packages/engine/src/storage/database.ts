@@ -567,6 +567,10 @@ export class osecDB {
     return this.repos.findingsServer.repoOfFingerprint(fingerprint);
   }
 
+  listRecentFindingsUploads(repo?: string) {
+    return this.repos.findingsServer.listRecentFindingsUploads(repo);
+  }
+
   listOrgFindings(options?: { repo?: string; limit?: number }): OrgFindingRow[] {
     return this.repos.findingsServer.listOrgFindings(options);
   }

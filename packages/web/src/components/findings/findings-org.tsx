@@ -131,7 +131,7 @@ export function FindingsOrg() {
   if (overview.isPending) body = <LoadingState label="Loading org findings" />;
   else if (overview.error || !data) body = <EmptyState variant="fill" title="Could not load the org findings" body="Try again in a moment." />;
   else if (!data.available) body = <EmptyState variant="fill" title="Org findings need an enterprise license" body={data.message} />;
-  else if (data.summary.total === 0 && !repo) body = <EmptyState variant="fill" title="No findings have been sent yet" body={<>Send results from a CI job with <code className="font-mono">0security findings upload scan.sarif --to https://your-server</code>.</>} />;
+  else if (data.summary.total === 0 && !repo && !data.uploads?.length) body = <EmptyState variant="fill" title="No findings have been sent yet" body={<>Send results from a CI job with <code className="font-mono">0security findings upload scan.sarif --to https://your-server</code>.</>} />;
   else {
     const { summary } = data;
     const rows = sortOrgFindings(data.findings);
@@ -152,6 +152,21 @@ export function FindingsOrg() {
           <Tile label="Suppressed" value={summary.byStatus.suppressed ?? 0} />
           <SeverityBar bySeverity={summary.bySeverity} />
         </div>
+
+        {data.uploads?.length ? (
+          <section aria-labelledby="org-uploads">
+            <h2 id="org-uploads" className="px-3 pb-1 text-xs font-medium text-muted-foreground-1">Recent uploads</h2>
+            <ul className="divide-y-[0.5px] divide-border-1 rounded-[var(--radius-panel,12px)] border-[0.5px] border-border-1">
+              {data.uploads.map(upload => (
+                <li key={upload.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+                  <span className="font-mono">{upload.repo}</span>
+                  <span>{upload.coverageScope === "partial-pr" ? "Partial PR review" : upload.coverageScope ?? "Scope unspecified"}</span>
+                  <time dateTime={upload.importedAt} className="ml-auto text-muted-foreground-2">{ageLabel(upload.importedAt)}</time>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <section aria-labelledby="org-repos">
           <h2 id="org-repos" className="px-3 pb-1 text-xs font-medium text-muted-foreground-1">Repositories</h2>

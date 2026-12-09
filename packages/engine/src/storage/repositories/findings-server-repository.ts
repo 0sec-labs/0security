@@ -141,6 +141,16 @@ export class FindingsServerRepository extends Repository {
     });
   }
 
+  listRecentFindingsUploads(repo?: string) {
+    return this.sqlite.prepare(
+      `SELECT id, target AS repo, completedAt AS importedAt,
+              json_extract(summary, '$.ciImport.coverageScope') AS coverageScope
+         FROM scans
+        WHERE mode = 'findings-server' AND (@repo IS NULL OR target = @repo)
+        ORDER BY completedAt DESC, id DESC LIMIT 20`,
+    ).all({ repo: repo ?? null }) as Array<{ id: string; repo: string; importedAt: string; coverageScope: string | null }>;
+  }
+
   /** Latest row per fingerprint among ingested findings, optionally for one repository. */
   listOrgFindings(options: { repo?: string; limit?: number } = {}): OrgFindingRow[] {
     const limit = Math.max(1, Math.min(options.limit ?? 5000, 20000));

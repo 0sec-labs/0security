@@ -132,6 +132,12 @@ describe("ingest", () => {
     const reply = await send("/api/v1/findings/ingest?repo=acme/api", writeKey(), body);
     expect(reply.status).toBe(201);
     const { scanId } = await reply.json() as { scanId: string };
+    const overview = await fetch(`${base}/api/findings-server/overview?repo=acme/api`);
+    expect(await overview.json()).toMatchObject({
+      repos: ["acme/api"], uploads: [{ id: scanId, repo: "acme/api", coverageScope: "partial-pr" }],
+    });
+    const other = await fetch(`${base}/api/findings-server/overview?repo=acme/other`);
+    expect(await other.json()).toMatchObject({ uploads: [] });
     const db = new osecDB(dbPath);
     try {
       expect(JSON.parse(db.getScan(scanId)!.summary!)).toMatchObject({
