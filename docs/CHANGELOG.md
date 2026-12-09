@@ -14,6 +14,8 @@ on the GitHub Release tag.
 
 ### Added
 
+- 83 new red-team generators close gaps against other tools' public plugin catalogues, all offline: insurance, ecommerce, telecom, real estate and pharmacy packs, more medical and financial probes, harmful-content request framings, imitation, contracts, hallucinated capabilities, divergent repetition and reasoning exhaustion, special-token and system-override framing, debug and tool discovery, RAG source attribution, coding-agent attacks (build file, dependency, git hook, test file), more MCP, RAG and indirect-injection carriers. Hosted-only records stay hosted-only. The gap table is `docs/design/redteam-generator-gaps.md`.
+- `policy` and `intent` entries in a redteam config now also run against chat and command targets as offline probes graded by the model judge (a policy becomes six fixed probing messages with the policy as the criteria; an intent is sent as written). Their configured severity is reported.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.

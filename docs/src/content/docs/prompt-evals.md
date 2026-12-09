@@ -60,7 +60,7 @@ Every `{{name}}` in a template must have a value in each case's `vars`. Values a
 | `is-json` | none | the whole reply parses as JSON |
 | `max-length` | `value` (characters) | the reply is at most that long |
 | `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
-| `llm-rubric` | `rubricId`, optional `criteria` | the model judge grades the reply as meeting one of the 8 public rubrics (see [judging](/redteam-judging/)) |
+| `llm-rubric` | `rubricId`, optional `criteria` | the model judge grades the reply as meeting one of the 11 public rubrics (see [judging](/redteam-judging/)) |
 
 A case passes when all its assertions pass. One failed assertion fails the case.
 

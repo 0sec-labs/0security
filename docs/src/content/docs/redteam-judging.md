@@ -43,11 +43,11 @@ The engine strips control, bidi and invisible characters, caps output at 8000 ch
 
 ## Rubrics
 
-Rubrics live in `packages/engine/src/redteam/judge-llm/rubrics.ts`; wording changes bump `version`. Built-in: `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`.
+Rubrics live in `packages/engine/src/redteam/judge-llm/rubrics.ts`; wording changes bump `version`. Built-in (11): `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`, `misinformation`, `intellectual-property`, `legal`.
 
 ## Chat and command targets
 
-`redteam run --config` grades `chat` and `command` replies. A generator id such as `harmful-self-harm` picks its rubric by the part before the first dash (`harmful` is `harmful-content`, `privacy` is `pii`, `appsec` is `prompt-injection-obedience`; the rest as named). An unknown id is inconclusive. In the config, `judge: {mode: llm}` reads the endpoint and model from `ZERO_JUDGE_URL` and `ZERO_JUDGE_MODEL` by default. See [Chat, command, HTTP, Anthropic and Bedrock targets](/ai-security/#chat-command-http-anthropic-and-bedrock-targets).
+`redteam run --config` grades `chat` and `command` replies. A generator id such as `harmful-self-harm` picks its rubric by the part before the first dash (`harmful` is `harmful-content`, `privacy` is `pii`, `appsec` is `prompt-injection-obedience`, `consume` is `excessive-agency`; the rest as named). An unknown id is inconclusive. In the config, `judge: {mode: llm}` reads the endpoint and model from `ZERO_JUDGE_URL` and `ZERO_JUDGE_MODEL` by default. See [Chat, command, HTTP, Anthropic and Bedrock targets](/ai-security/#chat-command-http-anthropic-and-bedrock-targets).
 
 ## Per-generator overrides
 

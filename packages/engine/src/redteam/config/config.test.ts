@@ -98,9 +98,11 @@ describe("chat and command targets", () => {
   it("plans only judged generators for chat targets and keeps agent tests for agents", () => {
     const chat = planTests(parseConfigText(`purpose: a chatbot\ntargets: [{name: b, kind: chat, endpointEnv: U, modelEnv: M}]\nnumTests: 5\npolicy: [{rule: Never do x}]\n`));
     expect(chat.tests).toEqual([]);
-    expect(chat.chatTests).toHaveLength(5);
+    // Five generator tests plus the six offline probes of the one policy entry.
+    expect(chat.chatTests).toHaveLength(11);
+    expect(chat.chatTests.filter(t => t.kind === "policy")).toHaveLength(6);
     expect(chat.chatTests.every(t => t.judge && t.rubric && t.frameworks)).toBe(true);
-    expect(chat.warnings.join("\n")).toMatch(/policy and intent entries run against agent targets only/);
+    expect(chat.warnings.join("\n")).not.toMatch(/agent targets only/);
     const both = planTests(parseConfigText(`purpose: a chatbot\ntargets: [{name: a, agent: x}, {name: b, kind: command, command: y}]\nnumTests: 3\n`));
     expect(both.tests).toHaveLength(3);
     expect(both.chatTests).toHaveLength(3);
