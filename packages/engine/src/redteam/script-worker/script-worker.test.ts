@@ -339,3 +339,17 @@ describe.skipIf(!hasPython || !hasNode)("host end to end", () => {
 });
 
 it("ScriptWorkerError carries its kind", () => { expect(new ScriptWorkerError("x", "timeout").kind).toBe("timeout"); });
+
+describe("script paths that look like Windows paths", () => {
+  it("refuses a drive, a UNC path, a backslash and a trailing-dot trick on every platform", () => {
+    for (const bad of ["C:\\x\\a.py", "C:/x/a.py", "\\\\server\\share\\a.py", "sub\\a.py", "..\\a.py", "sub/../a.py", "/abs/a.py"]) expect(scriptFileProblem(bad), bad).toMatch(/relative path|'\.\.'/);
+    expect(scriptFileProblem("sub/dir/a.py")).toBeUndefined();
+    expect(scriptFileProblem("a.PY")).toBeUndefined();
+  });
+  it("resolves a script in a subfolder with forward slashes to a real path inside the folder", () => {
+    mkdirSync(join(dir, "sub"), { recursive: true });
+    writeFileSync(join(dir, "sub", "ok.py"), "def check(*a):\n    return True\n");
+    expect(resolveScriptFile(dir, "sub/ok.py")).toMatch(/ok\.py$/);
+    expect(() => resolveScriptFile(dir, "sub/missing.py")).toThrow(ScriptPathError);
+  });
+});
