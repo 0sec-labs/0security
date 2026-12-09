@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
+import { validPiSkillLoad } from "../../agent/tools/skills.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { hasListedPiWorkspaceEdits, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
@@ -157,17 +158,7 @@ function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowD
     return !!input && typeof input === "object" && !Array.isArray(input)
       && Object.keys(input).every(key => key === "skill_id") && typeof input.skill_id === "string";
   }
-  if (block.name === "load_skill") {
-    const input = block.input;
-    const skillId = definition.input_schema.properties.skill_id;
-    if (!input || typeof input !== "object" || Array.isArray(input)
-        || Object.keys(input).some(key => key !== "skill_id")
-        || (Object.hasOwn(input, "skill_id") && (!Object.hasOwn(definition.input_schema.properties, "skill_id")
-          || typeof input.skill_id !== "string"))) return false;
-    if ((Object.hasOwn(input, "skill_id") || definition.input_schema.required?.includes("skill_id"))
-        && skillId && typeof skillId === "object" && "enum" in skillId
-        && (!Array.isArray(skillId.enum) || !skillId.enum.includes(input.skill_id))) return false;
-  }
+  if (block.name === "load_skill") return validPiSkillLoad(block.input, definition);
   if (block.name === LOAD_TOOL_NAME) {
     const input = block.input;
     if (!input || Object.keys(input).some(key => key !== "names") || !Array.isArray(input.names)

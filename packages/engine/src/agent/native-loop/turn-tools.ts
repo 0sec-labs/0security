@@ -1,4 +1,5 @@
 import { hasListedPiWorkspaceReads, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { validPiSkillLoad } from "../tools/skills.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
@@ -52,9 +53,9 @@ function workerToolLabel(name: string): string {
   return "code index lookup";
 }
 
-function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>): boolean {
+function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>, definition: NativeToolDef): boolean {
   if (hostValidatedWorkerTools.has(block.name)) return true;
-  if (block.name === "load_skill") return block.input.skill_id === undefined || typeof block.input.skill_id === "string";
+  if (block.name === "load_skill") return validPiSkillLoad(block.input, definition);
   return piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success === true;
 }
 
@@ -259,7 +260,7 @@ export function createTurnTools(host: TurnToolsHost) {
         switch (block.name) {
           case "bash": valid = validPiWorkspaceRead(block, definition); break;
           case "str_replace": valid = validPiWorkspaceEdit(block, definition, false); break;
-          default: valid = acceptsWorkerInput(block);
+          default: valid = acceptsWorkerInput(block, definition);
         }
         return !executionSignal.aborted && valid ? undefined : rejected(block);
       },

@@ -10,6 +10,7 @@
  * `TOOL_DEFINITIONS` registry; the matching runtime handlers live on the
  * `ToolExecutor` class in agent/tools.ts.
  */
+import type { NativeToolDef } from "../../runtime/types.js";
 import type { ToolDefinition } from "../types.js";
 
 export const skillsToolDefinitions: Record<string, ToolDefinition> = {
@@ -30,3 +31,14 @@ export const skillsToolDefinitions: Record<string, ToolDefinition> = {
 export const skillsDispatch: Record<string, string> = {
   load_skill: "loadSkill",
 };
+
+/** Validate the provider's original arguments against the offered skill schema. */
+export function validPiSkillLoad(input: Record<string, unknown>, definition: NativeToolDef): boolean {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "skill_id")) return false;
+  const { properties, required } = definition.input_schema;
+  if (!Object.hasOwn(input, "skill_id")) return !required?.includes("skill_id");
+  if (!Object.hasOwn(properties, "skill_id") || typeof input.skill_id !== "string") return false;
+  const schema = properties.skill_id;
+  return !schema || typeof schema !== "object" || !("enum" in schema)
+    || (Array.isArray(schema.enum) && schema.enum.includes(input.skill_id));
+}

@@ -2227,3 +2227,42 @@ it("schedules defensive worker coordination through Pi with host mailbox permiss
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+it("binds Pi worker skill discovery and pack loading to the offered schema", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-scoped-skill-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const tool = skillsToolDefinitions.load_skill!;
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "list-denied", name: "load_skill", input: {} },
+      { type: "tool_use", id: "unlisted", name: "load_skill", input: { skill_id: "pr-diff-review" } },
+      { type: "tool_use", id: "extra", name: "load_skill", input: { skill_id: "code-index", extra: true } },
+      { type: "tool_use", id: "load", name: "load_skill", input: { skill_id: "code-index" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "tool_use", id: "lookup", name: "callers_of", input: { symbol: "getRetention" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 11, outputTokens: 6 } },
+    { content: [{ type: "text", text: "Reviewed the retention callers." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available guidance and retention callers.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-scoped-skill", maxTurns: 3,
+        tools: [{ ...tool, parameters: { skill_id: { ...tool.parameters.skill_id!, enum: ["code-index"] } }, required: ["skill_id"] }] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results.map(({ tool_use_id, is_error }) => [tool_use_id, is_error])).toEqual([
+      ["list-denied", true], ["unlisted", true], ["extra", true], ["load", false], ["lookup", false],
+    ]);
+    expect(results.at(-1)?.content).toContain("configuredRetention");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 36, outputTokens: 13 });
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
