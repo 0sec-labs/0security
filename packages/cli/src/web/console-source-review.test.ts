@@ -663,6 +663,28 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("scopes prior findings to captured source and fences modified hints after settlement", async () => {
+    const { managed, head, fetch } = fixture();
+    const host = jobHost();
+    const hint = { tool: "fixture", ruleId: "retention", title: "Existing retention concern",
+      category: "other", path: "review.ts", startLine: 1 };
+    const request = { version: 1, head, paths: ["review.ts"], known: [hint,
+      { ...hint, path: "other.ts", title: "Outside selected source" }] };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head });
+    await managed.turn;
+    const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.stringify(body.input)).toContain("Existing retention concern");
+    expect(JSON.stringify(body.input)).not.toContain("Outside selected source");
+    expect(body.tools ?? []).toEqual([]);
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(JSON.stringify(retainedScanSnapshot(done.reportId, host.options.dbPath))).not.toContain("Existing retention concern");
+    await expect(startConsoleSourceReview(host, managed, { ...request, known: [{ ...hint, title: "Modified hint" }] }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("persists validated remote policy verdicts with their original rule severity and fences changes", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();

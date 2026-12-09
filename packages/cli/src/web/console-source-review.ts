@@ -1,3 +1,4 @@
+import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
 import { engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
@@ -48,6 +49,7 @@ const requestSchema = z.object({
   coverageFollowups: z.number().int().min(1).max(MAX_COVERAGE_ROUNDS).optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
+  known: boundedKnownSchema.optional(),
   repositoryContext: z.enum(["threat-model", "with-overview"]).optional(),
   policies: boundedPolicySchema.optional(),
   remoteDiff: z.object({
@@ -70,6 +72,7 @@ const requestSchema = z.object({
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
+  .refine(input => !input.known || !input.policies, "Prior findings are supported on source reviews, not policy checks")
   .refine(input => !input.policies || !((input.base && !input.remoteBatch && !input.committedDiff) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
@@ -79,9 +82,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.retryOnce || request.coverageFollowups || request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
-    const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
-    const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
+  if (request.retryOnce || request.coverageFollowups || request.context || request.known || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
+    const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
+    const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.committedDiff) return "committed-diff-v1";
@@ -155,6 +158,7 @@ export async function prepareConsoleSourceReview(
   prDiff?: PinnedPrDiff;
   prepass?: Awaited<ReturnType<typeof runPinnedPrepass>>;
   context?: z.infer<typeof boundedContextSchema>;
+  known?: z.infer<typeof boundedKnownSchema>;
   repositoryContext?: RepositoryContextMode;
   policies?: z.infer<typeof boundedPolicySchema>;
   run: typeof runBoundedPiText;
@@ -253,6 +257,7 @@ export async function prepareConsoleSourceReview(
   }
   const context = boundedSteeringContext([...(request.context ?? []), ...repositoryFiles]);
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
+  const known = request.known ? knownIn(request.known, new Set(lines.keys())) : undefined;
   if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) throw notReady();
   const rules = request.engineRules ? [...(options.sourceReviewRules ?? [])] : [];
   const rulesDigest = request.engineRules ? configuredEngineRulesDigest(rules) : undefined;
@@ -282,7 +287,7 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText({ ...request, reasoning: reasoningEffort }, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, policies: request.policies, budget, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -294,7 +299,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, context, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

@@ -3,7 +3,7 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-pr", "cancelled at reservation", "lost inference cap"] as const)(
+it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
@@ -23,6 +23,7 @@ it.each(["engine-only", "mirrored-pr", "cancelled at reservation", "lost inferen
       mode !== "lost inference cap" || capability !== "source-review-batch-cap-v1" || ++capChecks === 1,
     attachedEngineId: async () => "fixture-engine", dispose() {},
   };
+  const known = mode === "mirrored-known" ? [{ tool: "fixture", ruleId: "retention", title: "Prior hint", category: "other", path: "app.ts" }] : undefined;
   const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
     openClient: async () => client, remoteOnly: !base, options: { prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
@@ -36,13 +37,13 @@ it.each(["engine-only", "mirrored-pr", "cancelled at reservation", "lost inferen
     return 0.05;
   });
   const result = await attachedBatchInference(ctx)({
-    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, reasoning: "low", budget: 0.1, timeoutMs: 5000, signal: controller.signal, beforeDispatch,
+    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, known, reasoning: "low", budget: 0.1, timeoutMs: 5000, signal: controller.signal, beforeDispatch,
   });
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
+    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
   if (mode === "cancelled at reservation") {
     expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
@@ -55,7 +56,7 @@ it.each(["engine-only", "mirrored-pr", "cancelled at reservation", "lost inferen
     return;
   }
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
+    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });

@@ -551,7 +551,7 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
@@ -568,13 +568,19 @@ describe("bounded committed-source scan", () => {
       const localPrepass = mode === "local console";
       const workerRetry = mode === "worker retry" || mode === "worker retry disabled";
       const customScanner = mode === "custom scanner";
+      const known = mode === "known SARIF" || mode === "older engine known SARIF" ? join(folder(), "prior.sarif") : undefined;
+      if (known) writeFileSync(known, JSON.stringify({ version: "2.1.0", runs: [{
+        tool: { driver: { name: "Policy Scanner" } },
+        results: [{ ruleId: "retention", message: { text: "Existing retention concern" },
+          locations: [{ physicalLocation: { artifactLocation: { uri: "app.js" }, region: { startLine: 1 } } }] }],
+      }] }));
       if (localPrepass || customScanner) f.deps.prePass = async () => ({
         tools: ["foxguard"], leads: [{ tool: "foxguard", ruleId: "fixture", title: "fixture", description: "fixture",
           severity: "low", category: "broken-access-control", path: "app.js", startLine: 1, fingerprint: "fixture", cwe: [] }], total: 1,
       });
       Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1")
         || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
-        || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") });
+        || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") || (mode === "known SARIF" && id === "source-review-known-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
       const policyError = "The requested scan budget is above this engine's $0.25 review limit.";
@@ -591,14 +597,14 @@ describe("bounded committed-source scan", () => {
       f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
-      expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual([
-        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}) } : {}) }],
+      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual(mode === "older engine known SARIF" ? [] : [
+        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(known ? { known: [expect.objectContaining({ path: "app.js", ruleId: "retention" })] } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}) } : {}) }],
       ]);
-      expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
+      expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible" || mode === "older engine known SARIF");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || committedDiff || mode === "local console" || mode === "custom scanner") {
+      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || committedDiff || mode === "local console" || mode === "custom scanner" || mode === "known SARIF") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}) }, fileCoverage: { opened: 1 } });

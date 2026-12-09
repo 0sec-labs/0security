@@ -1,3 +1,4 @@
+import { SOURCE_KNOWN_CAPABILITY, boundedKnownHints } from "../scan-known.js";
 import { parseScannerList } from "@0/engine/shared";
 import { z } from "zod";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
@@ -16,10 +17,10 @@ const preflight = z.object({ preflight: z.object({
 
 /** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
 export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
-  return async ({ source, model, provider, reasoning, budget, timeoutMs, signal, beforeDispatch, context, policies, leads }) => {
+  return async ({ source, model, provider, reasoning, budget, timeoutMs, signal, beforeDispatch, context, policies, known, leads }) => {
     const client = await ctx.openClient();
     const coverageFollowups = await attachedCoverageFollowups(client, ctx.options);
-    if (coverageFollowups === undefined) return;
+    if (coverageFollowups === undefined || (known && !await client.supportsCapability?.(SOURCE_KNOWN_CAPABILITY))) return;
     const engineBatch = Boolean(ctx.remoteOnly || source.base);
     if (!await client.supportsCapability?.(engineBatch ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
     if (source.base && !await client.supportsCapability?.(REMOTE_BATCH_DIFF_CAPABILITY)) return;
@@ -33,7 +34,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     if (enginePrepass && !await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)) return;
     const repositoryContext: RepositoryContextMode | undefined = ctx.remoteOnly && ctx.options.repoContext
       ? (ctx.options.overview === false ? "threat-model" : "with-overview") : undefined;
-    const steering = { ...(policies?.length ? { policies } : {}), ...(context?.length ? { context } : {}), ...(repositoryContext ? { repositoryContext } : {}) };
+    const steering = { ...(known ? { known: boundedKnownHints(known) } : {}), ...(policies?.length ? { policies } : {}), ...(context?.length ? { context } : {}), ...(repositoryContext ? { repositoryContext } : {}) };
     const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
     if (signal?.aborted || Date.now() >= deadline) return;
     const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));

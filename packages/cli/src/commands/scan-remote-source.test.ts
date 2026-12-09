@@ -25,6 +25,24 @@ it("reports zero spend when cancellation arrives during capability admission", a
   expect(request).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("negotiates the prior-finding contract before sending hints (supported=%s)", async supported => {
+  const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: { version: 1, sessionId: "session", state: "ineligible" } }));
+  const client: ConsoleClient = { request, supportsCapability: async capability => capability === "source-review-v1" || supported, dispose() {} };
+  const deps = { now: () => new Date(), sleep: vi.fn(), loadReport: vi.fn() };
+  const known = { tool: "fixture", ruleId: "retention", title: "Existing retention concern", category: "other",
+    path: "review.ts", startLine: 1, description: "private report text" };
+  const declined = vi.fn();
+  await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5_000 }, 1,
+    { known: [known], onDefinitiveIneligible: declined });
+  if (!supported) {
+    expect(declined).toHaveBeenCalledOnce();
+    expect(request).not.toHaveBeenCalled();
+  } else {
+    const { description: _omitted, ...hint } = known;
+    expect(request.mock.calls[0]?.[2]).toEqual({ version: 1, known: [hint] });
+  }
+});
+
 it("cancels the accepted remote operation after an operator interrupt", async () => {
   let interrupted = false;
   const request = vi.fn<ConsoleClient["request"]>(async (_method, path) => {

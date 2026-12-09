@@ -1,3 +1,4 @@
+import { knownIn } from "../scan-known.js";
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
 import { continuePiSourceCoverage, retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
@@ -116,6 +117,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       model: prepared.receipt.model, provider: prepared.provider,
       leads: paths ? prepared.prepass?.leads.filter(lead => paths.has(lead.path)) : prepared.prepass?.leads,
       context: prepared.context, policies: prepared.policies,
+      known: paths && prepared.known ? knownIn(prepared.known, paths) : prepared.known,
       budget, timeoutMs: time, signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling >= 0
         && (paths !== undefined || ceiling <= prepared.receipt.maximumCostUsd) && admit(ceiling),

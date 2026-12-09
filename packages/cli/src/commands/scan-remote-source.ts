@@ -1,8 +1,9 @@
-import type { PolicyEntry, PrePassLeads, SteeringFile } from "@0/engine/shared";
+import type { KnownItem, PolicyEntry, PrePassLeads, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
 import { ATTACHED_BATCH_CAP_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
+import { SOURCE_KNOWN_CAPABILITY, boundedKnownHints, knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { scopedPrepassLeads, type PinnedPrepassLead } from "../scan-pinned-prepass.js";
@@ -31,7 +32,7 @@ export const SCANNER_LEADS_CAPABILITY = "source-review-scanner-leads-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
 interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
-interface SourceRequestOptions { signal?: AbortSignal; retryOnce?: boolean; coverageFollowups?: number; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
+interface SourceRequestOptions { signal?: AbortSignal; retryOnce?: boolean; coverageFollowups?: number; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[]; known?: readonly KnownItem[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
   if (selection.diff) return REMOTE_DIFF_CAPABILITY;
@@ -72,7 +73,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
     && !options.force && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && (!localScanner || ctx.sourceHead) && !options.matchers && !options.repoMatchers
-    && !options.centralGuard && !ctx.known?.length);
+    && !options.centralGuard);
 }
 
 /** Zero omits the protocol field. Undefined means an explicit limit could not be honored. */
@@ -90,6 +91,8 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
   if (ctx.options.retries !== undefined && retries > 0 && !retryOnce) return;
   const context = boundedSteeringContext(ctx.steering.context);
+  const known = ctx.known && knownIn(ctx.known, new Set(ctx.options.diff || ctx.options.onlyFiles
+    ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder)));
   const policies = ctx.steering.policies.length ? boundedPolicySchema.safeParse(ctx.steering.policies).data : undefined;
   if (ctx.steering.policies.length && !policies) return;
   const localScanner = Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
@@ -108,10 +111,10 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     const paths = ctx.options.diff || ctx.options.onlyFiles ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder);
     const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies,
+    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies, known,
       ...(prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
-  if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, context, policies, pinnedPrepass });
+  if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, context, policies, known, pinnedPrepass });
   const head = ctx.sourceHead;
   if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (!allowUnrelatedChanges && (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0)) return;
   const requested = new Set(ctx.scope);
@@ -119,14 +122,14 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (pinnedDiff) {
     const source = await pinSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(head, source.base, ctx.scopeFiles), context, policies, pinnedPrepass });
+    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(head, source.base, ctx.scopeFiles), context, policies, known, pinnedPrepass });
   }
-  return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head, paths: ctx.scopeFiles }, context, policies, pinnedPrepass });
+  return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head, paths: ctx.scopeFiles }, context, policies, known, pinnedPrepass });
 }
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { signal: dispatchSignal, retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { signal: dispatchSignal, retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, known, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
   const requiredCapabilities = [
     remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.committedDiff ? COMMITTED_DIFF_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY,
@@ -137,6 +140,7 @@ export async function tryAttachedSourceReview(
     ...(remoteBatchPrepass ? [REMOTE_PREPASS_CAPABILITY] : []),
     ...(pinnedPrepass ? [PINNED_PREPASS_CAPABILITY] : []),
     ...(context?.length ? [SOURCE_CONTEXT_CAPABILITY] : []),
+    ...(known ? [SOURCE_KNOWN_CAPABILITY] : []),
     ...(policies?.length ? [SOURCE_POLICY_CAPABILITY] : []),
     ...(remoteWorkspace?.repositoryContext ? [REPOSITORY_CONTEXT_CAPABILITY] : []),
     ...(inferenceCapUsd !== undefined ? [ATTACHED_BATCH_CAP_CAPABILITY] : []),
@@ -164,7 +168,7 @@ export async function tryAttachedSourceReview(
       const signals = [timeout, ...(watch ? [interrupt.signal] : []), ...(!cancelling && dispatchSignal ? [dispatchSignal] : [])];
       const signal = signals.length === 1 ? timeout : AbortSignal.any(signals);
       if (action === "start") startSent = true;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(retryOnce ? { retryOnce: true } : {}), ...(coverageFollowups ? { coverageFollowups } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(remoteBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(repositoryContext ? { repositoryContext } : {}), ...((remoteBatchPrepass || pinnedPrepass) ? { remotePrepass: true } : {}), ...(inferenceCapUsd !== undefined ? { inferenceCapUsd } : {}), ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(retryOnce ? { retryOnce: true } : {}), ...(coverageFollowups ? { coverageFollowups } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(remoteBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(repositoryContext ? { repositoryContext } : {}), ...((remoteBatchPrepass || pinnedPrepass) ? { remotePrepass: true } : {}), ...(inferenceCapUsd !== undefined ? { inferenceCapUsd } : {}), ...(context?.length ? { context } : {}), ...(known ? { known: boundedKnownHints(known) } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
