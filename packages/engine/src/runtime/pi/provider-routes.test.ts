@@ -343,8 +343,12 @@ describe("azure entra", () => {
 
   it("uses the captured Entra marker without an inherited authentication switch", async () => {
     installFetch([textReply("captured")(route)]);
-    const runtime = new PiAiRuntime(route.config({ apiKey: "entra-id" }, { AZURE_OPENAI_AUTH: "" }));
-    const result = await runtime.executeNative("", [user("a")], []);
+    const runtime = new PiAiRuntime(route.config({ apiKey: "entra-id" }, { AZURE_OPENAI_AUTH: "", AZURE_CLIENT_ID: "fixture-client" }));
+    const binding = runtime.exportPrivateWorkerBinding();
+    expect(binding.env.AZURE_CLIENT_ID).toBe("fixture-client");
+    const worker = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(worker.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
+    const result = await worker.executeNative("", [user("a")], []);
     expect(result.content).toEqual([{ type: "text", text: "captured" }]);
     expect(inference()).toHaveLength(1);
     expect(inference()[0]?.headers.get("authorization")).toBe("Bearer entra-token-1");
@@ -360,6 +364,13 @@ describe("azure entra", () => {
   });
 
   it("sends the token only to an Azure endpoint, and reports why without any inference request", async () => {
+    const invalid = new PiAiRuntime(route.config({ apiKey: "entra-id" }, {
+      AZURE_OPENAI_AUTH: "", AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    }));
+    expect(invalid.getConfigurationDiagnostics()).toMatchObject({
+      valid: false, reason: "invalid_config",
+      fatalError: expect.stringContaining("Entra ID sign-in sends its token only to an Azure OpenAI endpoint"),
+    });
     const errors: string[] = [];
     for (const impl of implNames) {
       installFetch([textReply("a")(route)]);

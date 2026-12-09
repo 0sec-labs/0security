@@ -63,7 +63,7 @@ import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRoute
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
-import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
@@ -249,6 +249,14 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (this.route && AUTH_ROUTE_PROVIDERS.includes(this.route.zeroProvider)) {
       // Azure's configuration checks and the OAuth routes' keyless validity are the legacy rules, verbatim.
       const provider = this.route.zeroProvider as ApiProvider;
+      if (usesAzureEntra(this.route, this.env)) {
+        try {
+          assertAzureEntraEndpoint(this.route.rawBaseUrl);
+        } catch (error) {
+          return { valid: false, provider, providerLabel: this.route.label, reason: "invalid_config",
+            fatalError: error instanceof Error ? error.message : String(error) };
+        }
+      }
       return legacyConfigurationDiagnostics.call({
         apiKey: this.route.apiKey || (this.route.auth ? "oauth" : ""), provider, providerLabel: this.route.label,
         noKeyError, env: this.env, azureConfig: parseCodexAzureConfig(this.env), config: this.config,
@@ -429,7 +437,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (route?.auth?.kind === "codex" && route.auth.state.inflightRefresh) throw new Error("Wait for connection refresh to finish before starting the host worker.");
     const identity = this.connectionIdentity();
     if (!route || !identity) throw new Error("The selected runtime has no captured connection identity.");
-    const entraSource = route.zeroProvider === "azure" && azureEntraEnabled(this.env)
+    const entraSource = usesAzureEntra(route, this.env)
       ? new Set(["AZURE_AUTHORITY_HOST", "AZURE_CLIENT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_TENANT_ID", "IDENTITY_ENDPOINT", "IDENTITY_HEADER"])
       : undefined;
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
