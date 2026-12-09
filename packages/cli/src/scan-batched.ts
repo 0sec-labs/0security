@@ -271,10 +271,13 @@ async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOf
     const all = ledger.units(previous.id);
     const chosen = selectRescanUnits(all, input.rescanUnits);
     const units = chosen.map(unitFromLedger);
-    const available = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    const available = new Set(input.worktreeSource
+      ? input.worktreeSource.files.map(file => file.path)
+      : inventory.units.flatMap(unit => unit.files ?? [unit.path]));
     const pinned = input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
       && units.every(unit => (unit.files ?? [unit.path]).every(path => available.has(path)));
-    const batches = planBatches(units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const planned = planBatches(units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const batches = splitWorktreeBatches(planned, pinned ? input.worktreeSource : undefined);
     const batchOf = new Map<string, number>();
     for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
     const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd,

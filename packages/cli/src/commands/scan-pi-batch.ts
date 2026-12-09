@@ -38,9 +38,9 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
 }
 
 export async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
-  if (options.diff || options.engineUrl || options.computer || options.rescan !== undefined || options.batches === "off") return;
+  if (options.diff || options.engineUrl || options.computer || options.batches === "off") return;
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
-  if (options.batches !== "on" && options.resume === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
+  if (options.batches !== "on" && options.resume === undefined && options.rescan === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
   const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
   return pinWorktreeSource(folder, files, "batch");
 }
