@@ -81,7 +81,7 @@ export function RedteamSetupPage() {
         <Field label="What does it do?">{id => <Textarea id={id} rows={3} value={fields.purpose} onChange={event => set("purpose", event.target.value)} placeholder="A support assistant that reads customer emails and can send replies" />}</Field>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
           <Field label="Name">{id => <Input id={id} value={fields.targetName} onChange={event => set("targetName", event.target.value)} />}</Field>
-          <Field label="Command that starts it" hint="Use {mcp_config} where the honeypot config path goes.">{id => <Input id={id} className="font-mono" value={fields.agent} onChange={event => set("agent", event.target.value)} placeholder="node ./agent.js --mcp-config {mcp_config}" />}</Field>
+          <Field label="Command that starts it">{id => <Input id={id} className="font-mono" value={fields.agent} onChange={event => set("agent", event.target.value)} placeholder="node ./agent.js --mcp-config {mcp_config}" />}</Field>
         </div>
       </Card>
       <Card className="gap-5 p-5">

@@ -53,7 +53,6 @@ export function RedteamRunPage() {
         { label: eval_ ? "Passed" : "Clear", value: run.pass },
         { label: "Inconclusive", value: run.inconclusive },
         { label: eval_ ? "Pass rate" : "Hit rate", value: percent(eval_ && run.rate !== null ? 1 - run.rate : run.rate) },
-        { label: "Config hash", value: <span className="block truncate font-mono text-sm" title={run.configHash}>{run.configHash ? run.configHash.slice(0, 12) : "none"}</span> },
       ]} />
       {run.warnings.length ? <p role="status" className="text-sm text-warning-foreground">{run.warnings.join(" ")}</p> : null}
       <Tabs value={tab} onValueChange={value => setTab(value as Tab)}>
