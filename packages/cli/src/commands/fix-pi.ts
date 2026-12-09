@@ -328,7 +328,7 @@ export async function inferPiFix(
     return refused("That model is turned off for this connection.");
   }
   if (!connection || (input.provider && provider !== input.provider) || !hasKnownPricing(model)
-      || !supportsBoundedPiOutputCap(provider, wire)
+      || !supportsBoundedPiOutputCap(provider, wire, runtime)
       || typeof outputLimit !== "number" || !Number.isSafeInteger(outputLimit) || outputLimit <= 0
       || outputLimit > MAX_OUTPUT_TOKENS || !await runtime.isAvailable()) {
     return refused("Pi needs the selected provider with known pricing and an enforced output limit.");

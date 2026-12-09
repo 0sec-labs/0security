@@ -3,6 +3,7 @@ import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { resolveContextLimit } from "../state/context-window.js";
+import { isCanonicalAzureV1 } from "../web/canonical-responses-route.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
@@ -25,8 +26,21 @@ export interface BoundedPiTextOutcome {
 const uncappedSubscription = (provider: string | undefined) => provider === "chatgpt-codex" || provider === "chatgpt-plan";
 
 /** Only these tested wire combinations are eligible for metered bounded requests. */
-export function supportsBoundedPiOutputCap(provider: string | undefined, wire: string | undefined): boolean {
-  return !uncappedSubscription(provider) && !(provider === "azure" && wire !== "responses")
+export function supportsBoundedPiOutputCap(
+  provider: string | undefined, wire: string | undefined,
+  runtime?: Pick<ReturnType<typeof createNativeApiRuntime>, "exportPrivateWorkerBinding">,
+): boolean {
+  if (provider === "azure" && wire !== "responses") {
+    if (wire !== "chat_completions") return false;
+    try {
+      const binding = runtime?.exportPrivateWorkerBinding();
+      return binding?.provider === "azure" && binding.wireApi === wire
+        && binding.model.toLowerCase() === "deepseek-v4-pro" && isCanonicalAzureV1(binding.baseUrl)
+        && !!binding.apiKey && binding.apiKey !== "entra-id"
+        && binding.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() !== "entra";
+    } catch { return false; }
+  }
+  return !uncappedSubscription(provider)
     && !(provider === "xai" && wire === "responses")
     && !(provider === "deepseek" && wire === "anthropic_messages");
 }
@@ -76,7 +90,7 @@ export async function runBoundedPiText(input: {
   }
   if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
-      || !supportsBoundedPiOutputCap(provider, wire)
+      || !supportsBoundedPiOutputCap(provider, wire, runtime)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens) return undefined;
   const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
   if (input.requireContextFit && !fitsVerifiedPiContext(provider, model, inputCeiling, output)) {

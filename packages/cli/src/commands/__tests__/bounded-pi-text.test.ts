@@ -91,3 +91,33 @@ it.each(["", " \n "])("reports a metered empty bounded response as incomplete (%
   expect(result?.costUsd).toBeGreaterThan(0);
   expect(executeNative).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ["qualified deployment", "DeepSeek-V4-Pro", "https://fixture.services.ai.azure.com/openai/v1", {}, true],
+  ["different deployment", "other-model", "https://fixture.services.ai.azure.com/openai/v1", {}, false],
+  ["custom host", "DeepSeek-V4-Pro", "https://fixture.example/openai/v1", {}, false],
+  ["Entra", "DeepSeek-V4-Pro", "https://fixture.services.ai.azure.com/openai/v1", { AZURE_OPENAI_AUTH: "entra" }, false],
+] as const)("requires a qualified Azure Chat Completions connection (%s)", async (_case, model, baseUrl, env, accepted) => {
+  const executeNative = vi.fn(async () => ({ stopReason: "end_turn", content: [{ type: "text", text: "Reviewed." }],
+    usage: { inputTokens: 40, outputTokens: 12 } }));
+  const beforeDispatch = vi.fn(() => true);
+  const factory = () => ({
+    resolvedModel: () => model,
+    resolvedPricingModel: () => "DeepSeek-V4-Pro",
+    resolvedProvider: () => "azure",
+    resolvedWireApi: () => "chat_completions",
+    connectionIdentity: () => "fixture",
+    exportPrivateWorkerBinding: () => ({ provider: "azure", model, baseUrl, wireApi: "chat_completions", env, apiKey: "fixture-key" }),
+    outputTokenLimit: 72,
+    isAvailable: async () => true,
+    executeNative,
+  });
+  const result = await runBoundedPiText({
+    provider: "azure", system: "Review the supplied configuration.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 72, beforeDispatch,
+  }, factory as never);
+  expect(beforeDispatch).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  expect(executeNative).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  if (accepted) expect(result).toMatchObject({ reply: "Reviewed.", tokens: 52, provider: "azure", model });
+  else expect(result).toBeUndefined();
+});
