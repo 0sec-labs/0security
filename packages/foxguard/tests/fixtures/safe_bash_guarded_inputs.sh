@@ -37,3 +37,20 @@ run_action() {
   esac
   eval "systemctl $1 app"
 }
+
+remove_resolved_under_scratch() {
+  local p
+  p=$(realpath -- "$1")
+  [[ "$p" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p"
+}
+
+read_resolved_under_data() {
+  local p
+  p="$(readlink -f -- "$1")"
+  case "$p" in
+    /srv/data/*) ;;
+    *) exit 1 ;;
+  esac
+  cat -- "$p"
+}

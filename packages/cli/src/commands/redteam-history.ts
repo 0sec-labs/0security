@@ -26,7 +26,7 @@ const defaults: HistoryDeps = {
   writeText: (path, text, mode) => { writeFileSync(path, text, { mode }); },
 };
 
-export interface HistoryOptions { config?: string; format?: string; keep?: number; output?: string; limit?: number; failOnNew?: boolean }
+export interface HistoryOptions { config?: string; format?: string; keep?: number; output?: string; limit?: number; failOnNew?: boolean; kind?: string }
 const FORMATS = ["text", "json", "md"] as const;
 type Format = (typeof FORMATS)[number];
 
@@ -74,14 +74,30 @@ export function runHistoryShow(ref: string, options: HistoryOptions, deps: Histo
   return 0;
 }
 
-/** Exit 1 when the second run has regressions against the first (with `--fail-on-new`, also new failing tests). */
+/** `latest` and `previous` among the runs of one kind (newest first), so a pipeline that saves both `run` and `evals` runs compares like with like. */
+function resolveRef(dir: string, ref: string, kind: string | undefined, deps: HistoryDeps): string {
+  if (ref !== "previous" && !(kind && ref === "latest")) return ref;
+  const runs = listRuns(dir, deps.fs).runs.filter(r => !kind || r.kind === kind);
+  const found = runs[ref === "latest" ? 0 : 1];
+  if (!found) throw new HistoryError(ref === "latest" ? `no ${kind} runs stored yet` : "no earlier run to compare against");
+  return found.id;
+}
+
+/** Exit 1 when the second run has regressions against the first (with `--fail-on-new`, also new failing tests). `previous` is the run before `latest`; with none, this run is the baseline and the exit is 0. */
 export function runHistoryCompare(a: string, b: string, options: HistoryOptions, deps: HistoryDeps = defaults): number {
   const format = formatOf(options);
+  if (options.kind !== undefined && options.kind !== "attack" && options.kind !== "eval") throw new UsageError("--kind must be attack or eval.");
   const dir = dirOf(options);
-  const cmp = wrap(() => {
-    const first = readRun(dir, a, deps.fs); const second = readRun(dir, b, deps.fs);
-    try { return compareRuns(first, second); } catch (error) { throw new HistoryError(error instanceof Error ? error.message : String(error)); }
-  });
+  let cmp;
+  try {
+    cmp = wrap(() => {
+      const first = readRun(dir, resolveRef(dir, a, options.kind, deps), deps.fs); const second = readRun(dir, resolveRef(dir, b, options.kind, deps), deps.fs);
+      try { return compareRuns(first, second); } catch (error) { throw new HistoryError(error instanceof Error ? error.message : String(error)); }
+    });
+  } catch (error) {
+    if (a === "previous" && error instanceof UsageError && error.message === "no earlier run to compare against") { deps.err("No earlier run to compare against: this run is the baseline."); return 0; }
+    throw error;
+  }
   deps.out(format === "json" ? `${JSON.stringify(cmp, null, 2)}\n` : renderComparison(cmp, format));
   return cmp.regressions.length || (options.failOnNew && cmp.newFailures.length) ? 1 : 0;
 }
@@ -124,8 +140,8 @@ export function registerRedteamHistoryCommands(redteam: Command, deps: HistoryDe
   history.command("show <run>").description("Show one saved run by id, a unique id prefix, or `latest`")
     .option("--config <file>", cfg).option("--format <format>", fmt, "text")
     .action((run: string, options: HistoryOptions) => { process.exitCode = runHistoryShow(run, options, deps); });
-  history.command("compare <a> <b>").description("Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run b has regressions")
-    .option("--config <file>", cfg).option("--format <format>", fmt, "text").option("--fail-on-new", "Also exit 1 when a new test fails in run b")
+  history.command("compare <a> <b>").description("Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run b has regressions. Use `previous latest` in CI (exit 0 when there is no earlier run)")
+    .option("--config <file>", cfg).option("--format <format>", fmt, "text").option("--fail-on-new", "Also exit 1 when a new test fails in run b").option("--kind <kind>", "attack or eval: `latest` and `previous` then mean the newest runs of that kind")
     .action((a: string, b: string, options: HistoryOptions) => { process.exitCode = runHistoryCompare(a, b, options, deps); });
   history.command("prune").description("Delete the oldest saved runs, keeping the newest n")
     .option("--config <file>", cfg).requiredOption("--keep <n>", "How many runs to keep", (v: string) => Number(v))

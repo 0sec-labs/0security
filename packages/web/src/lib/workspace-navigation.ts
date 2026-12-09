@@ -1,11 +1,12 @@
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
-import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
+import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
 
 /** One destination inventory for desktop and touch navigation. */
 export const WORKSPACE_DESTINATIONS = [
   { to: "/chats", label: VOCAB.mission.Plural, icon: CapyThreadListIcon },
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
+  { to: "/redteam", label: "Red team", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Sentinels", icon: CapyAgentIcon },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Computers", icon: CapyDevicesIcon },
@@ -14,11 +15,11 @@ export const WORKSPACE_DESTINATIONS = [
 ] as const;
 
 /**
- * The sidebar: "New thread" (an action, not a route) followed by these four destinations, in this order. There is no More menu.
+ * The sidebar: "New thread" (an action, not a route) followed by these five destinations, in this order. There is no More menu.
  * Sentinels are their own sidebar section below these (header, "+" and one row per Sentinel); automations live inside a Sentinel.
- * Skills is active on /skills* (installed, browse, catalog detail); Extensions on /extensions.
+ * Skills is active on /skills* (installed, browse, catalog detail); Extensions on /extensions; Red team on /redteam* (runs, a run, setup).
  */
-export const SIDEBAR_DESTINATIONS = ["/findings", "/skills", "/computers", "/extensions"] as const;
+export const SIDEBAR_DESTINATIONS = ["/findings", "/redteam", "/skills", "/computers", "/extensions"] as const;
 
 /** Whether a sidebar destination is highlighted for the (canonical, basename-free) current path. */
 export function isSidebarDestinationActive(to: string, currentPath: string): boolean {
@@ -81,6 +82,9 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/findings", variant: "full" },
   { path: "/metrics", variant: "full" },
   { path: "/findings/:fingerprint", variant: "full" },
+  { path: "/redteam", variant: "full" },
+  { path: "/redteam/runs/:id", variant: "full" },
+  { path: "/redteam/setup", variant: "form" },
   { path: "/settings", variant: "form" },
   { path: "/connections", variant: "list" },
   { path: "/models", variant: "list" },

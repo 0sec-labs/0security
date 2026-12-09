@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getToolsForRole } from "../tools.js";
 import { toNativeToolDef } from "../native-tooldef.js";
 import { TOOL_DEFINITIONS } from "./index.js";
+import { CORE_TOOL_NAMES } from "../toolset.js";
 
 describe("public delegation catalog", () => {
   it("offers one delegation tool, spawn_agent, and no read-only switch", () => {
@@ -10,6 +11,13 @@ describe("public delegation catalog", () => {
     for (const gone of ["spawn_agents", "spawn_persistent_agent", "monitor"]) expect(names).not.toContain(gone);
     const schema = JSON.stringify(toNativeToolDef(TOOL_DEFINITIONS.spawn_agent!).input_schema);
     expect(schema).not.toMatch(/read_only|read-only/);
+  });
+
+  it("registers spawn_agent and finding for the shell CLIs without advertising them in the default core list", () => {
+    expect(CORE_TOOL_NAMES).toEqual(["bash", "ask_operator", "web_search"]);
+    expect(Object.keys(TOOL_DEFINITIONS)).toEqual(expect.arrayContaining(["spawn_agent", "finding"]));
+    const bash = TOOL_DEFINITIONS.bash!.description;
+    for (const verb of ["0 finding add", "0 finding update", "0 agent run", "0 agent wait"]) expect(bash).toContain(verb);
   });
 
   it("offers a typed per-task tool allowlist in every delegation shape", () => {

@@ -101,6 +101,7 @@ export {
   type ClaimRequest,
   type ClaimResponse,
   type ExpiredSummary,
+  type BudgetPool,
   type LedgerCoordinatorOptions,
   type PinnedSourceClaim,
   type PinnedSourceReceipt,
@@ -124,3 +125,8 @@ export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditS
 export { SessionConflictError, SqliteSessionStore, sessionKey, type NewSession, type SessionRecord, type SessionStore } from "./session-store.js";
 export { AGENT_ACTIONS, AGENT_EVENT_SCHEMA, AGENT_TRACE_MAX_LINES, agentEventFromTraceLine, hashPayload, ingestAgentTrace, recordAgentEvent, type AgentAction, type AgentEvent, type AgentTraceOptions, type AgentTraceReport, type RecordedAgentEvent } from "./agent-events.js";
 export { ANCHOR_RESPONSE_MAX_BYTES, AUDIT_ANCHOR_SCHEMA, anchorDigest, buildTimestampQuery, checkTsaUrl, parseTimestampResponse, requestAnchor, verifyAnchorReceipt, verifyTokenSignature, type AnchorCheck, type AnchorReceipt, type RequestAnchorOptions, type TimestampInfo, type TokenTrust, type TsaSigner } from "./audit-anchor.js";
+export {
+  DatabaseSecondWriterError, agentChildEnv, isAgentChildProcess, isDatabaseCorruptionText, checkDatabaseIntegrity,
+  DB_ROLE_ENV, AGENT_CHILD_ROLE, ALLOW_SECOND_WRITER_ENV, JOURNAL_MODE_ENV,
+  type DatabaseIntegrity,
+} from "./database-concurrency-policy.js";

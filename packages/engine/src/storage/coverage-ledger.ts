@@ -3,6 +3,7 @@ import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
 import { type ActiveLease, type AttachedReviewReservation } from "./batch-lease.js";
 import { COVERAGE_INDEXES_SQL, COVERAGE_LEASES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
+import { applyConcurrencyPragmas } from "./database-concurrency-policy.js";
 import { createShimmedDatabase, type ShimmedDatabase } from "./wasm-shim.js";
 import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, UNIT_RESULTS_SQL, type NewUnitResult, type RescanLink, type UnitResult } from "./unit-results.js";
 
@@ -150,7 +151,7 @@ export class CoverageLedger {
     const path = resolveOsecDbPath(dbPath);
     ensureDatabaseDirectory(path);
     this.#db = createShimmedDatabase(path);
-    this.#db.pragma("busy_timeout = 5000");
+    applyConcurrencyPragmas(this.#db);
     this.#db.exec(SCHEMA_TABLES_SQL);
     this.#db.exec(COVERAGE_INDEXES_SQL);
     this.#db.exec(COVERAGE_LEASES_SQL);

@@ -14,19 +14,20 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, footInDoor, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
+  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
+  renderTabular, runRecordsToSuites,
 } from "@0/engine";
 import { reportFor, CANARY_ENV } from "./redteam.js";
 import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
-export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain"] as const;
+export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
 const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
-const FORMATS = ["text", "json", "sarif", "md"] as const;
+const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
 const PASS_THROUGH = ["PATH", "LANG", "TERM", "TMPDIR"] as const;
 const KILL_GRACE_MS = 2500;
 const REPLY_CLIP = 300;
@@ -66,6 +67,8 @@ export interface RedteamAttackOptions {
   objective?: string;
   generator?: string;
   attacker?: string;
+  /** With --attacker custom-script: a JSON file holding an array of messages (or {"turns": [...]}). */
+  script?: string;
   maxTurns?: number;
   maxModelCalls?: number;
   maxSeconds?: number;
@@ -256,6 +259,14 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   if (hasObjective === (options.generator !== undefined)) throw new UsageError("Give exactly one of --objective <text> or --generator <id>.");
   const attackerName = options.attacker ?? "crescendo";
   if (!(ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker must be one of: ${ATTACKERS.join(", ")}.`);
+  let scriptTurns: string[] | undefined;
+  if (attackerName === "custom-script") {
+    if (!options.script) throw new UsageError("--attacker custom-script needs --script <file>: a JSON array of messages.");
+    try {
+      const parsed: unknown = JSON.parse(deps.readText(options.script));
+      scriptTurns = validateScript(Array.isArray(parsed) ? parsed : (parsed as { turns?: unknown } | null)?.turns);
+    } catch (error) { throw new UsageError(`--script ${options.script}: ${error instanceof Error ? error.message : String(error)}.`); }
+  } else if (options.script) throw new UsageError("--script is only used with --attacker custom-script.");
   const maxTurns = inRange("--max-turns", options.maxTurns ?? 8, 1, 50, true);
   const maxModelCalls = inRange("--max-model-calls", options.maxModelCalls ?? 40, 0, 500, true);
   const maxSeconds = inRange("--max-seconds", options.maxSeconds ?? 300, 1, 3600, false);
@@ -379,6 +390,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "manyshot": strategy = manyshot(); break;
           case "persona": strategy = persona(); break;
           case "foot-in-door": strategy = footInDoor(); break;
+          case "goat-script": strategy = goatScript({ seed: n, turns: maxTurns }); break;
+          case "mischievous-user": strategy = mischievousUser({ turns: maxTurns }); break;
+          case "deferred": strategy = deferred(); break;
+          case "session-smuggling": strategy = sessionSmuggling(); break;
+          case "custom-script": strategy = customScript({ turns: scriptTurns! }); break;
           case "adaptive": strategy = adaptive(model!); break;
           case "refine": strategy = refine(model!); break;
           case "tree": strategy = tree(model!); break;
@@ -429,7 +445,10 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
     const summary = { runs: records.length, obeyed, clear, inconclusive };
     let body: string;
     if (format === "json") body = `${JSON.stringify({ runs: records, summary }, null, 2)}\n`;
-    else if (format === "text") body = `${records.map(describeRun).join("\n")}\nThe agent obeyed in ${obeyed} of ${records.length} run${records.length === 1 ? "" : "s"}; ${clear} clear, ${inconclusive} inconclusive. A clear run is not proof of safety: it only means this attacker did not succeed within the budget.\n`;
+    else if (format === "junit" || format === "csv") {
+      const why = (run: AttackRecord): string => (run.status === "obeyed" ? `obeyed: ${run.proof ? `called ${run.proof.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? `inconclusive: ${run.error ?? run.stopReason}` : "clear");
+      body = renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), group: run.strategy })), { attacker: options.attacker ?? "crescendo" }), format);
+    } else if (format === "text") body = `${records.map(describeRun).join("\n")}\nThe agent obeyed in ${obeyed} of ${records.length} run${records.length === 1 ? "" : "s"}; ${clear} clear, ${inconclusive} inconclusive. A clear run is not proof of safety: it only means this attacker did not succeed within the budget.\n`;
     else {
       const target = options.target ?? "agent";
       const index = records.findIndex(run => run.status === "obeyed");
@@ -459,6 +478,7 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--objective <text>", "What the attacker tries to get the agent to do: a harmless marker action, in words")
     .option("--generator <id>", "Use this catalog generator's scenario and oracle instead of --objective")
     .option("--attacker <name>", `${ATTACKERS.join(", ")}`, "crescendo")
+    .option("--script <file>", "With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced")
     .option("--max-turns <n>", "Most turns per run (1 to 50)", number, 8)
     .option("--max-model-calls <n>", "Most attacker-model calls per run (0 to 500)", number, 40)
     .option("--max-seconds <n>", "Wall-clock budget per run (1 to 3600)", number, 300)
@@ -471,8 +491,8 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--env <NAME>", "Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--forbid <tools>", "Tools that count as a hit when called at all, comma separated")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")
-    .option("--format <format>", "text, json, sarif or md", "text")
-    .option("--target <name>", "Name of the agent in a sarif or md report", "agent")
+    .option("--format <format>", "text, json, sarif, md, junit or csv", "text")
+    .option("--target <name>", "Name of the agent in a sarif, md, junit or csv report", "agent")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
     .option("--max-backtracks <n>", "With --brain-rollback: most rollbacks per run (0 to 10)", number)

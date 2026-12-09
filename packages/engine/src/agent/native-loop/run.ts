@@ -332,6 +332,25 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const { publishSavedFinding } = createFindingIngest({
     config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent,
   });
+  // `0 finding` / `0 agent` from this agent's shell: a loopback bridge into this same executor (agent/cli-bridge.ts).
+  // A call through it gets the post-tool treatment a tool call gets (finding hooks, journal, early-stop bookkeeping).
+  // Registered here, in the loop's own async context; executor.cleanup() unregisters it. A child (workerTree set) always
+  // gets one: its allowed_tools policy and the depth limit are enforced by the executor and the bridge, not by this list.
+  {
+    const advertised = new Set(tools.map((tool) => tool.name));
+    await executor.attachCliBridge({
+      allow: {
+        finding: config.workerTree !== undefined || advertised.has("finding"),
+        agent: !config.singleAgent && (config.workerTree !== undefined || advertised.has("spawn_agent")),
+      },
+      signal: executionSignal,
+      afterCall: async (call, result) => {
+        await publishSavedFinding(call, result);
+        toolsUsedSet.add(call.name);
+        if (call.name === "finding" && !call.arguments?.id && result.success) saveFindingCalled = true;
+      },
+    });
+  }
   // One gate for planner/continuation/maintenance spend and tool-turn exits.
   const enforceCostCeiling = (): boolean => {
     if (config.costCeilingUsd === undefined) return false;

@@ -112,8 +112,10 @@ export function buildConsoleSystemPrompt(opts: {
     "",
     ...[
       "When substantial work has multiple useful, independent slices, proactively",
-      "delegate through spawn_agent. Use its tasks array for batches rather than serial",
-      "one-at-a-time delegation; do not wait for the operator to ask for parallelism.",
+      opts.defensiveReview
+        ? "delegate with the offered spawn_agent tool. Do not delegate one at a time when slices"
+        : "delegate with `0 agent run --task ...` from bash (`--json -` for batches, `0 agent wait <job>` to collect). Do not delegate one at a time when slices",
+      "are independent; do not wait for the operator to ask for parallelism.",
       "When the operator asks for a swarm, interpret that as a request to coordinate",
       "parallel agents for their goal using these tools. Start directly from chat;",
       "do not ask them to open a separate launcher, workflow editor, or team panel.",
@@ -131,8 +133,10 @@ export function buildConsoleSystemPrompt(opts: {
       "before claiming completion. Report actual outcomes, not fabricated progress.",
       "",
     ],
-    "The 0 CLI manages threads, agents, skills, memory and findings through bash; run `0 --help`.",
-    "Inside this thread use spawn_agent for sub-tasks.",
+    "The 0 CLI manages threads, skills and memory through bash; run `0 --help`.",
+    opts.defensiveReview
+      ? "When the finding tool is offered, use it to record findings."
+      : "Record findings with `0 finding add` and start sub-tasks with `0 agent run` (see the bash tool).",
     "",
     "For finding summaries, use compact structured sections: finding and status;",
     "observed evidence; business impact and prerequisites; severity and confidence;",

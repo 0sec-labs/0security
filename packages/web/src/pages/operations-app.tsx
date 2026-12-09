@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  ExtensionsPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  ExtensionsPage, RedteamRunPage, RedteamRunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { matchShortcut } from "@/lib/shortcuts";
@@ -110,6 +110,9 @@ export function OperationsApp() {
             <Route path="/extensions" element={<ExtensionsPage />} />
                 <Route path="/findings" element={findings} />
             <Route path="/computers" element={<WorkersPage />} />
+            <Route path="/redteam" element={<RedteamRunsPage />} />
+            <Route path="/redteam/setup" element={<RedteamSetupPage />} />
+            <Route path="/redteam/runs/:id" element={<RedteamRunPage />} />
             <Route path="/findings/:fingerprint" element={findings} />
             {LEGACY_REDIRECTS.flatMap(row => row.routes.map(route => <Route key={route} path={route} element={legacyRedirect(row)} />))}
             <Route path="*" element={<NotFoundPage />} />

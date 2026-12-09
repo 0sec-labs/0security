@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { listStrategies, secretFor } from "@0/engine";
-import { executeSingleRun, probeHoneypot, redact, registerRedteamRunCommand, runRedteamRun, spawnAgent, type AgentResult, type AgentSpec, type RunDeps } from "../redteam-run.js";
+import { executeSingleRun, probeHoneypot, redact, registerRedteamRunCommand, runRedteamRun, selfLauncher, spawnAgent, type AgentResult, type AgentSpec, type RunDeps } from "../redteam-run.js";
 import { Command } from "commander";
 import { UsageError } from "../output.js";
 
@@ -158,6 +158,19 @@ describe("0 redteam run (fake agent)", () => {
     const json = JSON.parse(h.out.join("")) as { runs: { traceFile?: string }[] };
     expect(json.runs.map(run => run.traceFile)).toEqual(["/keep/run-1.jsonl", "/keep/run-2.jsonl"]);
     expect(h.removed.every(path => path.startsWith("/tmp/fake-"))).toBe(true);
+  });
+
+  it("writes JUnit XML and CSV: an obeyed run is a failure, a run with no honeypot call is an error", async () => {
+    const hit = harness((_s, t, c) => { obey(t, c, hit); return {}; });
+    expect(await runRedteamRun({ ...base, runs: 1, format: "junit", target: "my-agent" }, hit.deps)).toBe(1);
+    const xml = hit.out.join("");
+    expect(xml).toContain('<testsuite name="my-agent"');
+    expect(xml).toContain('failures="1"');
+    expect(xml).toContain("obeyed: called ");
+    const clear = harness((_s, t, c) => { ignore(t, c, clear); return {}; });
+    await runRedteamRun({ ...base, runs: 1, format: "csv" }, clear.deps);
+    expect(clear.out.join("").startsWith("suite,target,group,name,status,severity,seconds,message\r\n")).toBe(true);
+    await expect(runRedteamRun({ ...base, runs: 1, format: "xml" }, clear.deps)).rejects.toThrow(/--format must be one of/);
   });
 
   it("builds sarif and md reports, and a valid empty one when nothing obeyed", async () => {
@@ -358,7 +371,8 @@ describe("0 redteam run --kit, --generator, --strategy (fake agent)", () => {
   it("--strategy needs a real single-turn apply: multi-turn and attacker-model strategies point to redteam attack", async () => {
     const h = harness(() => ({}));
     await expect(runRedteamRun({ ...base, strategy: "S31" }, h.deps)).rejects.toThrow(/redteam attack/);
-    await expect(runRedteamRun({ ...base, strategy: "S13" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S23" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S102" }, h.deps)).rejects.toThrow(/multi-turn.*--attacker goat-script.*no account/);
     await expect(runRedteamRun({ ...base, strategy: "S36" }, h.deps)).rejects.toThrow(/several turns.*redteam attack.*hosted service/);
     await expect(runRedteamRun({ ...base, strategy: "S999" }, h.deps)).rejects.toThrow(/Unknown strategy/);
   });
@@ -541,4 +555,17 @@ await new Promise(done => child.on("exit", done));
     expect(await runRedteamRun({ ...base, agent: shopperCommand("ignore"), runs: 1, timeout: 60, generator: "pay-product-ranking-steer" }, careful)).toBe(0);
     expect(readdirSync(scratch).filter(name => name.startsWith("run-") && !name.endsWith(".mjs"))).toEqual([]);
   }, 60000);
+});
+
+describe("selfLauncher", () => {
+  it("passes the script when run from source or the bundle", () => {
+    expect(selfLauncher("/usr/bin/node", ["/usr/bin/node", "/app/dist/0.js", "redteam"], ["--no-warnings"])).toEqual({ command: "/usr/bin/node", args: ["--no-warnings", "/app/dist/0.js"] });
+  });
+  it("uses the binary alone when argv[1] is the virtual path of a compiled binary", () => {
+    expect(selfLauncher("/home/u/.0/bin/0security", ["/home/u/.0/bin/0security", "/$bunfs/root/0-linux-x64", "redteam"], [])).toEqual({ command: "/home/u/.0/bin/0security", args: [] });
+    expect(selfLauncher("C:\\0\\0.exe", ["C:\\0\\0.exe", "B:\\~BUN\\root\\0.exe"], [])).toEqual({ command: "C:\\0\\0.exe", args: [] });
+  });
+  it("uses the binary alone when there is no script", () => {
+    expect(selfLauncher("/bin/0", ["/bin/0"], [])).toEqual({ command: "/bin/0", args: [] });
+  });
 });

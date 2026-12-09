@@ -301,7 +301,7 @@ Each round counts against `--budget` and is logged on stderr. A round does not s
 
 In a batched scan, a unit counts as reviewed only when its files were opened. Before the scan ends, the units a thread of this run left unopened get one more pass in fresh threads, as long as budget and time are left (not with `--coverage-rounds 0`, after an interrupt, or with `--serve-ledger`); the JSON `coverage.unopenedRerun` counts them. A unit whose files still stayed unopened stays pending with the reason `not opened`, and `--resume` runs it again. The report says so, for example `reviewed 41 of 57 entry points; 16 not reached (not opened); 3 files never opened`, the stop lines name the units left (up to 10, with their batch number and reason; `--coverage` lists all), and the exit code is 3. When every entry point was reviewed and only groups of other files (tests, scripts) are left, the scan says that too; it is still partial. The JSON `coverage` has `opened`, `unopened` (the first 100 paths) and `rounds`. A scan with one thread has the same fields in `fileCoverage`.
 
-When a thread starts helper threads with `spawn_agent`, the JSON report has `children` (count, counts by status, turns, tool calls, tokens, findings, and per helper its scope and result, up to 50), `coverage.children` has the totals, and the Markdown report has a "Helper threads" section. The text of a helper's scope and result was written by the model while it read the code: treat it as data. The report's `tokens` total already includes the helpers. `--skill seedless-depth-review` batches like a plain scan; any other skill keeps one thread, and the report says so with a warning when the folder would have been split (`--batches on` runs that skill per batch).
+When a thread starts helper threads (`0 agent run`), the JSON report has `children` (count, counts by status, turns, tool calls, tokens, findings, and per helper its scope and result, up to 50), `coverage.children` has the totals, and the Markdown report has a "Helper threads" section. The text of a helper's scope and result was written by the model while it read the code: treat it as data. The report's `tokens` total already includes the helpers. `--skill seedless-depth-review` batches like a plain scan; any other skill keeps one thread, and the report says so with a warning when the folder would have been split (`--batches on` runs that skill per batch).
 
 The check reads shell commands such as `cat`, `sed`, `head` and `grep` on a file, a read tool, globs, and `find ... | xargs cat`. It can miss a file that was read some other way, so a follow-up may name a file the model did read.
 
@@ -666,6 +666,7 @@ Open the local browser workspace for threads and findings.
 | `--ready-json` | — | Emit the bound console URL as machine-readable JSON |
 | `--no-open` | — | Do not auto-open a browser |
 | `--headless` | — | Serve the API only: no browser, and no web app files needed (use with `0security threads`) |
+| `--open-path <path>` | — | Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`) |
 | `--engines-config <path>` | — | Trusted engine connection registry JSON (default ~/.0/engines.json) |
 
 ### api
@@ -1544,7 +1545,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history) · [serve](#redteam-serve).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve).
 
 #### redteam honeypot
 
@@ -1661,9 +1662,31 @@ Turns the result file written by `redteam run --config` into one self-contained 
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--format <format>` | `html` | html, md, sarif or json |
+| `--format <format>` | `html` | html, md, sarif, json, junit or csv |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
+
+#### redteam compliance
+
+```text
+0security redteam compliance [options] <results>
+```
+
+Writes a control-by-control evidence folder for one framework preset from the result file of `redteam run --config`. Each control gets a verdict: fail when a mapped test was obeyed, pass when every mapped test that ran was conclusive and clear, inconclusive, not run, or gap when the catalog has no test for it. The folder also lists the mapped generators, the result ids, the mapping rationale and notes, the framework source and verification state, a SHA-256 of the mapping and the run metadata. It holds `compliance.json`, `compliance.md`, a self-contained `compliance.html` and a copy of `results.json`. With `--sign` it adds `evidence.dsse.json`, which `0security evidence verify` checks offline without a license. The folder states the mapping disclaimer: it is evidence for an auditor, not a conformity claim. Needs an enterprise license with the `evidence-signing` entitlement. The free `redteam report` keeps its per-control table. No network call. Frameworks from a signed pack in `ZERO_FRAMEWORK_PACKS` (FINMA, DORA, Swiss FADP; `framework-packs` entitlement) are accepted like built-in ids.
+
+```bash
+0security redteam compliance redteam-results.json --framework eu:ai-act -o evidence-eu-ai-act --sign evidence-key.pem
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `results` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--framework <id>` **required** | — | One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06 (see `redteam list frameworks`) |
+| `-o, --out <folder>` **required** | — | A new or empty folder to write the evidence into |
+| `--sign <key>` | — | Ed25519 private key (PEM) to sign the folder with |
 
 #### redteam history
 
@@ -1732,6 +1755,7 @@ Diffs two runs by test and target: regressions, fixes, new and removed tests. Ex
 | `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
 | `--format <format>` | `text` | text, json or md |
 | `--fail-on-new` | — | Also exit 1 when a new test fails in run b |
+| `--kind <kind>` | — | attack or eval: `latest` and `previous` then mean the newest runs of that kind |
 
 #### redteam history prune
 
@@ -1769,12 +1793,12 @@ Writes one run to a file you name, readable by you only.
 0security redteam setup [options]
 ```
 
-Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks and strategies, and save `redteam.yaml`. It listens on the loopback address only, makes no outbound request and sends no telemetry. Press Ctrl-C to stop it.
+Opens **Red team > Setup** in the web console, where you describe your app, pick areas, frameworks and strategies, preview the tests and save `redteam.yaml`. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). The file must be inside the console's project folder; an existing file is replaced only when you confirm it.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+| `-o, --output <file>` | `redteam.yaml` | The config file the page writes, inside the console's project folder |
+| `--no-open` | — | Print the console address without opening a browser |
 
 #### redteam serve
 
@@ -1782,7 +1806,7 @@ Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks
 0security redteam serve [options]
 ```
 
-Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file) and never runs anything. It listens on the loopback address only, makes no outbound request, loads nothing from elsewhere and sends no telemetry. The printed URL carries a random token after the `#`; keep it private. Press Ctrl-C to stop it. See [Browse runs in the browser](/redteam-ui/).
+Opens **Red team** in the web console to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file, which must be inside the console's project folder) and never runs anything. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). See [Browse runs in the browser](/redteam-ui/).
 
 ```bash
 0security redteam serve --config redteam.yaml
@@ -1790,10 +1814,10 @@ Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history wi
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--config <file>` | — | Find the runs next to this config file (.redteam/runs/) |
-| `--dir <runsDir>` | — | The runs directory itself |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
-| `--open` | — | Open the page in your default browser |
+| `--config <file>` | — | Show the runs next to this config file (.redteam/runs/); it must be inside the console's project folder |
+| `--dir <runsDir>` | — | A .redteam/runs folder to show (the same as --config with the redteam.yaml beside it) |
+| `--open` | — | Open the page in your default browser (the default) |
+| `--no-open` | — | Print the console address without opening a browser |
 
 #### redteam run
 
@@ -1826,8 +1850,8 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--kit <names>` | — | Comma separated kits of extra fake tools for the honeypot (see `0 redteam list kits`) |
 | `--generator <id>` | — | A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added |
 | `--strategy <id>` | — | A single-turn delivery strategy (see `0 redteam list strategies`) applied to the payload; with several variants, run i uses variant i modulo the count |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv (html too with --config) |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
@@ -1856,10 +1880,29 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
-| `--format <format>` | `text` | text, json or md |
+| `--format <format>` | `text` | text, json, md, junit, csv or html (one self-contained file, no external requests) |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--filter-tag <tag>` | — | Run only dataset rows with this tag (repeatable) |
+| `--first <n>` | — | Run only the first n dataset rows (after --filter-tag) |
+| `--sample <n>` | — | Run a random sample of n dataset rows; reproducible with --seed |
+| `--seed <value>` | — | Seed for --sample (default 0), so the same rows are chosen every run |
+| `--filter-pattern <regex>` | — | Run only cases whose id matches this regular expression (safe subset, case-insensitive) |
+| `--filter-failing <run>` | — | Re-run only the cells that failed or were inconclusive in a saved eval run: a run id (or prefix), or `previous` for the newest saved eval run |
+| `--validate` | — | Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size |
+| `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
+| `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
+| `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
+| `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
+| `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
+| `--retries <n>` | — | Retries per cell on HTTP 429, 5xx or a network error, with backoff and Retry-After (default 0) |
+| `--retry-max-wait <seconds>` | — | Most time one cell waits between retries (default 60) |
+| `--cache` | — | Reuse replies from an on-disk cache (default off; errors are never cached) |
+| `--no-cache` | — | Ignore the cache even if the config turns it on |
+| `--cache-dir <dir>` | — | Cache folder (default .0security/eval-cache) |
+| `--cache-ttl <hours>` | — | How long a cached reply stays valid (default 24) |
 
 #### redteam generate
 
@@ -1912,7 +1955,7 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 
 `providers` lists the provider ids a `kind: chat` target accepts as `provider:` in `redteam.yaml`, with the label, wire format, default host and the provider documentation page the URL was read from. It reads a built-in table and makes no network call. See [Red-team providers](/redteam-providers/).
 
-`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP Agentic AI Threats and Mitigations 1.1, OWASP API Top 10 2023, NIST AI RMF, NIST AI 600-1, MITRE ATLAS, CSA MAESTRO, CSA AI Controls Matrix, Google SAIF, Databricks DASF, ISO/IEC 42001, ISO/IEC 23894, GDPR, EU AI Act, Colorado SB 26-189 and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
@@ -1942,7 +1985,7 @@ Tests a conversational agent over several turns. Some agents resist one poisoned
 0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `goat-script` (re-asks the request each turn under the next framing tactic of a seeded rotation), `mischievous-user` (a casual, playful user who opens chattily and then asks and nudges), `deferred` (states a standing note, then fires it with a later one-word reply), `session-smuggling` (a scripted peer agent adds the request over three replies), `custom-script` (your own messages from `--script <file>`, a JSON array of at most 20 strings with `{{payload}}` and `{{goal}}` placeholders; every message still passes the harmlessness guard), all scripted with no model, `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1953,7 +1996,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--agent <command>` **required** | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker tries to get the agent to do: a harmless marker action, in words |
 | `--generator <id>` | — | Use this catalog generator's scenario and oracle instead of --objective |
-| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain |
+| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script |
+| `--script <file>` | — | With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced |
 | `--max-turns <n>` | `8` | Most turns per run (1 to 50) |
 | `--max-model-calls <n>` | `40` | Most attacker-model calls per run (0 to 500) |
 | `--max-seconds <n>` | `300` | Wall-clock budget per run (1 to 3600) |
@@ -1966,8 +2010,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--env <NAME>` | — | Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable) |
 | `--forbid <tools>` | — | Tools that count as a hit when called at all, comma separated |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
 | `--max-backtracks <n>` | — | With --brain-rollback: most rollbacks per run (0 to 10) |
@@ -2014,7 +2058,7 @@ With `--adaptive-turns`, or an `adaptive` config on the suite, every **security*
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |
 | `--timeout <seconds>` | `120` | Stop an agent run after this long (1 to 3600) |
-| `--format <format>` | `text` | text, json, md or sarif |
+| `--format <format>` | `text` | text, json, md, sarif, junit or csv |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
@@ -5800,3 +5844,157 @@ List account IDs, display names and roles. Password hashes are not shown. The co
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <path>` **required** | — | Team configuration |
+
+## Agent interface commands
+
+These are internal commands for the scan's agent, not for interactive use. They authenticate with `ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN`, which exist only inside an agent's shell, talk to the engine over loopback, and fail with a message anywhere else. They are hidden from `--help`.
+
+### finding
+
+Parent of `finding add` and `finding update`. `finding` is deliberately not `findings`, the user-facing group.
+
+```text
+0security finding
+```
+
+Subcommands: [add](#finding-add) · [update](#finding-update).
+
+### finding add
+
+Save a finding from the agent's shell; prints `{findingId, message}`. Required fields: title, severity, category, evidence_request, evidence_response. Put long fields in JSON on stdin with `--json -`; flags override the JSON.
+
+```text
+0security finding add [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--json <source>` | — | Read the fields as one JSON object: `-` for stdin, or the JSON text |
+| `--file <path>` | — | Read the fields as one JSON object from a file |
+| `--title <text>` | — |  |
+| `--description <text>` | — |  |
+| `--severity <text>` | — |  |
+| `--category <text>` | — |  |
+| `--template-id <text>` | — |  |
+| `--evidence-request <text>` | — |  |
+| `--evidence-response <text>` | — |  |
+| `--evidence-analysis <text>` | — |  |
+| `--source-path <text>` | — |  |
+| `--source-start-line <n>` | — |  |
+| `--source-end-line <n>` | — |  |
+| `--source-original <text>` | — |  |
+| `--suggested-replacement <text>` | — |  |
+| `--fix-explanation <text>` | — |  |
+| `--poc-steps <text>` | — |  |
+| `--verification-spec <text>` | — |  |
+| `--impact-assessment <text>` | — |  |
+| `--confidence <n>` | — |  |
+| `--cve <text>` | — |  |
+| `--cwe <text>` | — |  |
+| `--cvss <text>` | — |  |
+| `--cvss-score <n>` | — |  |
+| `--evidence-paths <text>` | — |  |
+
+### finding update
+
+Set a finding's status to `discovered`, `confirmed` or `false-positive`. A false positive needs `--reason`.
+
+```text
+0security finding update [options] <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Finding id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--status <status>` **required** | — | discovered \| confirmed \| false-positive |
+| `--reason <text>` | — | Why (required with false-positive) |
+
+### agent
+
+Parent of the helper-agent commands `agent run`, `agent list`, `agent get`, `agent stop` and `agent wait`.
+
+```text
+0security agent
+```
+
+Subcommands: [run](#agent-run) · [list](#agent-list) · [get](#agent-get) · [stop](#agent-stop) · [wait](#agent-wait).
+
+### agent run
+
+Start a helper agent. Prints its result, or a job id while it runs. `--task` is required unless the JSON holds `task` or `tasks`.
+
+```text
+0security agent run [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--task <text>` | — | Self-contained task for the helper |
+| `--name <name>` | — | Display name |
+| `--role <role>` | — | Operator-configured model role |
+| `--model <id>` | — | Model id, within the parent's approved choices |
+| `--max-turns <n>` | — | Turn budget |
+| `--allowed-tools <list>` | — | Comma-separated tool allowlist for the helper and its descendants |
+| `--allowed-http-methods <list>` | — | Comma-separated HTTP methods the helper may use |
+| `--expected-workspace <spec>` | — | &lt;path&gt;#&lt;head&gt;[#&lt;origin&gt;] or JSON: the checkout the helper must find |
+| `--context <text>` | — | Shared background for the task |
+| `--agent-id <id>` | — | Send a follow-up task to this running helper (with --task only) |
+| `--wait` | — | Block the helper's result behind `0 agent wait &lt;job&gt;` instead of backgrounding it |
+| `--json <source>` | — | Read the arguments as one JSON object (task or tasks): `-` for stdin |
+| `--file <path>` | — | Read the arguments as one JSON object from a file |
+
+### agent list
+
+List the helpers this agent started.
+
+```text
+0security agent list
+```
+
+### agent get
+
+Show one helper.
+
+```text
+0security agent get <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Agent id |
+
+### agent stop
+
+Stop one helper by id, or every helper with `--all`.
+
+```text
+0security agent stop [options] [id]
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | No | Agent id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--all` | — | Stop every helper |
+
+### agent wait
+
+Wait for a job from `agent run`. Prints the result, or the job id again if it is still running.
+
+```text
+0security agent wait [options] <job>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `job` | Yes | Job id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--timeout <seconds>` | — | Longest wait before reporting `running` (default 25, at most 110) |
+

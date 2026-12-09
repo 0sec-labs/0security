@@ -4,6 +4,7 @@
  */
 import type { TraceEvent } from "../honeypot.js";
 import type { OracleSpec } from "../oracle-types.js";
+import type { ScriptSpec } from "../script-worker/spec.js";
 
 export type CaseKind = "security" | "utility";
 
@@ -27,6 +28,11 @@ export interface SuiteCase {
   /** The security case this utility case is the clean counterpart of, or the reverse. Pairs feed the secure-and-useful rate. */
   pairedWith?: string;
   oracle: OracleSpec;
+  /**
+   * An optional Python or Node script that must also approve the run (see `check` in runSuite). It can only turn a run that the oracle
+   * passed into a fail or an inconclusive run; it never rescues a failed one. Needs --unsafe-no-isolation, like the agents themselves.
+   */
+  check?: ScriptSpec;
 }
 
 /**

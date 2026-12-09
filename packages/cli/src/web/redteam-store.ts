@@ -1,5 +1,5 @@
 /**
- * Read side of `0 redteam serve`: lists and parses the run files in `.redteam/runs/` into one small view model (plain strings, clipped,
+ * Read side of the console's Red team pages (redteam-routes.ts): lists and parses the run files in `.redteam/runs/` into one small view model (plain strings, clipped,
  * control characters removed, credentials masked). File content is never trusted: every field is checked, unknown fields are dropped,
  * and a malformed file is reported by name and skipped instead of failing the page.
  * Store format (fixed by the data layer): one `<runId>.json` per run, runId `YYYYMMDDTHHMMSSZ-<8 hex>`, schema `0.redteam.run.v1`.
@@ -7,7 +7,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { controlRows, RESULTS_SCHEMA, type ControlRow, type ResultEntry } from "@0/engine";
-import { redact } from "./redteam-run.js";
+import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
 export const EVAL_SCHEMA = "0.redteam.eval.v1";
@@ -19,6 +19,8 @@ export interface FrameworkTag { framework: string; id: string; name: string }
 export interface Row {
   key: string; test: string; title: string; area: string; severity: string; strategy: string; target: string;
   verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
+  /** The attack input sent to the target, when the run recorded it. */
+  input?: string;
 }
 export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string }[] }
 export interface Matrix { prompts: string[]; cases: string[]; targets: string[]; cells: Cell[] }
@@ -60,6 +62,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     });
     const judges = list(evidence["judges"], 10).filter(isObject).map(judge => `${word(judge["judge"], 20)}: ${safe(judge["reason"], 400)}`);
     const reply = safe(evidence["reply"], 2000);
+    const input = safe(raw["input"], 2000);
     const status = raw["status"] as ResultEntry["status"];
     const frameworks = list(raw["frameworks"], 20).filter(isObject).map(ref => ({ framework: word(ref["framework"], 60), id: word(ref["id"], 60), name: word(ref["name"], 160) })).filter(ref => ref.id);
     const strategy = word(raw["strategy"], 60) || "baseline";
@@ -70,6 +73,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
       severity: SEVERITIES.has(String(raw["severity"])) ? String(raw["severity"]) : "info", strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
+      ...(input ? { input } : {}),
     });
     entries.push({ id: test, status, frameworks } as unknown as ResultEntry);
   }

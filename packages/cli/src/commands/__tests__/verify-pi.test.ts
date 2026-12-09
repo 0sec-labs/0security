@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import * as workbench from "../../workbench-pinned-source.js";
 import { verifyOnPi } from "../verify-pi.js";
@@ -195,7 +196,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
     git("commit", "-qm", "Settings");
     const sourceHead = git("rev-parse", "HEAD");
     const dbPath = join(root, "findings.sqlite");
-    const { osecDB } = await import("@0/engine/storage");
+    const { osecDB, parseFindingModelVerification } = await import("@0/engine/storage");
     const db = new osecDB(dbPath);
     try {
       db.createScan({ target: repo, depth: "default", format: "json" }, "fixture-scan");
@@ -265,9 +266,13 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
           items: [{ result: "failed", reason: "Verification cancelled." }] });
         expect(requests).toHaveLength(2);
       }
-      const stored = new osecDB(dbPath);
+      // The standalone runtime may leave this fixture in WAL mode. Read it without changing its journal mode.
+      const stored = new DatabaseSync(dbPath, { readOnly: true });
       try {
-        expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
+        const row = stored.prepare("SELECT modelVerification FROM findings WHERE id = ?").get("fixture-finding");
+        const verification = typeof row?.modelVerification === "string"
+          ? parseFindingModelVerification(row.modelVerification) : undefined;
+        expect(verification).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
       } finally { stored.close(); }
     } finally {
       server.closeAllConnections();

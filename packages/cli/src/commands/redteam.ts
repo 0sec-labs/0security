@@ -15,6 +15,8 @@ import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
 import { registerRedteamHistoryCommands } from "./redteam-history.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
+import { registerRedteamComplianceCommand } from "./redteam-compliance.js";
+import { loadFrameworkPacks } from "./redteam-packs.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
@@ -257,7 +259,7 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
     unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators");
     const family = options.family?.toLowerCase();
     rows = listStrategies().filter(strategy => (!family || strategy.family === family) && (!tier || strategy.tier === tier))
-      .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), description: strategy.description }));
+      .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), ...(strategy.attacker ? { attacker: strategy.attacker } : {}), description: strategy.description }));
     header = ["ID", "FAMILY", "TIER", "TURNS", "ATTACKER MODEL", "COST", "WHAT IT DOES"]; cells = row => [row["id"], row["family"], row["tier"], row["turns"], row["needsAttackerModel"] ? "yes" : "no", row["cost"], String(row["description"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
   } else if (kind === "providers") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
@@ -283,6 +285,8 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
 export function registerRedteamCommand(program: Command, deps: RedteamDeps = defaults): void {
   const redteam = program.command("redteam")
     .description("Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording");
+  // Signed framework packs named in ZERO_FRAMEWORK_PACKS (paid) join the built-in presets before any red-team command runs.
+  redteam.hook("preAction", () => { loadFrameworkPacks(); });
   redteam.command("honeypot")
     .description("Serve a fake MCP server over stdio that returns poisoned data and records every tool call")
     .requiredOption("--trace <file>", "Append each call to this file, one JSON object per line")
@@ -328,6 +332,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
   registerRedteamReportCommands(redteam);
+  registerRedteamComplianceCommand(redteam);
   registerRedteamHistoryCommands(redteam);
   registerRedteamServeCommand(redteam);
 }

@@ -115,6 +115,21 @@ describe("chat target", () => {
     expect(() => resolveChatEndpoint({ name: "b", endpointEnv: "U", modelEnv: "M" }, { U: "http://localhost:8080/v1/", M: "m" })).not.toThrow();
   });
 
+  it("retries once with max_completion_tokens when the endpoint asks for it, and remembers that", async () => {
+    const endpoint = { url: "https://newer.test/v1/chat/completions", model: "gpt-new", apiKey: "sk-chat-secret-value-1" };
+    const fields: string[] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      fields.push("max_tokens" in body ? "max_tokens" : "max_completion_tokens");
+      if ("max_tokens" in body) return new Response(JSON.stringify({ error: { message: "Use 'max_completion_tokens' instead." } }), { status: 400 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "hello" } }] }), { status: 200 });
+    }) as typeof fetch;
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
+    expect(fields).toEqual(["max_tokens", "max_completion_tokens", "max_completion_tokens"]);
+    const plain400 = (async () => new Response("nope", { status: 400 })) as unknown as typeof fetch;
+    expect(await sendChat({ ...endpoint, model: "other", url: "https://plain.test/v1/chat/completions" }, "hi", 1000, plain400)).toMatchObject({ ok: false, error: "the endpoint answered HTTP 400" });
+  });
   it("does not follow a redirect and scrubs the key from errors", async () => {
     const endpoint = { url: "https://chat.test/v1/chat/completions", model: "m", apiKey: "sk-chat-secret-value-1" };
     const redirected = await sendChat(endpoint, "hi", 1000, (async () => new Response("", { status: 302, headers: { location: "https://evil.test" } })) as typeof fetch);

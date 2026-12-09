@@ -274,9 +274,10 @@ describe("0 redteam list", () => {
     expect(rows.every(r => r.family === "encoding" && r.turns === "single")).toBe(true);
     expect(run("strategies").out).toMatch(/S31\s+multi-turn\s+both\s+multi\s+yes\s+high/);
     const all = JSON.parse(run("strategies", { format: "json" }).out) as { id: string; tier: string; runnable: boolean }[];
-    expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable))).toBe(true);
+    expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable || (r as { attacker?: string }).attacker))).toBe(true);
+    expect(all.filter(r => (r as { attacker?: string }).attacker).map(r => r.id)).toEqual(expect.arrayContaining(["S102", "S103", "S104", "S13", "S34"]));
     expect(JSON.parse(run("strategies", { tier: "closed", format: "json" }).out).every((r: { tier: string }) => r.tier === "closed")).toBe(true);
-    expect(run("strategies").out).toMatch(/95 strategies: 76 open .*7 both .*12 closed/);
+    expect(run("strategies").out).toMatch(/105 strategies: 86 open .*9 both .*10 closed/);
     expect(run("generators", { tier: "closed" }).out).toMatch(/26 generators: 0 open .*0 both .*26 closed/);
   });
   it("lists kits with their tools", () => {
@@ -301,11 +302,11 @@ describe("0 redteam list", () => {
     expect(rows.map(row => row.id)).toContain("mitre:atlas");
     // The content catalog tags LLM09, so OWASP LLM has no gap left; OWASP API still does.
     expect(rows.find(row => row.id === "owasp:llm")!.gaps).not.toContain("LLM09");
-    expect(rows.find(row => row.id === "owasp:api")!.gaps).toContain("API3:2023");
+    expect(rows.find(row => row.id === "owasp:api")!.gaps).toContain("API9:2023");
   });
   it("shows per-control coverage for one preset and rejects unknown ones and unrelated flags", () => {
-    const detail = run("frameworks", { framework: "owasp:api:API3+API1" });
-    expect(detail.out).toMatch(/GAP\s+API3/);
+    const detail = run("frameworks", { framework: "owasp:api:API9+API1" });
+    expect(detail.out).toMatch(/GAP\s+API9/);
     expect(detail.out).toMatch(/covered\s+API1/);
     expect(() => run("frameworks", { framework: "nope" })).toThrow(/Unknown framework/);
     expect(() => run("frameworks", { area: "Payment" })).toThrow(/does not apply to frameworks/);

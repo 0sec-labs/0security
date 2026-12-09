@@ -101,7 +101,7 @@ export function ConsoleNavigationRail({
     refetchOnWindowFocus: true,
   });
   const findingCount = dashboard.data?.groups.filter(group => matchesPreset(group, "review")).length ?? 0; // findings waiting on a person
-  // Six items, no overflow menu: New thread, Findings, Skills, Computers, Extensions. A "run" is just a mission, so there is no Runs destination.
+  // No overflow menu: New thread, Findings, Red team, Skills, Computers, Extensions. A "run" is just a mission, so there is no Runs destination.
   const destinations = SIDEBAR_DESTINATIONS.flatMap((to) => WORKSPACE_DESTINATIONS.filter((item) => item.to === to));
   const active = (to: string) => isSidebarDestinationActive(to, currentPath);
   const list = useSidebarListMode();

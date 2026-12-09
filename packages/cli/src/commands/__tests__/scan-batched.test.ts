@@ -93,6 +93,7 @@ describe("batched scan", () => {
     expect(json.status).toBe("complete");
     expect(json.coverage).toMatchObject({ complete: true, statement: "reviewed 20 of 20 entry points; 1 of 1 groups of other files reviewed", entryPoints: { total: 20, reviewed: 20, pending: 0 }, batches: { total: 4, reviewed: 4, pending: 0 } });
     expect(json.threadIds).toEqual(["t1", "t2", "t3", "t4"]);
+    expect(json.databaseIntegrity).toEqual({ ok: true, check: "quick_check" });
     expect(json.counts.total).toBe(4);
     expect(json.findings.every((item: Record<string, unknown>) => item["foundInPasses"] === undefined)).toBe(true);
     expect(process.exitCode).toBeUndefined();

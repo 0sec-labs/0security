@@ -159,9 +159,13 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 
 Other inputs: `redteam-runs` (default `3`), `redteam-timeout` (`120` seconds), `redteam-payload` or `redteam-scenario`, `redteam-max-hit-rate` (default `0`), `redteam-inconclusive`.
 
+A runnable example with one agent that fails and one that passes is in [`examples/redteam-gate`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-gate). To compare agents with the same payload and judge, see [`bench/agent-injection`](https://github.com/0sec-labs/0security/tree/main/bench/agent-injection).
+
 SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`: obeyed more than allowed. `2`: inconclusive (fails by default). A pass shows only that this agent ignored this payload in these runs.
 
 ### Red team from a config file, with SARIF
+
+To gate on prompt evals and a regression check against the last run, with JUnit output and GitLab and Bitbucket templates, see [Red-team CI gate](/redteam-ci/).
 
 For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
 

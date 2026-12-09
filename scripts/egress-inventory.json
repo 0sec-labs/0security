@@ -416,6 +416,32 @@
       "disable": "Not applicable."
     },
     {
+      "id": "egress-proxy-bash",
+      "class": "operator",
+      "destinations": [
+        "whatever a model-run shell command asks for, filtered by the scan scope"
+      ],
+      "files": [
+        "packages/engine/src/agent/egress-proxy.ts"
+      ],
+      "when": "A scan's shell commands, when the proxy is wired in. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused, loopback and private ranges unless in scope, and with a declared scope everything outside it. Adds no destination of its own.",
+      "sent": "The command's own request, forwarded unchanged. HTTPS is tunnelled, not inspected. The audit log gets host, port, decision and reason only.",
+      "disable": "ZERO_EGRESS_PROXY=off turns the proxy off."
+    },
+    {
+      "id": "agent-cli-bridge",
+      "class": "local",
+      "destinations": [
+        "127.0.0.1 (the engine's own per-agent loopback listener)"
+      ],
+      "files": [
+        "packages/cli/src/commands/agent-bridge.ts"
+      ],
+      "when": "A model's shell runs `0 finding add` or `0 agent run` inside a scan or thread. The command talks to the engine process that started that shell, at the address in ZERO_ENGINE_URL, with the per-agent token in ZERO_AGENT_TOKEN. It refuses any address that is not loopback.",
+      "sent": "Nothing leaves the computer. The finding fields or the helper's task go to the engine that is running the agent.",
+      "disable": "ZERO_CLI_BRIDGE=0 stops the engine from starting the listener."
+    },
+    {
       "id": "local-socket",
       "class": "local",
       "destinations": [
@@ -741,14 +767,28 @@
       "id": "redteam-evals",
       "class": "operator",
       "destinations": [
-        "the https URLs (plain http only to this machine) in the environment variables the config's chat, http, anthropic and bedrock targets name, and, for llm-rubric assertions only, the judge endpoint the config names; never a default"
+        "the https URLs (plain http only to this machine) in the environment variables the config's chat, http, anthropic and bedrock targets name, and, for model-graded assertions only, the judge endpoint the config names, and for `similar` with `mode: embedding` only, the operator's own embeddings endpoint named by the variables in `evals.embeddings`; never a default"
       ],
       "files": [
-        "packages/cli/src/commands/redteam-evals.ts"
+        "packages/cli/src/commands/redteam-evals.ts",
+        "packages/engine/src/redteam/prompt-eval/assertions/embeddings.ts"
       ],
-      "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per llm-rubric assertion when `judge` is `llm` or `both`. A `command` target makes no network call from this tool, and the judge is never called otherwise.",
-      "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt and the reply.",
-      "disable": "Do not run `redteam evals`, or name only command targets and no llm-rubric assertions."
+      "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per model-graded assertion (llm-rubric, factuality, answer-relevance, context-faithfulness, context-relevance, g-eval) and one per select-best assertion and case, when `judge` is `llm` or `both`, plus one embeddings request per similar assertion with `mode: embedding` when the embeddings variables are set. With the opt-in `--retries` a failed request (429, 5xx, network error) is repeated to the same endpoint, a bounded number of times. The opt-in reply cache (`--cache`) is local disk only. A `command` or `script` target, and a `script` assertion, make no network call from this tool (a script is the operator's own code and runs only with --unsafe-no-isolation), and the judge and the embeddings endpoint are never called otherwise.",
+      "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt, the reply and, for factuality and the context checks, the reference or context text from your config. A select-best request holds the stored replies of one case. An embeddings request holds the reply and the reference texts from your config, as `input`, to the `/embeddings` path of the URL you name; the key goes in the header only and no redirect is followed.",
+      "disable": "Do not run `redteam evals`, or name only command targets and no model-graded assertions or `mode: embedding`."
+    },
+    {
+      "id": "redteam-eval-datasets-remote",
+      "class": "operator",
+      "destinations": [
+        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default"
+      ],
+      "files": [
+        "packages/engine/src/redteam/prompt-eval/dataset-remote.ts"
+      ],
+      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content.",
+      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps; the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
+      "disable": "Leave `allowRemote` unset (the default), or use a local dataset file."
     },
     {
       "id": "redteam-http-target",
@@ -827,32 +867,6 @@
       "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
       "sent": "The public generator prompt (see `GENERATOR_SYSTEM_PROMPT` in the engine): your purpose text, the generator's weakness title, injection point, success sentence and its template payload with the harmless marker placeholder. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
       "disable": "Leave `generation.mode` at `template` (the default)."
-    },
-    {
-      "id": "redteam-setup-page",
-      "class": "local",
-      "destinations": [
-        "this machine only (127.0.0.1), from the setup page to the local setup server"
-      ],
-      "files": [
-        "packages/cli/src/commands/redteam-setup.ts"
-      ],
-      "when": "Only `0 redteam setup`, which serves one page on 127.0.0.1 and writes redteam.yaml. The page's own requests go to that local server, checked by Host and Origin and a per-start token.",
-      "sent": "The options you pick in the form, to the local server. Nothing leaves the machine and there is no telemetry.",
-      "disable": "Do not run `0 redteam setup`; write redteam.yaml by hand or with `redteam init`."
-    },
-    {
-      "id": "redteam-serve-page",
-      "class": "local",
-      "destinations": [
-        "this machine only (127.0.0.1), from the run browser page to the local read-only server"
-      ],
-      "files": [
-        "packages/cli/src/commands/redteam-serve-ui.ts"
-      ],
-      "when": "Only `0 redteam serve`, which serves one page on 127.0.0.1 and reads saved runs. The page's own requests go to that local server, checked by Host and Origin and a per-start token. The server never writes and runs nothing.",
-      "sent": "Run ids and filter choices, to the local server. Nothing leaves the machine and there is no telemetry.",
-      "disable": "Do not run `0 redteam serve`."
     }
   ],
   "knownHosts": [
@@ -892,7 +906,9 @@
     "auth.openai.com",
     "auth.x.ai",
     "bitbucket.org",
+    "cdn.standards.iteh.ai",
     "chatgpt.com",
+    "cloudsecurityalliance.org",
     "code.claude.com",
     "code.visualstudio.com",
     "cognitiveservices.azure.com",
@@ -933,6 +949,7 @@
     "invariantlabs.ai",
     "json.schemastore.org",
     "learn.microsoft.com",
+    "leg.colorado.gov",
     "lmstudio.ai",
     "login.microsoftonline.com",
     "mcp.parallel.ai",
@@ -942,6 +959,7 @@
     "nvlpubs.nist.gov",
     "opencode.ai",
     "openrouter.ai",
+    "opensecurityarchitecture.org",
     "osv.dev",
     "platform.kimi.ai",
     "pypi.org",
@@ -949,14 +967,18 @@
     "registry.npmjs.org",
     "riskprofs.com",
     "router.huggingface.co",
+    "saif.google",
     "sandbox.e2b.app",
     "semgrep.dev",
     "spdx.org",
+    "store.standards.org.au",
     "token-plan.ap-southeast-1.maas.aliyuncs.com",
     "trivy.dev",
     "trojansource.codes",
     "www.alibabacloud.com",
     "www.checkov.io",
+    "www.databricks.com",
+    "www.fortra.com",
     "www.isms.online",
     "www.iso.org",
     "www.nist.gov",

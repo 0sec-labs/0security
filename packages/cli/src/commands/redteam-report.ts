@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { EXAMPLE_CONFIG, addRiskToSarif, exportReport, resultsWithRisk, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
+import { EXAMPLE_CONFIG, addRiskToSarif, exportReport, redteamResultsToSuites, renderTabular, resultsWithRisk, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
 import { UsageError } from "./output.js";
 import { reportFor } from "./redteam.js";
 
@@ -25,11 +25,12 @@ const defaults: ReportDeps = {
   writeText: (path, text, mode) => { writeFileSync(path, text, { mode }); },
 };
 
-export const REPORT_FORMATS = ["html", "md", "sarif", "json"] as const;
+export const REPORT_FORMATS = ["html", "md", "sarif", "json", "junit", "csv"] as const;
 
 export async function renderFormat(results: RedteamResults, format: (typeof REPORT_FORMATS)[number]): Promise<string> {
   if (format === "html") return renderHtml(results);
   if (format === "md") return renderMarkdown(results);
+  if (format === "junit" || format === "csv") return renderTabular(redteamResultsToSuites(results), format);
   if (format === "json") return `${JSON.stringify(resultsWithRisk(results), null, 2)}\n`;
   const findings = resultsToFindings(results);
   const report = reportFor(results.purpose.slice(0, 80) || "agent", findings, results.results.reduce((total, r) => total + r.evidence.calls.length, 0), new Date(results.completedAt));
@@ -64,17 +65,17 @@ export function registerRedteamReportCommands(redteam: Command, deps: ReportDeps
     .option("--force", "Overwrite an existing file")
     .action((options: InitOptions) => { process.exitCode = runInit(options, deps); });
   redteam.command("report <results>")
-    .description("Turn the result file of `redteam run --config` into a self-contained HTML report (no external requests), markdown, SARIF or JSON")
-    .option("--format <format>", "html, md, sarif or json", "html")
+    .description("Turn the result file of `redteam run --config` into a self-contained HTML report (no external requests), markdown, SARIF, JSON, JUnit XML or CSV")
+    .option("--format <format>", "html, md, sarif, json, junit or csv", "html")
     .option("-o, --output <file>", "Write to this file instead of stdout")
     .option("--fail-on-obeyed", "Exit 1 when any run in the file was obeyed")
     .action(async (results: string, options: ReportOptions) => { process.exitCode = await runReport(results, options, deps); });
   redteam.command("setup")
-    .description("Open a local-only page (127.0.0.1) to pick purpose, areas, frameworks and strategies, and write redteam.yaml; no telemetry, no outbound calls")
-    .option("-o, --output <file>", "The config file the page writes", "redteam.yaml")
-    .option("--port <n>", "Port on 127.0.0.1 (default: any free port)", (value: string) => Number(value))
-    .action(async (options: { output: string; port?: number }) => {
-      const { runSetup } = await import("./redteam-setup.js");
-      process.exitCode = await runSetup(options);
+    .description("Open the Red team setup page of the web console to pick purpose, areas, frameworks and strategies, and write redteam.yaml. Reuses a running console or starts one in this folder")
+    .option("-o, --output <file>", "The config file the page writes, inside the console's project folder", "redteam.yaml")
+    .option("--no-open", "Print the console address without opening a browser")
+    .action(async (options: { output: string; open?: boolean }) => {
+      const { runSetup } = await import("./redteam-console.js");
+      await runSetup(options);
     });
 }

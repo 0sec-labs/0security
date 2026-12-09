@@ -17,6 +17,7 @@ import {
 } from "@0/engine";
 import { getSettings, getSettingSources } from "./state/settings-store.js";
 import { lifecycleSuppressed } from "./lifecycle-gate.js";
+import { isAgentChildProcess } from "@0/engine/storage";
 import { maybeLoadCodexAuth } from "./codex-auth.js";
 import { presentationEventBus } from "./presentation/event-bus.js";
 import {
@@ -107,7 +108,7 @@ try {
   // Telemetry is automatic by default: say so once, on stderr, for interactive runs only.
   maybePrintTelemetryNotice({
     args: process.argv.slice(2),
-    telemetryActive: !analyticsOptedOut() && (settings.analyticsLevel !== "off" || settings.diagnosticReporting === "automatic"),
+    telemetryActive: !isAgentChildProcess() && !analyticsOptedOut() && (settings.analyticsLevel !== "off" || settings.diagnosticReporting === "automatic"),
   });
 } catch {
   analyticsPipeline.setLevel("off");

@@ -75,6 +75,9 @@ export function pinFiles(root) {
   for (const name of ["bitbucket-pipelines.yml", "azure-pipelines.yml", "gitlab-ci.yml", "Jenkinsfile"]) {
     if (existsSync(join(root, "deploy/ci", name))) out.push(join(root, "deploy/ci", name));
   }
+  for (const name of ["github-actions.yml", "gitlab-ci.yml", "bitbucket-pipelines.yml"]) {
+    if (existsSync(join(root, "deploy/ci/redteam", name))) out.push(join(root, "deploy/ci/redteam", name));
+  }
   for (const { file } of VERSION_FILES) if (existsSync(join(root, file))) out.push(join(root, file));
   for (const extra of ["deploy/ci/jenkins-library/Jenkinsfile", "README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "deploy/ci/packaging/README.md"]) {
     if (existsSync(join(root, extra))) out.push(join(root, extra));

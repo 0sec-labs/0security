@@ -1,0 +1,83 @@
+/**
+ * Scan-wide sharing of the bash egress proxy (egress-proxy.ts).
+ *
+ * One proxy serves a whole audit tree: every executor that shares an `AuditWorkerTree` (the root and its delegated children)
+ * leases the same listener, and the last lease to be released stops it. The proxy starts lazily on the first bash call, so a
+ * run that never shells out never opens a socket.
+ *
+ * It runs only when asked: `ZERO_EGRESS_PROXY=floor|strict`, or the host declared a scope on the tool context
+ * (`ToolContext.egressScope`). Without either, bash is unchanged, because a default floor would break `npm install` and any
+ * scan of a private-range target. When it runs, the scan target's own host is always allowed.
+ */
+import { diag } from "../diagnostics/channel.js";
+import { startEgressProxyFromConfig, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
+
+export interface EgressLeaseHost {
+  target: string;
+  egressScope?: readonly string[];
+  egressAllowHosts?: readonly string[];
+}
+
+interface SharedProxy { proxy: Promise<EgressProxy | undefined>; leases: Set<EgressLease> }
+const shared = new WeakMap<object, SharedProxy>();
+
+export function egressProxyWanted(host: Pick<EgressLeaseHost, "egressScope">, env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase();
+  return flag === "floor" || flag === "strict" || (host.egressScope?.length ?? 0) > 0;
+}
+
+/** `host[:port]` of the scan target when it is a URL, host or host:port; undefined for a folder, repo or free text. */
+export function targetHostEntry(target: string): string | undefined {
+  const text = target.trim();
+  if (!text || /\s/.test(text)) return undefined;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
+    if (!url.hostname || !/^[a-z0-9.[\]:_-]+$/i.test(url.hostname) || !/[.:]|^localhost$/i.test(url.hostname)) return undefined;
+    return url.port ? `${url.hostname}:${url.port}` : url.hostname;
+  } catch { return undefined; }
+}
+
+export class EgressLease {
+  private released = false;
+  constructor(
+    private readonly key: object,
+    private readonly host: EgressLeaseHost,
+    private readonly audit: (decision: EgressDecision) => void,
+    private readonly env: NodeJS.ProcessEnv = process.env,
+  ) {}
+
+  /** Proxy environment for a bash child, or {} when the proxy is not wanted or failed to start. */
+  async shellEnv(): Promise<Record<string, string>> {
+    if (this.released || !egressProxyWanted(this.host, this.env)) return {};
+    let entry = shared.get(this.key);
+    if (!entry) {
+      const target = targetHostEntry(this.host.target);
+      const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
+      created.proxy = startEgressProxyFromConfig({
+        scope: this.host.egressScope,
+        allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])],
+        env: this.env,
+        onDecision: decision => {
+          if (decision.decision === "deny") {
+            diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
+          }
+          const sink = created.leases.values().next().value;
+          try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
+        },
+      }).catch(() => undefined);
+      shared.set(this.key, entry = created);
+    }
+    entry.leases.add(this);
+    const proxy = await entry.proxy;
+    return proxy ? { ...proxy.env } : {};
+  }
+
+  async release(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
+    const entry = shared.get(this.key);
+    if (!entry?.leases.delete(this) || entry.leases.size > 0) return;
+    shared.delete(this.key);
+    await (await entry.proxy)?.stop().catch(() => undefined);
+  }
+}

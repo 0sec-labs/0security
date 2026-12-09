@@ -24,6 +24,7 @@ import { parseFindingBusinessContext, compareFindingsByBusinessContext } from "@
 import { appendSuppression, buildSuppression, type SuppressWriteFlags } from "./findings-suppress-write.js";
 import { adjustmentFor, contextScore, describeAdjustment, findingPath } from "../business-context.js";
 import { contextOptionsOf, CONTEXT_FLAG_HELP, loadContextFor, REPOSITORY_FLAG_HELP, type LoadedContext } from "../business-context-load.js";
+import { openReadDatabase } from "../read-database.js";
 
 type FindingsListOptions = {
   dbPath?: string;
@@ -164,11 +165,12 @@ function resolveFindingByPrefix(rows: FindingRow[], id: string): FindingRow | un
 }
 
 /** Opens the database that holds this finding (scans keep one database per run); the shared one when none does. */
-async function openDatabaseHolding(id: string, selectedDbPath?: string): Promise<{ db: osecDB; dbPath: string | undefined }> {
-  if (selectedDbPath) return { db: new osecDB(selectedDbPath), dbPath: selectedDbPath };
-  if (listOsecRunDatabasePaths().length === 0) return { db: new osecDB(), dbPath: undefined };
+async function openDatabaseHolding(id: string, selectedDbPath?: string, readOnly = false): Promise<{ db: osecDB; dbPath: string | undefined }> {
+  const open = (path?: string): osecDB => readOnly ? openReadDatabase(path) : new osecDB(path);
+  if (selectedDbPath) return { db: open(selectedDbPath), dbPath: selectedDbPath };
+  if (listOsecRunDatabasePaths().length === 0) return { db: open(), dbPath: undefined };
   const source = await new FindingsService({ sharedDbPath: resolveOsecDbPath(), listPaths: listOsecRunDatabasePaths }).sourceOfFinding(id, { prefix: true });
-  return { db: new osecDB(source?.id), dbPath: source?.id };
+  return { db: open(source?.id), dbPath: source?.id };
 }
 
 function triageColor(status?: string | null) {
@@ -287,7 +289,7 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
     for (const family of selected) groups.push({ fingerprint: family.key, latest: family.latest as FindingRow, count: family.count, scans: family.scanCount });
   } else {
     for (const dbPath of dbPaths) {
-      const db = new osecDB(dbPath);
+      const db = openReadDatabase(dbPath);
       try {
         if (opts.all) rows.push(...(db.listFindingsBySeverity({ ...filters, limit: queryLimit }) as FindingRow[]).filter(wanted));
         else for (const family of db.listFindingFamiliesBySeverity({ ...filters, limit: queryLimit }).filter(entry => wanted(entry.latest as FindingRow))) groups.push({ fingerprint: family.key, latest: family.latest as FindingRow, count: family.count, scans: family.scanCount });
@@ -408,7 +410,7 @@ export function registerFindingsCommand(program: Command): void {
     .option("--json", "Print JSON")
     .action(async (id: string, opts: { dbPath?: string; json?: boolean; context?: string; repository?: string }, command: Command) => {
       const context = await loadContextFor(contextOptionsOf(opts, command));
-      const { db, dbPath: selectedDbPath } = await openDatabaseHolding(id, resolveDbPath(opts, command));
+      const { db, dbPath: selectedDbPath } = await openDatabaseHolding(id, resolveDbPath(opts, command), true);
 
       try {
         const all = db.listFindings({ limit: 5000 }) as FindingRow[];

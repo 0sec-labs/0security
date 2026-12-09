@@ -26,6 +26,8 @@ export type ClaimRequest = {
   scanId: string;
   /** Worker's git HEAD; refused when the scan recorded a different one. */
   gitHead?: string;
+  /** Batches this caller has finished with for now (a ceiling hit, a timeout, units left unopened): they stay pending for `--resume` but are not handed out again. */
+  excludeBatches?: ReadonlySet<number>;
   nowMs?: number;
 };
 
@@ -91,7 +93,17 @@ export type ResultResponse = {
   unitsMarkedReviewed: boolean;
 };
 
+/** The money one run may spend. Defaults to the scan's own budget and spend, which is right for a first run. */
+export type BudgetPool = {
+  /** This run's `--budget`: a resumed run gets its own, as an inline run does. */
+  totalUsd: number;
+  /** What the scan had already spent when this run began; only spend above it counts against `totalUsd`. */
+  spentBeforeUsd: number;
+};
+
 export type LedgerCoordinatorOptions = {
+  /** Budget this coordinator hands out. Claim reserves a share of it and a result commits the real cost, so workers never check it themselves. */
+  budgetPool?: BudgetPool;
   /** Lease lifetime in ms (default: --batch-timeout 900s + 120s grace). */
   leaseTtlMs?: number;
   /** Per-batch spending ceiling in USD; defaults to a fraction of the scan budget (see defaultCeiling). */
@@ -188,6 +200,7 @@ export class LedgerCoordinator {
   readonly #ledger: CoverageLedger;
   readonly #leaseTtlMs: number;
   readonly #batchCeilingUsd: number | undefined;
+  readonly #pool: BudgetPool | undefined;
   readonly #minBatchUsd: number;
   readonly #maxAttempts: number;
   readonly #overrun: number;
@@ -198,6 +211,7 @@ export class LedgerCoordinator {
     this.#ledger = ledger;
     this.#leaseTtlMs = options.leaseTtlMs ?? defaultLeaseTtlMs();
     this.#batchCeilingUsd = options.batchCeilingUsd;
+    this.#pool = options.budgetPool;
     this.#minBatchUsd = Math.max(0, options.minBatchBudgetUsd ?? DEFAULT_MIN_BATCH_BUDGET_USD);
     this.#maxAttempts = Math.max(1, Math.floor(options.maxUnitAttempts ?? DEFAULT_MAX_UNIT_ATTEMPTS));
     this.#overrun = Math.max(1, options.costOverrunFactor ?? DEFAULT_COST_OVERRUN_FACTOR);
@@ -285,6 +299,7 @@ export class LedgerCoordinator {
       const live = this.#ledger.activeLeases(input.scanId);
       const leasedBatches = new Set(live.map(lease => lease.batch));
       const groups = pendingByBatch(this.#ledger.units(input.scanId));
+      for (const batch of input.excludeBatches ?? []) groups.delete(batch);
       if (groups.size === 0) return { claim: null, reason: live.length > 0 ? "all_leased" : "no_pending" };
       const nextBatch = [...groups.keys()].sort((a, b) => a - b).find(batch => !leasedBatches.has(batch) && (pinned?.batch === undefined || batch === pinned.batch));
       if (nextBatch === undefined) return { claim: null, reason: "all_leased" };
@@ -296,11 +311,12 @@ export class LedgerCoordinator {
         || (pinned?.minBudgetUsd !== undefined && (!Number.isFinite(pinned.minBudgetUsd) || pinned.minBudgetUsd < 0))) bad("Invalid pinned source budget.");
       const reserved = live.reduce((sum, lease) => sum + lease.budgetShareUsd, 0);
       const remainingBatches = [...groups.keys()].filter(batch => !leasedBatches.has(batch)).length;
-      const remaining = Math.max(0, scan.budgetUsd - scan.spentUsd);
+      const totalUsd = this.#pool?.totalUsd ?? scan.budgetUsd;
+      const remaining = Math.max(0, totalUsd - (scan.spentUsd - (this.#pool?.spentBeforeUsd ?? 0)));
       const room = Math.max(0, remaining - reserved);
       // Left minus live shares, divided by batches not started, then capped like batchBudget.
       const even = remainingBatches > 0 ? room / remainingBatches : 0;
-      const ceiling = this.#batchCeilingUsd ?? defaultCeiling(scan.budgetUsd, live.length);
+      const ceiling = this.#batchCeilingUsd ?? defaultCeiling(totalUsd, live.length);
       const budgetShareUsd = batchBudget(pinned?.batch !== undefined ? room : even, Math.min(ceiling, pinned?.maxBudgetUsd ?? Infinity));
       if (budgetShareUsd <= 0 || budgetShareUsd < this.#minBatchUsd || (pinned?.minBudgetUsd !== undefined && budgetShareUsd < pinned.minBudgetUsd)) {
         // Dry only when nothing is left to spend; money held by live leases comes back when they finish.

@@ -26,8 +26,7 @@ import { hookInputForTool } from "./command-hook.js";
 import { classifyToolRisk } from "./destructive-classifier.js";
 import { buildAuthHeaders } from "./prompts.js";
 import { formatTruncated } from "./output-truncation.js";
-import type { osecDB } from "../storage/index.js";
-import { features as featureFlags } from "../config/features.js";
+import { agentChildEnv, type osecDB } from "../storage/index.js";
 import { sanitizedEnv } from "../shared/sanitized-env.js";
 import { packToolNames, resolvePacks } from "./toolset.js";
 import { listSkillSummaries, getSkillById, matchTriggers, loadSkillRegistry } from "./skills/index.js";
@@ -40,8 +39,9 @@ import type { ToolHealthSummary } from "./tool-health.js";
 import { AuditWorkerTree } from "./worker-tree.js";
 import { MCP_TOOL_PREFIX } from "./mcp-adapt.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME, formatToolCatalog, formatLoadResult } from "./deferred-tools.js";
-import { TOOL_DEFINITIONS } from "./tools/index.js";
+import { getToolsForRole, TOOL_DEFINITIONS } from "./tools/index.js";
 import { TOOL_DISPATCH } from "./tools/dispatch.js";
+import { EgressLease } from "./egress-lease.js";
 import { runCodeIndexTool } from "./tools/code-index.js";
 import { type ToolExecutorCheckpoint } from "./tools/agent-args.js";
 import { resolveBashWallclockCeilingMs, runBashWithWallclock } from "./tools/exec-helpers.js";
@@ -53,6 +53,7 @@ import { strReplace } from "./tools/str-replace.js";
 import { webSearch } from "./tools/web-search-exec.js";
 import { askOperator } from "./tools/ask-operator-exec.js";
 import { createSubagentHost, type SubagentOps } from "./tools/subagent-host.js";
+import { cliBridgeEnabled, registerCliBridge, type CliBridgeOptions, type CliBridgeRegistration } from "./cli-bridge.js";
 
 // ── Tool registry (0#611) ──
 // The per-tool ToolDefinition objects now live in per-domain modules under
@@ -102,6 +103,14 @@ export class ToolExecutor {
     tool: "finding", category: "error", message: `finding hook ${hook.id} failed: ${error instanceof Error ? error.message : String(error)}`,
   }));
 
+  /** Per-agent loopback bridge behind `0 finding` / `0 agent` (cli-bridge.ts); `attachCliBridge` runs in the agent's own async context, `cleanup()` disposes it. */
+  private _cliBridge: CliBridgeRegistration | undefined;
+  private readonly _egress: EgressLease; // scan-wide bash egress proxy lease (egress-lease.ts); off unless configured
+  async attachCliBridge(options: CliBridgeOptions = {}): Promise<boolean> {
+    if (!this._cliBridge && cliBridgeEnabled()) this._cliBridge = await registerCliBridge(this, { allowedTools: () => this.ctx.workerPolicy?.allowedTools,
+      canDelegate: () => !this.ctx.workerTree || this._workerTree.canDelegate(this.ctx.scanId), ...options }).catch(() => undefined);
+    return this._cliBridge !== undefined;
+  }
   /** Register an extra post-persist finding hook on this executor (feature wiring and tests). */
   registerFindingHook(hook: FindingHook): void {
     this.findingHooks.register(hook);
@@ -178,6 +187,7 @@ export class ToolExecutor {
     this.findingHooks.registerAll(builtinFindingHooks);
     this._workerTree = ctx.workerTree ?? new AuditWorkerTree(ctx.scanId);
     this._ownsWorkerTree = ctx.workerTree === undefined;
+    this._egress = new EgressLease(this._workerTree, ctx, d => this.persistToolArtifact("egress_proxy", { ...d }));
     this._workerFindings = ctx.workerTree ? (ctx.workerFindings ?? ctx.findings) : ctx.findings;
     this._toolHealth =
       ctx.toolHealth ??
@@ -304,6 +314,8 @@ export class ToolExecutor {
   /** Clean up background workers and processes. Call when the agent loop ends. */
   async cleanup(): Promise<void> {
     this.removeBashSpillDir();
+    await this._cliBridge?.dispose().catch(() => undefined);
+    this._cliBridge = undefined; await this._egress.release();
     if (this._ownsWorkerTree) await this._workerTree.close();
   }
 
@@ -315,7 +327,7 @@ export class ToolExecutor {
    * call persists. Restored (not just cleared) on exit so a nested dispatch
    * can't strand a stale id.
    */
-  async execute(call: ToolCall, opts?: { correlationId?: string; signal?: AbortSignal; assertAuthority?: () => void; preapproved?: boolean }): Promise<ToolResult> {
+  async execute(call: ToolCall, opts?: { correlationId?: string; signal?: AbortSignal; assertAuthority?: () => void; preapproved?: boolean; bridge?: boolean }): Promise<ToolResult> {
     const inherited = this._executionContext.getStore();
     const signal = opts?.signal ?? inherited?.signal;
     const ownAuthority = opts?.assertAuthority;
@@ -329,7 +341,8 @@ export class ToolExecutor {
       assertAuthority?.();
       if (call.name === "web_search" && this.ctx.webSearchEnabled === false) return { success: false, output: null, error: "Web search is disabled for this chat." };
       if (!isWorkflowAgentToolAllowed(call.name)) return { success: false, output: null, error: `Tool "${call.name}" is not allowed in this workflow phase` };
-      if (this.ctx.workerTree && this.ctx.delegationTools &&
+      // A bridge call (`0 finding` / `0 agent`) stands for a tool the core list does not advertise; the bridge routes and worker policy gate it.
+      if (!opts?.bridge && this.ctx.workerTree && this.ctx.delegationTools &&
           !this.ctx.delegationTools.some(tool => tool.name === call.name)) {
         return { success: false, output: null, error: `Tool "${call.name}" is not available to this delegated agent` };
       }
@@ -516,13 +529,13 @@ export class ToolExecutor {
     const timeoutMs = Math.min(requestedMs, ceilingMs);
 
     // A script of an enabled, approved extension gets its declared and approved variables (a connector's stored token
-    // included) and nothing else; the value never comes back (see runBashWithWallclock `redact`).
+    // included) and nothing else; the value never comes back (see runBashWithWallclock `redact`). Every child is ZERO_DB_ROLE=agent-child: it may read the scan's database, never become a second writer.
     const cwd = this.ctx.scopePath ?? this.ctx.workspaceRoot;
     const extensionRun = this.ctx.extensionRuns?.prepare(command, { cwd });
     if (extensionRun && !extensionRun.ok) return { success: false, output: null, error: `bash refused: ${extensionRun.error}` };
-    const env = extensionRun
+    const env = agentChildEnv(extensionRun
       ? extensionRun.env
-      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars() };
+      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...this._cliBridge?.env, ...await this._egress.shellEnv() }) as Record<string, string>;
 
     // The command the OPERATOR asked for (the value may have been rewritten by
     // auth-header injection above; the card shows the model's original intent).
@@ -1172,20 +1185,4 @@ export class ToolExecutor {
   }
 }
 
-// ── Helper: get tools for a specific agent role ──
-
-/** The one tool list every thread, child run and sentinel turn gets: all registered tools. */
-export function getToolsForRole(opts?: { webSearchEnabled?: boolean }): ToolDefinition[] {
-  const webSearch = opts?.webSearchEnabled ?? featureFlags.webSearch;
-  const packTools = packToolNames();
-  return filterWorkflowAgentTools(Object.keys(TOOL_DEFINITIONS)
-    .filter((name) => webSearch || name !== "web_search")
-    // Pack tools (code-index) are never in the default list; a loaded skill that declares the pack adds them.
-    .filter((name) => !packTools.has(name))
-    .map((name) => TOOL_DEFINITIONS[name]));
-}
-
-/** Definitions of every tool that only a skill pack can advertise. */
-export function getPackToolDefinitions(): ToolDefinition[] {
-  return [...packToolNames()].filter((name) => Object.hasOwn(TOOL_DEFINITIONS, name)).map((name) => TOOL_DEFINITIONS[name]!);
-}
+export { getPackToolDefinitions, getToolsForRole } from "./tools/index.js";

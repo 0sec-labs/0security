@@ -1,7 +1,7 @@
-import { osecDB } from "@0/engine/storage";
 import { findingTotals, type Finding, type ScanReport } from "@0/engine/shared";
 import { loadFindingFocus } from "../finding-focus.js";
 import { ciReportProvenance } from "../ci-report-provenance.js";
+import { openReadDatabase } from "../read-database.js";
 class ReportArtifactError extends Error { constructor(message: string, readonly statusCode: number) { super(message); } }
 
 function summary(findings: Finding[], totalAttacks = 0): ScanReport["summary"] {
@@ -16,7 +16,7 @@ export function emptyFindingSnapshot(): ScanReport {
 const LEGACY_NOTE = "Export reconstructed from retained scan rows. The original report warnings and review checks were not retained in this legacy record.";
 /** Legacy scan rows retain findings but may not retain the complete original report. */
 export function retainedScanSnapshot(scanId: string, dbPath?: string, original?: ScanReport): ScanReport {
-  const db = new osecDB(dbPath);
+  const db = openReadDatabase(dbPath);
   try {
     const scan = db.getScan(scanId);
     if (!scan) throw new ReportArtifactError("Scan not found.", 404);
@@ -99,7 +99,7 @@ export function mergeFindingSnapshots(snapshots: ScanReport[]): ScanReport {
 
 export function retainedFindingSnapshot(ids: string[], dbPath?: string): ScanReport {
   if (!ids.length || ids.length > 500) throw new ReportArtifactError("Select between one and 500 findings to export.", 400);
-  const db = new osecDB(dbPath);
+  const db = openReadDatabase(dbPath);
   try {
     const findings: Finding[] = [];
     const scanIds = new Set<string>();

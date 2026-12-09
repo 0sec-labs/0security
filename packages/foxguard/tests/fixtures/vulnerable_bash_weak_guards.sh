@@ -48,3 +48,38 @@ guard_then_shift() {
   shift
   rm -rf -- "$1" # FLAG bash/taint-path-traversal
 }
+
+resolved_without_a_check() {
+  local p
+  p=$(realpath -- "$1")
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}
+
+resolved_check_on_another_variable() {
+  local p
+  p=$(realpath -- "$1")
+  [[ "$2" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}
+
+resolved_check_is_a_substring() {
+  local p
+  p=$(realpath -- "$1")
+  [[ "$p" == *scratch/* ]] || return 1
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}
+
+readlink_without_f() {
+  local p
+  p=$(readlink -- "$1")
+  [[ "$p" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}
+
+resolved_then_overwritten() {
+  local p
+  p=$(realpath -- "$1")
+  p="$2"
+  [[ "$p" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}

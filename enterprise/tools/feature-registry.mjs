@@ -31,4 +31,5 @@ export const FEATURE_REGISTRY = [
   { name: "audit-export", label: "audit log export", gates: "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.", honouredBy: ["cli"], limits: [] },
   { name: "siem-push", label: "the SIEM push", gates: "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.", honouredBy: ["cli"], limits: [] },
   { name: "audit-anchor", label: "audit timestamp anchoring", gates: "Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority you configure (`0security config audit-anchor`). Verifying a receipt stays free and offline.", honouredBy: ["cli"], limits: [] },
+  { name: "framework-packs", label: "signed framework packs", gates: "Loading signed regulatory framework packs (FINMA, DORA, Swiss FADP) for red-team coverage and compliance reports.", honouredBy: ["cli"], limits: [] },
 ];

@@ -18,6 +18,8 @@ const UNFILTERED_FINDINGS_ROUTES: readonly RegExp[] = [
   /^\/api\/scans\/[^/]+\/export$/,
   /^\/api\/findings\/[^/]+\/impact-assessment$/,
   /^\/api\/v1\/presentation\/events$/,
+  // Saved red-team runs of the project folder are not tied to a repository scope.
+  /^\/api\/redteam(?:\/|$)/,
 ];
 
 export function scopedRouteDenied(pathname: string): boolean {

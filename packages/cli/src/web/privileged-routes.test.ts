@@ -118,6 +118,8 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/findings/f1/impact-assessment", engine: true, why: "remote artifacts impact note" },
   { method: "DELETE", path: "/api/findings/f1/impact-assessment", engine: true, why: "remote artifacts impact note" },
   { method: "POST", path: "/api/control/reset-database", engine: false, why: "wipes the database" },
+  { method: "POST", path: "/api/redteam/setup", engine: false, why: "writes redteam.yaml into the host's project folder" },
+  { method: "POST", path: "/api/redteam/setup/preview", engine: false, why: "setup form preview; browser page only" },
   { method: "POST", path: "/api/control/repair-worker", engine: false, why: "ssh reconnect/redeploy" },
   { method: "POST", path: "/api/workers/deploy", engine: false, why: "ssh/lima deployment executes remote commands" },
   { method: "POST", path: "/api/workers/b1/stop", engine: false, why: "stops a managed worker" },
@@ -143,7 +145,7 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/team/conversations/c1/title", engine: false, why: "team state" },
   { method: "POST", path: "/api/some-future-route", engine: false, why: "unclassified mutating routes default to browser-only" },
 ];
-const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access"];
+const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access", "/api/redteam/runs", "/api/redteam/compare", "/api/redteam/setup/options"];
 
 describe("engine bearer on routes outside /api/console", () => {
   it("is default-deny for every mutating /api route except the justified allowlist", () => {
@@ -165,7 +167,7 @@ describe("engine bearer on routes outside /api/console", () => {
     for (const row of API_TABLE) expect(privilegedRouteDenial(row.path, row.method, browser), `${row.method} ${row.path}`).toBeNull();
   });
   it("fails when a handler exposes a top-level /api segment that is not classified", () => {
-    const classified = new Set(["console", "dashboard", "scans", "findings", "finding-family", "events", "v1", "work", "workflow-engine", "control", "workers", "skills", "engagements", "findings-access", "backends", "backend", "team", "webhooks"]);
+    const classified = new Set(["console", "dashboard", "scans", "findings", "finding-family", "events", "v1", "work", "workflow-engine", "control", "workers", "skills", "engagements", "findings-access", "backends", "backend", "team", "webhooks", "redteam"]);
     const files = ["../commands/dashboard.ts", "dashboard-api.ts", "team-web.ts", "team-setup.ts", "team-presence-stream.ts", "backend-connections.ts", "findings-access-tokens.ts", "finding-impact.ts"];
     const found = new Set<string>();
     for (const file of files) {

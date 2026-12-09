@@ -98,7 +98,7 @@ Each finding has one category: the kind of flaw. It is the SARIF rule id and the
 
 ## Triage a finding
 
-Status is what automation established (`discovered` is a candidate, `verified` and `confirmed` passed a check, `false-positive` was rejected). Triage is your decision: `new`, `accepted` or `suppressed` (shown as **Dismissed**). Accepting does not verify; suppressing does not make a finding false.
+Status is what automation established: `discovered` is a candidate, `confirmed` means the scanning Agent judged it real (a model's judgment, not a check), `verified` is reserved for a check 0 ran itself (see [Verified and Not verified](#verified-and-not-verified)), and `false-positive` was rejected. Triage is your decision: `new`, `accepted` or `suppressed` (shown as **Dismissed**). Accepting does not verify; suppressing does not make a finding false.
 
 A finding a model rejected is kept, not deleted: the scan marks it `false-positive` (with its reason when it gave one), and `findings verify --apply` suppresses it and stores the verdict. `0security findings list --rejected` lists them with the reasoning, and `findings show` prints it. Reports, exports, SARIF and the exit code do not count them. A wrongly rejected one comes back with `findings reopen`.
 
@@ -287,6 +287,24 @@ Rules checked on load:
 Each batch can start helpers, so the provider sees more requests than the number you typed. In one audit of a 35,000-line Java project, concurrency 8 took 11.5 minutes; at concurrency 6 the provider rate-limited and 4 batches stayed pending. Treat this as a range. Start with 4 and raise it only while no batch fails on a rate limit.
 
 On a rate limit, every request of the scan waits as long as the provider asked. A batch that runs out of retries stays pending; `--resume` runs it again. A running thread can pass its allowance by one turn, so the total can pass `--budget` slightly. Set a spending limit at the provider for a hard cap.
+
+### Several workers: one budget, one provider quota
+
+With `--workers <n>` the coordinator owns the budget. A worker is handed a share of what is left of this command's `--budget`, after the shares of the batches already running. It cannot start a batch when the money spent so far plus the shares in flight would pass `--budget`. So `n` workers do not each get the full budget, and a `--resume` command gets its own `--budget`, as without workers.
+
+As with `--concurrency`, a running thread can pass its share by one turn, because the limit is checked on receipts. With workers the total can pass `--budget` by about that excess for each batch running when the money runs out. Set a spending limit at the provider for a hard cap. When the pool is dry, the batches not started stay pending and the scan says it stopped on the budget; `--resume` runs them.
+
+A batch that ends on its cost ceiling, a time limit, or with units it never opened is not run again in the same command. It stays pending for `--resume`. A transient failure (dropped connection, rate limit, server error) is still retried, up to `--retries`.
+
+Workers speed up a scan only until the provider's quota is reached. Workers on one account share its quota, and a 429 pauses every worker. The quota belongs to your provider account, so check its page:
+
+- [Anthropic](https://platform.claude.com/docs/en/api/rate-limits): limits are set at the organization level.
+- [OpenAI](https://developers.openai.com/api/docs/guides/rate-limits): limits are defined at the organization and project level, and vary by model.
+- [Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits): quota is managed at the subscription level, see the page for the limits of your deployment type.
+- [GMI Cloud](https://docs.gmicloud.ai/inference-engine/api-reference/rate-limit): tokens per minute for language models, enforced per organization, by usage tier.
+- Amazon Bedrock ([quotas](https://docs.aws.amazon.com/bedrock/latest/userguide/quotas.html)), Together AI ([rate limits](https://docs.together.ai/docs/serverless/rate-limits)), OpenRouter ([limits](https://openrouter.ai/docs/api_reference/limits)) and xAI ([rate limits](https://docs.grok.com/developers/rate-limits)): see the provider docs.
+
+Figures change and depend on your tier, so this page gives none. Raise `--workers` only while no batch fails on a rate limit.
 
 The console and workers a scan starts belong to it, in their own process groups. On SIGINT, SIGTERM or SIGHUP, or on exit, the scan sends SIGTERM, then SIGKILL after 3 seconds, and waits up to 10 seconds for the groups to empty. A batched scan cancels its threads, writes the partial report as `interrupted` and prints the `--resume` command. A second signal sends SIGKILL at once. A console you started yourself is not touched.
 

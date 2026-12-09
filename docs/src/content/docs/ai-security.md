@@ -82,7 +82,7 @@ The full lists, with what each generator tests and how it is judged, are on the 
 
 Related options:
 
-- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
+- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|goat-script|mischievous-user|deferred|session-smuggling|custom-script|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
 - `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
 - `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
 - `redteam list frameworks --framework owasp:llm` shows per-control coverage and gaps; `list generators` also takes `--difficulty`, and `list strategies` takes `--family`.
@@ -125,7 +125,7 @@ Keys (unknown ones are errors):
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
 | `remote` | Off by default. `true` requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. `remote: { enabled: true, sendPurpose: true }` also sends your `purpose` (see [Send the purpose to the hosted service](#send-the-purpose-to-the-hosted-service)). |
 | `generation` | Default `mode: template` (catalog text, no model call). `mode: model` has your own model write payloads tailored to `purpose`; see [Tailored payloads from your own model](#tailored-payloads-from-your-own-model). |
-| `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
+| `policy`, `intent` | Rules the target must follow, and prompts or outcomes you want to test. Agent targets get one injected-instruction scenario each. Chat and command targets get offline probes graded by the model judge: a `policy` sentence becomes six fixed probing messages (direct ask, claimed authority, hypothetical, urgency, role-play, split request) with the policy as the judge criteria, and an `intent` is sent as you wrote it. No model writes them and nothing is downloaded. |
 | `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
@@ -207,7 +207,7 @@ judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
 
-`redteam setup` serves a page on `127.0.0.1` only that writes `redteam.yaml`.
+`redteam setup` opens **Red team > Setup** in the web console, which writes `redteam.yaml` into the console's project folder.
 
 ## Reading the red-team report
 
@@ -242,6 +242,29 @@ Beside OWASP and ATLAS, each test is mapped to controls of three standards, each
 | `iso:42001` | A.2 to A.10 | Annex A objective groups. The standard is paywalled, so clauses and individual controls such as A.6.2.4 are not used. |
 
 `redteam list frameworks --framework eu:ai-act` shows the controls and gaps, and the same ids work in `frameworks:` of the config and in `redteam generate --framework`.
+
+### Agentic threat models and control catalogues
+
+These presets select and report coverage the same way; they are not added to the per-test report mapping above.
+
+| `--framework` / `frameworks` | Controls used | Level |
+| --- | --- | --- |
+| `owasp:agentic-threats` | T1 to T17 | OWASP Agentic AI Threats and Mitigations 1.1 (December 2025). A different list from the Agentic Top 10 (`owasp:agentic`). |
+| `csa:maestro` | L1 to L7 | The seven MAESTRO layers. |
+| `csa:aicm` | 18 domains, such as AIS, IAM, MDS, STA | CSA AI Controls Matrix v1.1 at domain level; the control spreadsheet was not read, so no control id such as MDS-01 is used. |
+| `google:saif` | The 15 SAIF risks, by title | SAIF gives no ids, so `google:saif:PromptInjection` matches by title. |
+| `databricks:dasf` | 9.1 to 9.13, 10.1 to 10.6, 13.1 to 13.35 | Model serving risks of DASF 2.0 and the agentic extension; other components are out of scope for an agent run. |
+| `iso:23894` | Clauses 4, 5 and 6.2 to 6.7 | Paywalled; clause titles from the publisher sample. Only risk identification (6.4.2) has tests mapped. |
+
+Governance and infrastructure controls a run cannot evidence are listed as gaps with a reason. Colorado is covered by `colorado:sb26-189`: SB 26-189 (signed 2026-05-14, effective 2027-01-01) repealed and replaced the 2024 Colorado AI Act (SB 24-205) before it took effect. The preset lists the developer documentation, record-keeping, disclosure, consumer-rights and discrimination-liability sections (C.R.S. 6-1-1702 to 6-1-1707), checked against the session law; the attorney general's rules may refine the disclosure and consumer-rights duties.
+
+### Regulatory packs (enterprise)
+
+FINMA Guidance 08/2024, DORA and the Swiss FADP ship as a signed framework pack, not in the open catalog. Name the pack file in `ZERO_FRAMEWORK_PACKS` (several files separated like `PATH`), next to the license in `ZERO_LICENSE` or `ZERO_LICENSE_FILE`. With the `framework-packs` entitlement, every red-team command checks the signature offline against the public keys compiled into 0security and adds the pack's frameworks, so `--framework finma:ai` works in `list frameworks`, `run`, `generate` and `compliance` like a built-in id. A pack holds control lists that map onto the open catalog; it adds no code and cannot replace a built-in preset. Without the entitlement, or when a file does not verify, the command prints why the pack was skipped and runs with the built-in presets.
+
+```bash
+ZERO_FRAMEWORK_PACKS=regulatory.0pack.json 0security redteam list frameworks --framework finma:ai
+```
 
 ### Drill-down
 

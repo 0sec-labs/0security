@@ -31,6 +31,7 @@ export const FORBIDDEN_EDGES = [
 export const ALLOWED_DEEP = [
   { prefix: "@0/engine/dist/report-formatters/", only: ["cli"] }, // cli/src/formatters re-export these
   { prefix: "@0/engine/dist/agent/skills/", only: ["cli"] }, // skills registry tests
+  { prefix: "@0/engine/dist/agent/cli-bridge.js", only: ["cli"] }, // agent-bridge tests run the CLI client against the real engine bridge
   // Browser-safe leaf modules, served by the engine's `./shared/*` export. The `@0/engine/shared` barrel also re-exports
   // node:fs/os/path users (paths.ts, constants.ts) that cannot be bundled for the browser, so web imports the leaves.
   { prefix: "@0/engine/shared/", only: ["web"] },

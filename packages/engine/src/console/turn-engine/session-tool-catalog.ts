@@ -27,7 +27,7 @@ export function createSessionToolCatalog(options: {
   const toolset = config.tools === undefined ? resolveToolset({ explicit: config.toolset, surfaceDefault: "core" }) : "full";
   // Pack tools are not in the default list: core holds them back until a skill loads the pack, full (opt-in) advertises them.
   const tools = toolset === "full" && config.tools === undefined ? [...roleTools, ...getPackToolDefinitions()] : roleTools;
-  const corePartition = toolset === "core" ? partitionForToolset([...roleTools, ...getPackToolDefinitions()], "core") : undefined;
+  const corePartition = toolset === "core" ? partitionForToolset([...roleTools, ...getPackToolDefinitions()], "core", { defensiveReview }) : undefined;
   // Pack tools live in their own registry so list_tools/load_tool can never reach them.
   const packTools = new DeferredToolRegistry();
   if (corePartition) {
@@ -203,8 +203,12 @@ export function createSessionToolCatalog(options: {
     refreshInjectedTools();
   }
 
+  const bridgeToolAccess = defensiveReview ? {
+    finding: tools.some(tool => tool.name === "finding"),
+    agent: tools.some(tool => tool.name === "spawn_agent"),
+  } : undefined;
   return {
-    scopedReview, skillReadTool, injectableToolsPresent, refreshInjectedTools, tools,
+    bridgeToolAccess, scopedReview, skillReadTool, injectableToolsPresent, refreshInjectedTools, tools,
     coreSkill: corePartition ? roleTools.find(tool => tool.name === "load_skill") : undefined,
     get nativeTools() { return nativeTools; },
     get networkCapableTools() { return networkCapableTools; },

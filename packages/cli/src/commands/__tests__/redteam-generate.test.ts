@@ -35,7 +35,7 @@ describe("0 redteam generate", () => {
   });
   it("rejects an unknown preset and a preset with no generators", async () => {
     await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:nope" }, harness().deps)).rejects.toThrow(/Unknown framework/);
-    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:api:API3" }, harness().deps)).rejects.toThrow(/maps to no generator/);
+    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:api:API9" }, harness().deps)).rejects.toThrow(/maps to no generator/);
   });
   let mock: MockBrain | undefined;
   afterEach(async () => { await mock?.close(); mock = undefined; });

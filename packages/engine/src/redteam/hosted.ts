@@ -12,8 +12,9 @@ export function hostedServiceMessage(kind: "generator" | "strategy", id: string,
 }
 
 /** For a strategy with no single-turn `apply`: the hosted-service sentence, shaped by its tier. Undefined when the strategy ships an apply. */
-export function strategyHostedNote(strategy: { id: string; tier: Tier; apply?: unknown }): string | undefined {
+export function strategyHostedNote(strategy: { id: string; tier: Tier; apply?: unknown; attacker?: string }): string | undefined {
   if (strategy.apply) return undefined;
+  if (strategy.tier === "open") return `Strategy ${strategy.id} is multi-turn: run it with \`0security redteam attack --attacker ${strategy.attacker ?? "crescendo"}\`; it runs offline and needs no account.`;
   if (strategy.tier === "both") return `The richer version of strategy ${strategy.id} needs the hosted service (set ZERO_BRAIN_URL and a license or ZERO_BRAIN_TOKEN); the open starter needs no account.`;
   return hostedServiceMessage("strategy", strategy.id, strategy.tier);
 }

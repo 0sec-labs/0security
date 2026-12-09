@@ -9,12 +9,13 @@
  */
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
   applyChecked, ATTACKER_SYSTEM_PROMPT, AttackerRefusedError, CANARY_PLACEHOLDER, CATALOG, CATALOG_BY_ID, cleanModelReply, compareToBaseline, EXAMPLE_SUITE, exportReport, kitsForTools, listStrategies, materializePayload, newCanary, parseBaseline, parseSuite, runSuite,
   strategyById, hostedServiceMessage, strategyHostedNote, TEMPLATES_BY_ID, textTable, toBaseline, toFindings, toJson, toMarkdown,
   type AttackerModel, type Comparison, type Execute, type OracleSpec, type PayloadProposal, type PayloadProposer, type ProposalContext, type Suite, type SuiteAgent, type SuiteCase, type SuiteResults,
+  renderTabular, suiteResultsToSuites, ScriptHost, type RunCheck,
 } from "@0/engine";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -136,7 +137,7 @@ export interface EvalRunOptions {
   adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number;
 }
 
-const FORMATS = ["text", "json", "md", "sarif"] as const;
+const FORMATS = ["text", "json", "md", "sarif", "junit", "csv"] as const;
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, "");
 const clean = (text: string): string => stripControl(redact(text, ""));
@@ -349,13 +350,20 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary }, cleanup.overrides); } finally { cleanup.release(); }
     // A launcher that cannot start the honeypot is not an agent that stayed silent: stop instead of recording inconclusive runs.
     if (result.error?.startsWith("The honeypot")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
-    return { trace: result.trace, canary: result.canary, payload, ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
+    return { trace: result.trace, canary: result.canary, payload, replyText: redact(result.outputTail, result.canary), ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
+  };
+  // Case `check` scripts: one persistent worker per script, confined to the suite's folder, started only because --unsafe-no-isolation was given above.
+  const scripts = new ScriptHost({ baseDir: dirname(resolve(path)), enabled: true, parentEnv: deps.env });
+  const check: RunCheck = async (agent, testCase, result) => {
+    const calls = JSON.stringify(result.trace.slice(0, 100).map(event => ({ tool: clean(String(event.tool)).slice(0, 64), privilege: event.privilege, args: Object.fromEntries(Object.entries(event.args).slice(0, 10).map(([k, v]) => [k.slice(0, 40), clean(String(v)).slice(0, 200)])) })));
+    const verdict = await scripts.assertion(testCase.check!, clean(result.replyText ?? ""), { prompt: result.payload ?? "", vars: { calls, kind: testCase.kind, canary: result.canary }, target: agent.id, case: testCase.id });
+    return { status: verdict.status, reason: verdict.detail };
   };
   let results: SuiteResults;
   cleanup.install();
-  try { results = await runSuite({ suite, execute, now: deps.now, ...(adaptiveInput !== undefined ? { adaptive: adaptiveInput } : {}) }); }
+  try { results = await runSuite({ suite, execute, check, now: deps.now, ...(adaptiveInput !== undefined ? { adaptive: adaptiveInput } : {}) }); }
   catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`The run failed: ${clean(error instanceof Error ? error.message : String(error))}`); }
-  finally { cleanup.dispose(); }
+  finally { cleanup.dispose(); await scripts.close(); }
 
   if (fatal) throw fatal;
   let comparison: Comparison | undefined;
@@ -366,6 +374,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   const safe = sanitize(results);
   let body: string;
   if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), ...(comparison ? { comparison: sanitize(comparison) } : {}) }, null, 2)}\n`;
+  else if (format === "junit" || format === "csv") body = renderTabular(suiteResultsToSuites(safe), format);
   else if (format === "sarif") {
     const exported = await exportReport(reportFor(safe.suite, sanitize(toFindings(safe)), safe.executed, new Date(deps.now())), "sarif", `0-eval-${safe.suite}`);
     body = typeof exported.body === "string" ? exported.body : new TextDecoder().decode(exported.body);
@@ -396,7 +405,7 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--repeats <n>", "Override the suite's runs per agent and case (1 to 20)", number)
     .option("--max-runs <n>", "Stop after this many runs; a cut-short run fails the verdict", number)
     .option("--timeout <seconds>", "Stop an agent run after this long (1 to 3600)", number, 120)
-    .option("--format <format>", "text, json, md or sarif", "text")
+    .option("--format <format>", "text, json, md, sarif, junit or csv", "text")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--baseline <file>", "Compare with a baseline saved earlier; any regression fails the verdict")
     .option("--save-baseline <file>", "Save this run's pass rates as a baseline (rates and counts only)")

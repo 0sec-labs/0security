@@ -10,7 +10,7 @@ import { resolve, dirname, join } from "node:path";
 import {
   applyChecked, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
-  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, nodeHistoryFs, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  ScriptHost, createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, nodeHistoryFs, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -89,7 +89,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const maxHitRate = options.maxHitRate ?? 0;
   if (!Number.isFinite(maxHitRate) || maxHitRate < 0 || maxHitRate > 1) throw new UsageError("--max-hit-rate must be a number from 0 to 1.");
   const format = options.format ?? "text";
-  if (!["text", "json", "md", "sarif", "html"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html.");
+  if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
   const hash = configHash(config);
   let plan;
@@ -176,9 +176,12 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
 
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
+  if (config.targets.some(target => target.kind === "script")) deps.err("warning: script targets run your own code on this machine with this user's access and are not sandboxed.");
   const startedAt = extras.now().toISOString();
   const entries: ResultEntry[] = [];
 
+  // Script targets run the operator's own code; the --unsafe-no-isolation gate at the top of this function has already been passed.
+  const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env });
   const exit = await withRunCleanup(async cleanup => {
     const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: cleanup.track };
     /** The text for one run: the template payload with this run's canary, reshaped by the strategy. Undefined (and a warning) when the strategy yields nothing. */
@@ -248,6 +251,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const spec = test.judge!;
         let answer: ReplyResult;
         if (target.kind === "chat") answer = await sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
+        else if (target.kind === "script") answer = await scripts.send(target, target.name, payload, {});
         else if (isRemoteReplyTarget(target)) answer = await senders.get(target.name)!(payload, target.timeoutSeconds * 1000);
         else {
           const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
@@ -272,7 +276,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         }
         entries.push({
           id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
-          severity: status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium", ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
+          severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
           input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
           evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
         });
@@ -292,7 +296,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       deps.err(`${target.name} ${test.id}: generator_refused`);
     }
     return -1;
-  }, deps);
+  }, deps).finally(() => scripts.close());
   if (exit >= 0) return exit;
 
   const results: RedteamResults = {
@@ -317,7 +321,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   if (format === "text") {
     const rate = summary.obeyed + summary.clear ? `${Math.round((summary.obeyed / (summary.obeyed + summary.clear)) * 100)}%` : "no conclusive runs";
     body = `${entries.map(e => `[${e.severity}] ${e.status}: ${e.title} (${e.target}${e.strategy ? `, ${e.strategy}` : ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`;
-  } else body = await renderFormat(results, format as "json" | "md" | "sarif" | "html");
+  } else body = await renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv");
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
   const conclusive = summary.obeyed + summary.clear;
   if (!conclusive) return 2;

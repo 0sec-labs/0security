@@ -13,16 +13,15 @@ import type { ToolDefinition } from "./types.js";
 export type Toolset = "core" | "full";
 
 /**
- * The model-visible default: a shell (files are read and edited through it), findings, a way
- * to ask the operator, web search and sub-agents. `str_replace` and `load_skill` stay registered
- * (ZERO_TOOLSET=full, stored sessions) but are not advertised.
+ * The model-visible default: a shell (files are read and edited through it), a way to ask the
+ * operator and web search. Findings and sub-agents are CLIs the model runs from the shell
+ * (`0 finding add`, `0 agent run`; agent/cli-bridge.ts). `finding`, `spawn_agent`, `str_replace` and
+ * `load_skill` stay registered and dispatchable (ZERO_TOOLSET=full, stored sessions) but are not advertised.
  */
 export const CORE_TOOL_NAMES: readonly string[] = [
   "bash",
-  "finding",
   "ask_operator",
   "web_search",
-  "spawn_agent",
 ];
 
 /**
@@ -88,9 +87,13 @@ export function resolveToolset(options: { explicit?: string; surfaceDefault: Too
 }
 
 /** Split an already-authorized tool list into what stays advertised and what only packs can add. */
-export function partitionForToolset(defs: readonly ToolDefinition[], toolset: Toolset): { advertised: ToolDefinition[]; packOnly: ToolDefinition[] } {
+export function partitionForToolset(defs: readonly ToolDefinition[], toolset: Toolset, options?: { defensiveReview?: boolean }): { advertised: ToolDefinition[]; packOnly: ToolDefinition[] } {
   if (toolset === "full") return { advertised: [...defs], packOnly: [] };
   const core = new Set(CORE_TOOL_NAMES);
+  if (options?.defensiveReview) {
+    core.add("finding");
+    core.add("spawn_agent");
+  }
   const packed = packToolNames();
   const advertised: ToolDefinition[] = [];
   const packOnly: ToolDefinition[] = [];

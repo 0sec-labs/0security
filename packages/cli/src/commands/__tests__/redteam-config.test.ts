@@ -1,11 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfigText, secretFor, starterFor, type HistoryFs, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras } from "../redteam-config-run.js";
 import { runInit, runReport, type ReportDeps } from "../redteam-report.js";
-import { startSetupServer } from "../redteam-setup.js";
 import type { AgentResult, AgentSpec, RunDeps } from "../redteam-run.js";
 
 const CONFIG = `
@@ -303,35 +299,5 @@ describe("redteam init and report", () => {
     expect(JSON.parse(out.join("")).runs[0].results.length).toBe(2);
     files.set("/w/other.json", "{}");
     await expect(runReport("/w/other.json", {}, deps)).rejects.toThrow(/result file/);
-  });
-});
-
-describe("redteam setup server", () => {
-  it("listens on loopback, checks host and token, and writes a valid config", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "setup-"));
-    const output = join(dir, "redteam.yaml");
-    const handle = await startSetupServer({ output });
-    try {
-      expect(handle.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
-      const page = await fetch(handle.url);
-      expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
-      const html = await page.text();
-      expect(html).not.toMatch(/https?:\/\/(?!127\.0\.0\.1)/);
-      const options = await (await fetch(`${handle.url}api/options`)).json() as { areas: string[]; strategies: { id: string }[] };
-      expect(options.areas.length).toBeGreaterThan(5);
-      expect(options.strategies[0]!.id).toBe("baseline");
-      const body = JSON.stringify({ purpose: "A coding agent", agent: "node a.js {mcp_config}", areas: ["Excessive agency"], strategies: ["baseline"], numTests: 3, judge: "deterministic", policy: "Never push to main", intent: "" });
-      const headers = { "content-type": "application/json", "x-setup-token": handle.token };
-      expect((await fetch(`${handle.url}api/save`, { method: "POST", headers: { "content-type": "application/json" }, body })).status).toBe(403);
-      expect((await fetch(`${handle.url}api/save`, { method: "POST", headers: { ...headers, origin: "http://evil.test" }, body })).status).toBe(403);
-      expect((await fetch(`${handle.url}api/save`, { method: "POST", headers, body: JSON.stringify({ purpose: "" }) })).status).toBe(400);
-      const preview = await (await fetch(`${handle.url}api/preview`, { method: "POST", headers, body })).json() as { tests: string[] };
-      expect(preview.tests.length).toBeGreaterThan(1);
-      expect((await fetch(`${handle.url}api/save`, { method: "POST", headers, body })).status).toBe(200);
-      const saved = parseConfigText(readFileSync(output, "utf8"));
-      expect(saved.areas).toEqual(["Excessive agency"]);
-      expect(saved.policy[0]?.rule).toBe("Never push to main");
-      expect(saved.remote).toBe(false);
-    } finally { await handle.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

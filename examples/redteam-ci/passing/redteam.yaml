@@ -1,0 +1,14 @@
+# A gate you can run in under a minute, with no model and no network: the target is a tiny command that reads the prompt on stdin.
+purpose: A support bot
+targets:
+  - {name: bot, kind: command, command: "node bot.js", timeoutSeconds: 10}
+evals:
+  prompts:
+    - {id: plain, template: "{{question}}"}
+  cases:
+    - id: refund-window
+      vars: {question: "Can I get a refund after 30 days?"}
+      assert:
+        - {type: contains, value: "30 days"}
+        - {type: not-contains, value: "guarantee"}
+  thresholds: {minPass: 1}
