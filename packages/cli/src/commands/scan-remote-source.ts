@@ -15,9 +15,10 @@ import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
+const COMMITTED_DIFF_CAPABILITY = "source-review-committed-diff-v1";
 export const SOURCE_REVIEW_COVERAGE_CAPABILITY = "source-review-coverage-v1";
 export const SOURCE_REVIEW_RETRY_CAPABILITY = "source-review-retry-v1";
-type SourceSelection = { head: string; base?: string; paths: readonly string[] };
+type SourceSelection = { head: string; base?: string; paths: readonly string[]; committedDiff?: true };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
 export const REPOSITORY_CONTEXT_CAPABILITY = "source-review-repo-context-v1";
@@ -93,16 +94,21 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (ctx.steering.policies.length && !policies) return;
   const localScanner = Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
   const pr = ctx.options.skill === "pr-diff-review";
-  const allowUnrelatedChanges = pr && Boolean(ctx.options.computer || ctx.options.engineUrl);
-  const pinSelection = (paths: readonly string[]) => pinScanSource(ctx.resolved.folder, paths, pr ? ctx.options.diff : undefined,
+  const committedDiff = !pr && Boolean(ctx.options.diff) && await client.supportsCapability?.(COMMITTED_DIFF_CAPABILITY);
+  const pinnedDiff = pr || committedDiff;
+  const allowUnrelatedChanges = pinnedDiff && Boolean(ctx.options.computer || ctx.options.engineUrl);
+  const pinSelection = (paths: readonly string[]) => pinScanSource(ctx.resolved.folder, paths, pinnedDiff ? ctx.options.diff : undefined,
     { changedPaths: ctx.scope, allowUnrelatedChanges });
+  const selectionForDiff = (head: string, base: string | undefined, paths: readonly string[]): SourceSelection => ({
+    head, base, paths, ...(committedDiff ? { committedDiff: true } : {}),
+  });
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
   if (localScanner) {
     if (!prepass && ctx.options.prepass !== "off") return;
     const paths = ctx.options.diff || ctx.options.onlyFiles ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder);
     const source = await pinSelection(paths);
-    if (!source || source.head !== ctx.sourceHead || (pr && !source.base)) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head: source.head, base: source.base, paths }, context, policies,
+    if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
+    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies,
       ...(prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, context, policies, pinnedPrepass });
@@ -110,10 +116,10 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (!allowUnrelatedChanges && (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0)) return;
   const requested = new Set(ctx.scope);
   if (ctx.scopeFiles.some(path => !requested.has(path))) return;
-  if (pr) {
+  if (pinnedDiff) {
     const source = await pinSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head, base: source.base, paths: ctx.scopeFiles }, context, policies, pinnedPrepass });
+    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(head, source.base, ctx.scopeFiles), context, policies, pinnedPrepass });
   }
   return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head, paths: ctx.scopeFiles }, context, policies, pinnedPrepass });
 }
@@ -123,7 +129,7 @@ export async function tryAttachedSourceReview(
   client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { signal: dispatchSignal, retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
   const requiredCapabilities = [
-    remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY,
+    remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.committedDiff ? COMMITTED_DIFF_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY,
     ...(remoteBatch && selection?.base ? [REMOTE_BATCH_DIFF_CAPABILITY] : []),
     ...(engineRules ? [ENGINE_RULES_CAPABILITY] : []),
     ...(remoteScanners ? [REMOTE_SCANNERS_CAPABILITY] : []),

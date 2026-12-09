@@ -466,18 +466,19 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
       const dirtyPr = mode === "dirty pinned PR";
+      const committedDiff = mode === "dirty committed diff";
       const pr = mode === "pinned PR" || dirtyPr || mode === "wrong PR base";
-      if (dirtyPr) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
-      const scoped = pr || mode === "pinned diff" || mode === "wrong revision";
+      if (dirtyPr || committedDiff) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
+      const scoped = pr || committedDiff || mode === "pinned diff" || mode === "wrong revision";
       const returnedHead = mode === "wrong revision" ? base : head;
       const f = fakes(finishedSnapshot(), []);
       f.deps.gitHead = async () => head;
-      f.deps.changedFiles = async () => new Set(dirtyPr ? ["?? draft.js"] : []);
+      f.deps.changedFiles = async () => new Set(dirtyPr || committedDiff ? ["?? draft.js"] : []);
       f.deps.diffFiles = async () => ["app.js"];
       const localPrepass = mode === "local console";
       const workerRetry = mode === "worker retry" || mode === "worker retry disabled";
@@ -487,7 +488,7 @@ describe("bounded committed-source scan", () => {
           severity: "low", category: "broken-access-control", path: "app.js", startLine: 1, fingerprint: "fixture", cwe: [] }], total: 1,
       });
       Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1")
-        || (localPrepass && id === "source-review-pinned-prepass-v1")
+        || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
         || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
@@ -501,20 +502,20 @@ describe("bounded committed-source scan", () => {
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
       await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual([
-        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr ? { base } : {}) } : {}) }],
+        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}) } : {}) }],
       ]);
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || mode === "local console" || mode === "custom scanner") {
+      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || committedDiff || mode === "local console" || mode === "custom scanner") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
-          sourceReview: { runner: "pi", head, ...(pr ? { base } : {}) }, fileCoverage: { opened: 1 } });
+          sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}) }, fileCoverage: { opened: 1 } });
       } else if (mode === "wrong revision" || mode === "wrong PR base") {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed" });
         expect(JSON.parse(String(f.out[0]))).not.toHaveProperty("sourceReview");

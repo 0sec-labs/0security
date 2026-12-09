@@ -78,7 +78,7 @@ export async function selectPinnedBatchSource(
     ? await localPinnedBatchDiff(folder, options, scope, allowUnrelatedDiffChanges) : undefined;
   const pinnedBase = workbenchSource?.base ?? localDiff?.base;
   const sourceHead = changedCount === 0 ? await deps.gitHead?.(folder)
-    : options.skill === "pr-diff-review" && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
+    : options.diff && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
   const pinnedBatchEligible = eligiblePinnedBatches(options, steering, eligible && Boolean((!options.diff || pinnedBase)
     && (deps.runPiSourceScan || options.engineUrl || options.computer)));
   const worktreeBatch = pinnedBatchEligible && changedCount && !options.diff ? await captureWorktreeBatch(folder, scope, options) : undefined;

@@ -31,6 +31,7 @@ const requestSchema = z.object({
   version: z.literal(1),
   head: revision.optional(),
   base: revision.optional(),
+  committedDiff: z.literal(true).optional(),
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
@@ -57,6 +58,7 @@ const requestSchema = z.object({
     && path.split("/").every(segment => segment && segment !== "." && segment !== "..") && !/^[A-Za-z]:/.test(path)), "Expected relative source paths").optional(),
   paths: pathList.optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
+  .refine(input => !input.committedDiff || (input.base && !input.remoteBatch), "A committed diff needs an exact standalone selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
   .refine(input => !input.retryOnce || !input.remoteBatch, "A batch retry is managed by the caller")
@@ -68,7 +70,7 @@ const requestSchema = z.object({
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
-  .refine(input => !input.policies || !((input.base && !input.remoteBatch) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
+  .refine(input => !input.policies || !((input.base && !input.remoteBatch && !input.committedDiff) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -82,6 +84,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
+  if (request.committedDiff) return "committed-diff-v1";
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
@@ -239,7 +242,7 @@ export async function prepareConsoleSourceReview(
   const expectedHead = diff?.head ?? head;
   if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
 
-  const requiresPatch = Boolean((base && !request.remoteBatch) || request.remoteBatchPr || remoteDiff?.pr);
+  const requiresPatch = Boolean((base && !request.remoteBatch && !request.committedDiff) || request.remoteBatchPr || remoteDiff?.pr);
   const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
