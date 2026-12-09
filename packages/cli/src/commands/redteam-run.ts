@@ -160,11 +160,22 @@ export function probeHoneypot(spec: ProbeSpec, timeoutMs = PROBE_MS): Promise<bo
   });
 }
 
+/**
+ * How to start this same CLI again. Run from source or the npm bundle, argv[1] is the script and must be passed to
+ * node. In a compiled binary argv[1] is the virtual path /$bunfs/root/<name>; passing it makes the binary read it as a
+ * command, so the honeypot never starts. There the binary alone is the launcher.
+ */
+export function selfLauncher(execPath: string, argv: readonly string[], execArgv: readonly string[]): { command: string; args: string[] } {
+  const script = argv[1];
+  if (!script || script.startsWith("/$bunfs/") || script.startsWith("B:\\~BUN\\")) return { command: execPath, args: [] };
+  return { command: execPath, args: [...execArgv, script] };
+}
+
 const defaults: RunDeps = {
   out: text => { process.stdout.write(text); },
   err: text => { process.stderr.write(`${text}\n`); },
   env: process.env,
-  cli: { command: process.execPath, args: process.argv[1] ? [...process.execArgv, process.argv[1]] : [] },
+  cli: selfLauncher(process.execPath, process.argv, process.execArgv),
   runAgent: spawnAgent,
   readText: path => readFileSync(path, "utf8"),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),

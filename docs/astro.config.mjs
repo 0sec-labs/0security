@@ -227,6 +227,7 @@ export default defineConfig({
             { label: "Use Nuclei, ZAP or Strix", slug: "use-dynamic-scanners" },
             { label: "Triage findings from any scanner", slug: "triage-any-scanner" },
             { label: "Evidence for the Cyber Resilience Act", slug: "cra-evidence" },
+            { label: "Evidence bundle format", slug: "evidence-format" },
           ],
         },
         {
