@@ -43,6 +43,35 @@ describe("bounded source receipt", () => {
     expect(anchored?.reviewAnnotation?.locationMismatch).toBeUndefined();
   });
 
+  it("checks cross-file citations after a coverage pass and keeps both usage receipts", async () => {
+    const full = { ...source, files: [...source.files, { path: "settings.js", content: "function persistSettings() {}\n" }] };
+    const description = "Check `persistSettings` for authorization.";
+    const first = await runPiSourceScan({ ...input, source: full }, async () => ({
+      costUsd: 0.002, tokens: 12, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, description }] }),
+    }));
+    expect(first?.findings[0]?.reviewAnnotation?.locationMismatch).toBeUndefined();
+    const { result, rounds } = await continuePiSourceCoverage({
+      first: first!, source: full, deadline: Date.now() + 5000, limit: 1, budget: 1,
+      run: (paths, remaining, admit) => {
+        expect(paths).toEqual(new Set(["settings.js"]));
+        expect(admit(0.01)).toBe(true);
+        return runPiSourceScan({ ...input, budget: remaining, source: { ...full, files: full.files.filter(file => paths.has(file.path)) } }, async () => ({
+          costUsd: 0.003, tokens: 15, reply: JSON.stringify({
+            reviewed: ["settings.js"], findings: [{ ...finding, path: "settings.js", description }],
+          }),
+        }));
+      },
+    });
+    expect(rounds).toBe(1);
+    expect(result).toMatchObject({ reviewed: ["app.js", "settings.js"], costUsd: 0.005, tokens: 27,
+      findings: [
+        { publishability: "needs_verify", reviewAnnotation: { path: "app.js", startLine: 1, locationMismatch: true } },
+        { reviewAnnotation: { path: "settings.js", startLine: 1 } },
+      ],
+    });
+    expect(result.findings[1]?.reviewAnnotation?.locationMismatch).toBeUndefined();
+  });
+
   it("checks the model context and preserves a finding line beyond the ordinary byte limit", async () => {
     const content = "// " + "x".repeat(80 * 1024) + "\n" + source.files[0]!.content;
     const oversized = { ...source, files: [{ path: "app.js", content }] };

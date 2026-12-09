@@ -29,6 +29,28 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
   policyVerdicts?: NonNullable<ScanReport["sourceReview"]>["policyVerdicts"];
 }
 
+function checkFindingLocations(findings: Finding[], files: ReadonlyMap<string, readonly string[]>): Finding[] {
+  const candidates = findings.map(finding => {
+    const annotation = finding.reviewAnnotation;
+    const lines = annotation && files.get(annotation.path);
+    const anchor = lines && annotation ? verifyFindingLocationInSource({
+      sourcePath: annotation.path, sourceStartLine: annotation.startLine,
+      title: finding.title, description: finding.description,
+    }, lines) : undefined;
+    return { finding, annotation, anchor };
+  });
+  return candidates.map(({ finding, annotation, anchor }) => {
+    if (!annotation || !anchor || anchor.grounded || annotation.locationMismatch) return finding;
+    const crossFile = candidates.some(other => other.finding.category === finding.category
+      && other.annotation?.path !== annotation.path && other.anchor?.grounded
+      && other.anchor.citedSymbols.some(symbol => anchor.citedSymbols.includes(symbol)));
+    return anchor.actualMatches.length > 0 || crossFile
+      ? { ...finding, publishability: "needs_verify", triageNote: anchor.warning,
+        reviewAnnotation: { ...annotation, locationMismatch: true } }
+      : finding;
+  });
+}
+
 export async function runPiSourceScan(input: {
   source: PinnedScanSource; prDiff?: PinnedPrDiff; coverageFollowup?: boolean; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; known?: readonly KnownItem[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean | number;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
@@ -69,7 +91,7 @@ export async function runPiSourceScan(input: {
       };
       return { ...result, reply: undefined, reviewed: [...reviewed], ...evaluatePolicyReceipt(policies, parsed.policyVerdicts, files) };
     }
-    const candidates: Array<{ finding: Finding; anchor: ReturnType<typeof verifyFindingLocationInSource> }> = parsed.findings.map((item: Record<string, unknown>) => {
+    const findings = parsed.findings.map((item: Record<string, unknown>): Finding => {
       const { path, line, title, description, category, severity, fixExplanation, confidence } = item;
       if (typeof path !== "string" || !reviewed.has(path) || typeof line !== "number" || !Number.isSafeInteger(line)
         || line < 1 || !files.get(path)?.[line - 1]?.trim() || typeof title !== "string" || !title.trim() || title.length > 200
@@ -82,27 +104,14 @@ export async function runPiSourceScan(input: {
         || typeof fixExplanation !== "string" || !fixExplanation.trim() || fixExplanation.length > 600)) {
         throw new Error("Finding lacks added-line evidence or defensive remediation");
       }
-      const anchor = verifyFindingLocationInSource({ sourcePath: path, sourceStartLine: line, title, description }, files.get(path)!);
-      const finding: Finding = { id: randomUUID(), templateId: "committed-source-review", status: "discovered",
+      return { id: randomUUID(), templateId: "committed-source-review", status: "discovered",
         title, description, category: category as Finding["category"], severity: severity as Finding["severity"],
         evidence: { request: "", response: "", analysis: description }, reviewAnnotation: { path, startLine: line, ...(prDiff && typeof fixExplanation === "string" ? { fixExplanation } : {}) }, timestamp: Date.now(),
         ...(prDiff && typeof confidence === "number" && typeof fixExplanation === "string"
           ? { confidence, remediation: { summary: fixExplanation, steps: [], references: [] } } : {}),
       };
-      return { finding, anchor };
     });
-    const findings = candidates.map(({ finding, anchor }) => {
-      const annotation = finding.reviewAnnotation!;
-      if (anchor.grounded) return finding;
-      const crossFile = candidates.some(other => other.finding.category === finding.category
-        && other.finding.reviewAnnotation?.path !== annotation.path && other.anchor.grounded
-        && other.anchor.citedSymbols.some(symbol => anchor.citedSymbols.includes(symbol)));
-      return anchor.actualMatches.length > 0 || crossFile
-        ? { ...finding, publishability: "needs_verify" as const, triageNote: anchor.warning,
-          reviewAnnotation: { ...annotation, locationMismatch: true } }
-        : finding;
-    });
-    return { ...result, reply: undefined, reviewed: [...reviewed], findings,
+    return { ...result, reply: undefined, reviewed: [...reviewed], findings: checkFindingLocations(findings, files),
       ...(reviewed.size !== files.size ? { coverageIncomplete: true as const, error: INCOMPLETE_COVERAGE } : {}) };
   } catch {
     return { ...empty, reply: undefined, error: "Pi returned an invalid committed-source finding or coverage receipt." };
@@ -148,6 +157,10 @@ export async function continuePiSourceCoverage(input: {
       ...(!requireCompletePass ? {
         reviewed: [...new Set([...result.reviewed, ...next.reviewed])], findings: [...result.findings, ...next.findings],
       } : {}) };
+  }
+  if (rounds && !requireCompletePass && result.findings.length) {
+    const files = new Map(source.files.map(file => [file.path, file.content.split("\n")]));
+    result = { ...result, findings: checkFindingLocations(result.findings, files) };
   }
   return { result, rounds };
 }
