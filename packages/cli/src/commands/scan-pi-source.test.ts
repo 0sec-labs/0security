@@ -25,6 +25,24 @@ describe("bounded source receipt", () => {
     }]);
   });
 
+  it.each([false, true])("uses a grounded same-category finding to flag a citation in another file (matching category: %s)", async sameCategory => {
+    const scan = { ...input, source: { ...source, files: [...source.files,
+      { path: "settings.js", content: "function persistSettings() {}\n" }] } };
+    const description = "Check `persistSettings` for authorization.";
+    const result = await runPiSourceScan(scan, async () => ({ costUsd: 0.001, tokens: 20,
+      reply: JSON.stringify({ reviewed: ["app.js", "settings.js"], findings: [
+        { ...finding, description },
+        { ...finding, description, path: "settings.js", category: sameCategory ? finding.category : "other" },
+      ] }),
+    }));
+    const [unanchored, anchored] = result?.findings ?? [];
+    expect(unanchored?.reviewAnnotation).toMatchObject({ path: "app.js", startLine: 1 });
+    expect(unanchored?.reviewAnnotation?.locationMismatch).toBe(sameCategory ? true : undefined);
+    expect(unanchored?.publishability).toBe(sameCategory ? "needs_verify" : undefined);
+    expect(anchored?.reviewAnnotation).toMatchObject({ path: "settings.js", startLine: 1 });
+    expect(anchored?.reviewAnnotation?.locationMismatch).toBeUndefined();
+  });
+
   it("checks the model context and preserves a finding line beyond the ordinary byte limit", async () => {
     const content = "// " + "x".repeat(80 * 1024) + "\n" + source.files[0]!.content;
     const oversized = { ...source, files: [{ path: "app.js", content }] };

@@ -69,7 +69,7 @@ export async function runPiSourceScan(input: {
       };
       return { ...result, reply: undefined, reviewed: [...reviewed], ...evaluatePolicyReceipt(policies, parsed.policyVerdicts, files) };
     }
-    const findings = parsed.findings.map((item: Record<string, unknown>): Finding => {
+    const candidates: Array<{ finding: Finding; anchor: ReturnType<typeof verifyFindingLocationInSource> }> = parsed.findings.map((item: Record<string, unknown>) => {
       const { path, line, title, description, category, severity, fixExplanation, confidence } = item;
       if (typeof path !== "string" || !reviewed.has(path) || typeof line !== "number" || !Number.isSafeInteger(line)
         || line < 1 || !files.get(path)?.[line - 1]?.trim() || typeof title !== "string" || !title.trim() || title.length > 200
@@ -83,14 +83,24 @@ export async function runPiSourceScan(input: {
         throw new Error("Finding lacks added-line evidence or defensive remediation");
       }
       const anchor = verifyFindingLocationInSource({ sourcePath: path, sourceStartLine: line, title, description }, files.get(path)!);
-      const locationMismatch = !anchor.grounded && anchor.actualMatches.length > 0;
-      return { id: randomUUID(), templateId: "committed-source-review", status: "discovered",
-        ...(locationMismatch ? { publishability: "needs_verify" as const, triageNote: anchor.warning } : {}),
+      const finding: Finding = { id: randomUUID(), templateId: "committed-source-review", status: "discovered",
         title, description, category: category as Finding["category"], severity: severity as Finding["severity"],
-        evidence: { request: "", response: "", analysis: description }, reviewAnnotation: { path, startLine: line, ...(locationMismatch ? { locationMismatch: true } : {}), ...(prDiff && typeof fixExplanation === "string" ? { fixExplanation } : {}) }, timestamp: Date.now(),
+        evidence: { request: "", response: "", analysis: description }, reviewAnnotation: { path, startLine: line, ...(prDiff && typeof fixExplanation === "string" ? { fixExplanation } : {}) }, timestamp: Date.now(),
         ...(prDiff && typeof confidence === "number" && typeof fixExplanation === "string"
           ? { confidence, remediation: { summary: fixExplanation, steps: [], references: [] } } : {}),
       };
+      return { finding, anchor };
+    });
+    const findings = candidates.map(({ finding, anchor }) => {
+      const annotation = finding.reviewAnnotation!;
+      if (anchor.grounded) return finding;
+      const crossFile = candidates.some(other => other.finding.category === finding.category
+        && other.finding.reviewAnnotation?.path !== annotation.path && other.anchor.grounded
+        && other.anchor.citedSymbols.some(symbol => anchor.citedSymbols.includes(symbol)));
+      return anchor.actualMatches.length > 0 || crossFile
+        ? { ...finding, publishability: "needs_verify" as const, triageNote: anchor.warning,
+          reviewAnnotation: { ...annotation, locationMismatch: true } }
+        : finding;
     });
     return { ...result, reply: undefined, reviewed: [...reviewed], findings,
       ...(reviewed.size !== files.size ? { coverageIncomplete: true as const, error: INCOMPLETE_COVERAGE } : {}) };
