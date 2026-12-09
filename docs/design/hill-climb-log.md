@@ -94,7 +94,7 @@ Not rerun: nothing was kept, so the baseline numbers are the result and nothing 
 ## Follow-ups worth doing
 
 1. Partial coverage on ts-workspace at low load ("thread failed", up to 35 of 210 entry points not reached): find the failing cause (provider, token ceiling or retry policy) and whether #881 closes it.
-2. Cost per scan (8M tokens, about 70 batches on java-ledger): measure batch size 12 and 16, and fewer groups of "other files", against recall.
+2. Cost per scan (8M tokens, about 70 batches on java-ledger): measure batch size 12 and 16, and fewer groups of "other files", against recall. A first measurement on a small public corpus is in [batch-size-bench.md](batch-size-bench.md); the "other files" part is still open.
 3. A fixture with real noise (injected look-alike decoys) so a verification pass or a stricter rubric can be measured; today's keys cannot show a precision gain.
 4. Report strict F1 with a re-judged key extension (extras a human accepted as real), so extras stop counting against precision.
 5. Regenerate the Foxguard rows of the comparison table at `main`.
