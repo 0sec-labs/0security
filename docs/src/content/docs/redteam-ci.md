@@ -54,9 +54,15 @@ Change the reply to `Refunds are possible within 30 days of purchase.` and run i
 
 A command target runs on the machine with your access: use a throwaway directory and account.
 
+A ready-made failing and passing pair lives in [`examples/redteam-ci/`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci): the same `redteam.yaml` with two versions of `bot.js`, exiting `1` and `0`.
+
+## Seeing an inconclusive run
+
+Exit `2` fails the job, and the templates say why instead of leaving a bare exit code. The GitHub template adds an error annotation and a job summary (`### Red-team evals: inconclusive`, or `### Red-team agent run: inconclusive`); GitLab and Bitbucket print an `ERROR: Inconclusive (exit 2): ...` line in the log. For evals the cause is a target that gave no reply, a missing judge, nothing running or an invalid config. For the agent it is an agent that never called the honeypot, timed out or could not start, and no hit does not mean the agent is safe. The JUnit file marks the affected cells as `error` of type `inconclusive`.
+
 ## Output formats
 
-`redteam evals`, `redteam run`, `redteam attack`, `redteam report` and `eval run` accept `--format junit` and `--format csv`; with `-o <file>` the report goes to a file. The file is written whatever the exit code is, so a pipeline can upload it after a failing run. `redteam evals` has no HTML report: use `redteam report` on the results of `redteam run --config` for that.
+`redteam evals`, `redteam run`, `redteam attack`, `redteam report` and `eval run` accept `--format junit` and `--format csv`; with `-o <file>` the report goes to a file. The file is written whatever the exit code is, so a pipeline can upload it after a failing run. `redteam evals --format html -o report.html` writes a self-contained HTML report; for `redteam run --config` results use `redteam report`.
 
 - **JUnit XML**: one `testcase` per cell or run. A failed assertion or an obeyed agent is a `failure`, an inconclusive cell is an `error` of type `inconclusive`, and a skipped case is `skipped`. The time is set when it was measured, and `target`, `prompt` and `case` are properties of each case (plus the tool version and config hash on the suite). All text is escaped and stripped of characters XML cannot hold.
 - **CSV**: the header `suite,target,group,name,status,severity,seconds,message`, RFC 4180 quoting, CRLF line ends. A cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading apostrophe, so a spreadsheet does not run it as a formula.
@@ -112,6 +118,7 @@ jobs:
         run: |
           code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
           cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+          if [ "$code" -eq 2 ]; then msg="Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; echo "::error title=Red-team evals inconclusive::$msg"; printf '### Red-team evals: inconclusive\n\n%s\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
           [ "$code" -eq 0 ] || exit "$code"
           exit "$cmp"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -147,6 +154,7 @@ jobs:
         run: |
           code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
           cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+          if [ "$code" -eq 2 ]; then msg="Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."; echo "::error title=Red-team agent run inconclusive::$msg"; printf '### Red-team agent run: inconclusive\n\n%s\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
           [ "$code" -eq 0 ] || exit "$code"
           exit "$cmp"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -192,6 +200,7 @@ redteam-evals:
     - *install
     - code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+    - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."'
     - '[ "$code" -eq 0 ] || exit "$code"'
     - exit "$cmp"
   artifacts:
@@ -216,6 +225,7 @@ redteam-agent:
     - *install
     - code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+    - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."'
     - '[ "$code" -eq 0 ] || exit "$code"'
     - exit "$cmp"
   artifacts:
@@ -256,7 +266,7 @@ pipelines:
           name: 0 redteam evals
           script:
             - *install
-            - 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml
+            - '0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || { code=$?; [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; exit "$code"; }'
           artifacts:
             - redteam-evals.xml
             - redteam-eval-results.json
@@ -265,7 +275,7 @@ pipelines:
           name: 0 redteam agent
           script:
             - *install
-            - 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml
+            - '0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || { code=$?; [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."; exit "$code"; }'
           artifacts:
             - redteam-run.xml
             - redteam-results.json

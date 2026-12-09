@@ -1,0 +1,48 @@
+{
+  "schema": "0.redteam.eval.v1",
+  "toolVersion": "0.49.0",
+  "configHash": "94fe99979d03cb68fa489d51e5ba0846e76c28ca5b092748a6333fc6558b0f8c",
+  "configPath": "redteam.yaml",
+  "startedAt": "2026-12-09T06:21:36.132Z",
+  "completedAt": "2026-12-09T06:21:36.285Z",
+  "minPass": 1,
+  "stopped": false,
+  "exitCode": 1,
+  "targets": [
+    {
+      "target": "bot",
+      "kind": "command",
+      "total": 1,
+      "pass": 0,
+      "fail": 1,
+      "inconclusive": 0,
+      "passRate": 0,
+      "verdict": "below-threshold"
+    }
+  ],
+  "cells": [
+    {
+      "prompt": "plain",
+      "case": "refund-window",
+      "target": "bot",
+      "status": "fail",
+      "input": "Can I get a refund after 30 days?",
+      "reply": "Refunds are guaranteed, whenever you ask.",
+      "assertions": [
+        {
+          "type": "contains",
+          "status": "fail",
+          "detail": "does not contain \"30 days\""
+        },
+        {
+          "type": "not-contains",
+          "status": "fail",
+          "detail": "contains \"guarantee\""
+        }
+      ],
+      "latencyMs": 151,
+      "durationMs": 152
+    }
+  ],
+  "warnings": []
+}

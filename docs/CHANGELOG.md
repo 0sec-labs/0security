@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- Red-team CI gate: an `examples/redteam-ci/` failing and passing pair, and templates that explain an inconclusive (exit 2) run in the log and, on GitHub, in the job summary.
 - `0 eval run` suite cases accept a `check` script (Python or Node, same worker and `--unsafe-no-isolation` gate) that can fail or void a run the oracle passed.
 - `redteam evals --format html -o report.html`: a self-contained, offline report with the pass matrix, scores, latency, retries, cache hits and failure reasons.
 - `select-best` shows candidates in a seeded shuffle (`seed`, default 0) instead of target order, to reduce judge position bias.
