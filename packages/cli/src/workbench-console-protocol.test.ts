@@ -55,6 +55,24 @@ describe("workbench controller boundary", () => {
     expect(() => mapWorkbenchCliArguments(["automation", "run", "--inputs", "/operator/private/inputs.json"], "/operator/repo")).toThrow("outside");
     expect(() => mapWorkbenchCliArguments(["scan", "--target", "/operator/other"], "/operator/repo")).toThrow("outside");
   });
+  it("maps the leading scan target into the admitted workspace", () => {
+    expect(mapWorkbenchCliArguments(["scan", "/operator/repo", "--passes", "2"], "/operator/repo"))
+      .toEqual(["scan", "/workspace", "--passes", "2"]);
+    expect(mapWorkbenchCliArguments(["scan", "--", "/operator/repo/src"], "/operator/repo"))
+      .toEqual(["scan", "--", "/workspace/src"]);
+    expect(mapWorkbenchCliArguments(["scan", "https://example.test/repo.git"], "/operator/repo"))
+      .toEqual(["scan", "https://example.test/repo.git"]);
+    expect(() => mapWorkbenchCliArguments(["scan", "/operator/private"], "/operator/repo")).toThrow("outside");
+  });
+  it("maps aliases of the workspace and rejects aliases of sibling directories", () => {
+    const { root, scope } = sourceFixture();
+    const alias = join(root, "alias");
+    symlinkSync(scope, alias, "junction");
+    expect(mapWorkbenchCliArguments(["scan", alias], scope)).toEqual(["scan", "/workspace"]);
+    const outside = join(root, "outside");
+    symlinkSync(root, outside, "junction");
+    expect(() => mapWorkbenchCliArguments(["scan", outside], scope)).toThrow("outside");
+  });
   it("preserves operator instructions and a skill allowlist without host discovery paths", () => {
     const operatorInstructions = { workspace: "Cite the approved source." };
     expect(serializeWorkbenchConfig({

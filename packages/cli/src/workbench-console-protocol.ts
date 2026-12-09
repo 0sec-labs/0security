@@ -105,8 +105,13 @@ export function guestWorkspacePath(path: string, workspace: string): string {
     return normalized;
   }
   if (!isAbsolute(path)) throw new Error("Workbench scope requires an absolute host path");
-  const suffix = relative(workspace, path);
-  if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) throw new Error("Requested host path is outside the granted workbench workspace");
+  const outsideWorkspace = (suffix: string) => isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`);
+  let suffix = relative(workspace, path);
+  if (outsideWorkspace(suffix)) {
+    // macOS commonly exposes the same workspace through /tmp and /private/tmp.
+    try { suffix = relative(workspace, realpathSync(path)); } catch { /* Keep the original outside scope. */ }
+    if (outsideWorkspace(suffix)) throw new Error("Requested host path is outside the granted workbench workspace");
+  }
   return suffix ? `/workspace/${suffix.split(sep).join("/")}` : "/workspace";
 }
 export function hostWorkspacePath(path: string, workspace: string): string {
@@ -163,13 +168,19 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
   return result;
 }
 
-/** Interpret only known path-valued CLI options; operator prose is never rewritten. */
+/** Map known path options and the leading scan target. */
 export function mapWorkbenchCliArguments(args: readonly string[], workspace: string): string[] {
   const targetFlags = new Set(["--target", "-t", "--repo"]);
   const pathFlags = new Set(["--db-path", "--workspace", "--workspace-root", "--cwd", "--output", "-o", "--config", "--inputs"]);
   const result = [...args];
+  const scanTarget = result[1] === "--" ? 2 : 1;
+  if (result[0] === "scan" && result[scanTarget] && !result[scanTarget]!.startsWith("-")) {
+    result[scanTarget] = mapWorkbenchTarget(result[scanTarget]!, workspace);
+  }
   for (let index = 0; index < result.length; index++) {
-    const argument = result[index]!; const equal = argument.indexOf("=");
+    const argument = result[index]!;
+    if (argument === "--") break;
+    const equal = argument.indexOf("=");
     const flag = equal < 0 ? argument : argument.slice(0, equal);
     if (!targetFlags.has(flag) && !pathFlags.has(flag)) continue;
     const valueIndex = equal < 0 ? index + 1 : index;
