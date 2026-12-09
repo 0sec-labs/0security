@@ -519,7 +519,7 @@ describe("bounded committed-source scan", () => {
   ])("keeps an unbatched review on Pi with $name", async ({ flags }) => {
     vi.stubEnv("ZERO_LLM_FALLBACK", "openai:gpt-4o-mini");
     vi.stubEnv("OPENAI_API_KEY", "fixture-key");
-    onTestFinished(() => vi.unstubAllEnvs());
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
@@ -827,7 +827,6 @@ describe("bounded committed-source scan", () => {
           }))),
         } } as never;
       }
-      const head = plan.head;
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
       expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
       if (knownPath) expect(body).toMatchObject({ known: selection.paths.includes("a.ts") ? [expect.objectContaining({ path: "a.ts" })] : [] });
