@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CheckResult } from "./commands/fix.js";
 import type { PiFixInput } from "./commands/fix-pi.js";
 
 const commitId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -24,7 +25,11 @@ export const workbenchFixResult = z.object({
   output: z.string().max(64 * 1024).optional(),
 }).strict();
 
-let launch: { workspace: string; requestProposal: NonNullable<PiFixInput["requestProposal"]> } | undefined;
+let launch: {
+  workspace: string;
+  requestProposal: NonNullable<PiFixInput["requestProposal"]>;
+  check(folder: string, commands: readonly string[], files: Record<string, string>, signal?: AbortSignal): Promise<CheckResult[]>;
+} | undefined;
 
 export function configureWorkbenchFix(value: NonNullable<typeof launch>): void {
   launch = value;

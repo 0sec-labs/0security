@@ -276,7 +276,10 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
     baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
   if (workflow === "fix") {
-    configureWorkbenchFix({ workspace: workspaceRoot, async requestProposal(head, payloadDigest, signal, request) {
+    configureWorkbenchFix({ workspace: workspaceRoot, async check(folder, commands, files, signal) {
+      const { runWorkbenchFixChecks } = await import("./workbench-fix-checks.js");
+      return runWorkbenchFixChecks(config, folder, commands, files, signal);
+    }, async requestProposal(head, payloadDigest, signal, request) {
       let emptyWorkspace: string | undefined;
       try {
         emptyWorkspace = await mkdtemp("/tmp/0-workbench-fix-");

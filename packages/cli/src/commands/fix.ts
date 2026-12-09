@@ -2,6 +2,7 @@ import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
 import { selectedWorkbenchFix } from "../workbench-fix-protocol.js";
 import { proposePiFix, solePiFixSource, supportsPiSourceFix } from "./fix-pi.js";
+import { readFolderFile } from "../folder-files.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
 import { metricPullRequest } from "../metric-pr.js";
 /**
@@ -188,7 +189,8 @@ const defaults: FixDeps = {
     } finally { db.close(); }
   },
   loadPolicy: (repoRoot, options) => loadFixPolicyFile(repoRoot, options),
-  makeTemp: () => mkdtempSync(join(tmpdir(), "0-fix-")),
+  // Workbench snapshots cannot mount macOS system temporary directories.
+  makeTemp: () => mkdtempSync(join(selectedWorkbenchFix() ? "/tmp" : tmpdir(), "0-fix-")),
   removeTemp: path => rmSync(path, { recursive: true, force: true }),
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   metrics: record => appendRunMetric(record),
@@ -434,8 +436,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
   let pendingPublication: FixOutcome | undefined;
   try {
     const workbenchFix = selectedWorkbenchFix();
-    if (workbenchFix && (options.pr || options.retryPublication || options.test?.length || options.sandbox || options.sandboxProfile)) {
-      throw new UsageError("Workbench Pi remediation requires --no-pr and supports the bounded proposal without test commands.");
+    if (workbenchFix && (options.pr || options.retryPublication || options.sandbox || options.sandboxProfile)) {
+      throw new UsageError("Workbench Pi remediation requires --no-pr and uses its own sandbox for checks.");
     }
     try { options = applySandboxProfile(options); } catch (error) { throw new UsageError((error as Error).message); }
     const budget = Number(options.budget);
@@ -657,7 +659,21 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     }
     const checks: CheckResult[] = [];
     let sandboxNotes: SandboxNotes | undefined;
-    if (sandbox && options.sandboxSetup?.length) {
+    if (workbenchFix) {
+      if (options.test?.length && proposedPatch) {
+        const files = Object.fromEntries(proposedPatch.paths.map(path => {
+          const content = readFolderFile(tree, path, { maxBytes: 1024 * 1024 });
+          if (content === undefined) throw new Error("The approved Pi fix could not be read before isolated checks.");
+          return [path, createHash("sha256").update(content).digest("hex")];
+        }));
+        const current = await readBoundedPatch();
+        if (current.head !== proposedPatch.head || current.patch !== proposedPatch.patch) {
+          throw new Error("The approved Pi fix changed before starting isolated checks.");
+        }
+        deps.err("running fix checks in an offline workbench");
+        checks.push(...await workbenchFix.check(tree, options.test, files, options.signal));
+      }
+    } else if (sandbox && options.sandboxSetup?.length) {
       // Setup downloads dependencies into a cache folder with the network on. The checks then reuse that cache with the network off.
       cache = makeSandboxCache();
       const online = { ...sandbox, network: true, cache, ...(options.sandboxMavenSettings ? { mavenSettingsFile: options.sandboxMavenSettings } : {}) };
@@ -977,7 +993,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--timeout <seconds>", "Maximum seconds to wait for the fix", String(DEFAULT_TIMEOUT_SECONDS))
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"]))
     )
-    .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nWithout --sandbox, --test commands run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
+    .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nIn the macOS workbench, --test commands run in an offline SmolVM snapshot. Otherwise, without --sandbox they run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
     .action(async (finding: string, options: FixOptions, command: Command) => {
       const cancellation = new AbortController();
       const interrupt = trapInterrupts(undefined, () => cancellation.abort());
