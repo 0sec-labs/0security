@@ -69,7 +69,8 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
   const { options } = ctx;
   const localScanner = Boolean(options.scanner?.length || options.rules?.length);
   const customMatchers = Boolean(options.matchers || options.repoMatchers);
-  return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && ctx.total === 1 && !batch && (!hasLeads || localScanner || (!options.repoIgnores && options.prepassTimeout === undefined))
+  const pinnedAttachedPr = Boolean((options.engineUrl || options.computer) && options.skill === "pr-diff-review" && options.diff && ctx.sourceHead);
+  return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && (ctx.total === 1 || pinnedAttachedPr) && !batch && (!hasLeads || localScanner || (!options.repoIgnores && options.prepassTimeout === undefined))
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles || customMatchers) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.resume && !options.rescan && !(options.hotspotFollowUp && coverageRounds(options) > 0)

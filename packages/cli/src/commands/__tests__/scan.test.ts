@@ -681,6 +681,39 @@ describe("bounded committed-source scan", () => {
     },
   );
 
+  it("runs multiple attached PR passes on the same pin with separate budgets", async () => {
+    const { dir, head, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    const reportIds = ["0548c530-383d-4c4d-9875-2bf576cfa62e", "0548c530-383d-4c4d-9875-2bf576cfa62f"];
+    let created = 0;
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-pr-v1" });
+    f.client.request.mockImplementation(async (method, path, body) => {
+      f.requests.push([method, path, body]);
+      if (path === "/api/console/sessions") return { session: { id: `pass-${++created}` } };
+      const sessionId = path.split("/")[4]!;
+      if (path.endsWith("/configuration")) return {} as never;
+      if (!path.endsWith("/source-review/start")) throw new Error(`Unexpected request ${path}`);
+      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: 1,
+        pathsDigest: sourceReviewPathsDigest(["app.js"]), reportId: reportIds[Number(sessionId.split("-")[1]) - 1],
+        usage: { inputTokens: 12, outputTokens: 3, costUsd: 0.02 } } } as never;
+    });
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]),
+      sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+    }) as never);
+    await runScan(dir, options({ computer: "attached", localModel: true, dbPath, prepass: "off", batches: "off",
+      skill: "pr-diff-review", diff: base, passes: "2", budget: "0.1" }), f.deps);
+    expect(f.requests.filter(([, path]) => path === "/api/console/sessions").map(([, , body]) => body))
+      .toEqual([expect.objectContaining({ costCeilingUsd: 0.05 }), expect.objectContaining({ costCeilingUsd: 0.05 })]);
+    expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start")).map(([, , body]) => body))
+      .toEqual([expect.objectContaining({ head, base, paths: ["app.js"] }), expect.objectContaining({ head, base, paths: ["app.js"] })]);
+    expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(false);
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.04, tokens: 30,
+      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: 2, failed: 0 }, counts: { total: 1 } });
+  });
+
   it.each(["full", "diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
