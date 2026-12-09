@@ -1,6 +1,7 @@
 import { UsageError } from "./output.js";
 import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
+import { knownIn, type KnownSet } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
@@ -9,7 +10,7 @@ import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prep
 import { buildInventory, type Batch } from "@0/engine";
 import { inventoryOptions, matcherFlags } from "../inventory-options.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
-import type { PrePassLeads, ScanReport } from "@0/engine/shared";
+import type { KnownItem, PrePassLeads, ScanReport } from "@0/engine/shared";
 import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js";
 import type { BatchOutcome } from "../scan-batches.js";
@@ -32,7 +33,7 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
     || options.force
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
-    || options.centralGuard || options.known?.length) return false;
+    || options.centralGuard || (options.known?.length && (options.engineUrl || options.computer))) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
@@ -96,14 +97,27 @@ export async function assertPinnedBatchDiffUnchanged(
   }
 }
 
-export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string): string | undefined {
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string, known?: KnownSet): string | undefined {
   const scannerSettings = options.scanner?.length || options.rules?.length || options.repoIgnores
     || options.prepassTimeout !== undefined || worktreeDigest ? {
     scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
-  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(worktreeDigest ? [{ worktreeDigest }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
+  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known) return;
+  const knownSettings = known && {
+    tools: known.tools, onlyNew: options.onlyNew === true,
+    items: known.items.map(({ tool, ruleId, title, category, path, startLine, endLine }) => ({ tool, ruleId, title, category, path, startLine, endLine })),
+  };
+  const settings = [
+    boundedSteeringContext(steering.context), steering.policies,
+    ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []),
+    ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
+    ...(scannerSettings ? [scannerSettings] : []),
+    ...(worktreeDigest ? [{ worktreeDigest }] : []),
+    ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : []),
+    ...(knownSettings ? [{ known: knownSettings }] : []),
+  ];
+  return `local-steering:${createHash("sha256").update(JSON.stringify(settings)).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
@@ -119,7 +133,7 @@ export async function runPinnedSourceBatch(input: {
   setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
-  steering?: Steering; prePass?: PrePassLeads; worktreeSource?: PinnedScanSource; committedDiffScope?: readonly string[];
+  steering?: Steering; prePass?: PrePassLeads; known?: readonly KnownItem[]; worktreeSource?: PinnedScanSource; committedDiffScope?: readonly string[];
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
@@ -136,6 +150,7 @@ export async function runPinnedSourceBatch(input: {
   const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
   if (localPr && !prDiff) return;
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
+  const prior = input.known ? knownIn(input.known, new Set(files)) : undefined;
   const startedAt = deps.now().toISOString();
   const deadline = Math.min(input.deadline, Date.now() + input.batchTimeoutSeconds * 1000);
   const timeoutMs = deadline - Date.now();
@@ -153,7 +168,7 @@ export async function runPinnedSourceBatch(input: {
     source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
     ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
     ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
-    ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
+    ...(leads ? { leads } : {}), ...(prior ? { known: prior } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
   };
   try {
     result = await deps.runPiSourceScan({
@@ -178,6 +193,7 @@ export async function runPinnedSourceBatch(input: {
           source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
           ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
           ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),
+          ...(prior ? { known: knownIn(prior, paths) } : {}),
           budget: remaining, timeoutMs: Math.max(1, deadline - Date.now()),
           beforeDispatch: ceiling => input.canReserve?.() !== false && !input.interrupt?.requested() && beforeDispatch(ceiling),
         }),
@@ -270,7 +286,7 @@ export function pinnedBatchRunner(
         let pinned: PinnedBatchRun | undefined;
         try {
           pinned = await runPinnedSourceBatch({
-            setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, worktreeSource: ctx.worktreeSource,
+            setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, known: ctx.known, worktreeSource: ctx.worktreeSource,
             committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly ? ctx.scope : undefined, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,

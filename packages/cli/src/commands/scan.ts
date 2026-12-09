@@ -986,7 +986,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches } =
       await selectPinnedBatchSource(resolved.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage);
-    const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest);
+    const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest, known);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     batched = await planBatchedScan({

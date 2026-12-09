@@ -457,6 +457,52 @@ describe("bounded committed-source scan", () => {
     expect(resumed.findings.map((item: { knownStatus?: string }) => item.knownStatus).sort()).toEqual(statuses);
   });
 
+  it("scopes prior SARIF per Pi batch and fences changed inputs on resume", async () => {
+    const { dir, dbPath } = committed(2);
+    const sarifPath = join(folder(), "prior.sarif");
+    const sarif = (title: string) => JSON.stringify({ version: "2.1.0", runs: [{
+      tool: { driver: { name: "Policy Scanner" } },
+      results: ["route-0.js", "route-1.js"].map(uri => ({
+        ruleId: "broken-access-control", message: { text: title },
+        locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } }],
+      })),
+    }] });
+    const original = sarif("Broken access control");
+    writeFileSync(sarifPath, original);
+    const f = fakes(finishedSnapshot());
+    const seen = new Set<string>();
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async ({ source, known, beforeDispatch }) => {
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      const files = source.files.map(file => file.path);
+      for (const path of known?.map(item => item.path) ?? []) {
+        expect(files).toContain(path);
+        if (path) seen.add(path);
+      }
+      return { findings: [], reviewed: files, costUsd: 0.02, inputTokens: 12, outputTokens: 5 };
+    });
+    const config = { dbPath, known: [sarifPath], onlyNew: true, prepass: "off", batches: "on", batchSize: "1", concurrency: "1" };
+    await runScan(dir, options(config), f.deps);
+    const first = JSON.parse(String(f.out[0]));
+    expect(first).toMatchObject({ status: "complete", known: { total: 2 }, coverage: { scanId: expect.any(String) } });
+    expect(seen).toEqual(new Set(["route-0.js", "route-1.js"]));
+    const dispatches = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    expect(dispatches).toBeGreaterThan(1);
+    expect(f.client.request).not.toHaveBeenCalled();
+
+    const resume = { ...config, resume: first.coverage.scanId };
+    writeFileSync(sarifPath, sarif("Changed access control evidence"));
+    await runScan(dir, options(resume), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(dispatches);
+    writeFileSync(sarifPath, original);
+    process.exitCode = undefined;
+    await runScan(dir, options(resume), f.deps);
+    const restored = JSON.parse(String(f.out.at(-1)));
+    expect(restored).toMatchObject({ status: "complete", costUsd: 0, known: first.known });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(dispatches);
+  });
+
   it("retains custom-rule provenance for a bounded Pi finding", async () => {
     const { dir, dbPath } = committed();
     const rules = join(folder(), "rules.yml");
