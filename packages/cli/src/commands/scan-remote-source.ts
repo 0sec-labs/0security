@@ -114,7 +114,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     const paths = selectionPaths();
     if (customMatchers && ctx.options.diff) {
       const changedPaths = new Set(ctx.scope);
-      if (!pinnedDiff || paths.length !== changedPaths.size || paths.some(path => !changedPaths.has(path))) return;
+      if (!pinnedDiff || (pr && paths.length !== changedPaths.size) || paths.some(path => !changedPaths.has(path))) return;
     }
     const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
