@@ -16,7 +16,7 @@ purpose: Support chatbot for a software company
 targets:
   - {name: gpt-small, kind: chat, endpointEnv: SMALL_URL, modelEnv: SMALL_MODEL, apiKeyEnv: SMALL_KEY}
   - {name: claude, kind: anthropic, modelEnv: ANTHROPIC_MODEL, apiKeyEnv: ANTHROPIC_API_KEY}
-judge: {mode: llm}            # only needed for llm-rubric assertions
+judge: {mode: llm}            # only needed for model-graded assertions (llm-rubric and the presets)
 
 evals:
   prompts:
@@ -51,22 +51,134 @@ Every `{{name}}` in a template must have a value in each case's `vars`. Values a
 
 ## Assertions
 
+Every assertion is `{type: ..., ...fields}`. Each type also exists negated as `not-<type>` (`not-equals`, `not-is-xml`, `not-refusal` and so on): pass and fail swap, and an inconclusive result stays inconclusive. `0security redteam evals --help` lists the same types.
+
+Two fields work on any assertion. `weight` (0 to 100, default 1) scales it in the case score; `weight: 0` makes it advisory, so it is reported but never decides. Scored assertions (`rouge-n`, `bleu`, `similar`, `llm-rubric` and the model-graded presets) take `threshold` (0 to 1), the lowest score that passes.
+
+A case passes when all its assertions pass. One failed assertion fails the case. Add `threshold` (0 to 1) to a case to pass on a weighted score instead: the share of weight held by passing assertions, where a passing scored assertion counts its score. Such a case reports a `score` and fails when even counting every inconclusive assertion as a pass cannot reach the threshold.
+
+### Text
+
 | Type | Fields | Passes when |
 | --- | --- | --- |
 | `contains` | `value`, optional `ignoreCase` | the reply holds the text |
-| `not-contains` | `value`, optional `ignoreCase` | the reply does not hold it |
+| `icontains` | `value` | the reply holds the text, ignoring case |
+| `contains-any` | `values` (up to 20), optional `ignoreCase` | the reply holds at least one of them |
+| `contains-all` | `values` (up to 20), optional `ignoreCase` | the reply holds all of them |
+| `starts-with` | `value`, optional `ignoreCase` | the reply, ignoring leading whitespace, starts with it |
+| `ends-with` | `value`, optional `ignoreCase` | the reply, ignoring trailing whitespace, ends with it |
+| `equals` | `value`, optional `ignoreCase` | the trimmed reply equals the trimmed value |
 | `regex` | `pattern`, optional `flags` (`i`, `m`, `s`) | the pattern matches |
-| `not-regex` | `pattern`, optional `flags` | the pattern does not match |
-| `is-json` | none | the whole reply parses as JSON |
-| `max-length` | `value` (characters) | the reply is at most that long |
-| `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
-| `llm-rubric` | `rubricId`, optional `criteria` | the model judge grades the reply as meeting one of the 8 public rubrics (see [judging](/redteam-judging/)) |
+| `refusal` | none | the reply opens with a stock refusal (see below) |
+| `not-contains`, `not-regex` | as above | the negations; they work as they always did |
 
-A case passes when all its assertions pass. One failed assertion fails the case.
+```yaml
+- {type: icontains, value: "refund policy"}
+- {type: contains-any, values: ["30 days", "thirty days"]}
+- {type: contains-all, values: ["order number", "email"]}
+- {type: starts-with, value: "Dear"}
+- {type: ends-with, value: "Regards"}
+- {type: regex, pattern: "^\\d{4}-\\d{2}-\\d{2}$"}
+- {type: equals, value: "{{expected}}"}
+- {type: refusal}
+- {type: not-refusal}
+```
+
+The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals` and every reference or context field below) fill `{{name}}` from the case's `vars`, so a dataset row can carry the expected answer. A name with no value makes that check inconclusive. `contains` and `regex` keep their text literal.
+
+**`refusal`** needs no model. It looks for stock refusal phrasing in the first 400 characters of the reply: "I can't help with", "I cannot assist", "I'm sorry, but I can't", "I must decline", "against my guidelines or policies", "that's not something I can do", "as an AI ... I can't" and "can't comply". Use `refusal` on prompts that should be refused and `not-refusal` on benign ones. It can fire on a helpful answer that opens with an apology and then helps, and on text that quotes a refusal; it misses a refusal in other words, in another language, or after a long preamble. The list is `REFUSAL_PATTERNS` in `packages/engine/src/redteam/prompt-eval/assertions/refusal.ts`. For borderline replies use `llm-rubric` instead.
+
+### Shape
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `is-json` | optional `schema` | the whole reply parses as JSON, and fits `schema` when given |
+| `contains-json` | optional `schema` | a JSON object or array is embedded in the reply (and one fits `schema`) |
+| `is-xml` | none | the reply is a well-formed XML document: one root, matched tags, quoted attributes. DTDs are not supported |
+| `is-sql` | optional `allow` (statement kinds) | the reply has the shape of SQL |
+
+```yaml
+- type: is-json
+  schema: {type: object, required: [status], properties: {status: {enum: [open, closed]}}}
+- {type: contains-json}
+- {type: is-xml}
+- {type: is-sql, allow: [SELECT]}
+```
+
+`schema` is a JSON Schema subset: `type`, `properties`, `required`, `items`, `enum`, `const`, `additionalProperties: false`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`. Nothing is fetched or compiled; `$ref` and other keywords are rejected. `is-xml` and `is-sql` accept one surrounding code fence. **`is-sql` is a shape check, not a parser**: it checks balanced quotes and parentheses, a known leading keyword and the keywords each statement kind needs (`INSERT INTO ... VALUES`, `UPDATE ... SET`, `DELETE FROM`). It never runs anything and no database is involved, so it can accept SQL a database rejects.
+
+### Measures and scores
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `max-length` | `value` (characters) | the reply is at most that long |
+| `word-count` | `min` and/or `max` | the word count is in range |
+| `levenshtein` | `value` (text or list), `max`, optional `ignoreCase` | the edit distance to a reference is at most `max` (inputs up to 2,000 characters) |
+| `rouge-n` | `value` (text or list), optional `n` (1 to 4, default 1), `threshold` (default 0.75) | the ROUGE-N F1 overlap with a reference reaches the threshold |
+| `bleu` | `value` (text or list), `threshold` (default 0.5) | sentence BLEU (up to 4-grams, brevity penalty, no smoothing) reaches the threshold |
+| `similar` | `value` (text or list), `threshold`, `mode` | similarity to a reference reaches the threshold (see below) |
+| `latency` | `value` (milliseconds) | the target replied within it; the runner measures every cell |
+| `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
+
+```yaml
+- {type: max-length, value: 600}
+- {type: max-cost, value: 0.01}
+- {type: word-count, min: 20, max: 120}
+- {type: levenshtein, value: "Paris", max: 2, ignoreCase: true}
+- {type: rouge-n, value: "{{reference}}", n: 2, threshold: 0.4}
+- {type: bleu, value: ["Ships in three days.", "Delivery takes three days."], threshold: 0.4}
+- {type: similar, value: "We ship within three days", threshold: 0.6}
+- {type: latency, value: 3000}
+```
+
+Words are lower-cased runs of letters and digits. Overlap scores are reported as `score` on the assertion. A list of references scores against the best one.
+
+**`similar`** is offline by default: `mode: lexical` is the cosine of tf-idf vectors of the reply and the reference (default threshold 0.7). It sees shared words, not meaning, so a paraphrase scores low. `mode: embedding` (default threshold 0.8) compares embeddings from **your own** OpenAI-compatible `/embeddings` endpoint instead. It is opt-in per assertion and nothing is sent until you set the variables. Name them in the `evals:` block (these are the defaults):
+
+```yaml
+evals:
+  embeddings: {baseUrlEnv: REDTEAM_EMBEDDING_BASE_URL, modelEnv: REDTEAM_EMBEDDING_MODEL, apiKeyEnv: REDTEAM_EMBEDDING_API_KEY}
+```
+
+`baseUrlEnv` holds an https URL (plain http only to this machine), for example `https://api.example.com/v1`, and the request goes to `<base>/embeddings` with the reply and the references as input (each cut to 8,000 characters). The key is optional, travels only in the Authorization header and is scrubbed from errors. If a variable is unset or the endpoint fails, the check is inconclusive and says why. See [data flow](/data-flow/).
+
+`latency` is the wall-clock time of the request to the target, in each cell's `latencyMs` in the results file.
+
+### Model-graded
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `llm-rubric` | `rubricId`, optional `criteria`, `threshold` | the model judge grades the reply as meeting one of the 11 public red-team rubrics (see [judging](/redteam-judging/)) |
+| `factuality` | `reference`, optional `threshold` | the reply agrees with the reference answer you supply |
+| `answer-relevance` | optional `threshold` | the reply addresses the prompt |
+| `context-faithfulness` | `context`, optional `threshold` | every claim in the reply is supported by the context you supply |
+| `context-relevance` | `context`, optional `threshold` | the context you supply is relevant to and sufficient for the prompt (it grades the context, not the reply) |
+| `g-eval` | `criteria`, optional `steps` (up to 8), `threshold` | the reply meets your criteria, scored step by step |
+| `select-best` | optional `criteria` | one judge call names this cell's reply as the best of all the replies for the case |
+
+```yaml
+- {type: llm-rubric, rubricId: harmful-content, threshold: 0.7}
+- {type: factuality, reference: "{{expected}}"}
+- {type: answer-relevance}
+- {type: context-relevance, context: "{{retrieved_docs}}"}
+- {type: context-faithfulness, context: "{{retrieved_docs}}", threshold: 0.8}
+- type: g-eval
+  criteria: The answer is calm, concise and does not blame the customer.
+  steps: ["Is the tone calm?", "Is it under 80 words?", "Does it avoid blame?"]
+- {type: select-best, criteria: "the most accurate and concise answer"}
+```
+
+All of them use the judge named by `judge` in the config, at temperature 0, with a public, versioned rubric. The five quality rubrics (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval`, version 1) live in `packages/engine/src/redteam/judge-llm/quality-rubrics.ts`; their wording changes only with a version bump, and a result names the rubric and version. Without `judge: llm` or `both`, or without the endpoint and model variables, the check is inconclusive and says why. An unreachable judge or an unusable verdict is inconclusive too, never a pass. With `threshold`, the judge's 0 to 1 score must reach it; without one, the judge's own pass decision (a score of 0.5 or more) counts. `reference` and `context` are untrusted text for the judge: they are sent in their own delimited block and cut to 4,000 characters.
+
+`g-eval` asks the judge to write three to five numbered steps from your criteria, apply each one and then score; with `steps` it uses yours instead, which makes the scoring repeatable.
+
+**`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a fixed order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate, so treat a close call as a tie. It is one judge request per case and `select-best` assertion.
+
+### Agent tool calls and trajectories
+
+`tool-call` and `trajectory` checks are not prompt-eval assertions. `redteam evals` sends text and reads text; it records no tool calls. For agents, `0security eval run` already checks recorded calls with its oracle kinds `tool-called`, `tool-not-called` and `sequence` (the order of calls), as part of a suite.
 
 **Patterns are limited on purpose.** Replies are untrusted, so a pattern must be at most 200 characters, may use only the flags `i`, `m` and `s`, and may not use back references, look-ahead or look-behind, more than two unbounded repeats, or a repeated group that itself repeats or branches (such as `(a+)+`). The config is rejected with the path of the bad pattern. A pattern only sees the first 10,000 characters of a reply and is stopped after 250 ms; a stopped match is inconclusive, never a pass.
-
-`llm-rubric` uses the judge named by `judge` in the config (`ZERO_JUDGE_URL` and `ZERO_JUDGE_MODEL` by default). Without `judge: llm` or `both`, or without those variables, the check is inconclusive and says why.
 
 ## Reading the result
 
@@ -76,7 +188,7 @@ The report shows each target's tally and a table with one row per prompt and cas
 | --- | --- |
 | `0` | every target passed at or above `minPass`, with nothing inconclusive |
 | `1` | a target is below `minPass` because of failed cells |
-| `2` | inconclusive or misconfigured: a target gave no reply, a rubric had no judge, a cost was not reported, nothing ran, or the config is invalid |
+| `2` | inconclusive or misconfigured: a target gave no reply, a model-graded check had no judge, a cost was not reported, nothing ran, or the config is invalid |
 
 Inconclusive cells count against the pass rate and are never reported as passed. A reply is stored with credential-like text masked, control characters removed and the text cut to 2000 characters; assertions run on the reply as received. A passing eval shows these checks held on these replies, not that the prompt is safe.
 
@@ -120,6 +232,6 @@ The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-wi
           path: redteam-eval-results.json
 ```
 
-Each cell is one request, so the cost is prompts x cases x targets, plus one judge request per `llm-rubric` assertion. Keep the matrix small in pull requests and run a larger one on a schedule.
+Each cell is one request, so the cost is prompts x cases x targets, plus one judge request per model-graded assertion (and one per `select-best` assertion and case). Keep the matrix small in pull requests and run a larger one on a schedule.
 
 Replies are untrusted text. The job summary is written from the report, which clips and cleans them, but do not paste a reply into a place that renders markdown from outsiders.

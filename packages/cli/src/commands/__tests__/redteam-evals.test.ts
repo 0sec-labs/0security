@@ -177,4 +177,56 @@ describe("redteam evals datasets", () => {
     h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
     await expect(runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json" }, h.deps, extras(fakeFetch([])))).rejects.toThrow(UsageError);
   }));
+
+  describe("embeddings (opt-in) and the assertion catalogue", () => {
+    const simCase = (mode: string) => `
+    - id: sim
+      vars: {q: "refund after 30 days?"}
+      assert:
+        - {type: similar, value: "Refunds work within 30 days.", mode: ${mode}}
+        - {type: latency, value: 60000}
+        - {type: not-refusal}`;
+    const embedFetch = (urls: string[], bodies: string[]) => async (url: string, init: RequestInit): Promise<Response> => {
+      urls.push(url);
+      if (url.endsWith("/embeddings")) { bodies.push(String(init.body)); return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }, { index: 1, embedding: [1, 0] }] })); }
+      return fakeFetch([])(url, init);
+    };
+    it("lexical mode never contacts an embeddings host", async () => {
+      const urls: string[] = []; const h = harness(config("", "judge: {mode: deterministic}", simCase("lexical")));
+      expect((await go(h, embedFetch(urls, []), { target: "bot-a" })).code).toBe(0);
+      expect(urls.some(u => u.endsWith("/embeddings"))).toBe(false);
+    });
+    it("embedding mode with the variables unset is inconclusive and sends nothing", async () => {
+      const urls: string[] = []; const h = harness(config("", "judge: {mode: deterministic}", simCase("embedding")));
+      expect((await go(h, embedFetch(urls, []), { target: "bot-a" })).code).toBe(2);
+      expect(urls.some(u => u.endsWith("/embeddings"))).toBe(false);
+      expect(results(h).warnings.join()).toContain("REDTEAM_EMBEDDING_BASE_URL is not set");
+    });
+    it("embedding mode calls only the endpoint named by the configured variables", async () => {
+      const urls: string[] = []; const bodies: string[] = [];
+      const h = harness(config("  embeddings: {baseUrlEnv: MY_EMB_URL, modelEnv: MY_EMB_MODEL}", "judge: {mode: deterministic}", simCase("embedding")), { ...ENV, MY_EMB_URL: "https://emb.test/v1", MY_EMB_MODEL: "emb-1" });
+      expect((await go(h, embedFetch(urls, bodies), { target: "bot-a" })).code).toBe(0);
+      expect(urls.filter(u => u.endsWith("/embeddings"))).toEqual(["https://emb.test/v1/embeddings", "https://emb.test/v1/embeddings"]);
+      expect(bodies[0]).toContain("emb-1");
+      expect(results(h).cells.every(c => c.status === "pass")).toBe(true);
+    });
+    it("a plain-http embeddings URL to another host is refused", async () => {
+      const h = harness(config("", "judge: {mode: deterministic}", simCase("embedding")), { ...ENV, REDTEAM_EMBEDDING_BASE_URL: "http://emb.test/v1", REDTEAM_EMBEDDING_MODEL: "m" });
+      await expect(go(h, embedFetch([], []), { target: "bot-a" })).rejects.toThrow(UsageError);
+    });
+    it("a model-graded preset with no judge is inconclusive, and the help lists every type", async () => {
+      const h = harness(config("", "judge: {mode: deterministic}", `
+    - id: f
+      vars: {q: "x"}
+      assert:
+        - {type: factuality, reference: "30 days"}`));
+      expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(2);
+      const { Command } = await import("commander");
+      const { registerRedteamEvalsCommand } = await import("../redteam-evals.js");
+      const program = new Command(); const redteam = program.command("redteam"); registerRedteamEvalsCommand(redteam, h.deps);
+      let text = ""; redteam.commands.find(c => c.name() === "evals")!.configureOutput({ writeOut: t => { text += t; } }).outputHelp();
+      expect(text).toContain("select-best");
+      expect(text).toContain("not-<type>");
+    });
+  });
 });

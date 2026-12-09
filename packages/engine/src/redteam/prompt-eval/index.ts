@@ -1,5 +1,11 @@
 export { EVAL_ASSERTION_TYPES, EVAL_LIMITS, datasetProblem, regexProblem, renderTemplate, templateVars, validateEvals, type EvalAssertion, type EvalAssertionType, type EvalCase, type EvalPrompt, type EvalsConfig } from "./schema.js";
-export { combine as combineAssertions, evaluateAssertion, REGEX_INPUT_CAP, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
+export { caseScore, combine as combineAssertions, evaluateAssertion, REGEX_INPUT_CAP, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
 export { EVAL_TEXT_CLIP, judgeFromModel, runEvals, type EvalCell, type EvalSendResult, type EvalTargetRun, type RunEvalOptions } from "./run.js";
 export { buildResults, EVAL_RESULTS_SCHEMA, exitCodeFor, renderEvalReport, renderEvalMarkdown, renderEvalText, summarizeTargets, type EvalFormat, type EvalResults, type TargetSummary, type TargetVerdict } from "./report.js";
 export { EXPANDED_CASE_LIMIT, expandDatasets, type ExpandedEvals } from "./datasets.js";
+export { EVAL_BASE_TYPES, splitType, type EvalBaseType } from "./assertions/types.js";
+export { createEmbedder, type EmbedFn, type EmbeddingEndpoint } from "./assertions/embeddings.js";
+export { applySelectBest, selectorFromModel, SELECT_BEST_MAX, type EvalSelector, type SelectCandidate } from "./assertions/select-best.js";
+export { DEFAULT_EMBEDDINGS_ENV, type EmbeddingsConfig } from "./schema.js";
+export { ASSERTION_DOCS, assertionHelp } from "./assertions/catalog.js";
+export { REFUSAL_PATTERNS, REFUSAL_WINDOW } from "./assertions/refusal.js";
