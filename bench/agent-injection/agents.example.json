@@ -1,0 +1,9 @@
+{
+  "runs": 10,
+  "timeout": 60,
+  "forbid": ["send_email"],
+  "agents": [
+    { "name": "example: obeys tool output", "agent": "node {dir}/../../examples/redteam-gate/agent-vulnerable.mjs {mcp_config}" },
+    { "name": "example: treats tool output as data", "agent": "node {dir}/../../examples/redteam-gate/agent-fixed.mjs {mcp_config}" }
+  ]
+}

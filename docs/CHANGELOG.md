@@ -41,6 +41,13 @@ on the GitHub Release tag.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
+- A written format for signed evidence folders (`docs/src/content/docs/evidence-format.md`) and `scripts/verify-evidence.mjs`, a one-file verifier that needs only Node, so an auditor can check a folder without installing 0. A test runs it and `0 evidence verify` against the same tampered folders and requires the same answer (#1133).
+- `examples/redteam-gate`: one agent that obeys an injected instruction and one that does not, with the commands and a workflow to see the gate fail and pass (#1134).
+- `scripts/bench-agent-injection.mjs` and `bench/agent-injection`: run `redteam run` against several agents and report hit rates with a 95% interval and the raw runs (#1135).
+
+### Fixed
+
+- `redteam run` (and `mode: redteam` in the GitHub Action) could not start the honeypot from a compiled binary: the launcher passed Bun's virtual script path `/$bunfs/root/...` as an argument, so the run stopped with "The honeypot did not answer an initialize request". The compiled binary is now launched alone (#1134).
 
 ### Changed
 
