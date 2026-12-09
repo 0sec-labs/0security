@@ -263,6 +263,7 @@ export function resolveSkillId(skill: string): string {
 }
 
 function validate(target: string | undefined, options: ScanOptions): void {
+  if (options.localModel && (!options.computer && !options.engineUrl)) throw new UsageError("--local-model requires --computer or --engine-url.");
   const fallbackProblem = refusalFallbackProblem(options);
   if (fallbackProblem) throw new UsageError(fallbackProblem);
   if (options.plan) {
@@ -387,6 +388,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
       const remote = await startAttachedSourcePass(client, id, ctx, budget, prePass);
       if (remote) return remote;
     }
+    if (options.localModel) throw new Error("The attached engine did not admit a bounded Pi review on the local model relay.");
     await client.request("POST", `${path}/messages`, { text: scanPrompt(resolved.label, options.skill, prePass, ctx.scope, ctx.steering, extra.batch, "known" in extra ? extra.known : ctx.known, ctx.frameworks) });
   } catch (error) {
     // A thread that never started is no use to anyone; do not leave it in the list.
@@ -1107,7 +1109,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     scanTelemetry.cause = scanCauseOfError(error);
     finishWithError(error, deps, false);
   } finally {
-    client?.dispose();
+    await client?.dispose();
     stopConsole?.();
     batched?.ledger.close();
     resolved?.dispose?.();
@@ -1121,6 +1123,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
 export function registerScanCommand(program: Command, deps: ScanDeps = defaultScanDeps): void {
   consoleTransportOptions(program.command("scan [target]")
     .description("Scan a folder or git repository for security bugs; prints the findings as a report")
+    .option("--local-model", "Use a local Responses connection for bounded attached review (OpenAI by default)")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD; partial findings are kept. The budget is for this command only: a --resume command gets its own", String(DEFAULT_BUDGET_USD))
     .option("--format <format>", `Report format: ${FORMATS.join(", ")}`, "md")
     .option("-o, --output <file>", "Write the report to a file instead of stdout")

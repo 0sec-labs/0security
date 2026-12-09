@@ -135,7 +135,7 @@ export async function scanRemoteWorkspace(
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);
     if (code !== 0) process.exitCode = code;
   } finally {
-    client.dispose();
+    await client.dispose();
     if (interrupt.requested()) process.exitCode = interrupt.exitCode();
     interrupt.dispose();
   }

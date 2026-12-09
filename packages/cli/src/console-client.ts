@@ -1,5 +1,6 @@
 import { Option, type Command } from "commander";
 import { BackendIdSchema, type BackendHandshake } from "@0/engine/shared";
+import type { BackendConnectionRegistry } from "./web/backend-connections.js";
 
 /**
  * Thin client over the console API route table: the same `/api/console/...` calls the web UI makes.
@@ -14,10 +15,10 @@ export interface ConsoleClient {
   request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   supportsCapability?(capability: string): Promise<boolean>;
   attachedEngineId?(): Promise<string | undefined>;
-  dispose(): void;
+  dispose(): void | Promise<void>;
 }
 export interface ConsoleTransportOptions {
-  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string;
+  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string; localModel?: boolean;
 }
 interface Registry {
   handshake?(id: string): Promise<{ handshake?: BackendHandshake }>;
@@ -62,16 +63,18 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   if (options.engineTokenEnv && !options.engineUrl) throw new Error("--engine-token-env requires --engine-url.");
   if (options.engineUrl && (options.computer || options.computersConfig)) throw new Error("--engine-url cannot be combined with --computer.");
   if (options.computersConfig && !options.computer) throw new Error("--computers-config requires --computer.");
+  if (options.localModel && !options.engineUrl && !options.computer) throw new Error("--local-model requires --computer or --engine-url.");
+  let remoteRegistry: BackendConnectionRegistry | undefined;
   let registry: Registry; let backendId: string;
   if (options.engineUrl) {
     if (!options.engineTokenEnv) throw new Error("Direct attachment requires both --engine-url and --engine-token-env.");
     backendId = "attached-engine";
     const { BackendConnectionRegistry } = await import("./web/backend-connections.js");
-    registry = new BackendConnectionRegistry({ connections: [{ id: backendId, name: "Attached engine", url: options.engineUrl, bearerTokenEnv: options.engineTokenEnv }] });
+    registry = remoteRegistry = new BackendConnectionRegistry({ connections: [{ id: backendId, name: "Attached engine", url: options.engineUrl, bearerTokenEnv: options.engineTokenEnv }] });
   } else if (options.computer) {
     backendId = BackendIdSchema.parse(options.computer);
     const { BackendConnectionRegistry } = await import("./web/backend-connections.js");
-    registry = new BackendConnectionRegistry({ configPath: options.computersConfig });
+    registry = remoteRegistry = new BackendConnectionRegistry({ configPath: options.computersConfig });
   } else {
     const connect = deps.connectLocal ?? (async (o: { dbPath?: string }) => (await import("./local-engine.js")).connectLocalConsoleRegistry({ ...o, homeDir: deps.homeDir }));
     const local = await connect({ dbPath: options.dbPath });
@@ -79,9 +82,32 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     ({ registry, backendId } = local);
   }
   const abort = new AbortController();
+  const localModels = options.localModel && remoteRegistry
+    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal })
+    : undefined;
   return {
     async request(method, path, body, signal) {
-      return readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: signal ? AbortSignal.any([abort.signal, signal]) : abort.signal, timeoutMs: 30_000 }));
+      const requestSignal = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal;
+      requestSignal.throwIfAborted();
+      if (localModels && method === "POST" && path === "/api/console/sessions") {
+        const input = body as { runtime?: { providerId?: string } };
+        const result = await localModels.create(backendId, { ...input, runtime: { providerId: "openai", ...input.runtime } });
+        if (requestSignal.aborted) {
+          await localModels.release(backendId, result.session.id);
+          requestSignal.throwIfAborted();
+        }
+        return result;
+      }
+      const value = await readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: requestSignal, timeoutMs: 30_000 }));
+      const sessionAction = localModels && method === "POST"
+        && /^\/api\/console\/sessions\/([^/]+)\/(delete|source-review\/(?:start|status|cancel))$/.exec(path);
+      if (sessionAction) {
+        const state = (value as { sourceReview?: { state?: unknown } } | null)?.sourceReview?.state;
+        if (sessionAction[2] === "delete" || (typeof state === "string" && state !== "running")) {
+          await localModels.release(backendId, decodeURIComponent(sessionAction[1]!));
+        }
+      }
+      return value;
     },
     async supportsCapability(capability: string) {
       return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;
@@ -89,6 +115,10 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     async attachedEngineId() {
       return (await registry.handshake?.(backendId))?.handshake?.engineId;
     },
-    dispose() { abort.abort(); registry.dispose(); },
+    dispose() {
+      abort.abort();
+      if (localModels) return localModels.dispose().finally(() => registry.dispose());
+      registry.dispose();
+    },
   };
 }

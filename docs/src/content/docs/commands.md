@@ -238,7 +238,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); pinned scans require the original git HEAD |
 | `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
 | `--rescan-units <ids\|glob>` | — | With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units) |
-| `--force` | — | Allow a changed git HEAD for `--rescan` or an unpinned `--resume` |
+| `--force` | — | Allow a changed git HEAD for --rescan or an unpinned --resume |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON. Batch numbers start at 1, as in the scan's own lines |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
 | `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |

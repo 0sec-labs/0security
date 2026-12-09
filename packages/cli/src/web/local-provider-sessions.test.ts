@@ -18,10 +18,10 @@ function fixture() {
 describe("trusted local provider session orchestration", () => {
   it("injects the locally issued grant and starts its pump before returning the remote conversation", async () => {
     const f = fixture();
-    const result = await f.service.create("remote", { title: "Review", role: "discovery", autonomyMode: "standard", runtime: { model: "local-model" } }, "owner");
+    const result = await f.service.create("remote", { title: "Review", costCeilingUsd: 0.05, role: "discovery", autonomyMode: "standard", runtime: { model: "local-model" } }, "owner");
     expect(result.session.id).toBe("chat");
     expect(f.order).toEqual(["grant", "remote", "start"]);
-    expect(f.registry.request).toHaveBeenCalledWith("remote", "/api/console/sessions", expect.objectContaining({ method: "POST", body: expect.objectContaining({ modelSource: { kind: "local", grantId: "grant-0" }, runtime: { model: "local-model", providerId: "chatgpt-codex" } }) }));
+    expect(f.registry.request).toHaveBeenCalledWith("remote", "/api/console/sessions", expect.objectContaining({ method: "POST", body: expect.objectContaining({ costCeilingUsd: 0.05, modelSource: { kind: "local", grantId: "grant-0" }, runtime: { model: "local-model", providerId: "chatgpt-codex" } }) }));
     expect(JSON.stringify(result)).not.toContain("grant-0");
     await f.service.dispose();
   });

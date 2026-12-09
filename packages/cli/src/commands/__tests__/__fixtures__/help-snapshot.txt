@@ -2529,6 +2529,8 @@ Usage: 0security scan [options] [target]
 Scan a folder or git repository for security bugs; prints the findings as a report
 
 Options:
+  --local-model                Use a local Responses connection for bounded attached review (OpenAI
+                               by default)
   --budget <usd>               Stop when the estimated spend reaches this many USD; partial findings
                                are kept. The budget is for this command only: a --resume command
                                gets its own (default: "5")
