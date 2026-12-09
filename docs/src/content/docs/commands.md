@@ -648,6 +648,7 @@ Open the local browser workspace for threads and findings.
 | `--ready-json` | — | Emit the bound console URL as machine-readable JSON |
 | `--no-open` | — | Do not auto-open a browser |
 | `--headless` | — | Serve the API only: no browser, and no web app files needed (use with `0security threads`) |
+| `--open-path <path>` | — | Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`) |
 | `--engines-config <path>` | — | Trusted engine connection registry JSON (default ~/.0/engines.json) |
 
 ### api
@@ -1774,12 +1775,12 @@ Writes one run to a file you name, readable by you only.
 0security redteam setup [options]
 ```
 
-Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks and strategies, and save `redteam.yaml`. It listens on the loopback address only, makes no outbound request and sends no telemetry. Press Ctrl-C to stop it.
+Opens **Red team > Setup** in the web console, where you describe your app, pick areas, frameworks and strategies, preview the tests and save `redteam.yaml`. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). The file must be inside the console's project folder; an existing file is replaced only when you confirm it.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+| `-o, --output <file>` | `redteam.yaml` | The config file the page writes, inside the console's project folder |
+| `--no-open` | — | Print the console address without opening a browser |
 
 #### redteam serve
 
@@ -1787,7 +1788,7 @@ Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks
 0security redteam serve [options]
 ```
 
-Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file) and never runs anything. It listens on the loopback address only, makes no outbound request, loads nothing from elsewhere and sends no telemetry. The printed URL carries a random token after the `#`; keep it private. Press Ctrl-C to stop it. See [Browse runs in the browser](/redteam-ui/).
+Opens **Red team** in the web console to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file, which must be inside the console's project folder) and never runs anything. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). See [Browse runs in the browser](/redteam-ui/).
 
 ```bash
 0security redteam serve --config redteam.yaml
@@ -1795,10 +1796,10 @@ Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history wi
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--config <file>` | — | Find the runs next to this config file (.redteam/runs/) |
-| `--dir <runsDir>` | — | The runs directory itself |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
-| `--open` | — | Open the page in your default browser |
+| `--config <file>` | — | Show the runs next to this config file (.redteam/runs/); it must be inside the console's project folder |
+| `--dir <runsDir>` | — | A .redteam/runs folder to show (the same as --config with the redteam.yaml beside it) |
+| `--open` | — | Open the page in your default browser (the default) |
+| `--no-open` | — | Print the console address without opening a browser |
 
 #### redteam run
 

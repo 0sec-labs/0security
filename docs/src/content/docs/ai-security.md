@@ -207,7 +207,7 @@ judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
 
-`redteam setup` serves a page on `127.0.0.1` only that writes `redteam.yaml`.
+`redteam setup` opens **Red team > Setup** in the web console, which writes `redteam.yaml` into the console's project folder.
 
 ## Reading the red-team report
 

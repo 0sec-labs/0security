@@ -81,6 +81,11 @@ export const queryKeys = {
   findingsApiCredentials: key("findings-api-credentials"),
   findingsOrg: key("findings-org"),
   findingsOrgHistory: key("findings-org-history"),
+  // Red team: ["redteam-...", backendId, config, ...]
+  redteamRuns: key("redteam-runs"),
+  redteamRun: key("redteam-run"),
+  redteamCompare: key("redteam-compare"),
+  redteamSetupOptions: key("redteam-setup-options"),
   // Hosts
   chatHostHandshake: key("chat-host-handshake"),
   hostSidebarConnection: key("host-sidebar-connection"),

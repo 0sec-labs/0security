@@ -105,7 +105,7 @@ Tokens and keys go in the Authorization header only (git pushes use your own git
 
 ## Local only
 
-`redteam-setup-page` and `redteam-serve-page` (`127.0.0.1`), `dashboard-dev-proxy` (loopback), `agent-cli-bridge` (the engine's own per-agent loopback listener for `0 finding` and `0 agent`) and `local-socket` (unix socket) send nothing off the machine. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
+`dashboard-dev-proxy` (loopback), `agent-cli-bridge` (the engine's own per-agent loopback listener for `0 finding` and `0 agent`) and `local-socket` (unix socket) send nothing off the machine. The Red team pages of the web console (`redteam serve`, `redteam setup`) read and write files in the console's project folder through the console's own API and make no outbound call. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
 
 ## Keeping this page honest
 

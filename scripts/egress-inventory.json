@@ -867,32 +867,6 @@
       "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
       "sent": "The public generator prompt (see `GENERATOR_SYSTEM_PROMPT` in the engine): your purpose text, the generator's weakness title, injection point, success sentence and its template payload with the harmless marker placeholder. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
       "disable": "Leave `generation.mode` at `template` (the default)."
-    },
-    {
-      "id": "redteam-setup-page",
-      "class": "local",
-      "destinations": [
-        "this machine only (127.0.0.1), from the setup page to the local setup server"
-      ],
-      "files": [
-        "packages/cli/src/commands/redteam-setup.ts"
-      ],
-      "when": "Only `0 redteam setup`, which serves one page on 127.0.0.1 and writes redteam.yaml. The page's own requests go to that local server, checked by Host and Origin and a per-start token.",
-      "sent": "The options you pick in the form, to the local server. Nothing leaves the machine and there is no telemetry.",
-      "disable": "Do not run `0 redteam setup`; write redteam.yaml by hand or with `redteam init`."
-    },
-    {
-      "id": "redteam-serve-page",
-      "class": "local",
-      "destinations": [
-        "this machine only (127.0.0.1), from the run browser page to the local read-only server"
-      ],
-      "files": [
-        "packages/cli/src/commands/redteam-serve-ui.ts"
-      ],
-      "when": "Only `0 redteam serve`, which serves one page on 127.0.0.1 and reads saved runs. The page's own requests go to that local server, checked by Host and Origin and a per-start token. The server never writes and runs nothing.",
-      "sent": "Run ids and filter choices, to the local server. Nothing leaves the machine and there is no telemetry.",
-      "disable": "Do not run `0 redteam serve`."
     }
   ],
   "knownHosts": [
