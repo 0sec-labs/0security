@@ -11,7 +11,7 @@ vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }))
 const modelEnabled = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: modelEnabled }));
 
-it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation", "large cited file"] as const)(
+it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation", "large cited file", "wide apply", "wide apply budget fallback"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -19,10 +19,12 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
       "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8" }).trim();
     try {
       git("init", "-q");
+      const wide = mode === "wide apply" || mode === "wide apply budget fallback";
+      const excerpts = mode === "large cited file" || mode === "wide apply budget fallback";
       writeFileSync(join(root, "untouched.ts"), "// UNRELATED_FIXTURE\n");
       if (mode === "symlink") symlinkSync("untouched.ts", path);
       else writeFileSync(path, "export const retentionDays = 20;\n"
-        + (mode === "large cited file" ? "// bounded fixture padding\n".repeat(4000) + "// OMITTED_FIXTURE\n" : ""));
+        + (mode === "large cited file" || wide ? "// bounded fixture padding\n".repeat(4000) + "// OMITTED_FIXTURE\n" : ""));
       git("add", "."); git("commit", "-qm", "Settings");
       const head = git("rev-parse", "HEAD");
       if (mode === "assume unchanged") git("update-index", "--assume-unchanged", "settings.ts");
@@ -33,10 +35,11 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
         const prompt = JSON.stringify(messages);
         expect(prompt).toContain("1: export const retentionDays = 20;");
         expect(prompt).not.toMatch(/load_skill|DIRTY_FIXTURE/);
-        if (mode === "apply") expect(prompt).toContain("UNRELATED_FIXTURE");
+        if (mode === "apply" || mode === "wide apply") expect(prompt).toContain("UNRELATED_FIXTURE");
         else expect(prompt).not.toContain("UNRELATED_FIXTURE");
         expect(tools).toEqual([]);
-        if (mode === "large cited file") {
+        if (mode === "wide apply") expect(prompt).toContain("OMITTED_FIXTURE");
+        if (excerpts) {
           expect(prompt).toContain("13: // bounded fixture padding");
           expect(prompt).not.toContain("14: // bounded fixture padding");
           expect(prompt).not.toContain("OMITTED_FIXTURE");
@@ -46,14 +49,15 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
           ...(mode.startsWith("unknown spend") ? { timedOut: mode === "unknown spend on timeout" } : { usage: { inputTokens: 100, outputTokens: 10 } }) };
       });
       const alias = mode === "provider model alias";
+      const model = mode === "wide apply" ? "gpt-6-luna" : mode === "wide apply budget fallback" ? "gpt-6-sol" : "gpt-4o-mini";
       const createRuntime = vi.fn(() => ({
-        resolvedModel: () => alias ? "openai/gpt-4o-mini" : "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+        resolvedModel: () => alias ? "openai/gpt-4o-mini" : model, resolvedPricingModel: () => model,
         resolvedProvider: () => alias ? "openrouter" : "openai", connectionIdentity: () => "test",
         outputTokenLimit: 2048, isAvailable: async () => true, executeNative,
       }));
       modelEnabled.mockReturnValue(mode !== "disabled model");
-      const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
-        timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation" || mode === "large cited file", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
+      const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : model, budget: mode === "budget" ? 0.0001 : mode === "wide apply budget fallback" ? 0.09 : 0.3,
+        timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation" || mode === "large cited file" || wide, findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
       if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
         expect(result).toBeUndefined();
@@ -70,7 +74,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
           expect(result?.evidence?.head).toBe(head);
           expect(result?.evidence?.applyCurrent).toBeUndefined();
         }
-        if (mode === "large cited file") {
+        if (excerpts) {
           expect(result?.evidence?.excerpts).toEqual(new Map([["settings.ts", [[1, 13]]]]));
           expect(result?.evidence?.applyCurrent).toBeUndefined();
         }
@@ -82,11 +86,11 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
           expect(result?.costUsd).toBeGreaterThan(0);
           expect(result?.reply).toBeUndefined();
           expect(result?.evidence).toBeUndefined();
-        } else if (mode === "apply") {
+        } else if (mode === "apply" || mode === "wide apply") {
           expect(result?.evidence?.applyCurrent?.()).toBe(true);
           writeFileSync(path, "export const retentionDays = 30;\n");
           expect(result?.evidence?.applyCurrent?.()).toBe(false);
-        } else expect(result).toMatchObject({ reply: "verdict", tokens: 110, evidence: { head, lines: new Map([["settings.ts", mode === "large cited file" ? 4002 : 1]]) } });
+        } else expect(result).toMatchObject({ reply: "verdict", tokens: 110, evidence: { head, lines: new Map([["settings.ts", excerpts ? 4002 : 1]]) } });
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

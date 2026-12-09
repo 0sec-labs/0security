@@ -10,6 +10,7 @@ import { isContainerOrProxyConfig, isJavaBuildFile } from "./review-config-paths
 const exec = promisify(execFile);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const SOURCE_LIMIT = 64_000;
+const MAX_APPLY_SOURCE_BYTES = 200 * 1024;
 const MAX_APPLY_FILES = 40;
 const ADVISORY_BLOB_LIMIT = 512 * 1024;
 const EXCERPT_PADDING = 12;
@@ -38,7 +39,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const env = workspaceGitEnv();
   const gitArgs = (args: string[]) => ["--no-optional-locks", "-C", folder, "-c", "core.fsmonitor=false", ...args];
   const git = (args: string[]) => exec("git", gitArgs(args), {
-    env, signal, maxBuffer: (apply ? SOURCE_LIMIT : ADVISORY_BLOB_LIMIT) + 1, encoding: "buffer",
+    env, signal, maxBuffer: (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT) + 1, encoding: "buffer",
   }).then(result => result.stdout);
   const headBefore = async () => (await git(["rev-parse", "--verify", "HEAD^{commit}"])).toString("ascii").trim();
   // A worktree refresh can run a configured external clean or process filter.
@@ -74,7 +75,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     const [, oid, size, path] = match;
     const bytes = Number(size);
     total += bytes;
-    if (!COMMIT.test(oid!) || (!apply && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? SOURCE_LIMIT : ADVISORY_BLOB_LIMIT)) return undefined;
+    if (!COMMIT.test(oid!) || (!apply && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT)) return undefined;
     blobs.set(path!, { oid: oid!, bytes });
   }
   if (paths.some(path => !blobs.has(path)) || (apply && blobs.size > MAX_APPLY_FILES)) return undefined;
@@ -112,11 +113,11 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     source.push({ path, source: [...visible].sort((a, b) => a - b).map(line => `${line}: ${file[line - 1]}`).join("\n") });
   }
   const encoded = blockJson(source);
-  if (Buffer.byteLength(encoded) > SOURCE_LIMIT || !await clean() || await headBefore() !== head) return undefined;
+  if (Buffer.byteLength(encoded) > (apply ? MAX_APPLY_SOURCE_BYTES : SOURCE_LIMIT) || !await clean() || await headBefore() !== head) return undefined;
   const applyCurrent = apply ? () => {
     if (signal.aborted) return false;
     try {
-      const sync = (args: string[]) => execFileSync("git", gitArgs(args), { env, timeout: 2_000, maxBuffer: SOURCE_LIMIT + 1 });
+      const sync = (args: string[]) => execFileSync("git", gitArgs(args), { env, timeout: 2_000, maxBuffer: MAX_APPLY_SOURCE_BYTES + 1 });
       return !sync(statusArgs).length && unchangedIndex(sync(indexArgs))
         && sync(["rev-parse", "--verify", "HEAD^{commit}"]).toString("ascii").trim() === head;
     } catch { return false; }
@@ -128,32 +129,47 @@ export async function verifyOnPi(input: {
   folder: string; model?: string; provider?: string; reasoning?: string; findings: readonly VerifyPromptFinding[];
   budget: number; timeoutMs: number; apply?: boolean; signal?: AbortSignal;
 }, createRuntime = createNativeApiRuntime): Promise<PiVerificationOutcome | undefined> {
+  const deadline = Date.now() + input.timeoutMs;
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, "source-and-config") }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
-  const fullSnapshot = input.apply ? await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined) : undefined;
-  const snapshot = fullSnapshot ?? (signal.aborted ? undefined :
-    await createSourceSnapshot(input.folder, findings, signal, false).catch(() => undefined));
-  if (!snapshot || signal.aborted) return undefined;
-  const claims = findings.map(finding => {
-    const { path, startLine, endLine, ...claim } = finding;
-    const lineCount = snapshot.lines.get(path!) ?? 0;
-    if (Number.isSafeInteger(startLine) && startLine! >= 1 && startLine! <= lineCount
-        && (endLine === undefined || (Number.isSafeInteger(endLine) && endLine >= startLine! && endLine <= lineCount))) return finding;
-    return { ...claim, path };
-  });
-  if (fullSnapshot && claims.some(claim => claim.startLine === undefined)) return undefined;
-  const scope = fullSnapshot ? "Only supported committed source files were supplied."
-    : snapshot.excerpts.size ? "Only cited files or excerpts around the cited lines were supplied. Line number gaps indicate omitted content."
-      : "Only cited files were supplied.";
-  const prompt = verifyPrompt(claims, { sourceProvided: true }) + "\n" + scope
-    + " Return uncertain if the claim depends on files, templates, or actions outside the supplied snapshot. Cite a current path and line for each conclusive verdict. Put the full path:line in backticks if the path contains spaces.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
-  if (!await snapshot.isCurrent().catch(() => false)) return undefined;
-  const outcome = await runBoundedPiText({ ...input, signal, system: SYSTEM, prompt, label: "Pi verification", maxOutputTokens: OUTPUT_LIMIT }, createRuntime);
-  if (outcome?.reply === undefined) return outcome;
-  if (signal.aborted || !await snapshot.isCurrent().catch(() => false)) {
-    return { ...outcome, reply: undefined, error: "Pi verification did not complete against current pinned source." };
+  async function assess(snapshot: NonNullable<Awaited<ReturnType<typeof createSourceSnapshot>>>): Promise<PiVerificationOutcome | undefined> {
+    const claims = findings.map(finding => {
+      const { path, startLine, endLine, ...claim } = finding;
+      const lineCount = snapshot.lines.get(path!) ?? 0;
+      if (Number.isSafeInteger(startLine) && startLine! >= 1 && startLine! <= lineCount
+          && (endLine === undefined || (Number.isSafeInteger(endLine) && endLine >= startLine! && endLine <= lineCount))) return finding;
+      return { ...claim, path };
+    });
+    if (snapshot.applyCurrent && claims.some(claim => claim.startLine === undefined)) return undefined;
+    const scope = snapshot.applyCurrent ? "Only supported committed source files were supplied."
+      : snapshot.excerpts.size ? "Only cited files or excerpts around the cited lines were supplied. Line number gaps indicate omitted content."
+        : "Only cited files were supplied.";
+    const prompt = verifyPrompt(claims, { sourceProvided: true }) + "\n" + scope
+      + " Return uncertain if the claim depends on files, templates, or actions outside the supplied snapshot. Cite a current path and line for each conclusive verdict. Put the full path:line in backticks if the path contains spaces.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
+    if (!await snapshot.isCurrent().catch(() => false)) return undefined;
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs <= 0 || signal.aborted) return undefined;
+    const outcome = await runBoundedPiText({ ...input, timeoutMs, signal, system: SYSTEM, prompt, label: "Pi verification",
+      maxOutputTokens: OUTPUT_LIMIT, requireContextFit: Buffer.byteLength(snapshot.encoded) > SOURCE_LIMIT }, createRuntime);
+    if (outcome?.reply === undefined) return outcome;
+    if (signal.aborted || !await snapshot.isCurrent().catch(() => false)) {
+      return { ...outcome, reply: undefined, error: "Pi verification did not complete against current pinned source." };
+    }
+    return { ...outcome, evidence: { head: snapshot.head, lines: snapshot.lines, ...(snapshot.excerpts.size ? { excerpts: snapshot.excerpts } : {}), ...(snapshot.applyCurrent ? { applyCurrent: snapshot.applyCurrent } : {}) } };
   }
-  return { ...outcome, evidence: { head: snapshot.head, lines: snapshot.lines, ...(snapshot.excerpts.size ? { excerpts: snapshot.excerpts } : {}), ...(snapshot.applyCurrent ? { applyCurrent: snapshot.applyCurrent } : {}) } };
+
+  if (input.apply) {
+    const full = await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined);
+    if (full) {
+      const result = await assess(full);
+      const expanded = Buffer.byteLength(full.encoded) > SOURCE_LIMIT;
+      const declinedBeforeDispatch = result?.contextExceeded || (result?.budgetExhausted && result.costUsd === 0 && result.tokens === 0);
+      if (!expanded || !declinedBeforeDispatch || signal.aborted) return result;
+    }
+  }
+  if (signal.aborted) return undefined;
+  const advisory = await createSourceSnapshot(input.folder, findings, signal, false).catch(() => undefined);
+  return advisory && !signal.aborted ? assess(advisory) : undefined;
 }

@@ -15,6 +15,7 @@ export interface BoundedPiTextOutcome {
   outputTokens?: number;
   model?: string;
   budgetExhausted?: boolean;
+  contextExceeded?: true;
   timedOut?: boolean;
   costUnknown?: true;
   provider?: string;
@@ -72,7 +73,7 @@ export async function runBoundedPiText(input: {
   if (input.requireContextFit) {
     const context = resolveContextLimit({ modelId: model, providerId: provider });
     if (!context || context.tokens < inputCeiling + output) {
-      return { costUsd: 0, tokens: 0, error: `${input.label} exceeds the verified context window for ${model}.` };
+      return { costUsd: 0, tokens: 0, contextExceeded: true, error: `${input.label} exceeds the verified context window for ${model}.` };
     }
   }
   const available = await runtime.isAvailable();

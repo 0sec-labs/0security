@@ -55,7 +55,7 @@ it("rejects an oversized prompt before reserving if the selected model cannot fi
     provider: "openai", system: "Review supplied configuration.", prompt: "a".repeat(200 * 1024),
     label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 512, beforeDispatch, requireContextFit: true,
   }, factory as never);
-  expect(result).toEqual({ costUsd: 0, tokens: 0, error: "Fixture review exceeds the verified context window for gpt-4o-mini." });
+  expect(result).toEqual({ costUsd: 0, tokens: 0, contextExceeded: true, error: "Fixture review exceeds the verified context window for gpt-4o-mini." });
   expect(beforeDispatch).not.toHaveBeenCalled();
   expect(executeNative).not.toHaveBeenCalled();
 });
