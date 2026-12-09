@@ -97,6 +97,10 @@ describe("remote execution / local provider relay", () => {
       await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
       expect(JSON.parse(request!.body)).toMatchObject({ model, max_tokens: 24, messages: expect.any(Array) });
       expect(request!.body).not.toContain("fixture-key");
+      expect(() => broker.request(grant.id, sessionId, { provider: "azure", model,
+        body: JSON.stringify({ model, messages: [], max_tokens: 25 }) }, undefined, 24)).toThrow(/bounded output allowance/);
+      expect(() => broker.request(grant.id, sessionId, { provider: "azure", model,
+        body: JSON.stringify({ model, messages: [], max_tokens: 24, max_completion_tokens: 240 }) }, undefined, 24)).toThrow(/bounded output allowance/);
       const response = await host.request({ provider: "azure", model, body: request!.body });
       expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("https://fixture.openai.azure.com/openai/v1/chat/completions",
         expect.objectContaining({ headers: expect.objectContaining({ "api-key": "fixture-key", Accept: "application/json" }) }));

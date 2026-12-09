@@ -76,7 +76,10 @@ export class RemoteProviderRelayBroker {
     }
     const runtime = createNativeApiRuntime({
       type: "api", provider: grant.provider, model, timeout: 120_000, singleModel: true, autoRoute: false,
-      providerTransport: { ...transport, boundedOutputTokens: cap },
+      providerTransport: {
+        ...transport, boundedOutputTokens: cap,
+        request: (envelope, signal) => this.request(id, sessionId, envelope, signal, cap),
+      },
     });
     const effort = model === capturedModel ? captured.reasoningConfiguration()?.effort : undefined;
     if (effort !== undefined) runtime.setReasoningEffort(effort);
@@ -86,7 +89,7 @@ export class RemoteProviderRelayBroker {
     }
     return runtime;
   }
-  request(id: string, sessionId: string, envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response> {
+  request(id: string, sessionId: string, envelope: { provider: string; model: string; body: string }, signal?: AbortSignal, outputCap?: number): Promise<Response> {
     const state = this.#get(id);
     if (state.sessionId !== sessionId || envelope.provider !== state.grant.provider || !state.grant.models.includes(envelope.model)) throw new ProviderRelayError("Request is outside the local model grant.", 403);
     signal?.throwIfAborted();
@@ -100,6 +103,13 @@ export class RemoteProviderRelayBroker {
       }
     } else if (!body || body.model !== envelope.model || body.background === true || body.store === true || !Array.isArray(body.input)) {
       throw new ProviderRelayError("Invalid granted Responses request.");
+    }
+    if (outputCap !== undefined) {
+      const requestedCap = state.grant.wireApi === "chat_completions" ? body.max_tokens : body.max_output_tokens;
+      if (typeof requestedCap !== "number" || !Number.isSafeInteger(requestedCap) || requestedCap < 1 || requestedCap > outputCap
+        || body.max_completion_tokens !== undefined || (state.grant.wireApi === "chat_completions" && body.max_output_tokens !== undefined)) {
+        throw new ProviderRelayError("Provider relay request exceeds its bounded output allowance.");
+      }
     }
     return new Promise((resolve, reject) => {
       const requestId = randomUUID();
