@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runNativeAgentLoop } from "./native-loop.js";
+import { AuditWorkerTree } from "./worker-tree.js";
+import { findingsToolDefinitions } from "./tools/findings.js";
+import { systemToolDefinitions } from "./tools/system.js";
+import type { ToolDefinition } from "./types.js";
 import { eventBus } from "../events/bus.js";
 import type { NativeMessage, NativeRuntime, NativeRuntimeResult } from "../runtime/types.js";
 import type { Finding } from "../shared/index.js";
@@ -40,14 +44,14 @@ function scripted(script: NativeRuntimeResult[], toolResults: string[]): NativeR
   };
 }
 
-async function run(script: NativeRuntimeResult[], scanId: string) {
+async function run(script: NativeRuntimeResult[], scanId: string, scope?: { tools: ToolDefinition[]; workerTree: AuditWorkerTree }) {
   const folder = mkdtempSync(join(tmpdir(), "0-bridge-loop-")); dirs.push(folder);
   const saved: Finding[] = [];
   const ingested: unknown[] = [];
   const unsubscribe = eventBus.subscribe({ emit: (type, payload) => { if (type === "finding_ingested") ingested.push(payload); } });
   const toolResults: string[] = [];
   const state = await runNativeAgentLoop({
-    config: { role: "audit", systemPrompt: "Audit.", tools: [], maxTurns: 6, target: "", scanId, scopePath: folder, workspaceRoot: folder, approvals: "auto" },
+    config: { role: "audit", systemPrompt: "Audit.", tools: [], maxTurns: 6, target: "", scanId, scopePath: folder, workspaceRoot: folder, approvals: "auto", ...scope },
     runtime: scripted(script, toolResults), db: null,
     onFindingSaved: (f) => { saved.push(f); },
   });
@@ -85,6 +89,30 @@ describe("scan loop: bash `0 finding add` saves like the finding tool", () => {
     expect(answers[0]).toMatchObject({ ok: true, output: { message: "Finding saved" } });
     expect(JSON.stringify(answers[1])).not.toContain("Finding saved");
     expect(answers[2]).toMatchObject({ ok: false, error: expect.stringContaining("discovered, confirmed, false-positive") });
+  });
+
+  it.each([false, true])("binds bridge saves to the defensive child tool list (finding available=%s)", async findingAllowed => {
+    const scanId = "bridge-defensive-child-scope";
+    const workerTree = new AuditWorkerTree(scanId);
+    try {
+      const { saved, toolResults } = await run([
+        use("bash", { command: bridgeAdd({
+          title: "Fixture retention discrepancy", severity: "medium", category: "security-misconfiguration",
+          description: "The fixture retention setting exceeds the configured limit.",
+          evidence_request: "Read the fixture setting", evidence_response: "365 days",
+        }) }),
+        text("done"),
+      ], scanId, { workerTree, tools: [
+        systemToolDefinitions.bash!,
+        ...(findingAllowed ? [findingsToolDefinitions.finding!] : []),
+      ] });
+      expect(saved.map(item => item.title)).toEqual(findingAllowed ? ["Fixture retention discrepancy"] : []);
+      expect(answer(toolResults[0]!)).toMatchObject(findingAllowed
+        ? { ok: true, output: { message: "Finding saved" } }
+        : { ok: false, error: "finding commands are not available to this agent." });
+    } finally {
+      await workerTree.close();
+    }
   });
 
   it("stops accepting calls once the loop has finished", async () => {
