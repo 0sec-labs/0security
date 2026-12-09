@@ -52,11 +52,8 @@ on the GitHub Release tag.
 
 ### Changed
 
-<<<<<<< HEAD
 - Red teaming lives in the web console under **Red team**: `redteam serve` opens the run browser (history, compare, eval matrix, frameworks, export) and `redteam setup` opens the setup form that writes `redteam.yaml`. Neither starts its own server any more: they reuse a running console or start one in the current folder, and the pages use the console's API (`/api/redteam/...`) with its sign-in, roles and request checks. Config and output paths must be inside the console's project folder. `--port` is gone from both commands, and `redteam serve` now opens the browser unless you pass `--no-open`.
-=======
 - With `--workers`, the coordinator's budget is this command's `--budget` (a `--resume` command gets its own, as without workers), and a batch that ended on its cost ceiling, a time limit or with unopened units is no longer run again in the same command. (#724)
->>>>>>> origin/main
 - The red-team judging page now lists all 11 built-in rubrics (it listed 8).
 - The payload linter also reads base32, camelCase, bidi-override and mathematical-bold text, so these encodings cannot hide an unsafe request.
 - Findings are merged by semantic root cause (similar title or shared code symbols) only when they are in the same file and the same category (#1129). Similar findings in different files stay separate. The existing title-based merge is unchanged.
