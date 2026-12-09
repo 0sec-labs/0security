@@ -145,7 +145,7 @@ export function FindingsOrg() {
               {repos.map(name => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <span className="text-xs text-muted-foreground-2">{summary.total} finding{summary.total === 1 ? "" : "s"}{repo ? ` in ${repo}` : ` in ${summary.byRepo.length} ${summary.byRepo.length === 1 ? "repository" : "repositories"}`}</span>
+          <span className="text-xs text-muted-foreground-2">{summary.total} finding{summary.total === 1 ? "" : "s"}{repo ? ` in ${repo}` : summary.total ? ` in ${summary.byRepo.length} ${summary.byRepo.length === 1 ? "repository" : "repositories"}` : ""}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-4" data-testid="org-tiles">
           <Tile label="Open" value={summary.open} hint="Not suppressed" />
@@ -161,7 +161,7 @@ export function FindingsOrg() {
                 <li key={upload.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
                   <span className="font-mono">{upload.repo}</span>
                   <span>{upload.coverageScope === "partial-pr" ? "Partial PR review" : upload.coverageScope ?? "Scope unspecified"}</span>
-                  <time dateTime={upload.importedAt} className="ml-auto text-muted-foreground-2">{ageLabel(upload.importedAt)}</time>
+                  <time dateTime={upload.importedAt} className="ml-auto text-muted-foreground-2">{ageLabel(Date.parse(upload.importedAt))}</time>
                 </li>
               ))}
             </ul>
@@ -206,7 +206,7 @@ export function FindingsOrg() {
                       <td className={cn(td, "whitespace-nowrap text-muted-foreground-1")}>{ageLabel(row.lastSeen)}</td>
                     </tr>
                   ))}
-                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={5}>No findings in this repository.</td></tr> : null}
+                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={5}>{repo ? "No findings in this repository." : "No findings have been uploaded."}</td></tr> : null}
                 </tbody>
               </table>
             </div>
