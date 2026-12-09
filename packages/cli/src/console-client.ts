@@ -15,6 +15,7 @@ export interface ConsoleClient {
   request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   supportsCapability?(capability: string): Promise<boolean>;
   attachedEngineId?(): Promise<string | undefined>;
+  releaseLocalModel?(sessionId: string): Promise<void>;
   dispose(): void | Promise<void>;
 }
 export interface ConsoleTransportOptions {
@@ -115,6 +116,7 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     async attachedEngineId() {
       return (await registry.handshake?.(backendId))?.handshake?.engineId;
     },
+    ...(localModels ? { releaseLocalModel: (sessionId: string) => localModels.release(backendId, sessionId) } : {}),
     dispose() {
       abort.abort();
       if (localModels) return localModels.dispose().finally(() => registry.dispose());

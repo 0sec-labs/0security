@@ -3,7 +3,7 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap"] as const)(
+it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
@@ -12,13 +12,15 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
   const request = vi.fn<ConsoleClient["request"]>(async (_method, path) => {
     if (path === "/api/console/sessions") return { session: { id: "batch-session" } };
     if (path.endsWith("/configuration")) return {};
+    if (mode === "preflight refused" && path.endsWith("/preflight")) throw new Error("Not admitted");
     if (path.endsWith("/preflight")) return { preflight: { version: 1, head, ...diff, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } };
     if (path.endsWith("/start")) return { sourceReview: { version: 1, state: "complete", sessionId: "batch-session",
       head, ...diff, files: 1, opened: 1, reportId, usage: { inputTokens: 10, outputTokens: 2, costUsd: 0.02 } } };
     throw new Error(`Unexpected request ${path}`);
   });
   let capChecks = 0;
-  const client = { request,
+  const releaseLocalModel = vi.fn(async () => {});
+  const client = { request, releaseLocalModel,
     supportsCapability: async (capability: string) =>
       mode !== "lost inference cap" || capability !== "source-review-batch-cap-v1" || ++capChecks === 1,
     attachedEngineId: async () => "fixture-engine", dispose() {},
@@ -39,6 +41,12 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
   const result = await attachedBatchInference(ctx)({
     source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, known, reasoning: "low", budget: 0.1, timeoutMs: 5000, signal: controller.signal, beforeDispatch,
   });
+  if (mode === "preflight refused") {
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
+    expect(result).toMatchObject({ costUsd: 0, reviewed: [] });
+    return;
+  }
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
@@ -46,15 +54,18 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
   if (mode === "cancelled at reservation") {
+    expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
     expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
     expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], timedOut: false, error: "The batch stopped before remote dispatch." });
     return;
   }
   if (mode === "lost inference cap") {
+    expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
     expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
     expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], error: "The engine declined the pinned batch before inference." });
     return;
   }
+  expect(releaseLocalModel).not.toHaveBeenCalled();
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });

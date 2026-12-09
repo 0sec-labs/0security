@@ -43,65 +43,73 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", {
       title: `Scan ${ctx.resolved.label} batch`, runtime, costCeilingUsd: budget,
     }, admissionSignal));
-    const path = `/api/console/sessions/${id}`;
-    const selection = { head: source.head, ...(source.base ? { base: source.base } : {}), paths: source.files.map(file => file.path) };
-    const remoteBatchPr = engineBatch && ctx.options.skill === "pr-diff-review";
-    const refused = (error: string) => ({ error, reviewed: [], findings: [], costUsd: 0 });
-    let verdict: z.infer<typeof preflight>;
+    let retainRelay = false;
     try {
-      await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
-    } catch (error) {
-      return refused(error instanceof ConsoleRequestError && error.status === 403
-        ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
-    }
-    const { head, base, files, maximumCostUsd, model: actualModel } = verdict.preflight;
-    if (head !== source.head || base !== source.base || files !== selection.paths.length || maximumCostUsd > budget) {
-      return refused("The selected engine did not confirm the requested batch.");
-    }
-    const engineId = await client.attachedEngineId?.();
-    const attachedReview = engineId ? { engineId, sessionId: id, files, pathsDigest: sourceReviewPathsDigest(selection.paths), model: actualModel } : undefined;
-    const enforceCap = await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY);
-    const reservation = !signal?.aborted && Date.now() < deadline && beforeDispatch?.(maximumCostUsd, attachedReview);
-    const timedOut = Date.now() >= deadline;
-    if (signal?.aborted || timedOut) {
-      return { ...refused("The batch stopped before remote dispatch."), timedOut };
-    }
-    if (!reservation) {
-      return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: true };
-    }
+      const path = `/api/console/sessions/${id}`;
+      const selection = { head: source.head, ...(source.base ? { base: source.base } : {}), paths: source.files.map(file => file.path) };
+      const remoteBatchPr = engineBatch && ctx.options.skill === "pr-diff-review";
+      const refused = (error: string) => ({ error, reviewed: [], findings: [], costUsd: 0 });
+      let verdict: z.infer<typeof preflight>;
+      try {
+        await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
+        verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
+      } catch (error) {
+        return refused(error instanceof ConsoleRequestError && error.status === 403
+          ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
+      }
+      const { head, base, files, maximumCostUsd, model: actualModel } = verdict.preflight;
+      if (head !== source.head || base !== source.base || files !== selection.paths.length || maximumCostUsd > budget) {
+        return refused("The selected engine did not confirm the requested batch.");
+      }
+      const engineId = await client.attachedEngineId?.();
+      const attachedReview = engineId ? { engineId, sessionId: id, files, pathsDigest: sourceReviewPathsDigest(selection.paths), model: actualModel } : undefined;
+      const enforceCap = await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY);
+      const reservation = !signal?.aborted && Date.now() < deadline && beforeDispatch?.(maximumCostUsd, attachedReview);
+      const timedOut = Date.now() >= deadline;
+      if (signal?.aborted || timedOut) {
+        return { ...refused("The batch stopped before remote dispatch."), timedOut };
+      }
+      if (!reservation) {
+        return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: true };
+      }
 
-    const granted = typeof reservation === "number" ? reservation : budget;
-    if (granted < maximumCostUsd || (granted < budget && !enforceCap)) {
-      return refused("The engine cannot enforce the amount reserved for this batch.");
+      const granted = typeof reservation === "number" ? reservation : budget;
+      if (granted < maximumCostUsd || (granted < budget && !enforceCap)) {
+        return refused("The engine cannot enforce the amount reserved for this batch.");
+      }
+      let declined = false;
+      retainRelay = true;
+      const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
+        signal, selection, coverageFollowups, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
+        ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; retainRelay = false; },
+      });
+      if (declined) return refused("The engine declined the pinned batch before inference.");
+      if (!remote || remote.costUsd === undefined) {
+        return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
+          error: remote?.done.error ?? `The attached batch in session ${id} has no settled receipt.` };
+      }
+      const { inputTokens, outputTokens } = remote.done.usage;
+      const input = typeof inputTokens === "number" ? inputTokens : undefined;
+      const output = typeof outputTokens === "number" ? outputTokens : undefined;
+      const fullyReviewed = !remote.done.failed && !remote.interrupted && remote.stored.sourceReview?.reviewed === selection.paths.length;
+      const measuredCoverage = verifiedSourceFileCoverage(remote.stored.fileCoverage, selection.paths, remote.stored.sourceReview?.reviewed, coverageFollowups);
+      const unopened = new Set(measuredCoverage?.unopened);
+      return {
+        findings: fullyReviewed ? remote.stored.findings : [],
+        reviewed: fullyReviewed ? selection.paths : measuredCoverage ? selection.paths.filter(path => !unopened.has(path)) : [],
+        fileCoverage: measuredCoverage,
+        costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
+        ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
+        policyVerdicts: fullyReviewed ? remote.stored.sourceReview?.policyVerdicts : undefined,
+        prepass: remote.stored.sourceReview?.prepass,
+        budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
+        ...(remote.done.error ? { error: remote.done.error } : {}),
+        ...(remote.failure ? { failure: remote.failure } : {}),
+      };
+    } finally {
+      // Admission failures never dispatched inference. Preserve the engine
+      // session for recovery while immediately freeing the local relay slot.
+      if (!retainRelay) await client.releaseLocalModel?.(id).catch(() => undefined);
     }
-    let declined = false;
-    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
-      signal, selection, coverageFollowups, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
-      ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
-    });
-    if (declined) return refused("The engine declined the pinned batch before inference.");
-    if (!remote || remote.costUsd === undefined) {
-      return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
-        error: remote?.done.error ?? `The attached batch in session ${id} has no settled receipt.` };
-    }
-    const { inputTokens, outputTokens } = remote.done.usage;
-    const input = typeof inputTokens === "number" ? inputTokens : undefined;
-    const output = typeof outputTokens === "number" ? outputTokens : undefined;
-    const fullyReviewed = !remote.done.failed && !remote.interrupted && remote.stored.sourceReview?.reviewed === selection.paths.length;
-    const measuredCoverage = verifiedSourceFileCoverage(remote.stored.fileCoverage, selection.paths, remote.stored.sourceReview?.reviewed, coverageFollowups);
-    const unopened = new Set(measuredCoverage?.unopened);
-    return {
-      findings: fullyReviewed ? remote.stored.findings : [],
-      reviewed: fullyReviewed ? selection.paths : measuredCoverage ? selection.paths.filter(path => !unopened.has(path)) : [],
-      fileCoverage: measuredCoverage,
-      costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
-      ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
-      policyVerdicts: fullyReviewed ? remote.stored.sourceReview?.policyVerdicts : undefined,
-      prepass: remote.stored.sourceReview?.prepass,
-      budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
-      ...(remote.done.error ? { error: remote.done.error } : {}),
-      ...(remote.failure ? { failure: remote.failure } : {}),
-    };
   };
 }
