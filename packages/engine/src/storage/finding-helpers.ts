@@ -348,7 +348,7 @@ export interface FindingModelVerification {
   threadId?: string;
   /** Exact Git revision used for a bounded source verdict, when available. */
   sourceHead?: string;
-  sourceScope?: "finding-files" | "repository-source";
+  sourceScope?: "finding-files" | "finding-excerpts" | "repository-source";
   costUsd?: number;
   verifiedAt: string;
   /** True when `--apply` suppressed the finding on the strength of this verdict. */
@@ -367,7 +367,7 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   return {
     ...rest,
     ...(typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
-      && (sourceScope === "finding-files" || sourceScope === "repository-source") ? { sourceHead, sourceScope } : {}),
+      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source") ? { sourceHead, sourceScope } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
   } as unknown as FindingModelVerification;

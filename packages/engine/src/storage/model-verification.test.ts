@@ -39,6 +39,8 @@ describe("finding model verification", () => {
     const sourceHead = "b".repeat(40);
     expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead, sourceScope: "finding-files" })))
       .toMatchObject({ sourceHead, sourceScope: "finding-files" });
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead, sourceScope: "finding-excerpts" })))
+      .toMatchObject({ sourceHead, sourceScope: "finding-excerpts" });
     expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead: "moving-branch", sourceScope: "finding-files" })))
       .not.toHaveProperty("sourceScope");
   });

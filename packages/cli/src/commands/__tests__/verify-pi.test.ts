@@ -220,7 +220,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
-      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: "finding-files" }] });
+      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
       expect(requests).toHaveLength(1);
       expect(requests[0]).toContain(`${line}: export const retentionDays = 20;`);
       expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
@@ -236,7 +236,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
       expect(requests).toHaveLength(2);
       const stored = new osecDB(dbPath);
       try {
-        expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: "finding-files" });
+        expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
       } finally { stored.close(); }
     } finally {
       server.closeAllConnections();

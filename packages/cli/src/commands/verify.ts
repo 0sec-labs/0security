@@ -496,7 +496,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
     const source = thread.evidence ? { sourceHead: thread.evidence.head,
-      sourceScope: thread.evidence.applyCurrent ? "repository-source" as const : "finding-files" as const } : {};
+      sourceScope: thread.evidence.applyCurrent ? "repository-source" as const
+        : thread.evidence.excerpts?.size ? "finding-excerpts" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {
       ...source,
       verdict, reasoning, verifiedAt: deps.now().toISOString(), model: thread.model ?? modelLabel,

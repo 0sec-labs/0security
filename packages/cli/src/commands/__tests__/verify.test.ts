@@ -92,7 +92,7 @@ describe("bounded Pi verification", () => {
         control: `src/a.ts:${line}`, reasoning: `Control at src/a.ts:${line}.` }),
     });
     await runVerify([], options(), h.deps);
-    expect(h.saved.get("a")).toMatchObject({ verdict: line === 52 ? "false-positive" : "uncertain", sourceScope: "finding-files" });
+    expect(h.saved.get("a")).toMatchObject({ verdict: line === 52 ? "false-positive" : "uncertain", sourceScope: "finding-excerpts" });
   });
 
   it("uses the pinned provider default and records the model resolved by Pi", async () => {
