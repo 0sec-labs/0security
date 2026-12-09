@@ -3323,7 +3323,7 @@ Exit codes:
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--policy <file>` | — | Original policy file matching retained Pi evidence (local advisory check) |
+| `--policy <file>` | — | Original policy file matching retained Pi evidence (advisory check) |
 | `--folder <dir>` | — | The folder that was scanned; the threads read the code there (default: the current directory) |
 | `--severity <levels>` | — | Only these severities (critical, high, medium, low, info; comma-separated) |
 | `--category <category>` | — | Only this category |

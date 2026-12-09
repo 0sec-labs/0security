@@ -3,7 +3,7 @@ import { osecDB } from "@0/engine/storage";
 import { realpathSync } from "node:fs";
 import { PI_VERIFICATION_OUTPUT_LIMIT, verifyOnPi } from "../commands/verify-pi.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest } from "../remote-pi-verification.js";
+import { remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest } from "../remote-pi-verification.js";
 import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
@@ -19,7 +19,8 @@ export function readConsoleSourceVerification(dbPath: string | undefined, sessio
     const summary = typeof row.summary === "string" ? JSON.parse(row.summary) : undefined;
     const parsed = remotePiVerificationResult.safeParse(summary?.verification);
     return parsed.success ? { state: "complete" as const, verification: parsed.data,
-      ...(typeof summary.claimsDigest === "string" ? { claimsDigest: summary.claimsDigest, workspace: summary.workspace } : {}) } : { state: "unresolved" as const };
+      ...(typeof summary.claimsDigest === "string" ? { claimsDigest: summary.claimsDigest, workspace: summary.workspace } : {}),
+      ...(typeof summary.policyDigest === "string" ? { policyDigest: summary.policyDigest } : {}) } : { state: "unresolved" as const };
   } finally { db.close(); }
 }
 
@@ -59,15 +60,16 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     throw error;
   }
   managed.sourceReviewAbort = cancellation;
+  const policyDigest = verificationPolicyDigest(request.data.policies);
   const finish = (value: unknown) => {
     const verification = remotePiVerificationResult.parse(value);
-    db.completeScan(id, { source: "pi-pinned-verification", claimsDigest: verificationClaimsDigest(request.data.findings), workspace: workspacePath, verification });
+    db.completeScan(id, { source: "pi-pinned-verification", claimsDigest: verificationClaimsDigest(request.data.findings), workspace: workspacePath, ...(policyDigest ? { policyDigest } : {}), verification });
     return verification;
   };
   try {
     const result = await verifyOnPi({
       folder: workspacePath, model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      findings: request.data.findings, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs,
+      findings: request.data.findings, policies: request.data.policies, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
     if (!result) return finish({ costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." });

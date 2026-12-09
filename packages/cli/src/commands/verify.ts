@@ -29,7 +29,7 @@ import { loadGlobalSettings } from "../state/settings.js";
 import { resolveTriageModel, triageProviderNotice } from "../triage-model.js";
 import { classifyVerifyClarity } from "../verify-clarity.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { REMOTE_PI_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
+import { REMOTE_PI_POLICY_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { recoverAttachedVerification, verifyOnAttachedPi } from "./verify-remote-pi.js";
 import { verifyOnPi, type PiVerificationOutcome } from "./verify-pi.js";
 import { retainedVerificationPolicy } from "./verify-policy.js";
@@ -452,7 +452,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   }
   const policyFile = options.policy;
   if (policyFile !== undefined) {
-    if (attached || preset || options.apply) throw new UsageError("--policy requires local advisory verification.");
+    if (preset || options.apply) throw new UsageError("--policy requires advisory verification.");
     options = { ...options, variants: false };
   }
   const policies = new Map(policyFile === undefined ? [] : queue.map(candidate => [candidate.id, retainedVerificationPolicy(policyFile, candidate)]));
@@ -471,19 +471,20 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   if (!options.dryRun && !options.signal?.aborted && groups.length && !localPi && !requirePi && !attached) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
+    const policyInput = policies.size ? group.map(candidate => policies.get(candidate.id)!.input) : undefined;
     if (attached) {
       const client = await getClient();
-      if (!await client.supportsCapability?.(REMOTE_PI_VERIFICATION_CAPABILITY)) {
+      if (!await client.supportsCapability?.(policyInput ? REMOTE_PI_POLICY_VERIFICATION_CAPABILITY : REMOTE_PI_VERIFICATION_CAPABILITY)) {
         return { tokens: 0, costUsd: 0, error: "The selected engine lacks bounded source verification support." };
       }
       if (options.engineReceipt) return recoverAttachedVerification({ client, sessionId: options.engineReceipt, folder,
-        findings: verificationClaims(group), signal: options.signal });
-      return verifyOnAttachedPi({ client, folder, findings: verificationClaims(group), budget: allowance,
+        findings: verificationClaims(group), policies: policyInput, signal: options.signal });
+      return verifyOnAttachedPi({ client, folder, findings: verificationClaims(group), policies: policyInput, budget: allowance,
         timeoutMs: Number(options.timeout) * 1000, signal: options.signal,
         ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning });
     }
     const pi = await localPi?.({
-      ...(policies.size ? { policies: group.map(candidate => policies.get(candidate.id)!.input) } : {}),
+      ...(policyInput ? { policies: policyInput } : {}),
       folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
     });
     if (pi) return pi;
@@ -709,7 +710,7 @@ export function renderVerifyReport(report: VerifyReport): string {
 export function registerVerifyCommand(program: Command, deps: VerifyDeps = defaultVerifyDeps): void {
   consoleTransportOptions(program.command("verify [finding...]")
     .description("Experimental: re-check findings with a fresh thread each and record a verdict next to them")
-    .option("--policy <file>", "Original policy file matching retained Pi evidence (local advisory check)")
+    .option("--policy <file>", "Original policy file matching retained Pi evidence (advisory check)")
     .option("--folder <dir>", "The folder that was scanned; the threads read the code there (default: the current directory)")
     .option("--severity <levels>", "Only these severities (critical, high, medium, low, info; comma-separated)")
     .option("--category <category>", "Only this category")

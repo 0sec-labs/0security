@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
 import type { ConsoleClient } from "../console-client.js";
-import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest } from "../remote-pi-verification.js";
+import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
 
 const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSION }) });
@@ -20,17 +20,18 @@ function verifiedOutcome(verification: z.infer<typeof remotePiVerificationResult
 
 async function loadAttachedReceipt(client: ConsoleClient, sessionId: string, signal?: AbortSignal) {
   const status = z.object({ state: z.literal("complete"), verification: remotePiVerificationResult,
-    claimsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workspace: z.string().optional() });
+    claimsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), policyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workspace: z.string().optional() });
   return status.parse(await client.request("GET", `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(sessionId)}/source-review/verify-status`, undefined, signal));
 }
 
 export async function recoverAttachedVerification(input: {
-  client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; signal?: AbortSignal;
+  client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[]; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   try {
     const receipt = await loadAttachedReceipt(input.client, input.sessionId, input.signal);
-    if (receipt.workspace !== input.folder || receipt.claimsDigest !== verificationClaimsDigest(input.findings)) {
-      return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings and engine workspace." };
+    if (receipt.workspace !== input.folder || receipt.claimsDigest !== verificationClaimsDigest(input.findings)
+      || receipt.policyDigest !== verificationPolicyDigest(input.policies)) {
+      return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings, policy evidence, and engine workspace." };
     }
     return { ...verifiedOutcome(receipt.verification, Infinity), id: input.sessionId };
   } catch {
@@ -39,11 +40,11 @@ export async function recoverAttachedVerification(input: {
 }
 
 export async function verifyOnAttachedPi(input: {
-  client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[];
+  client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[];
   model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   const { client, folder, findings, model, provider, reasoning, budget, signal } = input;
-  const payload = remotePiVerificationInput.safeParse({ findings, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
+  const payload = remotePiVerificationInput.safeParse({ findings, policies: input.policies, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
   if (!payload.success) return { tokens: 0, costUsd: 0, error: "Engine verification requires bounded findings with cited source paths." };
   let sessionId: string | undefined;
   let route: string | undefined;
@@ -71,7 +72,8 @@ export async function verifyOnAttachedPi(input: {
     if (dispatched && sessionId) {
       try {
         const status = await loadAttachedReceipt(client, sessionId, AbortSignal.timeout(2000));
-        return settle(status.verification);
+        if (!input.policies || (status.workspace === folder && status.claimsDigest === verificationClaimsDigest(findings)
+          && status.policyDigest === verificationPolicyDigest(input.policies))) return settle(status.verification);
       } catch { /* A missing or unsettled receipt never authorizes another inference request. */ }
     }
     return { ...(dispatched ? { costUnknown: true as const, id: sessionId } : { costUsd: 0, tokens: 0 }),

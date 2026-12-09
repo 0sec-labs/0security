@@ -1632,7 +1632,7 @@ Usage: 0security findings verify [options] [finding...]
 Experimental: re-check findings with a fresh thread each and record a verdict next to them
 
 Options:
-  --policy <file>                 Original policy file matching retained Pi evidence (local advisory
+  --policy <file>                 Original policy file matching retained Pi evidence (advisory
                                   check)
   --folder <dir>                  The folder that was scanned; the threads read the code there
                                   (default: the current directory)

@@ -438,7 +438,7 @@ For a policy finding produced by a bounded Pi scan, pass the original policy fil
 0security findings verify "$FINDING_ID" --folder ~/code/app --policy ./retention.md
 ```
 
-The command checks the policy against the digest in the saved scan before contacting the model. It evaluates the matched rule and pinned source as a local advisory check. Suppression and variant searches are unavailable in this mode. The resulting `policyDigest` and source revision are available through `findings show --json`. Older findings require a new scan with the policy to produce a matching digest.
+The command checks the policy against the digest in the saved scan before contacting the model. It evaluates the matched rule and pinned source as an advisory check. With a compatible attached engine, the rule is sent to that engine and the saved receipt binds the original finding, rule, and workspace. Supply the same policy file when recovering the receipt. Suppression and variant searches are unavailable in this mode. The resulting `policyDigest` and source revision are available through `findings show --json`. Older findings require a new scan with the policy to produce a matching digest.
 
 ### Replay a finding against a running preview
 

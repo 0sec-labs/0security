@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
-import { verificationClaimsDigest } from "../../remote-pi-verification.js";
+import { verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
+import { recoverAttachedVerification } from "../verify-remote-pi.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
 
@@ -174,6 +175,23 @@ describe("bounded Pi verification", () => {
       expect(report).toMatchObject({ verified: 0, failed: 1, items: [{ reason: expect.stringContaining("does not match") }] });
       expect(h.saved.size).toBe(0);
     }
+  });
+
+  it.each(["matched", "changed", "omitted"] as const)("recovers a policy-bound engine receipt only for the same rule (%s)", async mode => {
+    const findings = [{ id: "a", title: "Retention rule", category: "policy-violation", description: "Retention exceeds the limit.",
+      path: "src/a.ts", startLine: 3 }];
+    const original = [{ finding: "a", id: "retention", rule: "Retain at most 14 days.", appliesTo: [] }];
+    const request = vi.fn(async () => ({
+      state: "complete", workspace: "/engine/source", claimsDigest: verificationClaimsDigest(findings),
+      policyDigest: verificationPolicyDigest(original), verification: { costUsd: 0.002, tokens: 15 },
+    }));
+    const policies = mode === "omitted" ? undefined : mode === "matched" ? original
+      : [{ ...original[0]!, rule: "Retain at most 31 days." }];
+    const result = await recoverAttachedVerification({ client: { request } as never, sessionId: "fixture",
+      folder: "/engine/source", findings, policies });
+    expect(request).toHaveBeenCalledExactlyOnceWith("GET", "/api/console/saved/fixture/source-review/verify-status", undefined, undefined);
+    if (mode === "matched") expect(result).toMatchObject({ costUsd: 0.002, tokens: 15 });
+    else expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("does not match") });
   });
 
   it("keeps the source receipt and escalates a verdict whose citation is outside the snapshot", async () => {

@@ -5,6 +5,7 @@ import { z } from "zod";
 export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export const REMOTE_PI_VERIFICATION_CAPABILITY = "source-review-verify-advisory-v1";
+export const REMOTE_PI_POLICY_VERIFICATION_CAPABILITY = "source-review-verify-policy-v1";
 
 const line = z.number().int().positive();
 const path = z.string().min(1).max(1024).refine(value => !/[\x00-\x1f\x7f]/.test(value));
@@ -24,10 +25,29 @@ export function verificationClaimsDigest(findings: readonly VerifyPromptFinding[
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
 
+const policy = z.object({
+  finding: z.string().min(1).max(256),
+  id: z.string().min(1).max(80),
+  rule: z.string().min(1).max(6000),
+  appliesTo: z.array(z.string().min(1).max(256)).max(50),
+  originalHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+}).strict();
+export type RemoteVerificationPolicy = z.infer<typeof policy>;
+
+export function verificationPolicyDigest(policies: readonly RemoteVerificationPolicy[] | undefined): string | undefined {
+  if (!policies?.length) return undefined;
+  const normalized = policies.map(entry => policy.parse(entry)).sort((a, b) => a.finding < b.finding ? -1 : a.finding > b.finding ? 1 : 0);
+  return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
+
 export const remotePiVerificationInput = z.object({
+  policies: z.array(policy).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT).optional(),
   findings: z.array(claim).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT),
   timeoutMs: z.number().int().positive().max(25_000),
-}).strict();
+}).strict().refine(({ findings, policies }) => !policies || (
+  policies.length === findings.length && new Set(policies.map(entry => entry.finding)).size === policies.length
+    && findings.every(finding => finding.category === "policy-violation" && policies.some(entry => entry.finding === finding.id))
+), "Policy evidence must match the selected findings.");
 
 export const remotePiVerificationResult = z.object({
   reply: z.string().max(64 * 1024).optional(),
