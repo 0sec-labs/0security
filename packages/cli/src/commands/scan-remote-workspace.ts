@@ -1,3 +1,4 @@
+import { loadSuppressions } from "../committed-suppressions-load.js";
 import { UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { DEFAULT_RETRIES } from "../scan-batches.js";
 import { ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
@@ -37,7 +38,7 @@ function assertSupported(options: ScanOptions): void {
   if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
         || (options.skill === "policy-check" && (options.policy?.length || options.orgPolicy?.length)))
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
-      || options.repoScope || options.suppressions || options.suppressionsRef
+      || options.repoScope || options.suppressionsRef
       || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.evaluationSheet
@@ -63,7 +64,11 @@ export async function scanRemoteWorkspace(
   const policies = loadPolicyFiles(options, deps.err);
   const known = options.known?.length ? loadKnown(options.known, [target], { engineOnly: true }) : undefined;
   const scope = loadScope(target, options, deps.err);
-  const reportScope = scope ? { scope, ...(options.scopeSarif === "suppress" ? { scopeSarifSuppress: true } : {}) } : undefined;
+  const suppressions = loadSuppressions(target, options, deps.err, deps.now().getTime());
+  const reportPolicy = {
+    ...(scope ? { scope, ...(options.scopeSarif === "suppress" ? { scopeSarifSuppress: true } : {}) } : {}),
+    ...(suppressions ? { suppressions } : {}),
+  };
   if (policies.length && !boundedPolicySchema.safeParse(policies).success) {
     throw new UsageError("This policy set exceeds the limits for one bounded remote review.");
   }
@@ -97,7 +102,7 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, paths, known, reportScope, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageSignal: triageCancellation.signal })) return;
+    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageSignal: triageCancellation.signal })) return;
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
@@ -123,7 +128,7 @@ export async function scanRemoteWorkspace(
       ...(result.done.reply ? { summary: result.done.reply } : {}),
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
-      ...reportScope,
+      ...reportPolicy,
       ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
     await writeReport(outcome, merged, { ...result.stored, findings: merged }, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });

@@ -1,3 +1,4 @@
+import { stringifySuppressions } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { sourceReviewPathsDigest } from "../../source-review-selection.js";
@@ -660,7 +661,7 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const diff = mode === "diff" || mode === "empty diff";
@@ -668,6 +669,12 @@ describe("bounded committed-source scan", () => {
     if (onlyFiles) writeFileSync(onlyFiles, "# Files to review\n./app.js\napp.js\n");
     const scope = mode === "declared finding scope" ? join(folder(), "scope.md") : undefined;
     if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
+    const suppressions = mode === "operator suppressions" ? join(folder(), "suppressions.yml") : undefined;
+    if (suppressions) writeFileSync(suppressions, stringifySuppressions([{
+      path: "app.js", line: 1, category: "code-injection", reason: "Fixture risk accepted",
+      approver: "reviewer", created: new Date().toISOString().slice(0, 10),
+      expires: new Date(Date.now() + 14 * 86_400_000).toISOString().slice(0, 10),
+    }]));
     const contextPath = mode === "operator context" ? join(folder(), "roles.md") : undefined;
     if (contextPath) writeFileSync(contextPath, "Only workspace owners can update retention.\n");
     const knownPath = mode === "prior findings" ? join(folder(), "known.sarif") : undefined;
@@ -680,6 +687,7 @@ describe("bounded committed-source scan", () => {
     const explicitScanner = mode === "explicit scanner";
     const prepass = mode === "default prepass" || explicitScanner;
     const f = fakes(finishedSnapshot(), []);
+    if (suppressions) f.deps.now = () => new Date();
     const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const reply = f.client.request.getMockImplementation()!;
     f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
@@ -691,12 +699,19 @@ describe("bounded committed-source scan", () => {
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, ...(scope ? { scope, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     if (scope) {
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
         sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
         findings: [{ scope: "out-of-scope", scopeReason: "excluded by the fixture policy" }],
+      });
+      expect(process.exitCode ?? 0).toBe(0);
+    }
+    if (suppressions) {
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({
+        sourceReview: { runner: "pi", head },
+        findings: [{ triage: { status: "accepted", approver: "reviewer", reason: expect.stringContaining("Fixture risk accepted") } }],
       });
       expect(process.exitCode ?? 0).toBe(0);
     }
