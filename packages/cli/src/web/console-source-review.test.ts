@@ -585,8 +585,14 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("pins the PR base, sends added-line evidence, and fences a different base after restore", async () => {
-    const { managed, head: base, fetch, workspacePath, git } = fixture();
+  it.each([false, true])("pins the PR base, sends added-line evidence, and fences a different base after restore (mixed hunks=%s)", async mixed => {
+    const { managed, head: initialBase, fetch, workspacePath, git } = fixture();
+    if (mixed) {
+      writeFileSync(join(workspacePath, "review.ts"), "export const removed = true;\nexport const retentionDays = 30;\n");
+      git("add", "review.ts");
+      git("commit", "-m", "add base context");
+    }
+    const base = mixed ? git("rev-parse", "HEAD") : initialBase;
     writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 30;\nexport const consentRequired = true;\n");
     git("add", "review.ts");
     git("commit", "-m", "change");
@@ -598,7 +604,10 @@ describe("durable server-owned bounded source review", () => {
     await managed.turn;
     expect(fetch).toHaveBeenCalledOnce();
     const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
-    expect(JSON.stringify(body.input)).toContain("addedLines");
+    const sent = JSON.stringify(body.input);
+    expect(sent).toContain("addedLines");
+    expect(sent).toContain("[[2,2]]");
+    if (mixed) expect(sent).toContain("-export const removed = true;");
     const restored = { ...managed, id: "restored", savedId: managed.id };
     const done = consoleSourceReviewStatus(host, restored, { version: 1 });
     if (done.state !== "complete") throw new Error("Missing report");

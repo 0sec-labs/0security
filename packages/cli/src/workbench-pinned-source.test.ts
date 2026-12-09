@@ -79,3 +79,31 @@ it("captures committed files in byte-bounded groups and publishes their verified
     expect(() => readWorkbenchCommittedText("/workspace", revision, paths, 128 * 1024)).toThrow(/could not verify/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
+
+it("carries mixed PR hunks across the workbench manifest with only added head lines eligible", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "workbench-pr-mixed-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    git("init");
+    writeFileSync(join(folder, "app.ts"), "export const removed = true;\nexport const context = true;\n");
+    git("add", "app.ts");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    const content = "export const context = true;\nexport const enabled = true;\n";
+    writeFileSync(join(folder, "app.ts"), content);
+    git("commit", "-qam", "change");
+    const head = git("rev-parse", "HEAD");
+    const manifest = await captureWorkbenchSource(folder, ["--skill", "pr-diff-review", "--diff", base]);
+    expect(manifest?.head).toBe(head);
+    vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "app.ts" ? content : JSON.stringify(manifest));
+    const source = readWorkbenchSource("/workspace", ["app.ts"], base);
+    expect(source).toEqual({ head, base, files: [{ path: "app.ts", content }] });
+    expect(readWorkbenchPrDiff("/workspace", source!, base)).toMatchObject({
+      head, base, files: [{ path: "app.ts", patch: expect.stringContaining("-export const removed = true;"), addedLines: [[2, 2]] }],
+    });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
