@@ -101,6 +101,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
     const hotspotRounds = options.hotspotFollowUp ? coverageRounds(options) : 0;
     const runtimeSettings = [
+      ...(options.centralPolicyDigest ? [{ centralPolicyDigest: options.centralPolicyDigest }] : []),
       ...(hotspotRounds ? [{ hotspotRounds }] : []),
       options.provider ?? null, options.model ?? null, options.prepass !== "off",
       ...(paths ? [[...paths].sort()] : []),
@@ -115,7 +116,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || hotspotRounds || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || hotspotRounds || options.centralPolicyDigest || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const rescan = options.rescan?.trim();

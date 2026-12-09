@@ -105,9 +105,10 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
   const hotspotRounds = options.hotspotFollowUp ? coverageRounds(options) : 0;
-  if (!hotspotRounds && !steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known) return;
+  if (!hotspotRounds && !steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known && !options.centralPolicyDigest) return;
   const settings = [
     boundedSteeringContext(steering.context), steering.policies,
+    ...(options.centralPolicyDigest ? [{ centralPolicyDigest: options.centralPolicyDigest }] : []),
     ...(hotspotRounds ? [{ hotspotRounds }] : []),
     ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []),
     ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
