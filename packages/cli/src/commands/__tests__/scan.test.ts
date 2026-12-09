@@ -483,7 +483,7 @@ describe("bounded committed-source scan", () => {
       }
       return { findings: [], reviewed: files, costUsd: 0.02, inputTokens: 12, outputTokens: 5 };
     });
-    const config = { dbPath, known: [sarifPath], onlyNew: true, prepass: "off", batches: "on", batchSize: "1", concurrency: "1" };
+    const config = { dbPath, known: [sarifPath], onlyNew: true, batches: "on", batchSize: "1", concurrency: "1" };
     await runScan(dir, options(config), f.deps);
     const first = JSON.parse(String(f.out[0]));
     expect(first).toMatchObject({ status: "complete", known: { total: 2 }, coverage: { scanId: expect.any(String) } });
@@ -499,7 +499,9 @@ describe("bounded committed-source scan", () => {
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(dispatches);
     writeFileSync(sarifPath, original);
     process.exitCode = undefined;
+    vi.mocked(f.deps.prePass).mockClear();
     await runScan(dir, options(resume), f.deps);
+    expect(f.deps.prePass).not.toHaveBeenCalled();
     const restored = JSON.parse(String(f.out.at(-1)));
     expect(restored).toMatchObject({ status: "complete", costUsd: 0, known: first.known });
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(dispatches);

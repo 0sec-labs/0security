@@ -1025,9 +1025,9 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     const worktreeSource = pinnedBatch ? worktreeBatch : undefined;
     if (worktreeSource) await assertWorktreeBatchUnchanged(resolved.folder, worktreeSource);
-    let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : worktreeSource
+    let prePass = bounded.prePass ? bounded.prePass.result : canReadSettledBatchReceipts || options.prepass === "off" ? undefined : worktreeSource
       ? await runWorktreeBatchPrepass(resolved.folder, worktreeSource, Boolean(options.repoIgnores), folder => runPrePassFor(deps, folder, options)) : await runPrePassFor(deps, resolved.folder, options);
-    if (batched && pinnedBatch && localDiff && options.prepass !== "off" && !interrupt?.requested()) {
+    if (!canReadSettledBatchReceipts && batched && pinnedBatch && localDiff && options.prepass !== "off" && !interrupt?.requested()) {
       await assertPinnedBatchDiffUnchanged(resolved.folder, options, scope, batched.scan);
     }
     if (pinnedBatch && options.rules?.length

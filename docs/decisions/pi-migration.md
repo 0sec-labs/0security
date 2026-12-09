@@ -173,3 +173,5 @@ A second Linux ARM64 committed diff rehearsal paired the current standalone CLI 
 A completed local pinned Pi batch can be resumed with its original source selection after provider credentials are removed. The CLI checks the saved plan before requiring a model connection. Packaged Linux ARM64 qualification persisted a live GPT-6 Luna diff review at 473 tokens and $0.0000749, then resumed it in a network-disabled container. Resume kept the scan ID, full file coverage, and historical spend, and recorded zero current requests and zero new spend. The database and reports were outside the checkout, which stayed clean.
 
 At `be046b681`, all 208 CLI scan, Pi source review, and attached Pi batch regression cases passed after the offline resume change.
+
+A settled pinned batch resume skips the static pre-pass and assembles the report from retained review receipts. A second Linux ARM64 offline resume used an image without Foxguard and preserved the scan ID, base and head, coverage and historical spend with zero new tokens.
