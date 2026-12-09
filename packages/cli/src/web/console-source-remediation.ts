@@ -38,7 +38,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Pinned remediation requires an authorized workspace and model budget.", 403);
   }
-  assertRemoteReviewPolicy(workspacePath, options, true);
+  assertRemoteReviewPolicy(workspacePath, options);
   const current = () => managed.status === "ready" && managed.runtime === runtime
     && runtime.connectionIdentity() === identity && runtime.reasoningConfiguration()?.effort === reasoning
     && managed.workspacePath === workspacePath && managed.execution.workspacePath === workspacePath

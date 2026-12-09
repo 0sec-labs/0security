@@ -25,11 +25,11 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (!workspacePath || !ready() || consoleExecutionProfile(options.homeDir) !== "local") {
     throw new ConsoleGatewayError("The engine workspace is not ready for a remote batch plan.", 409);
   }
-  const standalonePolicy = centralPolicyRequested(process.env);
+  const standalonePolicy = centralPolicyRequested(process.env) && !parsed.data.sharedBatchBudget;
   if (standalonePolicy && parsed.data.mode !== "auto") {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
-  assertRemoteReviewPolicy(workspacePath, options, standalonePolicy);
+  assertRemoteReviewPolicy(workspacePath, options);
   if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
   const requestDiff = parsed.data.diff;
   const resolveDiff = () => requestDiff ? resolvePinnedSourceDiff(workspacePath, requestDiff.ref, {
@@ -89,6 +89,9 @@ export async function scoreConsoleSourceBatches(
 ) {
   const request = remoteBatchTriageInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
+  if (centralPolicyRequested(process.env)) {
+    throw new ConsoleGatewayError("Remote triage is unavailable under the engine's central policy batch budget.", 403);
+  }
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
   const identity = runtime?.connectionIdentity();
   const relayId = managed.modelRelayId;

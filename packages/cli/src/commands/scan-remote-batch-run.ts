@@ -10,7 +10,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -41,7 +41,8 @@ export async function runRemoteWorkspaceBatches(input: {
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   const route = `/api/console/sessions/${sessionId}`;
   const selection = {
-    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}),
+    version: 1, batchSize, mode: forced ? "on" : "auto",
+    ...(await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY) ? { sharedBatchBudget: true } : {}), ...(paths ? { files: paths } : {}),
     ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
   };
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));

@@ -85,6 +85,8 @@ describe("server-owned bounded source review preflight", () => {
     await expect(planConsoleSourceBatches(managed, plan, host.options)).resolves.toEqual({ mode: "single" });
     await expect(planConsoleSourceBatches(managed, { ...plan, mode: "on" }, host.options))
       .rejects.toMatchObject({ statusCode: 403 });
+    await expect(planConsoleSourceBatches(managed, { ...plan, mode: "on", sharedBatchBudget: true }, host.options))
+      .resolves.toMatchObject({ mode: "batched" });
     if (mode === "batch") {
       for (const name of ["large-a.ts", "large-b.ts"]) {
         writeFileSync(join(workspacePath, name), 'export const value = "' + "a".repeat(40 * 1024) + '";\n');
@@ -112,6 +114,37 @@ describe("server-owned bounded source review preflight", () => {
         expect(fetch).not.toHaveBeenCalled();
       }
     } finally { ledger.close(); }
+  });
+
+  it("shares one signed policy cap across sessions and releases only metered reservations", async () => {
+    const { managed, request, fetch } = fixture({ costCeilingUsd: 0.1 });
+    const host = jobHost();
+    host.options.homeDir = dirname(host.options.dbPath!);
+    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 } });
+    const sibling = (id: string) => ({ ...managed, id });
+    const first = sibling("batch-first");
+    const second = sibling("batch-second");
+    const input = { ...request, attachedBatchMember: true, attachedBatchId: "scan-1234abcd" };
+    const response = Promise.withResolvers<Response>();
+    fetch.mockReturnValueOnce(response.promise);
+    try {
+      expect(await startConsoleSourceReview(host, first, input)).toMatchObject({ state: "running" });
+      expect(await startConsoleSourceReview(host, second, input)).toMatchObject({
+        state: "blocked", error: expect.stringContaining("central policy batch budget"),
+      });
+      const ledger = new CoverageLedger(host.options.dbPath);
+      try { expect(ledger.getScan(attachedPinnedSourceScanId(second.id))).toBeUndefined(); }
+      finally { ledger.close(); }
+    } finally {
+      response.resolve(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+      await first.turn;
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, second, input)).toMatchObject({ state: "running" });
+    await second.turn;
+    expect(consoleSourceReviewStatus(host, second, { version: 1 })).toMatchObject({ state: "complete" });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("admits a larger file alone when the captured model can fit the whole source", async () => {

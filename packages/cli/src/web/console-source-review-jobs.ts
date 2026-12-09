@@ -90,12 +90,15 @@ function reserve(dbPath: string | undefined, id: string, prepared: Prepared): Pi
     return ledger.transaction(() => {
       if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
       const files = prepared.source.files;
-      const scan = ledger.createScan({ attachedSessionId: id, attachedSelectionKey: prepared.selectionKey, folder: prepared.workspacePath, label: "Committed source review",
-        gitHead: prepared.source.head, ...(prepared.source.base ? { gitBase: prepared.source.base } : {}), batchSize: files.length, budgetUsd: prepared.budget, executionMode: "pinned-source" },
+      const batch = prepared.batchBudget;
+      const budget = batch ? Math.min(prepared.budget, batch.capUsd - ledger.attachedBatchExposureUsd(batch.key)) : prepared.budget;
+      if (budget < prepared.receipt.maximumCostUsd) throw new NoReviewReservation();
+      const scan = ledger.createScan({ attachedSessionId: id, attachedSelectionKey: prepared.selectionKey, attachedBatchKey: batch?.key, folder: prepared.workspacePath, label: "Committed source review",
+        gitHead: prepared.source.head, ...(prepared.source.base ? { gitBase: prepared.source.base } : {}), batchSize: files.length, budgetUsd: budget, executionMode: "pinned-source" },
       files.map(file => ({ id: file.path, kind: "other", path: file.path, batch: 0 })));
-      const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: prepared.budget }).claimPinnedSource({
+      const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget }).claimPinnedSource({
         scanId: scan.id, gitHead: prepared.source.head, batch: 0, unitIds: files.map(file => file.path),
-        minBudgetUsd: prepared.receipt.maximumCostUsd, maxBudgetUsd: prepared.budget, requirePinnedMode: true,
+        minBudgetUsd: prepared.receipt.maximumCostUsd, maxBudgetUsd: budget, requirePinnedMode: true,
       });
       if (!claim) throw new NoReviewReservation();
       return claim;
@@ -218,7 +221,11 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   }
   let claim: PinnedSourceClaim | null;
   try { claim = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
-  catch (error) { if (error instanceof NoReviewReservation) return ineligible; throw error; }
+  catch (error) {
+    if (!(error instanceof NoReviewReservation)) throw error;
+    if (!Number.isFinite(prepared.batchBudget?.capUsd)) return ineligible;
+    return { version: 1, state: "blocked", sessionId: managed.id, error: "The engine's central policy batch budget is exhausted or reserved." };
+  }
   if (!claim) return jobStatus(managed, host.options.dbPath, request)!;
   const abort = new AbortController();
   managed.sourceReviewAbort = abort;

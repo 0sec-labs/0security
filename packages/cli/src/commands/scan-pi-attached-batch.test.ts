@@ -42,7 +42,7 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
     if (mode === "cancelled at reservation") controller.abort();
     return 0.05;
   });
-  const result = await attachedBatchInference(ctx)({
+  const result = await attachedBatchInference(ctx, "scan-1234abcd")({
     source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, known, reasoning: "low", budget: 0.1, timeoutMs: 5000, signal: controller.signal, beforeDispatch,
   });
   if (mode === "preflight refused") {
@@ -55,7 +55,7 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), ...batchFields, context, ...(known ? { known } : {}),
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, context, ...(known ? { known } : {}),
   });
   if (mode === "cancelled at reservation") {
     expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
@@ -81,7 +81,7 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
   expect(startTimeout).toBeLessThanOrEqual(preflightTimeout);
   expect(preflightTimeout).toBeLessThanOrEqual(5000);
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), ...batchFields, context, ...(known ? { known } : {}), inferenceCapUsd: 0.05, coverageFollowups: 1,
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, context, ...(known ? { known } : {}), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });

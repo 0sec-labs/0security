@@ -11,7 +11,7 @@ export async function applyEngineSourcePolicy(input: {
   workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
   command?: "scan" | "fix"; skill: string;
   budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
-}): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"] }> {
+}): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number }> {
   const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
   if (!centralPolicyRequested(process.env)) return { budget, timeoutMs };
   try {
@@ -36,7 +36,7 @@ export async function applyEngineSourcePolicy(input: {
     if (effective?.failOn !== undefined || enforced?.scoped.rules.suppression?.allowScopeSuppress === false) {
       throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
     }
-    return { fixPolicy: enforced?.fixPolicy, budget: Math.min(budget, effective?.budgetUsd ?? budget),
+    return { fixPolicy: enforced?.fixPolicy, scanCapUsd: enforced?.scoped.rules.budgets?.maxScanUsd, budget: Math.min(budget, effective?.budgetUsd ?? budget),
       timeoutMs: Math.min(timeoutMs, (effective?.timeoutSeconds ?? timeoutMs / 1000) * 1000) };
   } catch {
     throw new ConsoleGatewayError("The engine's central policy did not admit this bounded source review.", 403);

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
 export const engineRulesDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
 export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
@@ -17,6 +18,7 @@ export const remoteBatchPlanInput = z.object({
   batchSize: z.number().int().min(1).max(100),
   diff: remoteBatchDiff.optional(),
   engineRules: z.literal(true).optional(),
+  sharedBatchBudget: z.literal(true).optional(),
   files: z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x1f\x7f]/.test(path) && !/^[A-Za-z]:/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== ".."))).min(1).max(5000)
     .refine(files => new Set(files).size === files.length).optional(),

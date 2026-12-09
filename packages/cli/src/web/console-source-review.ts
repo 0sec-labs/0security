@@ -39,6 +39,7 @@ const requestSchema = z.object({
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   attachedBatchMember: z.literal(true).optional(),
+  attachedBatchId: z.string().regex(/^scan-[a-f0-9]{8}$/).optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   engineRules: z.union([z.literal(true), engineRulesDigest]).optional(),
@@ -71,6 +72,7 @@ const requestSchema = z.object({
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
   .refine(input => !input.attachedBatchMember || (input.head && !input.remoteWorkspace), "Attached batch member requires an exact source selection")
+  .refine(input => !input.attachedBatchId || input.remoteBatch || input.attachedBatchMember, "A batch ID requires a pinned batch member")
   .refine(input => !input.retryOnce || !(input.remoteBatch || input.attachedBatchMember), "A batch retry is managed by the caller")
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
@@ -95,6 +97,10 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, hotspotFollowUp: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
     const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
+  }
+  if (request.attachedBatchId) {
+    const selection = attachedSelectionKey({ ...request, attachedBatchId: undefined });
+    return createHash("sha256").update(JSON.stringify([request.attachedBatchId, selection])).digest("hex");
   }
   if (request.attachedBatchMember) return createHash("sha256").update(JSON.stringify({ attachedBatchMember: true, head: request.head, base: request.base, paths: [...request.paths!].sort() })).digest("hex");
   if (request.committedDiff) return "committed-diff-v1";
@@ -146,11 +152,11 @@ function assertReviewWorkspace(workspace: string, root: string | undefined): voi
   throw new ConsoleGatewayError("The scan workspace is outside the engine's configured review workspace.", 403);
 }
 
-export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewAdmission, standaloneSource = false): void {
+export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewAdmission): void {
   if (!options.sourceReviewWorkspace) throw new ConsoleGatewayError("Remote-only review requires an engine configured with --engine-workspace.", 403);
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   const settings = loadSettings(options.homeDir, workspacePath);
-  if ((!standaloneSource && centralPolicyRequested(process.env)) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
+  if (loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
     throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
   }
 }
@@ -230,6 +236,7 @@ export async function prepareConsoleSourceReview(
   coverageFollowups?: number;
   hotspotFollowUp?: true;
   selectionKey?: string;
+  batchBudget?: { key: string; capUsd: number };
   partialPr?: true;
 }> {
   const request = validateSourceReviewInput(input);
@@ -264,10 +271,10 @@ export async function prepareConsoleSourceReview(
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
   const requestedBudget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
-  if ((request.remoteBatch || request.attachedBatchMember) && centralPolicyRequested(process.env)) {
+  if ((request.remoteBatch || request.attachedBatchMember) && centralPolicyRequested(process.env) && !request.attachedBatchId) {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
-  if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options, !request.remoteBatch);
+  if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options);
   if (remoteWorkspace) {
     if (!remoteDiff && !remoteFiles && shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
       throw new ConsoleGatewayError("This remote-only workspace requires batched review.", 403);
@@ -323,10 +330,14 @@ export async function prepareConsoleSourceReview(
     throw new ConsoleGatewayError("A supplied scanner lead falls outside the pinned review source.", 403);
   }
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
-  const { budget, timeoutMs } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
+  const { budget, timeoutMs, scanCapUsd } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
     budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
+  const batchBudget = request.attachedBatchId ? {
+    key: createHash("sha256").update(JSON.stringify([workspacePath, source.head, source.base, request.attachedBatchId])).digest("hex"),
+    capUsd: scanCapUsd ?? Infinity,
+  } : undefined;
   assertRequestTime();
   if (!ready() || options.signal?.aborted) throw notReady();
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
@@ -384,7 +395,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request), batchBudget };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,
