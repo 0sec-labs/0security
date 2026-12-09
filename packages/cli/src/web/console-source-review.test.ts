@@ -1,3 +1,5 @@
+import { generateKeyPairSync, sign } from "node:crypto";
+import { CENTRAL_BUNDLE_FORMAT, centralSignedBytes } from "../central-policy/bundle.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,14 +19,18 @@ import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
-import { boundedConsoleSourceRuntime, configuredEngineRulesDigest, preflightConsoleSourceReview } from "./console-source-review.js";
+import { boundedConsoleSourceRuntime, configuredEngineRulesDigest, prepareConsoleSourceReview, preflightConsoleSourceReview } from "./console-source-review.js";
 
+vi.mock("../enterprise-bridge.js", async original => ({
+  ...await original<typeof import("../enterprise-bridge.js")>(), policyDistributionRefusal: () => null,
+}));
 vi.mock("../console-execution.js", () => ({ consoleExecutionProfile: () => "local" }));
 
 const roots: string[] = [];
 afterEach(() => {
   for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function fixture(overrides: Partial<ManagedSession> = {}, baseUrl = "https://api.openai.com/v1") {
@@ -58,6 +64,47 @@ describe("server-owned bounded source review preflight", () => {
     expect(result.maximumCostUsd).toBeLessThan(1);
     expect(JSON.stringify(result)).not.toMatch(/fixture-account-key|retentionDays/);
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["allowed", "stored key", "different model", "batch"] as const)("enforces signed central policy before attached reservation (%s)", async mode => {
+    const { managed, request, workspacePath, fetch } = fixture();
+    const host = jobHost();
+    const homeDir = dirname(host.options.dbPath!);
+    host.options.homeDir = homeDir;
+    host.options.sourceReviewWorkspace = workspacePath;
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const issuedAt = new Date(Date.now() - 60_000).toISOString();
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const policy = Buffer.from(JSON.stringify({ schemaVersion: 1, defaults: {
+      budgets: { maxScanUsd: 0.1, maxTimeoutSeconds: 60 },
+      keySources: { providers: ["openai"], storedCredentials: false },
+      models: { allowed: [mode === "different model" ? "gpt-4o-mini" : "gpt-6-luna"] },
+    } }));
+    const file = join(homeDir, "policy.json");
+    writeFileSync(file, JSON.stringify({ format: CENTRAL_BUNDLE_FORMAT, version: 1, issuedAt, expiresAt,
+      policy: policy.toString("base64"), signature: sign(null, centralSignedBytes(1, issuedAt, expiresAt, policy), privateKey).toString("base64"),
+    }));
+    vi.stubEnv("ZERO_POLICY_FILE", file);
+    vi.stubEnv("ZERO_POLICY_KEY", publicKey.export({ type: "spki", format: "pem" }).toString());
+    vi.stubEnv("OPENAI_API_KEY", mode === "stored key" ? "different-fixture-key" : "fixture-account-key");
+    const input = mode === "batch" ? { ...request, remoteBatch: true } : request;
+    const ledger = new CoverageLedger(host.options.dbPath);
+    try {
+      if (mode === "allowed") {
+        expect(await prepareConsoleSourceReview(managed, input, host.options)).toMatchObject({ budget: 0.1, timeoutMs: 60_000 });
+        expect(fetch).not.toHaveBeenCalled();
+        fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+        expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "running" });
+        await managed.turn;
+        expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", opened: 1 });
+        expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))?.budgetUsd).toBe(0.1);
+        expect(fetch).toHaveBeenCalledOnce();
+      } else {
+        expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "blocked", error: expect.stringContaining("central policy") });
+        expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))).toBeUndefined();
+        expect(fetch).not.toHaveBeenCalled();
+      }
+    } finally { ledger.close(); }
   });
 
   it("admits a larger file alone when the captured model can fit the whole source", async () => {

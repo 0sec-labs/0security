@@ -45,7 +45,7 @@ export function supportsBoundedPiOutputCap(
     && !(provider === "deepseek" && wire === "anthropic_messages");
 }
 
-function usesEnvironmentApiKey(runtime: ReturnType<typeof createNativeApiRuntime>, env: NodeJS.ProcessEnv): boolean {
+export function usesEnvironmentApiKey(runtime: Pick<ReturnType<typeof createNativeApiRuntime>, "exportPrivateWorkerBinding">, env: NodeJS.ProcessEnv): boolean {
   try {
     const binding = runtime.exportPrivateWorkerBinding();
     if (!binding.apiKey || binding.provider === "bedrock" || binding.provider === "chatgpt-codex"

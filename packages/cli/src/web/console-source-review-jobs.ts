@@ -109,7 +109,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const timeoutMs = Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000);
+    const { timeoutMs } = prepared;
     const deadline = Date.now() + timeoutMs;
     const hotspots = prepared.hotspotFollowUp ? prepared.source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
     const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>, targeted = false) => runPiSourceScan({

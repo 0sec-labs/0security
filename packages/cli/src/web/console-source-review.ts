@@ -4,19 +4,22 @@ import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
 import { engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
+import { buildInventory, runtimeFromPrivateWorkerBinding, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { homeStateDir } from "@0/engine/shared";
+import { enforceCentralPolicy } from "../central-policy/enforce.js";
 import { centralPolicyRequested } from "../central-policy/config.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedContextSchema, boundedSteeringContext } from "../scan-bounded-context.js";
-import { loadTierMap } from "../scan-tiers.js";
+import { loadTierMap, repoIdentifier } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { z } from "zod";
-import { runBoundedPiText } from "../commands/bounded-pi-text.js";
+import { runBoundedPiText, usesEnvironmentApiKey } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { MAX_PINNED_SOURCE_FILES, pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
@@ -125,6 +128,8 @@ interface ReviewAdmission extends Pick<ConsoleGatewayOptions, "remoteProviderRel
   homeDir?: string;
   signal?: AbortSignal;
   sourceReviewCostCapUsd?: number;
+  sourceReviewTimeoutMs?: number;
+  dbPath?: string;
   sourceReviewWorkspace?: string;
   sourceReviewScanners?: readonly string[];
   sourceReviewRules?: readonly string[];
@@ -139,11 +144,11 @@ function assertReviewWorkspace(workspace: string, root: string | undefined): voi
   throw new ConsoleGatewayError("The scan workspace is outside the engine's configured review workspace.", 403);
 }
 
-export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewAdmission): void {
+export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewAdmission, standaloneSource = false): void {
   if (!options.sourceReviewWorkspace) throw new ConsoleGatewayError("Remote-only review requires an engine configured with --engine-workspace.", 403);
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   const settings = loadSettings(options.homeDir, workspacePath);
-  if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
+  if ((!standaloneSource && centralPolicyRequested(process.env)) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
     throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
   }
 }
@@ -199,6 +204,41 @@ export function boundedAttachedSourceRuntime(
   throw notReady();
 }
 
+async function applyEngineSourcePolicy(input: {
+  workspacePath: string; runtime: NonNullable<ManagedSession["runtime"]>; skill: string;
+  budget: number; timeoutMs: number; options: ReviewAdmission;
+}): Promise<{ budget: number; timeoutMs: number }> {
+  const { workspacePath, runtime, skill, budget, timeoutMs, options } = input;
+  if (!centralPolicyRequested(process.env)) return { budget, timeoutMs };
+  try {
+    const model = runtime.resolvedModel();
+    const provider = runtime.resolvedProvider();
+    const enforced = await enforceCentralPolicy({
+      command: "scan", scanRoots: [workspacePath], dbPath: options.dbPath,
+      detectRepo: async () => repoIdentifier((await promisify(execFile)("git",
+        ["-C", workspacePath, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"], { timeout: 5000 })).stdout),
+      request: () => ({
+        command: "scan", model, modelTyped: true, provider, skill,
+        providerKeyInEnv: usesEnvironmentApiKey(runtime, process.env),
+        budgetUsd: budget, budgetTyped: true, timeoutSeconds: timeoutMs / 1000, timeoutTyped: true,
+        exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false,
+      }),
+      err: () => {},
+    }, process.env, { home: options.homeDir });
+    const effective = enforced?.outcome.effective;
+    if (effective?.model !== undefined && effective.model !== model) {
+      throw new Error("The engine's selected model differs from the central policy model.");
+    }
+    if (effective?.failOn !== undefined || enforced?.scoped.rules.suppression?.allowScopeSuppress === false) {
+      throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
+    }
+    return { budget: Math.min(budget, effective?.budgetUsd ?? budget),
+      timeoutMs: Math.min(timeoutMs, (effective?.timeoutSeconds ?? timeoutMs / 1000) * 1000) };
+  } catch {
+    throw new ConsoleGatewayError("The engine's central policy did not admit this bounded source review.", 403);
+  }
+}
+
 export async function prepareConsoleSourceReview(
   managed: ManagedSession,
   input: unknown,
@@ -216,6 +256,7 @@ export async function prepareConsoleSourceReview(
   ready(): boolean;
   workspacePath: string;
   budget: number;
+  timeoutMs: number;
   provider: string;
   retryOnce?: true;
   coverageFollowups?: number;
@@ -247,8 +288,11 @@ export async function prepareConsoleSourceReview(
   }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
-  const budget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
-  if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options);
+  const requestedBudget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
+  if (request.remoteBatch && centralPolicyRequested(process.env)) {
+    throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
+  }
+  if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options, !request.remoteBatch);
   if (remoteWorkspace) {
     if (!remoteDiff && !remoteFiles && shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
       throw new ConsoleGatewayError("This remote-only workspace requires batched review.", 403);
@@ -304,6 +348,11 @@ export async function prepareConsoleSourceReview(
     throw new ConsoleGatewayError("A supplied scanner lead falls outside the pinned review source.", 403);
   }
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
+  const { budget, timeoutMs } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
+    skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
+    budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, 120_000),
+  });
+  if (!ready() || options.signal?.aborted) throw notReady();
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
   if (request.repositoryContext) {
     try { repositoryFiles = await readPinnedRepoContext(workspacePath, source.head, request.repositoryContext); }
@@ -338,7 +387,7 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText({ ...request, reasoning: reasoningEffort }, () => runtimeForReview);
-  const preflightResult = await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: 10_000,
+  const preflightResult = await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: Math.min(timeoutMs, 10_000),
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -356,7 +405,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,
