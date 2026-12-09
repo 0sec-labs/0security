@@ -37,7 +37,7 @@ import { DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBa
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { printCoverage, printPlan } from "./scan-planning-output.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
-import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
+import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage, UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { attachedResumeArgs, resumeCommand, resumeHint, runBatchTally, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
@@ -1002,6 +1002,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
     });
     if (bounded.review) {
+      if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
       const { outcome, merged, report } = bounded.review;
       scanTelemetry.started = true;
       await writeReport(outcome, merged, report, `0-scan-${outcome.threadId}`, options, deps);

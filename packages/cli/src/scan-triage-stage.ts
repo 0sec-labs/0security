@@ -134,10 +134,12 @@ export interface StageInput {
  * Score the units of a new batched scan, then skip and reorder its batches. A failure leaves the batches as they are and
  * says so on stderr: a triage that did not work must never leave code unreviewed.
  */
+export const UNBATCHED_TRIAGE_NOTICE = "--triage applies to batched scans, so this scan has no triage stage.";
+
 export async function runTriageStage(input: StageInput): Promise<void> {
   const { options, setup, deps } = input;
   if (options.triage === undefined) return;
-  if (!setup) { deps.err("--triage applies to batched scans; this scan runs as one thread, so nothing was triaged"); return; }
+  if (!setup) { deps.err(UNBATCHED_TRIAGE_NOTICE); return; }
   if (setup.resumed) { deps.err("--triage is not applied when resuming: the units still pending were already triaged by the scan that began them"); return; }
   const choice = triageModelChoice(options, input.scanModel, input.scanLabel, process.env, input.triageModelSetting ?? triageModelSetting());
   if (resolveTriageModel({ flag: options.triage, setting: input.triageModelSetting ?? triageModelSetting(), env: process.env }).kind === "chosen") {
