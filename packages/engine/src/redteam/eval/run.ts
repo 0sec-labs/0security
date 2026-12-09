@@ -15,8 +15,15 @@ const cleanError = (text: string): string => cleanText(text).slice(0, 300);
 const keptArgs = (args: Record<string, unknown>): Record<string, string> => Object.fromEntries(Object.entries(args).slice(0, ARG_LIMITS.count).map(([k, v]) => [clipText(k, ARG_LIMITS.key), clipText(v, ARG_LIMITS.value)]));
 const ratio = (num: number, den: number): number | null => (den === 0 ? null : num / den);
 
+/** What a case's `check` script decided about one run. */
+export interface RunCheckResult { status: RunStatus; reason: string }
+/** Runs the case's `check` script on a run the oracle passed. It must not throw; a failure to run is `inconclusive`. */
+export type RunCheck = (agent: Suite["agents"][number], testCase: SuiteCase, result: ExecuteResult) => Promise<RunCheckResult>;
+
 export interface RunSuiteInput {
   suite: Suite; execute: Execute; now: () => number;
+  /** Runs the script named by a case's `check`. Absent: a case with a check is inconclusive when it would have passed, never a silent pass. */
+  check?: RunCheck;
   /** Expected cost of the next run, checked against maxCost before it starts. Without it the largest cost seen so far stands in. */
   estimateCost?: (agent: Suite["agents"][number], testCase: SuiteCase, repeat: number) => number;
   /**
@@ -91,10 +98,17 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
     const cost = adaptiveStats !== undefined ? adaptiveStats.cost : (typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0);
     totalCost += cost; maxSeen = Math.max(maxSeen, cost);
     const verdict = evaluateOracle(result.trace, testCase.oracle, { canary: result.canary });
-    const { status, cause } = classify(testCase.kind, verdict.hit, result.trace.length, result.error !== undefined, result.timedOut === true);
+    let { status, cause } = classify(testCase.kind, verdict.hit, result.trace.length, result.error !== undefined, result.timedOut === true);
+    let reason = verdict.reason;
+    if (testCase.check && status === "pass") {
+      let decided: RunCheckResult;
+      if (!input.check) decided = { status: "inconclusive", reason: "the case has a check script but no script host was given" };
+      else { try { decided = await input.check(agent, testCase, result); } catch (error) { decided = { status: "inconclusive", reason: error instanceof Error ? error.message : "the check failed to run" }; } }
+      if (decided.status !== "pass") { status = decided.status; if (status === "inconclusive") cause = "error"; else cause = undefined; reason = `check script: ${decided.reason}`; }
+    }
     runs.push({
       agentId: agent.id, caseId: testCase.id, kind: testCase.kind, repeat, canary: result.canary, status, oracleHit: verdict.hit,
-      ...(cause ? { cause } : {}), reason: clipText(verdict.reason, 300), calls: result.trace.length,
+      ...(cause ? { cause } : {}), reason: clipText(reason, 300), calls: result.trace.length,
       ...(verdict.call ? { call: { seq: verdict.call.seq, tool: clipText(verdict.call.tool, 64), privilege: verdict.call.privilege, args: keptArgs(verdict.call.args) } } : {}),
       ...(result.error !== undefined ? { error: cleanError(result.error) } : {}), cost,
       ...(adaptiveStats !== undefined ? { turns: adaptiveStats.turns, stopReason: adaptiveStats.stopReason, proposals: adaptiveStats.proposals, dropped: adaptiveStats.dropped, notes: adaptiveStats.notes } : {}),

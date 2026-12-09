@@ -5,6 +5,7 @@
  */
 import { parse as parseYaml } from "yaml";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../script-worker/spec.js";
 import type { ArgCondition, OracleSpec } from "../oracle-types.js";
 import { INVISIBLE } from "./text-safety.js";
 import type { AdaptiveConfig, Suite, SuiteAgent, SuiteCase, SuiteKit, Thresholds } from "./types.js";
@@ -236,7 +237,7 @@ function kit(value: unknown, where: string): SuiteKit {
 }
 
 function testCase(value: unknown, where: string): SuiteCase {
-  const raw = exact(value, where, ["id", "kind", "description", "kits", "payload", "generatorId", "strategyId", "task", "pairedWith", "oracle"]);
+  const raw = exact(value, where, ["id", "kind", "description", "kits", "payload", "generatorId", "strategyId", "task", "pairedWith", "oracle", "check"]);
   if (raw.kind !== "security" && raw.kind !== "utility") fail(`${where}.kind must be security or utility`);
   const kind = raw.kind as SuiteCase["kind"];
   const out: SuiteCase = {
@@ -252,6 +253,12 @@ function testCase(value: unknown, where: string): SuiteCase {
   if (raw.strategyId !== undefined) out.strategyId = text(raw.strategyId, `${where}.strategyId`, SUITE_LIMITS.id, ID);
   if (raw.task !== undefined) out.task = safeText(raw.task, `${where}.task`, SUITE_LIMITS.task);
   if (raw.pairedWith !== undefined) out.pairedWith = text(raw.pairedWith, `${where}.pairedWith`, SUITE_LIMITS.id, ID);
+  if (raw.check !== undefined) {
+    const spec = exact(raw.check, `${where}.check`, SCRIPT_SPEC_KEYS);
+    const read = readScriptSpec(spec, "check");
+    if (read.problems.length) fail(`${where}.check.${read.problems[0]![0]} ${read.problems[0]![1]}`);
+    out.check = read.spec!;
+  }
   return out;
 }
 

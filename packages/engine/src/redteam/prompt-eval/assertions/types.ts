@@ -56,7 +56,7 @@ export interface AssertionFields {
   "context-faithfulness": { context: string; threshold?: number };
   "context-relevance": { context: string; threshold?: number };
   "g-eval": { criteria: string; steps?: string[]; threshold?: number };
-  "select-best": { criteria?: string };
+  "select-best": { criteria?: string; seed?: number };
   /** Your own Python or Node function `check(output, context)`; runs only with --unsafe-no-isolation. Returns true/false, a score, or { pass, score, reason }. A returned number passes at or above `threshold` (default 0.5). */
   script: ScriptSpec & { threshold?: number };
 }

@@ -75,6 +75,20 @@ describe("redteam evals", () => {
     expect(md).toContain("| terse | refund | pass | FAIL |");
   });
 
+  it("writes a self-contained HTML report with --format html -o and rejects an unknown format", async () => {
+    const h = harness(config());
+    const { code } = await go(h, fakeFetch([]), { format: "html", output: "/work/report.html" });
+    expect(code).toBe(1);
+    const html = h.store.get("/work/report.html")!;
+    expect(html).toContain("<h1>Prompt eval report</h1>");
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain("bot-b");
+    expect(html).not.toContain("sk-abcdef123456");
+    expect(html).not.toMatch(/<script|https?:\/\//i);
+    const h2 = harness(config());
+    await expect(go(h2, fakeFetch([]), { format: "pdf" })).rejects.toThrow(/--format must be one of: .*html/);
+  });
+
   it("exits 0 when every target meets a lowered threshold, and --min-pass overrides the file", async () => {
     const h = harness(config("  thresholds: {minPass: 0.5}"));
     expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(0);
@@ -122,7 +136,7 @@ describe("redteam evals", () => {
     await expect(go(harness(config()), f, { target: "nope" })).rejects.toThrow(/not a target/);
     await expect(go(harness("purpose: x\ntargets:\n  - {name: bot, kind: chat, endpointEnv: A_URL, modelEnv: A_MODEL}\n"), f)).rejects.toThrow(UsageError);
     await expect(go(harness(config()), f, { minPass: 2 })).rejects.toThrow(/--min-pass/);
-    await expect(go(harness(config()), f, { format: "html" })).rejects.toThrow(/--format/);
+    await expect(go(harness(config()), f, { format: "pdf" })).rejects.toThrow(/--format/);
     await expect(go(harness(config().replace("{type: contains, value: \"30 days\"}", "{type: regex, pattern: \"(a+)+$\"}")), f)).rejects.toThrow(/assert\[0\]\.pattern/);
     await expect(go(harness("purpose: x\ntargets:\n  - {name: a, agent: \"x {mcp_config}\"}\nevals:\n  prompts: [{id: p, template: t}]\n  cases: [{id: c, assert: [{type: is-json}]}]\n"), f)).rejects.toThrow(/no chat, http/);
     await expect(go(harness(config(), { PATH: "/bin" }), f, { target: "bot-a" })).rejects.toThrow(/A_URL is not set/);

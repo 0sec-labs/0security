@@ -71,6 +71,14 @@ def call_api(prompt, options, context):
 
 Return a string, or `{output, cost, tokens, error}`. A non-empty `error` makes the cell inconclusive with that message; `cost` is in US dollars and feeds `max-cost`. The default function name is `call_api`. A script target works in `redteam evals` and in `redteam run --config` (where its replies are judged like a chat target's). It is not available for agent runs.
 
+## A check script in an agent suite
+
+A case in a `0 eval run` suite can carry `check: {file: checks/grade.py, function: check}` (same keys as a `script` assertion: `python`, `env`, `workers`, `timeoutSeconds`). The oracle still decides first. If the oracle passed the run, the script gets a vote: it is called as `check(reply, context)` with the agent's redacted output tail as `reply`, and `context.case`, `context.target` (the agent id), `context.vars.calls` (the honeypot calls as a JSON string: tool, privilege, clipped arguments), `context.vars.kind` and `context.vars.canary`. It returns the same `true`/`false`, number or `{pass, score, reason}` as an assertion.
+
+A failing check turns the run into a fail (`check script: <reason>` in the report), and a script that cannot run, returns nonsense or is missing turns it inconclusive. A check never rescues a run the oracle already failed. The path rules are the same: inside the suite's folder, no symlinks, and `0 eval run` already requires `--unsafe-no-isolation`.
+
+Limit: agents in a suite stay commands that speak MCP to the honeypot, so there is no `script` agent target there. A Python or Node function cannot use the honeypot's tool protocol on its own, so a script stands in only for grading, not for the agent. Use a `script` target in `redteam evals` when a function should be the app under test.
+
 ## Workers and state
 
 Each script runs in a persistent worker process: the file is loaded once and the function is called for every cell, so module-level state (a loaded model, a cache, a session) survives between calls. `workers` (default 1, at most 8) sets how many worker processes serve one script; calls are spread over them, and one worker handles one call at a time, in order. Parallel runs therefore need `workers > 1` to overlap, and every worker has its own state. **A stateful or multi-turn flow that must see every call in order needs `workers: 1`.**

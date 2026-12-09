@@ -3,6 +3,7 @@
  * against the case's assertions. Nothing here touches the network or the disk; the CLI supplies senders and a judge. A target that
  * does not reply, a variable with no value, and a model-graded check with no judge are inconclusive, never a pass.
  */
+import { applyTransform, type TransformStep } from "./transform.js";
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
@@ -21,6 +22,8 @@ export interface EvalTargetRun {
   name: string; kind: string; send(prompt: string, context?: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult>;
   /** Names what the reply depends on (kind, model, a hash of the URL) with no secret in it. A target without one is never cached. */
   cacheIdentity?: string;
+  /** Declarative steps applied to the reply before the assertions (see transform.ts); the case's own steps run after these. */
+  transform?: TransformStep[];
 }
 
 export interface EvalCell {
@@ -44,6 +47,8 @@ export interface EvalCell {
   durationMs?: number;
   /** Retries made after the first attempt (429, 5xx or network errors); absent when there were none. */
   retries?: number;
+  /** True when `reply` is the transformed text the assertions saw, not the target's raw reply. */
+  transformed?: true;
   /** True when the reply came from the response cache instead of the target. */
   cached?: true;
   /** What the reply cost in US dollars, when reported; 0 for a cache hit. */
@@ -52,6 +57,8 @@ export interface EvalCell {
 
 export interface RunEvalOptions {
   evals: EvalsConfig;
+  /** Runs only the cells this returns true for (a filtered re-run); every cell when absent. */
+  include?: (cell: { prompt: string; case: string; target: string }) => boolean;
   targets: readonly EvalTargetRun[];
   judge?: EvalJudge;
   noJudgeReason?: string;
@@ -100,7 +107,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   const retry = options.retry ?? RETRY_OFF;
   const limiters = new Map<string, Limiter>(options.targets.map(target => [target.name, new Limiter(options.rateLimit ?? {}, options.clock ?? {})]));
   const tasks: { target: EvalTargetRun; evalCase: EvalsConfig["cases"][number]; prompt: EvalsConfig["prompts"][number] }[] = [];
-  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) tasks.push({ target, evalCase, prompt });
+  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) if (!options.include || options.include({ prompt: prompt.id, case: evalCase.id, target: target.name })) tasks.push({ target, evalCase, prompt });
 
   /** Sends one cell: cache, then rate limit, then retries. Returns undefined when the run was stopped before the request went out. */
   const obtain = async (target: EvalTargetRun, rendered: string, vars: Readonly<Record<string, string>>, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
@@ -136,13 +143,21 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     const input = clip(rendered.text).text;
     const extra = { ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}) };
     if (!sent.ok) return { ...base, status: "inconclusive", input, assertions: [], ...extra, note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})${retries ? ` after ${retries} ${retries === 1 ? "retry" : "retries"}` : ""}` };
+    // The target's transform runs first, then the case's. A step that cannot do its job leaves the cell inconclusive, never a pass on the untouched text.
+    const steps = [...(target.transform ?? []), ...(evalCase.transform ?? [])];
+    let replyText = sent.reply;
+    if (steps.length) {
+      const changed = applyTransform(steps, sent.reply);
+      if (!changed.ok) return { ...base, status: "inconclusive", input, reply: clip(sent.reply).text, assertions: [], ...(latencyMs !== undefined ? { latencyMs } : {}), ...extra, note: changed.error };
+      replyText = changed.text;
+    }
     const assertions: AssertionResult[] = [];
-    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
-    const reply = clip(sent.reply);
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+    const reply = clip(replyText);
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;
     const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
-    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}) };
+    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}) };
   };
 
   // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.

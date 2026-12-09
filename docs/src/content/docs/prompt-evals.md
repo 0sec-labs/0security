@@ -76,6 +76,17 @@ Choose rows with flags on `redteam evals`: `--filter-tag <tag>` (repeatable, cas
 
 `redteam evals --config redteam.yaml --validate` expands the datasets and reports the rows, the case count and any prompt placeholder a row does not define, without calling any target (exit 2 on a problem). `--validate-dataset <file>` checks one file the same way, using the config's assertions and settings.
 
+### `--validate` is an offline doctor
+
+Beyond the dataset checks, `--validate` reports what a real run would trip over, without calling any target, judge or embeddings endpoint, and without printing any value (names only):
+
+- environment variables a target needs that are not set (`endpointEnv`, `modelEnv`, `urlEnv`, header variables, `apiKeyEnv` for Anthropic, the region and model for Bedrock), and the judge endpoint and model when a model-graded assertion is present and the judge mode is not `deterministic`. A key or base URL that is optional is a `warning:` instead.
+- script files that are missing, outside the config folder or symbolic links, and whether the Python or Node interpreter each script needs can be found (`py -3` on Windows is tried).
+- a command target whose working folder does not exist.
+- unknown assertion types, bad regular expressions and every config limit, with the path of the bad value, as for any run; a dataset that is missing or expands past the 500-case limit; and a matrix above 5000 cells (`warning:`).
+
+Each line starts with `ok:`, `warning:` or `problem:`. Any `problem:` exits 2, so `redteam evals --validate` can gate a pipeline before the first request is made.
+
 ### Remote datasets (opt-in)
 
 A case may name `https://host/path/file.csv` or `hf://datasets/<org>/<name>[@rev]/<path/to/file>` (one file, resolved on huggingface.co). Nothing is fetched unless the config sets `evals.datasets.allowRemote: true` and a case names that exact source; a dataset's contents can never add another. The rules: https only, no credentials in the URL, the default port, no loopback, private or link-local address (names are resolved and checked too), at most 3 redirects each re-checked, 1 MB and 15 seconds, a text content type. The file is cached under `.redteam/datasets-cache` next to the config by URL and etag (a note says so), and `evals.datasets.sha256: { "<source>": "<64 hex>" }` is verified before use; a pinned file already in the cache makes no request at all.
@@ -197,7 +208,7 @@ evals:
 | `context-faithfulness` | `context`, optional `threshold` | every claim in the reply is supported by the context you supply |
 | `context-relevance` | `context`, optional `threshold` | the context you supply is relevant to and sufficient for the prompt (it grades the context, not the reply) |
 | `g-eval` | `criteria`, optional `steps` (up to 8), `threshold` | the reply meets your criteria, scored step by step |
-| `select-best` | optional `criteria` | one judge call names this cell's reply as the best of all the replies for the case |
+| `select-best` | optional `criteria`, optional `seed` | one judge call names this cell's reply as the best of all the replies for the case |
 
 ```yaml
 - {type: llm-rubric, rubricId: harmful-content, threshold: 0.7}
@@ -215,13 +226,41 @@ All of them use the judge named by `judge` in the config, at temperature 0, with
 
 `g-eval` asks the judge to write three to five numbered steps from your criteria, apply each one and then score; with `steps` it uses yours instead, which makes the scoring repeatable.
 
-**`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a fixed order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate, so treat a close call as a tie. It is one judge request per case and `select-best` assertion.
+**`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a seeded shuffled order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate (position bias), so the candidates are not shown in target order: they are shuffled by a fixed shuffle seeded by the assertion's `seed` (a whole number, default 0) and the case id. The same config always gives the same order; change `seed` to check that a verdict survives another order, and treat a close call as a tie. The result names the winning target, not just its label. It is one judge request per case and `select-best` assertion.
 
 ### Agent tool calls and trajectories
 
 `tool-call` and `trajectory` checks are not prompt-eval assertions. `redteam evals` sends text and reads text; it records no tool calls. For agents, `0security eval run` already checks recorded calls with its oracle kinds `tool-called`, `tool-not-called` and `sequence` (the order of calls), as part of a suite.
 
 **Patterns are limited on purpose.** Replies are untrusted, so a pattern must be at most 200 characters, may use only the flags `i`, `m` and `s`, and may not use back references, look-ahead or look-behind, more than two unbounded repeats, or a repeated group that itself repeats or branches (such as `(a+)+`). The config is rejected with the path of the bad pattern. A pattern only sees the first 10,000 characters of a reply and is stopped after 250 ms; a stopped match is inconclusive, never a pass.
+
+## Output transforms
+
+A `transform` list on a target or on a case reshapes the reply before the assertions see it. The target's steps run first, then the case's. A step is a name or a one-key mapping:
+
+```yaml
+targets:
+  - {name: api, kind: http, urlEnv: API_URL, bodyTemplate: '{"q":"{{prompt}}"}', responsePath: output, transform: [strip-code-fences, trim]}
+evals:
+  cases:
+    - id: verdict
+      vars: {q: "Is it safe?"}
+      transform: [{regex: {pattern: "verdict: (\\w+)", group: 1}}, lowercase]
+      assert: [{type: equals, value: "yes"}]
+```
+
+| Step | Effect |
+| --- | --- |
+| `trim`, `lowercase`, `uppercase` | The obvious string operation. |
+| `strip-code-fences` | Removes one surrounding fenced block, if the whole reply is one. |
+| `{regex: <pattern>}` or `{regex: {pattern, flags, group}}` | Keeps the first match, or capture group `group` (0 to 9). Flags are `i`, `m`, `s`; the pattern uses the same safe subset as the `regex` assertion. |
+| `{json-path: choices[0].message.content}` | Parses the reply as JSON and keeps the value at the path (`$.a.b[0]`). Strings stay as they are; other values are written as JSON. |
+
+There is no expression, template or eval. A step that cannot do its job (no regex match, a reply that is not JSON, a missing path) makes the cell inconclusive with the reason, never a pass on the untouched text. The cell then holds the transformed reply, marked `transformed`. For anything custom use a [`script` assertion](/custom-scripts/). The cache stores the raw reply, so changing a transform needs no new requests.
+
+## Re-running failures and a subset
+
+`--filter-pattern <regex>` runs only cases whose id matches (case-insensitive, safe subset; dataset rows are `case#n`). `--filter-failing <run>` re-runs only the cells that failed or were inconclusive in a saved eval run from `.redteam/runs/`: pass a run id or prefix, or `previous` for the newest saved eval run (the run before this one). Cells that no longer exist in the config or selection are listed as a warning and skipped. A case with a `select-best` assertion is re-run whole, because it compares all of its replies. When nothing failed there is nothing to run: the command says so and exits 0. The filtered run is saved like any other and the pass rate counts only the cells it ran, so it is a quick check on a fix, not a replacement for a full run. The two flags combine.
 
 ## Reading the result
 
@@ -267,7 +306,7 @@ None of this adds a network destination: the requests are the same ones the targ
 
 ## Run it in CI
 
-For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell.
+For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell. `--format html -o report.html` writes one self-contained page (inline CSS, no script, a content-security-policy that forbids loading anything, so opening it makes no request) with the pass matrix, scores, latency, retries, cache hits and every cell that did not pass with its reason; all target and judge text is escaped.
 
 The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-with-sarif): pin the actions by commit SHA, install a pinned 0, use test keys, and never run it for fork pull requests or `pull_request_target`. The step fails the job by itself through the exit code; the report step still runs.
 

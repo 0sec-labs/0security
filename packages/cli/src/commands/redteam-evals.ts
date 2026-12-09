@@ -12,9 +12,10 @@
  * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
+import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
 import { loadConfig, type ConfiguredExtras } from "./redteam-config-run.js";
@@ -25,8 +26,8 @@ import { expandForCli, validationProblems, type EvalsDatasetOptions } from "./re
 import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./redteam-chat-target.js";
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
-const EVAL_FORMATS = ["text", "json", "md", "junit", "csv"];
-export interface EvalsCliOptions extends EvalExecCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
+const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html"];
+export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs">;
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
@@ -41,16 +42,8 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const config: RedteamConfig = loadConfig(options.config, deps.readText);
   const declared = config.evals;
   if (!declared) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
+  const validating = options.validate || options.validateDataset;
   const expanded = await expandForCli(declared, dirname(resolve(options.config)), options.config, options, extras.fetch as unknown as RemoteFetch);
-  const evals = expanded.evals; const datasetNotes = expanded.notes;
-  if (options.validate || options.validateDataset) {
-    const problems = validationProblems(evals);
-    if (problems.length) { deps.out(`${[...datasetNotes, ...problems.map(p => `problem: ${p}`)].join("\n")}\n`); return 2; }
-    deps.out(`${[...datasetNotes, `${evals.cases.length} case${evals.cases.length === 1 ? "" : "s"} x ${evals.prompts.length} prompt${evals.prompts.length === 1 ? "" : "s"} would run; nothing was sent to any target`].join("\n")}\n`);
-    return 0;
-  }
-  const minPass = options.minPass ?? evals.thresholds.minPass;
-
   const named = options.target;
   if (named !== undefined) {
     const found = config.targets.find(target => target.name === named);
@@ -59,6 +52,23 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   }
   const chosen = config.targets.filter(target => target.kind !== "agent" && (named === undefined || target.name === named));
   if (!chosen.length) throw new UsageError(`${options.config} has no chat, http, anthropic, bedrock or command target to evaluate. Agent targets are not supported by \`redteam evals\`.`);
+  const filters = applyEvalFilters(expanded.evals, options, options.config, chosen.map(target => target.name), extras.historyFs ?? nodeHistoryFs);
+  const evals = filters.evals; const datasetNotes = [...expanded.notes, ...filters.notes];
+  if (validating) {
+    const problems = validationProblems(evals).map(p => `problem: ${p}`);
+    const lines = [...datasetNotes];
+    if (options.validate) {
+      const doctor = await doctorEvals({ config, evals, targets: chosen, configPath: options.config, env: deps.env, isDir: deps.isDir });
+      problems.push(...doctor.problems.map(p => `problem: ${p}`));
+      lines.push(...doctor.ok.map(o => `ok: ${o}`), ...doctor.warnings.map(w => `warning: ${w}`));
+    }
+    if (problems.length) { deps.out(`${[...lines, ...problems].map(stripControl).join("\n")}\n`); return 2; }
+    deps.out(`${[...lines, `${evals.cases.length} case${evals.cases.length === 1 ? "" : "s"} x ${evals.prompts.length} prompt${evals.prompts.length === 1 ? "" : "s"} would run; nothing was sent to any target`].map(stripControl).join("\n")}\n`);
+    return 0;
+  }
+  if (filters.nothingToRun) { deps.out(`${stripControl(filters.nothingToRun)}.\n`); return 0; }
+  const minPass = options.minPass ?? evals.thresholds.minPass;
+
   const skippedAgents = config.targets.filter(target => target.kind === "agent").length;
   const warnings: string[] = [...datasetNotes];
   if (named === undefined && skippedAgents) warnings.push(`${skippedAgents} agent target(s) were skipped: \`redteam evals\` does not run agents`);
@@ -144,7 +154,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       };
     });
     return runEvals({
-      evals, targets: runners, concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
+      evals, targets: runners.map((runner, index) => (chosen[index]!.transform ? { ...runner, transform: chosen[index]!.transform } : runner)), ...(filters.include ? { include: filters.include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
       ...(judge ? { judge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
       ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}),
       onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
@@ -153,13 +163,13 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
 
   const results = buildResults({
     toolVersion: VERSION, configHash: configHash(config), configPath: options.config, startedAt, completedAt: extras.now().toISOString(),
-    minPass, stopped: outcome.stopped, cells: outcome.cells, targets: chosen.map(target => ({ name: target.name, kind: target.kind })), warnings,
+    minPass, stopped: outcome.stopped, cells: outcome.cells, targets: chosen.filter(target => !filters.include || outcome.cells.some(cell => cell.target === target.name)).map(target => ({ name: target.name, kind: target.kind })), warnings,
   });
   const resultsPath = resolve(options.results ?? DEFAULT_EVAL_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}`);
   if (!options.noHistory && options.history !== false) { const id = recordRun({ kind: "eval", results, config: options.config, configHash: configHash(config) }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (id) deps.err(`Saved as run ${id}. See: 0security redteam history list --config ${options.config}`); }
-  const body = format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat);
+  const body = format === "html" ? renderEvalHtml(results) : format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat);
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
   return results.exitCode;
 }
@@ -169,14 +179,16 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .description("Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
     .requiredOption("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`)")
     .option("--target <name>", "Evaluate only this target (default: every target except agents)")
-    .option("--format <format>", "text, json, md, junit or csv", "text")
+    .option("--format <format>", "text, json, md, junit, csv or html (one self-contained file, no external requests)", "text")
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
     .option("--filter-tag <tag>", "Run only dataset rows with this tag (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--first <n>", "Run only the first n dataset rows (after --filter-tag)", (value: string) => Number(value))
     .option("--sample <n>", "Run a random sample of n dataset rows; reproducible with --seed", (value: string) => Number(value))
     .option("--seed <value>", "Seed for --sample (default 0), so the same rows are chosen every run")
-    .option("--validate", "Check the config and expand its datasets (with the flags above), then stop without running any target")
+    .option("--filter-pattern <regex>", "Run only cases whose id matches this regular expression (safe subset, case-insensitive)")
+    .option("--filter-failing <run>", "Re-run only the cells that failed or were inconclusive in a saved eval run: a run id (or prefix), or `previous` for the newest saved eval run")
+    .option("--validate", "Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size")
     .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target")
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
     .option("--unsafe-no-isolation", "Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed")

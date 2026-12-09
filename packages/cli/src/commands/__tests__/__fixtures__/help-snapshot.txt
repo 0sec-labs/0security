@@ -2049,7 +2049,8 @@ threshold, 2 if inconclusive
 Options:
   --config <file>             The redteam.yaml with an evals: block (see `0 redteam init`)
   --target <name>             Evaluate only this target (default: every target except agents)
-  --format <format>           text, json, md, junit or csv (default: "text")
+  --format <format>           text, json, md, junit, csv or html (one self-contained file, no
+                              external requests) (default: "text")
   -o, --output <file>         Write the report (in --format) to this file instead of stdout
   --results <file>            Where to write the machine-readable results (default
                               redteam-eval-results.json)
@@ -2057,8 +2058,14 @@ Options:
   --first <n>                 Run only the first n dataset rows (after --filter-tag)
   --sample <n>                Run a random sample of n dataset rows; reproducible with --seed
   --seed <value>              Seed for --sample (default 0), so the same rows are chosen every run
-  --validate                  Check the config and expand its datasets (with the flags above), then
-                              stop without running any target
+  --filter-pattern <regex>    Run only cases whose id matches this regular expression (safe subset,
+                              case-insensitive)
+  --filter-failing <run>      Re-run only the cells that failed or were inconclusive in a saved eval
+                              run: a run id (or prefix), or `previous` for the newest saved eval run
+  --validate                  Offline check, then stop without calling any target: the config,
+                              datasets (with the flags above), environment variable NAMES that are
+                              not set, script files and interpreters, a command's folder and the
+                              matrix size
   --validate-dataset <file>   Check one dataset file (path relative to the config's folder, or an
                               opted-in https:// or hf:// source) and print its row count; runs no
                               target
