@@ -105,9 +105,14 @@ export async function scanRemoteWorkspace(
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
-    const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
+    const title = `Scan ${target}`;
+    const created = options.resume !== undefined && client.createPlanningSession
+      ? await client.createPlanningSession(title)
+      : await client.request("POST", "/api/console/sessions", { title, runtime, costCeilingUsd: budget });
+    const { session: { id } } = session.parse(created);
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal })) return;
+    if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");

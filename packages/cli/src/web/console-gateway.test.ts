@@ -694,6 +694,20 @@ describe("ConsoleGateway", () => {
     expect(loadSession(created.id, homes[0])?.cwd).toBe(directory);
   });
 
+  it("configures a planning workspace on an attached engine without opening a model session", async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "0-remote-plan-folder-")));
+    homes.push(directory);
+    const createSession = vi.fn(engine);
+    const instance = new ConsoleGateway({ homeDir: directory, projectPath: directory, sourceReviewWorkspace: directory, createSession });
+    gateways.push(instance);
+    const created = instance.create({ title: "Resume pinned batch plan" });
+    await instance.configure(created.id, { workspacePath: directory });
+    await vi.waitFor(() => expect(instance.get(created.id).session.execution).toMatchObject({
+      backend: "local", status: "ready", workspacePath: directory,
+    }));
+    expect(createSession).not.toHaveBeenCalled();
+  });
+
   it("rejects missing, protected and symlinked protected roots before requesting approval", async () => {
     const instance = gateway(); const created = instance.create();
     await expect(instance.configure(created.id, { workspacePath: "/zero-missing-folder-12345" })).rejects.toThrow("doesn't exist");

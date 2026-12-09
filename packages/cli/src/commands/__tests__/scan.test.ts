@@ -864,7 +864,10 @@ describe("bounded committed-source scan", () => {
     });
     else expect(report).not.toHaveProperty("triage");
     expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
+    const createPlanningSession = vi.fn((title: string) => f.client.request("POST", "/api/console/sessions", { title }));
+    Object.assign(f.client, { createPlanningSession });
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
+    expect(createPlanningSession).toHaveBeenCalledExactlyOnceWith(`Scan ${target}`);
     const resumedReport = JSON.parse(String(f.out[1]));
     expect(resumedReport).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
     expect(resumedReport).not.toHaveProperty("triage");

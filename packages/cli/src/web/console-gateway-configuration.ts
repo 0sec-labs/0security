@@ -112,7 +112,10 @@ export async function applyPendingConfiguration(host: GatewayHost, managed: Mana
     if (input.runtime?.cyberAccessProgram !== undefined) managed.requiredProgramConnectionIdentity = undefined;
     if (host.options.createSession && !managed.runtime && input.runtime?.cyberAccessProgram != null) throw new ConsoleGatewayError("This custom console engine does not support explicit cyber access programs.", 400);
     if (input.workspacePath !== undefined) {
-      const session = await host.ensureSession(managed);
+      const planningOnly = host.options.sourceReviewWorkspace !== undefined && managed.execution.backend === "local"
+        && !managed.session && !managed.runtime && managed.costCeilingUsd === undefined && !managed.selection.providerId
+        && !managed.selection.model && !input.runtime && !input.modelSource;
+      const session = planningOnly ? undefined : await host.ensureSession(managed);
       const directory = input.workspacePath;
       // The operator picked this folder themselves, so no second confirmation; the checks below still apply.
       if (managed.status !== "closed") {
@@ -120,9 +123,9 @@ export async function applyPendingConfiguration(host: GatewayHost, managed: Mana
         // Revalidate after approval: the folder may have changed while the prompt was open.
         if (realpathSync.native(directory) !== directory || !statSync(directory).isDirectory() || isDangerousLocalRoot(directory)) throw new ConsoleGatewayError("The folder changed. Choose it again.", 409);
         try { await verifyWorkspaceReadable(directory); } catch (error) { throw error instanceof WorkspaceInputError ? new ConsoleGatewayError(error.message, error.status) : error; }
-        session.configureWorkspace(directory);
+        session?.configureWorkspace(directory);
         managed.workspacePath = directory;
-        if (managed.execution.backend === "local") managed.execution = { ...managed.execution, workspacePath: directory };
+        if (managed.execution.backend === "local") managed.execution = { ...managed.execution, workspacePath: directory, ...(planningOnly ? { status: "ready" } : {}) };
         host.lastWorkspacePath = directory;
       }
     }

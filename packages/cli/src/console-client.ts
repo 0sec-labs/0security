@@ -16,6 +16,7 @@ export interface ConsoleClient {
   supportsCapability?(capability: string): Promise<boolean>;
   attachedEngineId?(): Promise<string | undefined>;
   releaseLocalModel?(sessionId: string): Promise<void>;
+  createPlanningSession?(title: string): Promise<unknown>;
   dispose(): void | Promise<void>;
 }
 export interface ConsoleTransportOptions {
@@ -111,6 +112,11 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
         }
       }
       return value;
+    },
+    async createPlanningSession(title) {
+      return readBody(await registry.request(backendId, "/api/console/sessions", {
+        method: "POST", body: { title }, signal: abort.signal, timeoutMs: 30_000,
+      }));
     },
     async supportsCapability(capability: string) {
       return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;
