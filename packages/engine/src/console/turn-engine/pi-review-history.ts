@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
-import { validPiSkillLoad } from "../../agent/tools/skills.js";
+import { explicitSkillAllowList, scopePiSkillTools, validPiSkillLoad } from "../../agent/tools/skills.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { hasPiWorkspaceEditSchema, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
@@ -40,26 +40,8 @@ export function isPiWorkflowToolLoad(call: ToolCall, lifecycle: boolean, authori
       && ((lifecycle && isPiWorkflowReadTool(name)) || (authoring && name === "console_list_workflows")));
 }
 
-function explicitSkillAllowList(config: ConsoleSessionConfig): string[] | undefined {
-  const options = config.skillDiscoveryOptions;
-  const ids = (typeof options === "function" ? options() : options)?.allowedSkillIds;
-  return Array.isArray(ids) ? ids : undefined;
-}
-
 export function scopePiReviewSkillTools(tools: NativeToolDef[], config: ConsoleSessionConfig): NativeToolDef[] {
-  return tools.flatMap(tool => {
-    if (tool.name !== "load_skill") return [tool];
-    const { input_schema } = tool;
-    const { skill_id: skillId, ...otherProperties } = input_schema.properties;
-    if (!skillId || typeof skillId !== "object") return [tool];
-    const allowed = explicitSkillAllowList(config);
-    if (allowed === undefined) return [tool];
-    const offered = "enum" in skillId && Array.isArray(skillId.enum) ? skillId.enum : undefined;
-    const ids = [...new Set(allowed)].filter(id => !offered || offered.includes(id));
-    if (!ids.length && input_schema.required?.includes("skill_id")) return [];
-    const properties = ids.length ? { ...otherProperties, skill_id: { ...skillId, enum: ids } } : otherProperties;
-    return [{ ...tool, input_schema: { ...input_schema, properties } }];
-  });
+  return scopePiSkillTools(tools, explicitSkillAllowList(config.skillDiscoveryOptions));
 }
 
 export function isDefensiveConsoleRole(role: AgentRole): boolean {
@@ -85,7 +67,7 @@ export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): 
   return name === "finding" || name === LIST_TOOLS_NAME || isPiCodeIndexRead(name)
     || (name === "ask_operator" && !!config.askOperator)
     || (name === "read_skill" && !!config.skillEditor && !!config.skillAuthoring)
-    || (name === "load_skill" && (isSkillDiscoveryOnly(config) || hasListedSkillSelection(config) || explicitSkillAllowList(config) !== undefined))
+    || (name === "load_skill" && (isSkillDiscoveryOnly(config) || hasListedSkillSelection(config) || explicitSkillAllowList(config.skillDiscoveryOptions) !== undefined))
     || (!!config.conversationHistory && isPiReviewHistoryTool(name))
     || (config.workflowLifecycle?.readOnly === true && (isPiWorkflowReadTool(name) || name === LOAD_TOOL_NAME));
 }

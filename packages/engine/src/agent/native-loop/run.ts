@@ -1,3 +1,4 @@
+import { explicitSkillAllowList, scopePiSkillTools } from "../tools/skills.js";
 import { runPiHostLoop, trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
@@ -371,6 +372,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     config, state, recentToolResultTexts, loopStartedAt,
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
+  let hadScopedSkills = false;
   const validateCallIds = defensiveReview ? trackPiHostCallIds(state.messages) : undefined;
   const { prepareToolRound } = createTurnTools({
     state, defensiveReview,
@@ -442,7 +444,11 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     let streamedUsageInputTokens: number | undefined;
     let streamedUsageOutputTokens: number | undefined;
 
-    ({ compactionCount, tokensAtLastCompaction } = await preflightCompactRequest({ compactionCount, tokensAtLastCompaction }, nativeTools));
+    const skillAllowList = defensiveReview ? explicitSkillAllowList(config.skillDiscoveryOptions) : undefined;
+    hadScopedSkills ||= skillAllowList !== undefined;
+    const offeredTools = hadScopedSkills && skillAllowList === undefined
+      ? nativeTools.filter(tool => tool.name !== "load_skill") : scopePiSkillTools(nativeTools, skillAllowList);
+    ({ compactionCount, tokensAtLastCompaction } = await preflightCompactRequest({ compactionCount, tokensAtLastCompaction }, offeredTools));
 
 
     // Bus event: planner invocation. `tokens_est` is cumulative input
@@ -458,7 +464,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     const result = await runtime.executeNative(
       config.systemPrompt,
       state.messages,
-      nativeTools,
+      offeredTools,
       {
         onThinking: (text) => {
           streamedThinkingText = text;
@@ -833,7 +839,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    const round = prepareToolRound(toolUseBlocks, nativeTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
+    const round = prepareToolRound(toolUseBlocks, offeredTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry,
+      skillAllowList !== undefined ? () => explicitSkillAllowList(config.skillDiscoveryOptions) === undefined : undefined);
     yield round;
 
 

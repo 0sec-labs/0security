@@ -2321,3 +2321,33 @@ it("preserves an explicit worker tool schema when a skill pack contains the same
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+it.each(["empty", "withdrawn"] as const)("limits defensive worker skill choices after the scope becomes %s", async change => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const skill = "web-server-config";
+  let allowedSkillIds: string[] | undefined = [skill];
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "list-skills", name: "load_skill", input: {} }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "withdrawn-skill", name: "load_skill", input: { skill_id: skill } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Reviewed the current skill scope." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  const execute = vi.spyOn(runtime, "executeNative");
+  const state = await runNativeAgentLoop({
+    config: { role: "review", systemPrompt: "Review the current skill scope.", target: "skill-fixture",
+      scanId: "pi-worker-skill-scope", maxTurns: 3, tools: [skillsToolDefinitions.load_skill!],
+      skillDiscoveryOptions: () => ({ homeDir: null, allowedSkillIds }) },
+    runtime, db: null,
+    onToolUpdate: (turn, calls, results) => {
+      if (change === "empty" && results[0]?.success) allowedSkillIds = [];
+      if (change === "withdrawn" && turn === 2 && calls[0]?.name === "load_skill") allowedSkillIds = undefined;
+    },
+  });
+  expect(execute.mock.calls.map(call => call[2].find(tool => tool.name === "load_skill")?.input_schema.properties))
+    .toEqual(change === "empty"
+      ? [{ skill_id: expect.objectContaining({ enum: [skill] }) }, {}, {}]
+      : [{ skill_id: expect.objectContaining({ enum: [skill] }) }, { skill_id: expect.objectContaining({ enum: [skill] }) }, undefined]);
+  expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+    expect.objectContaining({ tool_use_id: "list-skills", is_error: false }),
+    expect.objectContaining({ tool_use_id: "withdrawn-skill", is_error: true, content: expect.stringContaining(change === "empty" ? "Pi rejected" : "skill allow-list is unavailable") }),
+  ]);
+});

@@ -11,7 +11,7 @@
  * `ToolExecutor` class in agent/tools.ts.
  */
 import type { NativeToolDef } from "../../runtime/types.js";
-import type { ToolDefinition } from "../types.js";
+import type { ToolContext, ToolDefinition } from "../types.js";
 
 export const skillsToolDefinitions: Record<string, ToolDefinition> = {
   load_skill: {
@@ -41,4 +41,24 @@ export function validPiSkillLoad(input: Record<string, unknown>, definition: Nat
   const schema = properties.skill_id;
   return !schema || typeof schema !== "object" || !("enum" in schema)
     || (Array.isArray(schema.enum) && schema.enum.includes(input.skill_id));
+}
+
+export function explicitSkillAllowList(options: ToolContext["skillDiscoveryOptions"]): string[] | undefined {
+  const ids = (typeof options === "function" ? options() : options)?.allowedSkillIds;
+  return Array.isArray(ids) ? ids : undefined;
+}
+
+export function scopePiSkillTools(tools: NativeToolDef[], allowed: readonly string[] | undefined): NativeToolDef[] {
+  if (allowed === undefined) return tools;
+  return tools.flatMap(tool => {
+    if (tool.name !== "load_skill") return [tool];
+    const { input_schema } = tool;
+    const { skill_id: skillId, ...otherProperties } = input_schema.properties;
+    if (!skillId || typeof skillId !== "object") return [tool];
+    const offered = "enum" in skillId && Array.isArray(skillId.enum) ? skillId.enum : undefined;
+    const ids = [...new Set(allowed)].filter(id => !offered || offered.includes(id));
+    if (!ids.length && input_schema.required?.includes("skill_id")) return [];
+    const properties = ids.length ? { ...otherProperties, skill_id: { ...skillId, enum: ids } } : otherProperties;
+    return [{ ...tool, input_schema: { ...input_schema, properties } }];
+  });
 }

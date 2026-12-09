@@ -82,6 +82,7 @@ export function createTurnTools(host: TurnToolsHost) {
     actionLog: ToolCallLogEntry[],
     textContent: string,
     turnTelemetry: TurnTelemetry,
+    skillScopeWithdrawn?: () => boolean,
   ) {
     const offeredByName = new Map(offeredTools.map(tool => [tool.name, tool]));
     const executeBlock = async (block: (typeof toolUseBlocks)[number], denied?: string) => {
@@ -124,6 +125,7 @@ export function createTurnTools(host: TurnToolsHost) {
       if (!dispatchError && defensiveReview) {
         if (executionSignal.aborted) dispatchError = "Tool call cancelled before dispatch.";
         else if (!offeredByName.has(block.name)) dispatchError = "The tool is unavailable in this round.";
+        else if (block.name === "load_skill" && skillScopeWithdrawn?.()) dispatchError = "The scoped skill allow-list is unavailable.";
         else if (violatesWorkspaceToolSelection(call, offeredByName.get(block.name))) {
           dispatchError = "The workspace command or path is outside the offered allow-list.";
         }
