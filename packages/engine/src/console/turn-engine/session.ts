@@ -768,7 +768,6 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     // refinement's deferred model call never runs concurrently with this turn.
     objectiveService.turnStarted();
     const cancelledToolMessage = "Tool call cancelled by operator before dispatch.";
-    const reviewTools = requestTools();
     const defensiveFindingInstruction = "This finding was saved. Report the recorded verification status and any missing evidence.";
     const withFindingReceipt = (call: ToolCall, result: ToolResult, instruction: string): ToolResult => {
       if (!executionPolicy(approvals).verificationReceipts || call.name !== "finding" || !result.success
@@ -927,7 +926,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     const assertLocalMetadata = (name: string) => {
       if (!isLocalMcpMetadata(name)) throw new Error("MCP metadata access changed.");
     };
-    if (canUsePiReviewTools && isPiReviewCatalog(reviewTools)) {
+    if (canUsePiReviewTools && injectableToolsPresent) refreshInjectedTools();
+    if (canUsePiReviewTools && isPiReviewCatalog(requestTools())) {
       const outcome = await runScopedReviewTurn({
         signal, cancelledToolMessage, toolCallContractError, allowDraftTools: allowsWorkflowDraftRead,
         isTitleMetadata, recordTitle, isPiReviewCatalog, recoverDefensivePlanner, keepOutputCap, validToolCallIds, resultBlock,

@@ -3674,6 +3674,31 @@ it.each([false, true])("selects the defensive scheduler from advertised capabili
   }
 });
 
+it.each([true, false])("selects the defensive scheduler from the live catalog at turn start (extension present=%s)", async present => {
+  const piReview = await import("./turn-engine/pi-review-history.js");
+  const scheduler = vi.spyOn(piReview, "runPiReviewLoop");
+  let registered = !present;
+  const tool = { name: "mcp__docs__lookup", description: "Look up a document.", parameters: {} };
+  const runtime = new ScriptedRuntime([endTurn("Review complete.")]);
+  const mcpHost = {
+    closeAll: async () => {},
+    registeredTools: () => registered ? [tool] : [],
+  } as unknown as ExtensionMcpHost;
+  const session = createConsoleSession({ runtime, role: "review", tools: [findingsToolDefinitions.finding!],
+    mcpHost, refineObjective: false });
+  try {
+    registered = present;
+    expect((await session.send("Review the supplied evidence.")).stopReason).toBe("end_turn");
+    expect(runtime.calls[0]?.tools.map(definition => definition.name)).toEqual(
+      present ? ["finding", tool.name] : ["finding"],
+    );
+    expect(scheduler).toHaveBeenCalledTimes(present ? 0 : 1);
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
+
 it.each([
   { trusted: true, revoke: false }, { trusted: false, revoke: false }, { trusted: true, revoke: true },
   { trusted: true, revoke: false, mixed: true }, { trusted: true, revoke: true, mixed: true },
