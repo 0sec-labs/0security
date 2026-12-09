@@ -61,9 +61,9 @@ function guestCommand(options: WorkbenchControllerOptions, cli: boolean): { comm
   if (options.guestCommand) return { command: options.guestCommand };
   const entry = cli ? "run-agent" : "console-agent";
   if (!options.assets) return { command: ["/usr/local/bin/0", "--workbench-inner", "workbench", entry] };
-  // Current compiled code is copied inside the guest; host asset grants remain read-only.
+  // Copy the current code into the guest and resolve dependencies from the guest dependency tree.
   const dependencies = options.assets.dependencies ? "/opt/0-controller-deps/node_modules" : "/opt/0/node_modules";
-  const script = `const fs=require('node:fs');const path='/tmp/0-controller-cli';fs.cpSync('/opt/0-controller-cli',path,{recursive:true});fs.symlinkSync(${JSON.stringify(dependencies)},path+'/node_modules');const child=require('node:child_process').spawn(process.execPath,[path+'/0.js','--workbench-inner','workbench',${JSON.stringify(entry)}],{stdio:'inherit',env:process.env});child.once('error',e=>{console.error(e.message);process.exit(1)});child.once('exit',code=>process.exit(code??1));`;
+  const script = `const fs=require('node:fs');const source='/opt/0-controller-cli';const path='/tmp/0-controller-cli';fs.cpSync(source,path,{recursive:true,filter:file=>file!==source+'/node_modules'});fs.symlinkSync(${JSON.stringify(dependencies)},path+'/node_modules');const child=require('node:child_process').spawn(process.execPath,[path+'/0.js','--workbench-inner','workbench',${JSON.stringify(entry)}],{stdio:'inherit',env:process.env});child.once('error',e=>{console.error(e.message);process.exit(1)});child.once('exit',code=>process.exit(code??1));`;
   return { command: ["/usr/local/bin/node", "--eval", script], mounts: [{ source: options.assets.cliDist, target: "/opt/0-controller-cli" }, ...(options.assets.dependencies ? [{ source: options.assets.dependencies, target: "/opt/0-controller-deps/node_modules" }] : [])] };
 }
 
