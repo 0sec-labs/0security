@@ -1688,7 +1688,7 @@ it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed
   }
 });
 
-it("schedules literal defensive workspace reads and preserves the offered command list", async () => {
+it.each([false, true])("schedules literal defensive workspace reads and preserves the offered command list (mixed catalog=%s)", async mixed => {
   const { systemToolDefinitions } = await import("./tools/system.js");
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-read-")));
   const command = "cat -- retention.ts";
@@ -1696,6 +1696,7 @@ it("schedules literal defensive workspace reads and preserves the offered comman
   const runtime = createMockRuntime([
     { content: [
       { type: "tool_use", id: "unlisted", name: "bash", input: { command: "pwd" } },
+      { type: "tool_use", id: "outside-read-grammar", name: "bash", input: { command: "printf fixture" } },
       { type: "tool_use", id: "invalid", name: "bash", input: { command, timeout: "10" } },
       { type: "tool_use", id: "read", name: "bash", input: { command } },
     ], stopReason: "tool_use", durationMs: 1 },
@@ -1706,11 +1707,13 @@ it("schedules literal defensive workspace reads and preserves the offered comman
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Check the configured retention.", target: folder,
         workspaceRoot: folder, scanId: "pi-workspace-read", maxTurns: 2,
-        tools: [{ ...bash, parameters: { ...bash.parameters, command: { type: "string", enum: [command] } } }] },
+        tools: [{ ...bash, parameters: { ...bash.parameters, command: { type: "string", enum: [command] } } },
+          ...(mixed ? [systemToolDefinitions.spawn_agent!] : [])] },
       runtime, db: null,
     });
     expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
       expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "outside-read-grammar", is_error: true, content: expect.stringContaining("Pi rejected") }),
       expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
       expect.objectContaining({ tool_use_id: "read", is_error: false, content: expect.stringContaining("retentionDays = 14") }),
     ]);

@@ -1,4 +1,4 @@
-import { isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { hasListedPiWorkspaceReads, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, workspaceEditPaths } from "../tools/workspace-arguments.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
@@ -212,7 +212,9 @@ export function createTurnTools(host: TurnToolsHost) {
     };
 
     const hasListedEdits = workspaceEditPaths(offeredTools.find(tool => tool.name === "str_replace")) !== undefined;
-    const supportsTool = (name: string) => isPiDefensiveWorkerTool(name) || (hasListedEdits && name === "str_replace");
+    const hasListedReads = hasListedPiWorkspaceReads(offeredTools.find(tool => tool.name === "bash"));
+    const supportsTool = (name: string) => isPiDefensiveWorkerTool(name)
+      || (hasListedEdits && name === "str_replace") || (hasListedReads && name === "bash");
     const scopedCatalog = offeredTools.every(tool => supportsTool(tool.name));
     const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block =>
       supportsTool(block.name)

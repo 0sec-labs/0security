@@ -40,6 +40,12 @@ export function isListedWorkspaceEditPath(value: unknown): value is string {
 
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
 
+export function hasListedPiWorkspaceReads(definition: NativeToolDef | undefined): boolean {
+  const schema = definition?.input_schema.properties.command;
+  if (!schema || typeof schema !== "object" || !("enum" in schema) || !Array.isArray(schema.enum)) return false;
+  return schema.enum.length > 0 && schema.enum.every(command => isPiWorkspaceRead({ name: "bash", arguments: { command } }));
+}
+
 export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDef): boolean {
   if (!isPiWorkspaceRead({ name: block.name, arguments: block.input })) return false;
   const properties = definition.input_schema.properties;
