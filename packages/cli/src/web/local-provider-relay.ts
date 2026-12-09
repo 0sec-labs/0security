@@ -1,3 +1,4 @@
+import { isCanonicalResponsesRoute } from "./canonical-responses-route.js";
 import type { ConsoleRuntimeSelection, ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import type { WorkbenchProviderGrant } from "@0/engine";
 import type { RelayProvider } from "./remote-provider-relay.js";
@@ -11,12 +12,7 @@ export interface LocalRelayProvider {
 
 /** The picker and grant issuer use the same canonical Responses endpoint rules. */
 export function supportsLocalRelayRoute(provider: string, route: { baseUrl: string; wireApi: string }): boolean {
-  if (route.wireApi !== "responses") return false;
-  const base = route.baseUrl.replace(/\/$/, "");
-  if (provider === "chatgpt-codex") return true;
-  if (provider === "openai") return base === "https://api.openai.com/v1";
-  return provider === "azure"
-    && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(base);
+  return provider === "chatgpt-codex" ? route.wireApi === "responses" : isCanonicalResponsesRoute(provider, route);
 }
 
 /** Resolve the selected local account without exporting credentials or host resources. */
