@@ -347,9 +347,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
   }
 
   async function dispatchAuthorizedInternal(call: ToolCall, notify?: (message: string) => void, signal?: AbortSignal, assertAuthority?: () => void): Promise<ToolResult> {
+    if (signal?.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
     assertAuthority?.();
     if (call.name === "web_search" && !webSearchEnabled) return { success: false, output: null, error: "Web search is disabled for this chat." };
-    if (signal?.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
     if (!isWorkflowAgentToolAllowed(call.name)) return { success: false, output: null, error: `Tool "${call.name}" is not allowed in this workflow phase` };
     if (skillReadTool && call.name === skillReadTool.name) {
       const bound = await config.skillEditor?.read();
@@ -398,9 +398,11 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       approvals, networkCapable: toolCatalog.networkCapableTools[call.name] === true,
       readOnly: toolCatalog.readOnlyTools[call.name] === true,
     }));
+    if (signal?.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
     if (hook.decision === "deny") return { success: false, output: null, error: `Tool "${call.name}" denied: ${hook.reason}` };
     const approval = hook.asks.some(ask => ask.policyId === "approvals") ? await maybeApproveTool(call, signal) : "approved";
     if (approval !== "approved") return approval;
+    if (signal?.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
     const guard = evaluateGuards(WIRED_GUARDS, guardContextFor(call));
     if (!guard.allowed) {
       return { success: false, output: null, error: `Tool "${call.name}" denied: ${guard.reasons.join("; ")}` };

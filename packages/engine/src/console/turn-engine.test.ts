@@ -2530,7 +2530,12 @@ describe("caller-owned workflow lifecycle tools", () => {
     } finally { await session.cleanup(); }
   });
 
-  it.each([true, false])("pairs a cancelled Pi finding save with an error receipt without replay (scoped=%s)", async scoped => {
+  it.each([
+    { scoped: true, duringApproval: true },
+    { scoped: false, duringApproval: true },
+    { scoped: true, duringApproval: false },
+    { scoped: false, duringApproval: false },
+  ])("pairs a cancelled Pi finding save without replay (scoped=$scoped, during approval=$duringApproval)", async ({ scoped, duringApproval }) => {
     const runtime = new ScriptedRuntime([
       { content: [{ type: "tool_use", id: "cancelled-finding", name: "finding",
         input: { title: "Retention configuration", description: "The fixture omits a retention limit.",
@@ -2548,9 +2553,12 @@ describe("caller-owned workflow lifecycle tools", () => {
     const session = createConsoleSession(config);
     const controller = new AbortController();
     try {
-      const turn = session.send("Record the finding.", undefined, { signal: controller.signal });
-      await waiting.promise;
-      controller.abort();
+      const turn = session.send("Record the finding.",
+        duringApproval ? undefined : { onToolStart: () => controller.abort() }, { signal: controller.signal });
+      if (duringApproval) {
+        await waiting.promise;
+        controller.abort();
+      }
       expect((await turn).stopReason).toBe("cancelled");
       decision.resolve(true);
       const checkpoint = session.exportCheckpoint();
@@ -2562,7 +2570,7 @@ describe("caller-owned workflow lifecycle tools", () => {
       try {
         expect((await resumed.send("Continue reviewing.")).stopReason).toBe("end_turn");
         expect(resumed.exportCheckpoint().sessionData.findings).toEqual([]);
-        expect(approveTool).toHaveBeenCalledOnce();
+        expect(approveTool).toHaveBeenCalledTimes(duringApproval ? 1 : 0);
         expect(runtime.calls).toHaveLength(2);
       } finally { await resumed.cleanup(); }
     } finally { decision.resolve(false); await session.cleanup(); }
