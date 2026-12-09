@@ -634,6 +634,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,
+      ...(setup || online ? { TMPDIR: root, TEMP: root, TMP: root } : {}),
       DOCKER_HOST: process.env.DOCKER_HOST, DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
       DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? (process.env.HOME ? join(process.env.HOME, ".docker") : undefined),
       ZERO_SANDBOX_DIR: process.env.ZERO_SANDBOX_DIR, GIT_DIR: join(otherRepo, ".git"), GIT_WORK_TREE: otherRepo,
@@ -667,7 +668,9 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
       return;
     }
-    const { stdout, stderr } = await execution;
+    const { stdout, stderr } = await execution.catch(error => {
+      throw new Error(error.stdout ? `${error.message}\nCLI report:\n${error.stdout}` : error.message, { cause: error });
+    });
     expect(stderr).toContain(`implementation=pi-ai provider=openai model=${model}`);
     const report = JSON.parse(stdout);
     expect(report).toMatchObject({ committed: true, verified: true, tokens: capped ? 4536 : 240, checks: portable ? [] : setup ? [{ command: "network-off canary", code: 0 }, { code: 0 }] : [{ code: 0 }] });
