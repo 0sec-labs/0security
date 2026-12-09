@@ -62,8 +62,12 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     const attachedReview = engineId ? { engineId, sessionId: id, files, pathsDigest: sourceReviewPathsDigest(selection.paths), model: actualModel } : undefined;
     const enforceCap = await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY);
     const reservation = !signal?.aborted && Date.now() < deadline && beforeDispatch?.(maximumCostUsd, attachedReview);
+    const timedOut = Date.now() >= deadline;
+    if (signal?.aborted || timedOut) {
+      return { ...refused("The batch stopped before remote dispatch."), timedOut };
+    }
     if (!reservation) {
-      return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: !signal?.aborted && Date.now() < deadline, timedOut: Date.now() >= deadline };
+      return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: true };
     }
 
     const granted = typeof reservation === "number" ? reservation : budget;

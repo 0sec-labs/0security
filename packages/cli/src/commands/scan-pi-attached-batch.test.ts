@@ -3,7 +3,8 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant and engine prepass for %s", async mode => {
+it.each(["engine-only", "mirrored-pr", "cancelled at reservation"] as const)(
+  "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
   const diff = base ? { base } : {};
@@ -24,9 +25,13 @@ it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant a
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
       sourceReview: { runner: "pi", head, ...diff, files: 1, reviewed: 1, ...(base ? {} : { repositoryContext: "threat-model" }), contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
   } as unknown as PassContext;
-  const beforeDispatch = vi.fn(() => 0.05);
+  const controller = new AbortController();
+  const beforeDispatch = vi.fn(() => {
+    if (mode === "cancelled at reservation") controller.abort();
+    return 0.05;
+  });
   const result = await attachedBatchInference(ctx)({
-    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, reasoning: "low", budget: 0.1, timeoutMs: 5000, beforeDispatch,
+    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, reasoning: "low", budget: 0.1, timeoutMs: 5000, signal: controller.signal, beforeDispatch,
   });
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
@@ -34,6 +39,11 @@ it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant a
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
+  if (mode === "cancelled at reservation") {
+    expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
+    expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], timedOut: false, error: "The batch stopped before remote dispatch." });
+    return;
+  }
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
