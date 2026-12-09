@@ -114,6 +114,10 @@ it.each([
   { path: "db/advisory.sql", source: "SELECT 14 AS retention_days;\n", admitted: true, incomplete: true },
   { path: "scripts/retention.sh", source: "retention_days=14\n", admitted: true },
   { path: "scripts/retention.ps1", source: "$RetentionDays = 14\n", admitted: true },
+  { path: "ci/Jenkinsfile.release", source: "def retentionDays = 14\n", admitted: true },
+  { path: "ci/retention.groovy", source: "def retentionDays = 14\n", admitted: true },
+  { path: "ui/Retention.vue", source: "<template>{{ 14 }}</template>\n", admitted: true },
+  { path: "ui/Retention.svelte", source: "<p>{14}</p>\n", admitted: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
 ])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));

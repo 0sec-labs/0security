@@ -138,6 +138,7 @@ it.each([
   ["scripts/retention.bash", "#!/usr/bin/env bash", "retention_days=30", "retention_days=14"],
   ["scripts/retention.ps1", "# Retention policy", "$RetentionDays = 30", "$RetentionDays = 14"],
   ["scripts/Retention.PSM1", "# Retention module", "$RetentionDays = 30", "$RetentionDays = 14"],
+  ["infra/retention.tf", "# Retention policy", "locals { retention_days = 30 }", "locals { retention_days = 14 }"],
 ])("applies a bounded retention fix to %s", async (path, header, originalSetting, replacement) => {
   const source = `${header}\n${originalSetting}\n`;
   const input = await fixture(path, false, false, source);
