@@ -42,6 +42,7 @@ export const routesSchema = z.object({
 /** Canonical argument checks for passive code-index lookups scheduled by Pi. */
 export const piCodeIndexReadSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
   ["callers_of", callersOfSchema.strict()],
+  ["callees_of", calleesOfSchema.strict()],
   ["routes", routesSchema.strict()],
 ]);
 

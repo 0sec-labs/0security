@@ -1637,6 +1637,29 @@ describe("toolFailureText", () => {
   });
 });
 
+it("uses the Pi worker loop when phase policy excludes all tools", async () => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const runtime = createMockRuntime([{
+    content: [{ type: "text", text: "Reviewed the supplied summary." }],
+    stopReason: "end_turn", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+  }]);
+  try {
+    const state = await withWorkflowAuditExecutionPolicy({
+      instructions: "Review the supplied summary.", allowedAgentTools: [],
+    }, () => runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the summary.", target: "summary",
+        scanId: "pi-native-no-tools", maxTurns: 1, tools: [] },
+      runtime, db: null,
+    }));
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.summary).toBe("Reviewed the supplied summary.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
 it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered defensive worker calls in one Pi loop (%s)", async mode => {
   const cancelled = mode === "cancelled";
   const separateRounds = mode === "multiple rounds";
@@ -1653,6 +1676,7 @@ it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered def
   const calls = [
     { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
     { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
+    { type: "tool_use", id: "callees", name: "callees_of", input: { symbol: "configuredRetention" } },
   ] as const;
   const runtime = createMockRuntime([
     ...(separateRounds ? calls.map(call => [call]) : [[...calls]]).map(content => ({
@@ -1664,7 +1688,7 @@ it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered def
   try {
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
-        scanId: "pi-native-round", maxTurns: 3, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
+        scanId: "pi-native-round", maxTurns: 4, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!, codeIndexToolDefinitions.callees_of!] },
       runtime, db: null, signal: controller.signal,
       onToolUpdate: (_turn, _calls, results) => { if (cancelled && results.length === 1) controller.abort(); },
     });
@@ -1675,8 +1699,10 @@ it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered def
       expect.objectContaining({ tool_use_id: "callers", is_error: false, content: expect.stringContaining("configuredRetention") }),
       expect.objectContaining({ tool_use_id: "routes", is_error: cancelled,
         content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
+      expect.objectContaining({ tool_use_id: "callees", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "getRetention") }),
     ]);
-    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 35 : 25, outputTokens: cancelled ? 5 : separateRounds ? 12 : 7 });
+    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 45 : 25, outputTokens: cancelled ? 5 : separateRounds ? 17 : 7 });
   } finally {
     hostLoop.mockRestore();
     singleTool.mockRestore();

@@ -931,7 +931,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   refreshPackTools();
   const rounds = workerTurns();
-  if (defensiveReview && nativeTools.length > 0 && nativeTools.every(tool => piCodeIndexReadSchemas.has(tool.name))) {
+  if (defensiveReview && nativeTools.every(tool => piCodeIndexReadSchemas.has(tool.name))) {
     let active: ReturnType<typeof prepareToolRound>["piRound"];
     try {
       // The worker owns cancellation so it can persist results for skipped calls.
