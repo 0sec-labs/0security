@@ -632,6 +632,15 @@ describe("finding verification display", () => {
     expect(verificationPhrase(undefined)).toBeUndefined();
   });
 
+  it("reads verified policy provenance from either representation of a finding row", async () => {
+    const { rowVerification } = await import("../../finding-verification.js");
+    const modelVerification = { verdict: "true-positive", reasoning: "r", verifiedAt: "x",
+      sourceHead: "a".repeat(40), sourceScope: "finding-files", policyDigest: "b".repeat(64) };
+    expect(rowVerification({ modelVerification })).toEqual(modelVerification);
+    expect(rowVerification({ modelVerification: JSON.stringify(modelVerification) })).toEqual(modelVerification);
+    expect(rowVerification({ modelVerification: { ...modelVerification, policyDigest: "invalid" } })).not.toHaveProperty("policyDigest");
+  });
+
   it("says when a false-positive verdict is shaky, and reads old and new records alike", async () => {
     const { rowVerification, verificationPhrase } = await import("../../finding-verification.js");
     const read = (extra: object) => verificationPhrase(rowVerification({ modelVerification: JSON.stringify({ verdict: "false-positive", reasoning: "r", verifiedAt: "x", ...extra }) }));

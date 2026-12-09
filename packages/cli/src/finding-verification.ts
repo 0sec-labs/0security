@@ -1,9 +1,6 @@
-import type { FindingModelVerification } from "@0/engine/storage";
+import { parseFindingModelVerification, type FindingModelVerification } from "@0/engine/storage";
 import { redactEvidence } from "@0/engine/shared";
 import { shortFindingId } from "./finding-id.js";
-
-const VERDICTS = new Set(["true-positive", "false-positive", "fixed", "uncertain", "duplicate"]);
-
 
 /** A short phrase for `findings list` and `findings show`. Advice from a second look, not a status. */
 export function verificationPhrase(record: Pick<FindingModelVerification, "verdict" | "duplicateOf" | "confidence" | "claimMatchesCode"> | undefined): string | undefined {
@@ -24,18 +21,7 @@ export function verificationJudgment(record: Pick<FindingModelVerification, "con
 
 /** The record stored in a finding row's `modelVerification` column, when it holds a usable one. Absent for anything else. */
 export function rowVerification(row: { modelVerification?: unknown }): FindingModelVerification | undefined {
-  const raw = row.modelVerification;
-  let value: unknown = raw;
-  if (typeof raw === "string") { try { value = JSON.parse(raw); } catch { return undefined; } }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { confidence, claimMatchesCode, ...record } = value as Record<string, unknown>;
-  if (!VERDICTS.has(String(record.verdict)) || typeof record.reasoning !== "string" || typeof record.verifiedAt !== "string") return undefined;
-  // The two newer fields are optional; a malformed value reads as absent, like an old record.
-  return {
-    ...record,
-    ...(confidence === "high" || confidence === "medium" || confidence === "low" ? { confidence } : {}),
-    ...(typeof claimMatchesCode === "boolean" ? { claimMatchesCode } : {}),
-  } as unknown as FindingModelVerification;
+  return parseFindingModelVerification(row.modelVerification);
 }
 
 const LIVE_VERDICTS = new Set(["confirmed", "not-reproduced", "blocked"]);
