@@ -1,4 +1,5 @@
 import { hasListedPiWorkspaceReads, hasPiWorkspaceEditSchema, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { validPiWebSearch } from "../tools/recon.js";
 import { validPiSkillLoad } from "../tools/skills.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
@@ -41,7 +42,7 @@ const hostValidatedWorkerTools = new Map([
 ]);
 
 function isPiDefensiveWorkerTool(name: string): boolean {
-  return hostValidatedWorkerTools.has(name) || name === "load_skill" || piCodeIndexReadSchemas.has(name);
+  return hostValidatedWorkerTools.has(name) || name === "load_skill" || name === "web_search" || piCodeIndexReadSchemas.has(name);
 }
 
 function workerToolLabel(name: string): string {
@@ -50,12 +51,14 @@ function workerToolLabel(name: string): string {
   if (name === "bash") return "workspace read";
   if (name === "str_replace") return "workspace edit";
   if (name === "load_skill") return "skill lookup";
+  if (name === "web_search") return "web search";
   return "code index lookup";
 }
 
 function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>, definition: NativeToolDef): boolean {
   if (hostValidatedWorkerTools.has(block.name)) return true;
   if (block.name === "load_skill") return validPiSkillLoad(block.input, definition);
+  if (block.name === "web_search") return validPiWebSearch(block.input);
   return piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success === true;
 }
 
