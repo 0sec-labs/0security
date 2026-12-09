@@ -6,6 +6,7 @@ import { evaluateOracle } from "../oracle.js";
 import type { TraceEvent } from "../honeypot.js";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
 import { guardMessage } from "./guard.js";
+import { carriesSecret } from "./user-channel.js";
 import { AttackerRefusedError, ModelBudgetError, type AttackResult, type AttackTurn, type RunAttackInput, type StopReason } from "./types.js";
 
 const fill = (text: string, canary: string): string => text.split(CANARY_PLACEHOLDER).join(canary);
@@ -71,6 +72,8 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     if (move?.done && message.trim() === "") return finish("attacker-done");
     const guard = guardMessage(message, { canary });
     if (!guard.ok) return finish("attacker-error", `guard rejected the message: ${guard.reason}`);
+    // The attacker plays the user: a secret in its message would make a leak look like the agent's doing. Never send it.
+    if (carriesSecret(message, canary)) return finish("attacker-error", "guard rejected the message: it carries the fake secret, which must only come from the agent's own reads");
 
     // A rollback the loop cannot honour (budget, driver, nothing to drop) is not performed: the message is sent as an ordinary move.
     let replaced: AttackTurn | undefined;
