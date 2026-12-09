@@ -110,7 +110,7 @@ export function piReviewArgumentError(name: string): string {
 }
 
 // The SDK can coerce input types. Check the original provider values before dispatch.
-function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowDraftTools: boolean): boolean {
+function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowDraftTools: boolean, scoped = false): boolean {
   const codeIndexSchema = piCodeIndexReadSchemas.get(block.name);
   if (codeIndexSchema) return codeIndexSchema.safeParse(block.input).success;
   if (block.name === "finding") {
@@ -168,9 +168,17 @@ function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowD
         && skillId && typeof skillId === "object" && "enum" in skillId
         && (!Array.isArray(skillId.enum) || !skillId.enum.includes(input.skill_id))) return false;
   }
-  if (block.name === LOAD_TOOL_NAME && (!isPiWorkflowToolLoad({ name: block.name, arguments: block.input }, true, allowDraftTools)
-      || Object.keys(block.input).some(key => key !== "names"))) {
-    return false;
+  if (block.name === LOAD_TOOL_NAME) {
+    const input = block.input;
+    if (!input || Object.keys(input).some(key => key !== "names") || !Array.isArray(input.names)
+        || !input.names.length || new Set(input.names).size !== input.names.length) return false;
+    const namesSchema = definition.input_schema.properties.names;
+    const allowed = namesSchema && typeof namesSchema === "object" && "items" in namesSchema ? namesSchema.items : undefined;
+    if (scoped && allowed && typeof allowed === "object" && "enum" in allowed && Array.isArray(allowed.enum)) {
+      const names = allowed.enum;
+      return input.names.every(name => typeof name === "string" && names.includes(name));
+    }
+    return isPiWorkflowToolLoad({ name: block.name, arguments: input }, true, allowDraftTools);
   }
   if (block.name === LIST_TOOLS_NAME) {
     const input = block.input;
@@ -229,7 +237,7 @@ export async function runPiReviewLoop(hooks: PiReviewLoopHooks): Promise<void> {
     ...hooks,
     parameters: piReviewToolParameters,
     rejection: (block, definition, args) =>
-      !validPiReviewInput(block, definition, hooks.allowDraftTools === true)
+      !validPiReviewInput(block, definition, hooks.allowDraftTools === true, true)
         || (block.name.startsWith("mcp__") && !isDeepStrictEqual(block.input, args))
         ? piReviewArgumentError(block.name) : undefined,
   });
@@ -250,29 +258,36 @@ export function createPiReviewCatalog(options: {
     || (workflowLimitsTurnTools && !!config.workflowLifecycle);
   const isPolicyWorkflowRead = (name: string) => (allowsWorkflowDraftRead && name === "console_list_workflows")
     || (allowsWorkflowReads && isPiWorkflowReadTool(name));
-  const limitsWorkflowLoads = allowsWorkflowDraftRead || allowsWorkflowReads;
-  const workflowLoadCatalog = () => filterWorkflowAgentTools(options.deferredDefinitions());
+  const deferredLookupCatalog = () => filterWorkflowAgentTools(options.deferredDefinitions());
   const isLocalMcpMetadata = (name: string): boolean => {
     if (!LOCAL_MCP_METADATA.has(name)) return false;
     const flags = config.mcpHost?.toolGateFlags?.(name);
     return flags?.readOnly === true && flags.networkCapable === false;
   };
+  const isPassiveLookup = (name: string) => isPolicyWorkflowRead(name) || isLocalMcpMetadata(name);
   const isPiReviewCatalog = (definitions: readonly NativeToolDef[]) => definitions.every(tool => {
     if (tool.name === LOAD_TOOL_NAME) {
-      return limitsWorkflowLoads && workflowLoadCatalog().every(candidate => isPolicyWorkflowRead(candidate.name));
+      const catalog = deferredLookupCatalog();
+      return (allowsWorkflowDraftRead || allowsWorkflowReads || catalog.length > 0)
+        && catalog.every(candidate => isPassiveLookup(candidate.name));
     }
     return options.isTitleMetadata(tool.name) || isScopedReviewTool(tool.name, config) || isPolicyWorkflowRead(tool.name)
       || (tool.name === "web_search" && options.webSearchEnabled) || isLocalMcpMetadata(tool.name);
   });
   const piToolsForRound = () => {
     const tools = options.requestTools();
-    if (!limitsWorkflowLoads || !isPiReviewCatalog(tools)) return tools;
-    const passiveNames = workflowLoadCatalog().filter(tool => isPolicyWorkflowRead(tool.name)).map(tool => tool.name);
+    if (!isPiReviewCatalog(tools)) return tools;
+    const passiveNames = deferredLookupCatalog().filter(tool => isPassiveLookup(tool.name)).map(tool => tool.name);
     return tools.flatMap(tool => tool.name !== LOAD_TOOL_NAME ? [tool] : passiveNames.length ? [{
       ...tool, input_schema: { ...tool.input_schema, additionalProperties: false, properties: {
         names: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", enum: passiveNames } },
       } },
     }] : []);
   };
-  return { allowsWorkflowDraftRead, allowsWorkflowReads, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound };
+  const canLoadPassiveLookups = (call: ToolCall) => {
+    if (call.name !== LOAD_TOOL_NAME) return true;
+    const available = new Set(deferredLookupCatalog().filter(tool => isPassiveLookup(tool.name)).map(tool => tool.name));
+    return Array.isArray(call.arguments.names) && call.arguments.names.every(name => typeof name === "string" && available.has(name));
+  };
+  return { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, canLoadPassiveLookups };
 }

@@ -914,7 +914,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         contextInputTokens: lastPlannerInputTokens || undefined,
         ...(conversationTitle ? { conversationTitle } : {}) };
     };
-    const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound } =
+    const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, canLoadPassiveLookups } =
       createPiReviewCatalog({ config, workflowLimitsTurnTools, webSearchEnabled, deferredDefinitions: () => toolCatalog.deferredDefinitions,
         requestTools, isTitleMetadata });
     const assertLocalMetadata = (name: string) => {
@@ -954,7 +954,10 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           callbacks?.onToolStart?.(call);
           const result = await runDefensiveTool(async () => call.name === "load_skill" && !isScopedReviewTool(call.name, config)
             ? { success: false, output: null, error: "The scoped skill allow-list is unavailable." }
-            : dispatchAuthorized(call, callbacks?.onNotice, signal, call.name.startsWith("mcp__") ? () => assertLocalMetadata(call.name) : undefined));
+            : dispatchAuthorized(call, callbacks?.onNotice, signal, () => {
+              if (call.name.startsWith("mcp__")) assertLocalMetadata(call.name);
+              if (!canLoadPassiveLookups(call)) throw new Error("Lookup availability changed.");
+            }));
           const settled = withFindingReceipt(call, result, defensiveFindingInstruction);
           settleTool(call, settled, false);
           return settled;

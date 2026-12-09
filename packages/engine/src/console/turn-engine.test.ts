@@ -4179,3 +4179,41 @@ it.each((["review", "report", "audit"] as const).flatMap(role => [true, false].m
     } finally { await restored.cleanup(); }
   } finally { await session.cleanup(); }
 });
+
+it.each([false, true])("keeps deferred local metadata in one Pi review loop (revoked=%s)", async revoke => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const name = "mcp__zeroverse__get_capabilities";
+  const excluded = "mcp__docs__excluded_0";
+  const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
+  let trusted = true;
+  const mcpHost = {
+    closeAll: async () => {},
+    callTool,
+    registeredTools: () => [name, ...Array.from({ length: 12 }, (_, i) => `mcp__docs__excluded_${i}`)]
+      .map(name => ({ name, description: "Read metadata.", parameters: {} })),
+    toolGateFlags: (tool: string) => ({ readOnly: trusted && tool === name, networkCapable: !trusted || tool !== name }),
+  } as unknown as ExtensionMcpHost;
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "denied", name: "load_tool", input: { names: [excluded] } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "load", name: "load_tool", input: { names: [name] } }], stopReason: "tool_use", durationMs: 1 },
+    ...(!revoke ? [{ content: [{ type: "tool_use" as const, id: "read", name, input: {} }], stopReason: "tool_use" as const, durationMs: 1 }] : []),
+    endTurn("Metadata reviewed."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "review", tools: [], mcpHost, refineObjective: false });
+  try {
+    const outcome = await withWorkflowAuditExecutionPolicy({
+      instructions: "Read local server metadata.", allowedAgentTools: ["list_tools", "load_tool", name], allowedHttpMethods: [],
+    }, () => session.send("Review the server capabilities.", {
+      onToolStart: () => { if (revoke) trusted = false; },
+      onToolResult: () => { trusted = true; },
+    }));
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(outcome.toolCalls.map(call => call.result.success)).toEqual(revoke ? [false, false] : [false, true, true]);
+    expect(runtime.calls[0]?.tools.find(tool => tool.name === "load_tool")?.input_schema)
+      .toMatchObject({ properties: { names: { items: { enum: [name] } } } });
+    if (revoke) expect(callTool).not.toHaveBeenCalled();
+    else expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
