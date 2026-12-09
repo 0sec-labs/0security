@@ -1,8 +1,9 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { runBoundedPiText, supportsBoundedPiOutputCap } from "../bounded-pi-text.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: () => true }));
+afterEach(() => vi.unstubAllEnvs());
 
 it.each(["availability", "reservation", "declined reservation", "selection changed"] as const)(
   "keeps bounded Pi inference undispatched and uncharged (%s)", async stage => {
@@ -60,6 +61,37 @@ it("rejects a provider selection prohibited by central policy before reservation
   expect(beforeDispatch).not.toHaveBeenCalled();
   expect(executeNative).not.toHaveBeenCalled();
 });
+
+it.each(["environment key", "stored key", "entra", "brokered"] as const)(
+  "checks credential provenance before bounded reservation (%s)", async mode => {
+    const azure = mode === "entra";
+    const provider = azure ? "azure" : "openai";
+    vi.stubEnv(azure ? "AZURE_OPENAI_API_KEY" : "OPENAI_API_KEY", "exported-test-key");
+    const executeNative = vi.fn();
+    const beforeDispatch = vi.fn(() => false);
+    const factory = vi.fn(() => ({
+      resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+      resolvedProvider: () => provider, connectionIdentity: () => "fixture",
+      outputTokenLimit: 512, resolvedWireApi: () => "responses", isAvailable: async () => true, executeNative,
+      exportPrivateWorkerBinding: () => {
+        if (mode === "brokered") throw new Error("Transport grant");
+        return { provider, apiKey: mode === "stored key" ? "stored-test-key" : "exported-test-key",
+          env: azure ? { AZURE_OPENAI_AUTH: "entra" } : {} };
+      },
+    }));
+    const result = await runBoundedPiText({
+      system: "Review supplied configuration.", prompt: "Retention is 14 days.",
+      label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 512,
+      environmentCredentialsOnly: true, beforeDispatch,
+    }, factory as never);
+    expect(factory).toHaveBeenCalledWith(expect.objectContaining({ env: expect.objectContaining({
+      [azure ? "AZURE_OPENAI_API_KEY" : "OPENAI_API_KEY"]: "exported-test-key",
+    }) }));
+    expect(beforeDispatch).toHaveBeenCalledTimes(mode === "environment key" ? 1 : 0);
+    expect(result?.error).toContain(mode === "environment key" ? "reserve its budget" : "verified environment API key");
+    expect(executeNative).not.toHaveBeenCalled();
+  },
+);
 
 it("rejects an oversized prompt before reserving if the selected model cannot fit it", async () => {
   const executeNative = vi.fn();

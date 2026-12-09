@@ -170,6 +170,7 @@ export async function runPinnedSourceBatch(input: {
     source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
     ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
     ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
+    environmentCredentialsOnly: options.centralEnvironmentCredentialsOnly,
     ...(centralPiAdmission ? { admitCentralProvider: (provider, actualModel) => centralPiAdmission(options, provider, actualModel) } : {}),
     ...(leads ? { leads } : {}), ...(prior ? { known: prior } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
   };

@@ -99,12 +99,13 @@ describe("0security policy", () => {
       expect(admit(applied, "azure", "gpt-6-luna")).toBe(false);
     });
 
-    it("scan: keeps environment-only credentials on the existing policy path", async () => {
+    it("scan: requires an environment credential for local Pi admission", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1, defaults: { keySources: { storedCredentials: false } } }));
       const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai", model: "gpt-6-luna" }),
         apply, env({ OPENAI_API_KEY: "fixture-key" }));
       expect(applied.centralGuard).toBeTypeOf("function");
-      expect(applied.centralPiAdmission).toBeUndefined();
+      expect(applied.centralEnvironmentCredentialsOnly).toBe(true);
+      expect(applied.centralPiAdmission?.(applied, "openai", "gpt-6-luna")).toBe(true);
     });
 
     it("scan: a tier cannot pick a skill the policy does not allow", async () => {

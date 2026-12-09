@@ -2,6 +2,7 @@ import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
+import { PROVIDERS } from "../state/provider-status.js";
 import { resolveContextLimit } from "../state/context-window.js";
 import { isQualifiedAzureChatRoute } from "../web/canonical-responses-route.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
@@ -44,6 +45,16 @@ export function supportsBoundedPiOutputCap(
     && !(provider === "deepseek" && wire === "anthropic_messages");
 }
 
+function usesEnvironmentApiKey(runtime: ReturnType<typeof createNativeApiRuntime>, env: NodeJS.ProcessEnv): boolean {
+  try {
+    const binding = runtime.exportPrivateWorkerBinding();
+    if (!binding.apiKey || binding.provider === "bedrock" || binding.provider === "chatgpt-codex"
+      || (binding.provider === "azure" && (binding.apiKey === "entra-id" || binding.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() === "entra"))) return false;
+    const source = PROVIDERS.find(provider => provider.id === binding.provider && provider.methods.includes("api-key"));
+    return source?.envVars.some(name => name.endsWith("_API_KEY") && env[name]?.trim() === binding.apiKey) ?? false;
+  } catch { return false; }
+}
+
 export function fitsVerifiedPiContext(providerId: string | undefined, modelId: string | undefined, inputCeiling: number, outputCeiling: number): boolean {
   const context = resolveContextLimit({ modelId, providerId });
   return Boolean(context && context.tokens >= inputCeiling + outputCeiling);
@@ -54,6 +65,7 @@ export async function runBoundedPiText(input: {
   system: string; prompt: string; label: string; maxOutputTokens: number; requireContextFit?: boolean;
   beforeDispatch?: (ceilingUsd: number) => boolean;
   admitProvider?: (provider: string, model: string) => boolean;
+  environmentCredentialsOnly?: true;
   admitCentralProvider?: (provider: string, model: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
@@ -64,10 +76,11 @@ export async function runBoundedPiText(input: {
   });
   if (signal.aborted) return cancelledBeforeDispatch();
   if (uncappedSubscription(input.provider)) return undefined;
+  const credentialEnvironment = input.environmentCredentialsOnly ? { ...process.env } : undefined;
   const runtime = createRuntime({
     type: "api", ...(input.model ? { model: input.model } : {}), timeout: input.timeoutMs, singleModel: true, autoRoute: false,
     ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
-    env: { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
+    env: { ...(credentialEnvironment ?? webRuntimeEnv()), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
       ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
       ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
   });
@@ -90,6 +103,9 @@ export async function runBoundedPiText(input: {
   }
   if (model && input.admitCentralProvider && !input.admitCentralProvider(provider, model)) {
     return { costUsd: 0, tokens: 0, error: "Central policy does not allow the resolved review provider or model." };
+  }
+  if (credentialEnvironment && !usesEnvironmentApiKey(runtime, credentialEnvironment)) {
+    return { costUsd: 0, tokens: 0, error: "Central policy requires a verified environment API key for this review connection." };
   }
   if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)

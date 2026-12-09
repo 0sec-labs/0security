@@ -306,13 +306,14 @@ describe("bounded committed-source scan", () => {
     f.deps.diffFiles = async () => ["app.js"];
     const centralPiAdmission = vi.fn((_options: ScanOptions, provider: string, model: string) =>
       provider === "openai" && model === "gpt-6-luna");
-    f.deps.runPiSourceScan = vi.fn(async ({ admitCentralProvider, beforeDispatch }) => {
+    f.deps.runPiSourceScan = vi.fn(async ({ admitCentralProvider, beforeDispatch, environmentCredentialsOnly }) => {
+      expect(environmentCredentialsOnly).toBe(true);
       expect(admitCentralProvider?.("azure", "gpt-6-luna")).toBe(false);
       expect(admitCentralProvider?.("openai", "gpt-6-luna")).toBe(true);
       expect(beforeDispatch?.(0.025)).toBe(true);
       return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
     });
-    await runScan(dir, options({ dbPath, provider: "openai", model: "gpt-6-luna", centralGuard: next => next, centralPiAdmission,
+    await runScan(dir, options({ dbPath, provider: "openai", model: "gpt-6-luna", centralGuard: next => next, centralPiAdmission, centralEnvironmentCredentialsOnly: true,
       budget: "0.1", batches, batchSize: "1", prepass: "off", skill: "pr-diff-review", diff: base }), f.deps);
     expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
     expect(centralPiAdmission).toHaveBeenCalledTimes(2);

@@ -68,16 +68,15 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
     }
     return withEffective(next, again.effective);
   };
-  const centralPiAdmission: ScanOptions["centralPiAdmission"] = rules.keySources?.storedCredentials === false
-    ? undefined
-    : (next, provider, model) => {
-      // Recheck the runtime selection. A policy substitution here would change
-      // an already constructed connection, so the current dispatch must stop.
-      const request = scanRequest({ ...next, provider, model }, typedBudget, model, env);
-      const decision = applyPrecedence(rules, request);
-      return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
-    };
-  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission };
+  const centralPiAdmission: NonNullable<ScanOptions["centralPiAdmission"]> = (next, provider, model) => {
+    // A policy substitution would change an already constructed connection.
+    const request = scanRequest({ ...next, provider, model }, typedBudget, model, env);
+    const decision = applyPrecedence(rules, request);
+    return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
+  };
+  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission,
+    ...(rules.keySources?.storedCredentials === false ? { centralEnvironmentCredentialsOnly: true } : {}),
+  };
 }
 
 /** Called by the fix command before it does anything. `typedBudget` and `typedTimeout` tell whether the person typed the flag. */

@@ -186,7 +186,8 @@ export async function tryPiSourceReview(input: {
       ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
       ...(context.length ? { context } : {}),
       ...(extras.known ? { known: knownIn(extras.known.items, paths ?? selectedPaths) } : {}),
-      policies, ...(centralPiAdmission ? { admitCentralProvider: (provider, actualModel) => centralPiAdmission(options, provider, actualModel) } : {}), ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
+      policies, environmentCredentialsOnly: options.centralEnvironmentCredentialsOnly,
+      ...(centralPiAdmission ? { admitCentralProvider: (provider, actualModel) => centralPiAdmission(options, provider, actualModel) } : {}), ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
       ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
     });
     try {
