@@ -9,7 +9,7 @@ import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
-import { verifyConsoleSource } from "./console-source-verification.js";
+import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
 import { ConsoleGateway } from "./console-gateway.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
@@ -78,10 +78,16 @@ describe("server-owned bounded source review preflight", () => {
     const signal = new AbortController().signal;
     await expect(verifyConsoleSource(managed, input, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
     expect(fetch).not.toHaveBeenCalled();
-    fetch.mockResolvedValueOnce(reviewResponse("A setting is present at review.ts:1."));
-    const settings = { sourceReviewWorkspace: workspacePath };
+    const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };
+    fetch.mockImplementationOnce(async () => {
+      expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
+      return reviewResponse("A setting is present at review.ts:1.");
+    });
     await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({
       model: "gpt-6-luna", costUsd: expect.any(Number), tokens: 17, evidence: { head, lines: [["review.ts", 1]] },
+    });
+    expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toMatchObject({
+      state: "complete", verification: { model: "gpt-6-luna", tokens: 17, evidence: { head } },
     });
     await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledTimes(1);

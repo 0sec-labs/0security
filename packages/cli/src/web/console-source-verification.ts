@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { osecDB } from "@0/engine/storage";
 import { realpathSync } from "node:fs";
 import { PI_VERIFICATION_OUTPUT_LIMIT, verifyOnPi } from "../commands/verify-pi.js";
 import { consoleExecutionProfile } from "../console-execution.js";
@@ -5,7 +7,20 @@ import { remotePiVerificationInput, remotePiVerificationResult } from "../remote
 import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
-const used = new WeakSet<ManagedSession>();
+function receiptId(sessionId: string): string {
+  return "pi-verification-" + createHash("sha256").update(sessionId).digest("hex");
+}
+
+export function readConsoleSourceVerification(dbPath: string | undefined, sessionId: string) {
+  const db = new osecDB(dbPath);
+  try {
+    const row = db.getScan(receiptId(sessionId));
+    if (!row) throw new ConsoleGatewayError("No pinned verification has been accepted.", 404);
+    const summary = typeof row.summary === "string" ? JSON.parse(row.summary) : undefined;
+    const parsed = remotePiVerificationResult.safeParse(summary?.verification);
+    return parsed.success ? { state: "complete" as const, verification: parsed.data } : { state: "unresolved" as const };
+  } finally { db.close(); }
+}
 
 export async function verifyConsoleSource(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal: AbortSignal) {
   const request = remotePiVerificationInput.safeParse(input);
@@ -26,27 +41,43 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     || managed.execution.status !== "ready" || consoleExecutionProfile(options.homeDir) !== "local"
     || !["review", "audit", "report"].includes(managed.role) || managed.requiresModelRelay || managed.modelRelayId
     || managed.usage.inputTokens || managed.usage.outputTokens || session?.messages.length !== 0
-    || managed.sourceReviewAbort || used.has(managed)) {
+    || managed.sourceReviewAbort) {
     throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   }
   const bounded = boundedConsoleSourceRuntime(runtime, undefined, PI_VERIFICATION_OUTPUT_LIMIT);
+  const id = receiptId(managed.savedId ?? managed.id);
+  const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
+  try {
+    db.transaction(() => {
+      if (db.getScan(id)) throw new ConsoleGatewayError("The engine session already accepted pinned verification.", 409);
+      db.createScan({ target: `source:${workspacePath}`, depth: "default", format: "json", runtime: "api" }, id);
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   managed.sourceReviewAbort = cancellation;
-  used.add(managed);
+  const finish = (value: unknown) => {
+    const verification = remotePiVerificationResult.parse(value);
+    db.completeScan(id, { source: "pi-pinned-verification", verification });
+    return verification;
+  };
   try {
     const result = await verifyOnPi({
       folder: workspacePath, model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
       findings: request.data.findings, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
-    if (!result) return { costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." };
+    if (!result) return finish({ costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." });
     if (!current() || cancellation.signal.aborted) {
-      return { costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown, error: "Pinned verification was interrupted or the session changed." };
+      return finish({ costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown, error: "Pinned verification was interrupted or the session changed." });
     }
     const { reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown, evidence } = result;
-    return remotePiVerificationResult.parse({ reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown,
+    return finish({ reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown,
       ...(evidence ? { evidence: { head: evidence.head, lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });
   } finally {
+    db.close();
     if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;
   }
 }

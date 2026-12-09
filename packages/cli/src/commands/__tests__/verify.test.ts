@@ -85,6 +85,35 @@ describe("bounded Pi verification", () => {
     await expect(runVerify([], { ...config, apply: true }, h.deps)).rejects.toThrow(/advisory/);
   });
 
+  it.each([true, false])("reads the saved engine receipt after a lost response without replay (settled: %s)", async settled => {
+    const h = harness([cand("a")], () => undefined);
+    const post = vi.fn(async () => { throw new Error("response lost"); });
+    const get = vi.fn(async () => settled ? { state: "complete", verification: {
+      costUsd: 0.002, tokens: 15, model: "gpt-6-luna", evidence: { head: "a".repeat(40), lines: [["src/a.ts", 3]] },
+      reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }),
+    } } : { state: "unresolved" });
+    h.deps.open = async () => ({
+      dispose() {},
+      supportsCapability: async () => true,
+      async request(method, path) {
+        if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+        if (path.endsWith("/verify")) return post();
+        if (method === "GET" && path === "/api/console/saved/fixture/source-review/verify-status") return get();
+        return {};
+      },
+    });
+    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna" }), h.deps);
+    expect(post).toHaveBeenCalledOnce();
+    expect(get).toHaveBeenCalledOnce();
+    if (settled) {
+      expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
+      expect(h.saved.get("a")).toMatchObject({ sourceHead: "a".repeat(40), sourceScope: "finding-files", verdict: "uncertain" });
+    } else {
+      expect(report).toMatchObject({ verified: 0, failed: 1, items: [{ reason: expect.stringContaining("receipt unavailable") }] });
+      expect(h.saved.size).toBe(0);
+    }
+  });
+
   it("keeps the source receipt and escalates a verdict whose citation is outside the snapshot", async () => {
     const h = harness([cand("a")], () => undefined);
     const sourceHead = "a".repeat(40);
