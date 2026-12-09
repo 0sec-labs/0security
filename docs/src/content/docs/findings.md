@@ -432,6 +432,14 @@ See [sbom check](/commands/#sbom-check) for the rules and what goes over the net
 
 `--triage-model <model>` tries a small model first and escalates unclear verdicts to `--model`; `--variant-budget <usd>` (default 1) caps each variant hunt, and `--no-variants` skips it. The folder is the scanned one. The verdict is advice: `findings list` and `show` print `verified: likely false positive`, and severity and status do not change. With `--apply`, critical and high findings are never suppressed. A lower finding is suppressed only when the verdict is false-positive with high confidence, the claim matched, and the verdict cites a control at an existing `path:line`; the note starts `False positive (model-verified):`. Undo with `0security findings reopen`. Without `--apply`, no status changes. Whether the confidence fields improve accuracy has not been measured. A re-run skips findings with a verdict; `--force` checks again. The model can be wrong both ways, so read the reasoning in `findings show`. Budgets and stop rules: [findings verify](/commands/#findings-verify). It works on leads from any scanner; see [Triage findings from any scanner](/triage-any-scanner/).
 
+For a policy finding produced by a bounded Pi scan, pass the original policy file to verify the cited code against the rule used by the scan.
+
+```sh
+0security findings verify "$FINDING_ID" --folder ~/code/app --policy ./retention.md
+```
+
+The command checks the policy against the digest in the saved scan before contacting the model. It evaluates the matched rule and pinned source as a local advisory check. Suppression and variant searches are unavailable in this mode. The resulting `policyDigest` and source revision are available through `findings show --json`. Older findings require a new scan with the policy to produce a matching digest.
+
 ### Replay a finding against a running preview
 
 `findings verify --live` is experimental and sends no model traffic. It replays a recipe against a preview, staging or local app and records `confirmed`, `not-reproduced` or `blocked`, apart from the code-based verdict, changing no severity or status. `not-reproduced` does not mean false positive. `blocked` means nothing was concluded: a guard refused, the ownership proof failed, the request budget ran out, the target answered 429, a redirect left the origin, or it was unreachable.
