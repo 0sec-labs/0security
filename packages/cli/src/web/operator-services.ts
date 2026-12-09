@@ -18,6 +18,7 @@ import { createPreferredConsoleRuntime, saveAppliedAccessProgram, saveAppliedMod
 import { bedrockPriceLabel, buildFullModelCatalog } from "../state/model-catalog.js";
 import { discoverConnectionModels } from "../state/available-models.js";
 import { bedrockCredentialSources, classifyBedrockFailure } from "../state/bedrock-connection.js";
+import { supportsLocalRelayRoute } from "./local-provider-relay.js";
 import { ConnectionHealthMonitor, HEALTH_TIMEOUT_MS, connectionFingerprint, probeProviderKey, type ConnectionHealth, type HealthState } from "./connection-health.js";
 
 type ModelDiscoveryResult = Awaited<ReturnType<typeof discoverConnectionModels>>;
@@ -97,13 +98,13 @@ function runtimeDiagnostics(runtime: ConsoleRuntime) {
 }
 
 /** Inspect connection configuration without choosing or requesting an inference model. */
-function connectionProbeRuntime(providerId: string, env: Record<string, string>): ConsoleRuntime {
+function connectionProbeRuntime(providerId: string, env: Record<string, string>, model?: string): ConsoleRuntime {
   return createNativeApiRuntime({
     type: "api", timeout: 300_000, provider: providerId as RuntimeConfig["provider"], env,
     // OpenAI has no default model. Like accessibleProviders(), use an explicit
     // sentinel solely for auth/transport inspection. Azure must still validate
     // its real deployment configuration; the probe cannot supply that for it.
-    ...(providerId !== "azure" ? { model: "probe" } : {}),
+    ...(model ? { model } : providerId !== "azure" ? { model: "probe" } : {}),
   });
 }
 
@@ -600,7 +601,17 @@ export class WebOperatorServices {
         contextWindowTokens: resolveContextLimit({ modelId: fallback, providerId: item.providerId })?.tokens ?? null, source: "account" });
       return !pendingItem && !fallback ? true : false;
     });
-    return { models: rows, providerId: providerId ?? null,
+    const models = rows.map(row => {
+      if (row.provider !== "openai" && row.provider !== "azure") return row;
+      try {
+        const runtime = connectionProbeRuntime(row.provider, env, row.id);
+        if (runtime.getConfigurationDiagnostics().valid && supportsLocalRelayRoute(row.provider, runtime.workbenchBrokerRoute())) {
+          return { ...row, localRelayEligible: true };
+        }
+      } catch { /* Invalid and unsupported routes remain available only for direct model selection. */ }
+      return row;
+    });
+    return { models, providerId: providerId ?? null,
       diagnostics: diagnostics.map(item => ({ ...item, message: publicMessage(item.message) })), roles: MODEL_ROLES, recommended: recommendModels(rows.filter(row => !unusable.has(row.provider))),
       ...(discovered.pending ? { pending: true, pendingProviders } : {}) };
   }

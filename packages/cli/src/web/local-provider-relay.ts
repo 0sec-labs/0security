@@ -9,6 +9,16 @@ export interface LocalRelayProvider {
   transport: WorkbenchProviderTransport;
 }
 
+/** The picker and grant issuer use the same canonical Responses endpoint rules. */
+export function supportsLocalRelayRoute(provider: string, route: { baseUrl: string; wireApi: string }): boolean {
+  if (route.wireApi !== "responses") return false;
+  const base = route.baseUrl.replace(/\/$/, "");
+  if (provider === "chatgpt-codex") return true;
+  if (provider === "openai") return base === "https://api.openai.com/v1";
+  return provider === "azure"
+    && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(base);
+}
+
 /** Resolve the selected local account without exporting credentials or host resources. */
 export async function createLocalRelayProvider(selection: ConsoleRuntimeSelection = {}, signal?: AbortSignal): Promise<LocalRelayProvider> {
   const [{ createWebConsoleRuntime }, { createWorkbenchProviderBroker }] = await Promise.all([
@@ -34,11 +44,7 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   const routing = runtime.modelSelection();
   const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])];
   const route = runtime.workbenchBrokerRoute();
-  const base = route.baseUrl.replace(/\/$/, "");
-  if (route.wireApi !== "responses" || (provider === "openai" && base !== "https://api.openai.com/v1")
-    || (provider === "azure" && !/^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(base))) {
-    throw new Error("Local model relay requires the canonical Responses endpoint.");
-  }
+  if (!supportsLocalRelayRoute(provider, route)) throw new Error("Local model relay requires the canonical Responses endpoint.");
   const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, signal });
   return { info, grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }

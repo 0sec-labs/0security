@@ -267,6 +267,19 @@ describe("web model connection inspection", () => {
     expect(data.diagnostics.filter((diagnostic) => diagnostic.providerId === "openai")).toEqual([]);
   });
 
+  it.each([
+    ["https://api.openai.com/v1", "responses", true],
+    ["https://api.openai.com/v1", "chat_completions", false],
+    ["https://custom.example/v1", "responses", false],
+  ])("advertises local relay eligibility for %s on %s", async (baseUrl, wire, eligible) => {
+    vi.stubEnv("OPENAI_BASE_URL", baseUrl);
+    vi.stubEnv("OPENAI_WIRE_API", wire);
+    const result = await new WebOperatorServices().handle("/api/console/models", "GET", undefined, new URLSearchParams("providerId=openai"));
+    const data = result?.data as { models: Array<{ id: string; localRelayEligible?: boolean }> };
+    expect(data.models).toHaveLength(1);
+    expect(data.models[0]?.localRelayEligible === true).toBe(eligible);
+  });
+
   it("discovers Azure deployment aliases before a deployment is selected and never copies OpenAI rows", async () => {
     vi.stubEnv("AZURE_OPENAI_API_KEY", "synthetic-azure-key");
     vi.stubEnv("AZURE_OPENAI_BASE_URL", "https://azure.fixture/openai/v1");
