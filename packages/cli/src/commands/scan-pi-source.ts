@@ -33,7 +33,7 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
 }
 
 export async function runPiSourceScan(input: {
-  source: PinnedScanSource; prDiff?: PinnedPrDiff; coverageFollowup?: boolean; hotspots?: readonly RiskyFunction[]; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; known?: readonly KnownItem[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean | number;
+  source: PinnedScanSource; prDiff?: PinnedPrDiff; coverageFollowup?: boolean; hotspots?: readonly RiskyFunction[]; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; known?: readonly KnownItem[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal; admitCentralProvider?: (provider: string, model: string) => boolean; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean | number;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
   const { source, prDiff, coverageFollowup, hotspots, leads, context, known, policies, beforeDispatch, ...limits } = input;
   const addedByPath = new Map(prDiff?.files.map(file => [file.path, file.addedLines]));

@@ -43,6 +43,24 @@ it.each(["availability", "reservation", "declined reservation", "selection chang
   },
 );
 
+it("rejects a provider selection prohibited by central policy before reservation", async () => {
+  const executeNative = vi.fn();
+  const beforeDispatch = vi.fn();
+  const admitCentralProvider = vi.fn(() => false);
+  const result = await runBoundedPiText({
+    system: "Review supplied configuration.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 512, beforeDispatch, admitCentralProvider,
+  }, (() => ({
+    resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+    resolvedProvider: () => "openai", connectionIdentity: () => "fixture",
+    outputTokenLimit: 512, isAvailable: async () => true, executeNative,
+  })) as never);
+  expect(admitCentralProvider).toHaveBeenCalledExactlyOnceWith("openai", "gpt-4o-mini");
+  expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("Central policy") });
+  expect(beforeDispatch).not.toHaveBeenCalled();
+  expect(executeNative).not.toHaveBeenCalled();
+});
+
 it("rejects an oversized prompt before reserving if the selected model cannot fit it", async () => {
   const executeNative = vi.fn();
   const beforeDispatch = vi.fn();

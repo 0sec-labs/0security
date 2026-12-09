@@ -298,6 +298,28 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
+  it.each(["off", "on"])("checks central policy on pinned review dispatch (batches=%s)", async batches => {
+    const { dir, base, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    const centralPiAdmission = vi.fn((_options: ScanOptions, provider: string, model: string) =>
+      provider === "openai" && model === "gpt-6-luna");
+    f.deps.runPiSourceScan = vi.fn(async ({ admitCentralProvider, beforeDispatch }) => {
+      expect(admitCentralProvider?.("azure", "gpt-6-luna")).toBe(false);
+      expect(admitCentralProvider?.("openai", "gpt-6-luna")).toBe(true);
+      expect(beforeDispatch?.(0.025)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, provider: "openai", model: "gpt-6-luna", centralGuard: next => next, centralPiAdmission,
+      budget: "0.1", batches, batchSize: "1", prepass: "off", skill: "pr-diff-review", diff: base }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(centralPiAdmission).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.01 });
+  });
+
   it.each(["off", "on"])("keeps pinned PR hotspot follow-up on Pi (batches=%s)", async batches => {
     const { dir, base, dbPath, commit } = committed();
     const content = "export function compareDigests(x, y) { return timingSafeEqual(x, y); }\n";

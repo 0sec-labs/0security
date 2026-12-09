@@ -87,6 +87,26 @@ describe("0security policy", () => {
       expect(events().filter(e => e === "policy.override_refused")).toHaveLength(1);
     });
 
+    it("scan: checks the resolved Pi model and provider against the signed policy", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: {
+        models: { allowed: ["gpt-6-luna"], default: "gpt-6-luna" }, keySources: { providers: ["openai"] },
+      } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai" }), apply, env());
+      expect(applied.model).toBe("gpt-6-luna");
+      const admit = applied.centralPiAdmission!;
+      expect(admit(applied, "openai", "gpt-6-luna")).toBe(true);
+      expect(admit(applied, "openai", "gpt-4o-mini")).toBe(false);
+      expect(admit(applied, "azure", "gpt-6-luna")).toBe(false);
+    });
+
+    it("scan: keeps environment-only credentials on the existing policy path", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: { keySources: { storedCredentials: false } } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai", model: "gpt-6-luna" }),
+        apply, env({ OPENAI_API_KEY: "fixture-key" }));
+      expect(applied.centralGuard).toBeTypeOf("function");
+      expect(applied.centralPiAdmission).toBeUndefined();
+    });
+
     it("scan: a tier cannot pick a skill the policy does not allow", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1, defaults: { skills: { allowed: ["scan"] } } }));
       const applied = await applyCentralPolicyToScan(".", scanOptions({ budget: "3" }), apply, env());

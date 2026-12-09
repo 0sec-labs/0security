@@ -33,7 +33,7 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
     || (options.hotspotFollowUp && coverageRounds(options) > 0 && options.skill === "policy-check")
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel
-    || options.centralGuard) return false;
+    || (options.centralGuard && (!options.centralPiAdmission || options.computer || options.engineUrl))) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
@@ -165,10 +165,12 @@ export async function runPinnedSourceBatch(input: {
   let coverageUsed = 0;
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
+  const centralPiAdmission = options.centralPiAdmission;
   const request: Parameters<NonNullable<ScanDeps["runPiSourceScan"]>>[0] = {
     source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
     ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
     ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
+    ...(centralPiAdmission ? { admitCentralProvider: (provider, actualModel) => centralPiAdmission(options, provider, actualModel) } : {}),
     ...(leads ? { leads } : {}), ...(prior ? { known: prior } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
   };
   const runFollowUp = (first: PiSourceScanResult, paths: ReadonlySet<string>, remaining: number,

@@ -69,7 +69,7 @@ export async function tryPiSourceReview(input: {
   if (!deps.runPiSourceScan || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.resume || options.rescan || options.force || options.serveLedger
-    || (options.hotspotFollowUp && isPolicyReview) || options.centralGuard || (options.known?.length && policies) || (steering.policies.length && !policies)
+    || (options.hotspotFollowUp && isPolicyReview) || (options.centralGuard && !options.centralPiAdmission) || (options.known?.length && policies) || (steering.policies.length && !policies)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -177,6 +177,7 @@ export async function tryPiSourceReview(input: {
     const folder = resolved.roots.at(-1) ?? resolved.folder;
     let interruptExitCode: number | undefined;
     let deadline = multiPassDeadline ?? Date.now() + timeoutMs;
+    const centralPiAdmission = options.centralPiAdmission;
     const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>, focus?: readonly RiskyFunction[], targeted = false) => deps.runPiSourceScan!({
       ...(paths && !targeted ? { coverageFollowup: true } : {}),
       ...(focus?.length ? { hotspots: focus } : {}),
@@ -185,7 +186,7 @@ export async function tryPiSourceReview(input: {
       ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
       ...(context.length ? { context } : {}),
       ...(extras.known ? { known: knownIn(extras.known.items, paths ?? selectedPaths) } : {}),
-      policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
+      policies, ...(centralPiAdmission ? { admitCentralProvider: (provider, actualModel) => centralPiAdmission(options, provider, actualModel) } : {}), ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
       ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
     });
     try {

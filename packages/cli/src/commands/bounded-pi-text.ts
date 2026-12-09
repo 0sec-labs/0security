@@ -54,6 +54,7 @@ export async function runBoundedPiText(input: {
   system: string; prompt: string; label: string; maxOutputTokens: number; requireContextFit?: boolean;
   beforeDispatch?: (ceilingUsd: number) => boolean;
   admitProvider?: (provider: string, model: string) => boolean;
+  admitCentralProvider?: (provider: string, model: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
@@ -86,6 +87,9 @@ export async function runBoundedPiText(input: {
     && runtime.resolvedWireApi?.() === wire && (!effort || runtime.reasoningConfiguration()?.effort === effort);
   if (model && (!isConnectionModelEnabled(provider, model, input.model) || (input.admitProvider && !input.admitProvider(provider, model)))) {
     return { costUsd: 0, tokens: 0, error: "That model is turned off for this connection." };
+  }
+  if (model && input.admitCentralProvider && !input.admitCentralProvider(provider, model)) {
+    return { costUsd: 0, tokens: 0, error: "Central policy does not allow the resolved review provider or model." };
   }
   if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
