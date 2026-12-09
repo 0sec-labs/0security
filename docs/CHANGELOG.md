@@ -14,6 +14,9 @@ on the GitHub Release tag.
 
 ### Added
 
+- `redteam evals --filter-failing <run|previous>` re-runs only the failed or inconclusive cells of a saved eval run, and `--filter-pattern <regex>` keeps cases by id.
+- Output `transform` (trim, lowercase, uppercase, strip-code-fences, regex, json-path; no eval) on targets and cases for `redteam evals`, applied before assertions.
+- `redteam evals --validate` is an offline doctor: unset environment variable names, missing script files and interpreters, command folders, dataset and cap problems and a large matrix, without calling a target.
 - Red-team CI gate: an `examples/redteam-ci/` failing and passing pair, and templates that explain an inconclusive (exit 2) run in the log and, on GitHub, in the job summary.
 - `0 eval run` suite cases accept a `check` script (Python or Node, same worker and `--unsafe-no-isolation` gate) that can fail or void a run the oracle passed.
 - `redteam evals --format html -o report.html`: a self-contained, offline report with the pass matrix, scores, latency, retries, cache hits and failure reasons.

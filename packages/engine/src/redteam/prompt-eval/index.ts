@@ -19,3 +19,5 @@ export { RETRY_DEFAULTS, RETRY_LIMITS, RETRY_OFF, backoffDelayMs, isTransientSta
 export { CACHE_DEFAULTS, CACHE_LIMITS, DiskEvalCache, cacheKey, identityHash, type CachedReply, type EvalCacheOptions, type EvalResponseCache } from "../runner/cache.js";
 export { CONCURRENCY_MAX, type EvalExecutionConfig } from "../runner/options.js";
 export { renderEvalHtml } from "./report-html.js";
+export { applyTransform, parseTransform, TRANSFORM_LIMITS, type TransformResult, type TransformStep } from "./transform.js";
+export { filterCasesByPattern, failingFromResults, type FailingSelection, type PatternFilter } from "./filter.js";

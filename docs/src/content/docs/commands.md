@@ -1846,7 +1846,9 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--first <n>` | — | Run only the first n dataset rows (after --filter-tag) |
 | `--sample <n>` | — | Run a random sample of n dataset rows; reproducible with --seed |
 | `--seed <value>` | — | Seed for --sample (default 0), so the same rows are chosen every run |
-| `--validate` | — | Check the config and expand its datasets (with the flags above), then stop without running any target |
+| `--filter-pattern <regex>` | — | Run only cases whose id matches this regular expression (safe subset, case-insensitive) |
+| `--filter-failing <run>` | — | Re-run only the cells that failed or were inconclusive in a saved eval run: a run id (or prefix), or `previous` for the newest saved eval run |
+| `--validate` | — | Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size |
 | `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |

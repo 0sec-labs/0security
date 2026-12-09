@@ -4,13 +4,14 @@
  */
 import { validateAssertion } from "./assertions/validate.js";
 import type { EvalAssertion } from "./assertions/types.js";
+import { parseTransform, type TransformStep } from "./transform.js";
 import { validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
 import { EXECUTION_KEYS, validateExecution, type EvalExecutionConfig } from "../runner/options.js";
 
 export { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType, type EvalAssertion, type EvalAssertionType, type EvalBaseType } from "./assertions/types.js";
 
 export interface EvalPrompt { id: string; template: string }
-export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
+export interface EvalCase { id: string; /** Applied to the reply before the assertions (after the target's own transform). */ transform?: TransformStep[]; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
   /** Set on cases expanded from a dataset row: the row's description, tags and metadata. */
   description?: string; tags?: string[]; metadata?: Record<string, string> }
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
@@ -167,7 +168,7 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
   if (root["cases"] === undefined) problems.push("evals.cases: is required (a list of { id, vars, assert })");
   list(problems, root["cases"], "evals.cases", EVAL_LIMITS.cases).forEach((item, index) => {
     const path = `evals.cases[${index}]`;
-    const c = keys(problems, item, path, ["id", "vars", "assert", "dataset", "threshold"]);
+    const c = keys(problems, item, path, ["id", "vars", "assert", "dataset", "threshold", "transform"]);
     if (!c) return;
     const id = text(problems, c["id"], `${path}.id`, EVAL_LIMITS.id);
     if (id !== undefined && !ID.test(id)) problems.push(`${path}.id: may use letters, digits, '_', '.', ':' and '-'`);
@@ -201,7 +202,9 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
       const problem = dataset === undefined ? undefined : datasetProblem(dataset);
       if (problem) { problems.push(`${path}.dataset: ${problem}`); dataset = undefined; }
     }
-    if (id !== undefined && ID.test(id)) cases.push({ id, vars, assert: asserts, ...(caseThreshold !== undefined ? { threshold: caseThreshold } : {}), ...(dataset ? { dataset } : {}) });
+    let transform: TransformStep[] | undefined;
+    if (c["transform"] !== undefined) transform = parseTransform(c["transform"], `${path}.transform`, problems);
+    if (id !== undefined && ID.test(id)) cases.push({ id, vars, assert: asserts, ...(transform ? { transform } : {}), ...(caseThreshold !== undefined ? { threshold: caseThreshold } : {}), ...(dataset ? { dataset } : {}) });
   });
   duplicates(problems, "evals.cases", cases.map(c => c.id));
   // A case with its own dataset may take some variables from it; any other case must define every variable its prompts use.
