@@ -33,6 +33,10 @@ export interface TurnToolsHost {
   publishSavedFinding: ReturnType<typeof createFindingIngest>["publishSavedFinding"];
 }
 
+export function isPiDefensiveWorkerTool(name: string): boolean {
+  return name === "finding" || piCodeIndexReadSchemas.has(name);
+}
+
 export function createTurnTools(host: TurnToolsHost) {
   const {
     state, defensiveReview, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
@@ -204,31 +208,35 @@ export function createTurnTools(host: TurnToolsHost) {
       if (batchFailure) throw batchFailure.error;
     };
 
-    const piTools = offeredTools.filter(tool => piCodeIndexReadSchemas.has(tool.name));
-    const passiveRound = defensiveReview && toolUseBlocks.length > 0
+    const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name));
+    const defensiveRound = defensiveReview && toolUseBlocks.length > 0
       && (piTools.length === offeredTools.length || toolUseBlocks.every(block => piCodeIndexReadSchemas.has(block.name)));
     const invalidIds = toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length;
     const ordinary = async () => {
-      if (passiveRound && invalidIds) {
+      if (defensiveRound && invalidIds) {
         for (const block of toolUseBlocks) await executeBlock(block, true, "The model supplied an invalid or duplicate tool call ID.");
       } else {
         for (const block of toolUseBlocks) await executeBlock(block);
       }
     };
-    if (!passiveRound || invalidIds) return { execute: ordinary };
+    if (!defensiveRound || invalidIds) return { execute: ordinary };
 
     const rejected = (block: (typeof toolUseBlocks)[number]) => {
       if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
       if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";
-      return "Pi rejected the code index lookup arguments.";
+      return block.name === "finding" ? "Pi rejected the finding arguments." : "Pi rejected the code index lookup arguments.";
     };
     let next = 0;
     let failure: { error: unknown } | undefined;
     const piRound = {
       tools: piTools,
       blocks: toolUseBlocks,
+      // The host validates and persists findings from the original provider input.
+      parameters: (tool: NativeToolDef) => tool.name === "finding"
+        ? { type: "object" as const, properties: {}, additionalProperties: true }
+        : tool.input_schema,
       rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
-        && piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success ? undefined : rejected(block),
+        && (block.name === "finding" || piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success) ? undefined : rejected(block),
       async dispatch(block: (typeof toolUseBlocks)[number]) {
         if (failure) return { success: false };
         try {
@@ -259,7 +267,7 @@ export function createTurnTools(host: TurnToolsHost) {
           toolsForRound: () => piRound.tools,
           request: async () => piRound.blocks,
           finishRound: () => ({ action: "end" }),
-          signal: executionSignal, rejection: piRound.rejection, dispatch: piRound.dispatch,
+          signal: executionSignal, parameters: piRound.parameters, rejection: piRound.rejection, dispatch: piRound.dispatch,
         });
         await piRound.finish();
       },

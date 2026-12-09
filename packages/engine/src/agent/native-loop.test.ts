@@ -1637,6 +1637,49 @@ describe("toolFailureText", () => {
   });
 });
 
+it("records findings through the Pi worker loop with host evidence validation", async () => {
+  const { findingsToolDefinitions } = await import("./tools/findings.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const { osecDB } = await import("../storage/index.js");
+  const folder = mkdtempSync(join(tmpdir(), "pi-native-finding-"));
+  const db = new osecDB(join(folder, "review.db"));
+  const scanId = "pi-native-finding";
+  const target = "retention-fixture";
+  const onFindingSaved = vi.fn();
+  const claim = { title: "Retention exceeds policy", category: "other-retention", severity: "low",
+    evidence_request: "Compare configured retention against policy",
+    evidence_response: "The fixture retains records for 30 days. Policy permits 14." };
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "incomplete", name: "finding", input: { title: claim.title, severity: claim.severity } },
+      { type: "tool_use", id: "complete", name: "finding", input: claim },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the retention policy." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    db.createScan({ target, depth: "default", format: "json" }, scanId);
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target, workspaceRoot: folder,
+        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!] },
+      runtime, db, onFindingSaved,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(onFindingSaved).toHaveBeenCalledOnce();
+    expect(state.findings).toEqual([expect.objectContaining({ title: claim.title })]);
+    expect(db.getFinding(state.findings[0]!.id)).toMatchObject({ title: claim.title });
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "incomplete", is_error: true }),
+      expect.objectContaining({ tool_use_id: "complete", is_error: false }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it("uses the Pi worker loop when phase policy excludes all tools", async () => {
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");

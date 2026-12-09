@@ -1,5 +1,4 @@
 import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
-import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
@@ -27,7 +26,7 @@ import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
 import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
-import { createTurnTools } from "./turn-tools.js";
+import { createTurnTools, isPiDefensiveWorkerTool } from "./turn-tools.js";
 import { createTurnCompaction } from "./turn-compaction.js";
 import { createFindingIngest } from "./finding-ingest.js";
 import { persistSession } from "./run-support.js";
@@ -931,7 +930,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   refreshPackTools();
   const rounds = workerTurns();
-  if (defensiveReview && nativeTools.every(tool => piCodeIndexReadSchemas.has(tool.name))) {
+  if (defensiveReview && nativeTools.every(tool => isPiDefensiveWorkerTool(tool.name))) {
     let active: ReturnType<typeof prepareToolRound>["piRound"];
     try {
       // The worker owns cancellation so it can persist results for skipped calls.
@@ -949,6 +948,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
           }
         },
         toolsForRound: () => active?.tools ?? [],
+        parameters: tool => active?.parameters(tool) ?? tool.input_schema,
         request: async () => active?.blocks ?? [],
         rejection: block => active?.rejection(block),
         dispatch: async block => active ? active.dispatch(block) : { success: false },
