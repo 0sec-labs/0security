@@ -25,6 +25,23 @@ it("reports zero spend when cancellation arrives during capability admission", a
   expect(request).not.toHaveBeenCalled();
 });
 
+it("accounts for a budget-blocked remote review without falling back", async () => {
+  const error = "The pinned source review does not fit its model budget.";
+  const request = vi.fn<ConsoleClient["request"]>(async () => ({
+    sourceReview: { version: 1, sessionId: "session", state: "blocked", error },
+  }));
+  const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
+  const fallback = vi.fn();
+  await expect(tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1,
+    { onDefinitiveIneligible: fallback })).resolves.toMatchObject({
+    costUsd: 0, done: { failed: true, error, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } },
+  });
+  expect(request).toHaveBeenCalledOnce();
+  expect(fallback).not.toHaveBeenCalled();
+  expect(deps.loadReport).not.toHaveBeenCalled();
+});
+
 it.each([false, true])("negotiates the prior-finding contract before sending hints (supported=%s)", async supported => {
   const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: { version: 1, sessionId: "session", state: "ineligible" } }));
   const client: ConsoleClient = { request, supportsCapability: async capability => capability === "source-review-v1" || supported, dispose() {} };

@@ -197,7 +197,8 @@ export async function tryPiSourceReview(input: {
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
   const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...(allowUnrelatedChanges && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
   const cost = result.costUnknown ? undefined : result.costUsd;
-  const measured = result.inputTokens !== undefined && result.outputTokens !== undefined;
+  const measured = (!dispatched && cost === 0 && result.tokens === 0)
+    || (result.inputTokens !== undefined && result.outputTokens !== undefined);
   const complete = !stopped && !result.error && reviewed.length === files.length;
   const settledReceipt: PinnedSourceReceipt | undefined = held && cost !== undefined && cost <= held.claim.budgetShareUsd ? {
     runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, gitHead: source.head,

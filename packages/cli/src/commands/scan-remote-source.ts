@@ -241,8 +241,9 @@ export async function tryAttachedSourceReview(
   const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";
   const receipt = report?.sourceReview;
-  const measured = matchesSelection && state?.state === "complete" ? state.usage : undefined;
-  const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
+  const measured = state?.state === "blocked" ? { inputTokens: 0, outputTokens: 0, costUsd: 0 }
+    : matchesSelection && state?.state === "complete" ? state.usage : undefined;
+  const costUsd = measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
     && (!remoteWorkspace?.repositoryContext || receipt.repositoryContext === remoteWorkspace.repositoryContext)

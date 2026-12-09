@@ -249,7 +249,10 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([false, true])("reports a pinned defensive PR finding through the packaged CLI (partial=%s)", async partial => {
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal"])(
+  "reports a pinned defensive PR review through the packaged CLI (%s)", async scenario => {
+  const partial = scenario === "partial";
+  const blocked = scenario === "budget refusal";
   const repo = await mkdtemp(join(tmpdir(), "pi-release-pr-"));
   const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
@@ -311,10 +314,21 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([false, true])("report
     }] }));
     const port = (server.address() as { port: number }).port;
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
-      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", "sarif",
-      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked ? "json" : "sarif",
+      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
     { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+    if (blocked) {
+      expect(run.code, run.stderr).toBe(3);
+      expect(requests).toHaveLength(0);
+      expect(JSON.parse(run.stdout)).toMatchObject({
+        status: "budget_exhausted", costUsd: 0, findings: [],
+        usage: { totalTokens: 0, tokensComplete: true },
+        sourceReview: { runner: "pi", head, base, files: 1, reviewed: 0 },
+      });
+      expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
+      return;
+    }
     expect(run.code, run.stderr).toBe(1);
     expect(run.stderr).toContain("--triage applies to batched scans");
     expect(requests).toHaveLength(1);
