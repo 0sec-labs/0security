@@ -2352,7 +2352,7 @@ it.each(["empty", "withdrawn"] as const)("limits defensive worker skill choices 
   ]);
 });
 
-it("schedules defensive documentation lookup through Pi using the offered schema", async () => {
+it.each([true, false])("honors defensive documentation lookup settings and schema (enabled=%s)", async enabled => {
   const { ToolExecutor } = await import("./tools.js");
   const { reconToolDefinitions } = await import("./tools/recon.js");
   const execute = vi.spyOn(ToolExecutor.prototype, "execute").mockResolvedValue({
@@ -2370,18 +2370,20 @@ it("schedules defensive documentation lookup through Pi using the offered schema
     ], stopReason: "tool_use", durationMs: 1 },
     { content: [{ type: "text", text: "Reviewed the configuration reference." }], stopReason: "end_turn", durationMs: 1 },
   ]);
+  const request = vi.spyOn(runtime, "executeNative");
   try {
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the configuration reference.", target: "documentation fixture",
-        scanId: "pi-native-doc-lookup", maxTurns: 2, webSearchEnabled: true, tools: [tool] },
+        scanId: "pi-native-doc-lookup", maxTurns: 2, webSearchEnabled: enabled, tools: [tool] },
       runtime, db: null,
     });
-    expect(execute).toHaveBeenCalledOnce();
-    expect(execute.mock.calls[0]?.[0]).toEqual({ name: "web_search", arguments: { query } });
+    expect(request.mock.calls[0]?.[2].some(definition => definition.name === "web_search")).toBe(enabled);
+    expect(execute.mock.calls.map(([call]) => call)).toEqual(enabled ? [{ name: "web_search", arguments: { query } }] : []);
     expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
       expect.objectContaining({ tool_use_id: "wrong-type", is_error: true }),
       expect.objectContaining({ tool_use_id: "outside-scope", is_error: true }),
-      expect.objectContaining({ tool_use_id: "reference", is_error: false, content: expect.stringContaining("Fixture retention documentation") }),
+      expect.objectContaining({ tool_use_id: "reference", is_error: !enabled, content:
+        expect.stringContaining(enabled ? "Fixture retention documentation" : "unavailable") }),
     ]);
   } finally { execute.mockRestore(); }
 });

@@ -118,13 +118,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const executor = new ToolExecutor(toolCtx, db, undefined,
     config.singleAgent ? undefined : runtime.forkForSubagent?.bind(runtime));
   const roleTools = config.tools.length > 0 ? config.tools : getToolsForRole({ webSearchEnabled: config.webSearchEnabled });
-  const baseTools = config.singleAgent
-    ? roleTools.filter(tool => tool.name !== "spawn_agent")
-    : roleTools;
-
-  const tools: ToolDefinition[] = (() => {
-    return filterWorkflowAgentTools(baseTools);
-  })();
+  const tools = filterWorkflowAgentTools(roleTools).filter(tool =>
+    (!config.singleAgent || tool.name !== "spawn_agent")
+    && (config.webSearchEnabled !== false || tool.name !== "web_search"));
   toolCtx.delegationTools = tools;
 
   // Convert ToolDefinitions to native API format.
