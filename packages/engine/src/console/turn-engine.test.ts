@@ -1815,6 +1815,7 @@ describe("operator-approved workspace configuration", () => {
         stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
       endTurn("Done."),
     ]);
+    const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
     const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
     const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
     const approveTool = vi.fn(async () => approved);
@@ -1830,6 +1831,7 @@ describe("operator-approved workspace configuration", () => {
         parameters: { skill_id: { type: "string" as const, description: "Skill ID" } } }] : [])] });
     try {
       const outcome = await session.send("Reduce the configured retention period.");
+      expect(hostLoop).toHaveBeenCalledOnce();
       expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
       expect(dispatch).toHaveBeenCalledTimes(mixed ? 3 : 0);
       expect(approveTool).toHaveBeenCalledTimes(unlisted ? 2 : 1);
@@ -1848,6 +1850,7 @@ describe("operator-approved workspace configuration", () => {
         { type: "tool_result", tool_use_id: "excluded-edit", is_error: true },
       ]);
     } finally {
+      hostLoop.mockRestore();
       scheduler.mockRestore();
       dispatch.mockRestore();
       await session.cleanup();

@@ -1,3 +1,4 @@
+import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { isRecoverableOutputCap } from "../../agent/native-loop.js";
 import type { ToolCall, ToolResult } from "../../agent/types.js";
 import type { NativeContentBlock, NativeRuntimeResult, NativeToolDef } from "../../runtime/types.js";
@@ -140,4 +141,47 @@ export async function runScopedReviewTurn(host: ScopedReviewHost): Promise<Conso
   }
   const final = outcome ?? end(signal?.aborted ? "cancelled" : "error", "Pi review loop stopped without a terminal response.");
   return final;
+}
+
+/** Keep mixed tool rounds in the Pi turn lifecycle while the host settles each call. */
+export async function runMixedConsoleRounds(
+  rounds: AsyncGenerator<() => Promise<void>, ConsoleTurnOutcome>, usePi: boolean,
+): Promise<ConsoleTurnOutcome> {
+  if (!usePi) {
+    for (;;) {
+      const round = await rounds.next();
+      if (round.done) return round.value;
+      await round.value();
+    }
+  }
+  let finishRound: (() => Promise<void>) | undefined;
+  let outcome: ConsoleTurnOutcome | undefined;
+  try {
+    await runPiHostLoop({
+      async prepareRound() {
+        const round = await rounds.next();
+        if (round.done) {
+          outcome = round.value;
+          return false;
+        }
+        finishRound = round.value;
+        return true;
+      },
+      // The host owns mixed-catalog dispatch and validates each call as authority changes.
+      toolsForRound: () => [],
+      request: async () => [],
+      dispatch: async () => ({ success: false }),
+      async finishRound() {
+        if (!finishRound) return { action: "end" };
+        const settle = finishRound;
+        finishRound = undefined;
+        await settle();
+        return { action: "continue" };
+      },
+    });
+    if (!outcome) throw new Error("The Pi console loop stopped before recording a turn outcome.");
+    return outcome;
+  } finally {
+    await rounds.return(outcome!);
+  }
 }

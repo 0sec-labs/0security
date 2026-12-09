@@ -1,6 +1,6 @@
 import { trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
 import { isPiConsoleWorkspaceCall, violatesWorkspaceToolSelection } from "../../agent/tools/workspace-arguments.js";
-import { runScopedReviewTurn } from "./scoped-review-turn.js";
+import { runMixedConsoleRounds, runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
 import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, scopePiReviewSkillTools } from "./pi-review-history.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, getWorkflowAuditExecutionPolicy, workflowPhasePrompt, snapshotWorkerPolicy, intersectWorkerPolicies, workerPolicySchema, type WorkerPolicy } from "../../workflow-execution-policy.js";
@@ -976,237 +976,231 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       });
       return conversationTitle ? { ...outcome, conversationTitle } : outcome;
     }
-    for (;;) {
-      // Close the previous round before stopping, but do not spend another
-      // planner/compaction request on a bookkeeping-only loop.
-      if (bookkeepingCalls >= bookkeepingLimit) {
-        const stopped = boundaryStop();
-        if (stopped) return stopped;
-      }
-      // ── Turn-boundary refresh of injected tools (self-extension + plugins) ──
-      // Rebuild the model-facing tool set and gate maps HERE, at the top of each
-      // model-call round, so a tool the model registered via `self_extend` on a
-      // previous round (and any plugin (re)loaded by the caller between turns)
-      // becomes callable on the NEXT round — never mid-round, honouring the
-      // loader's turn-boundary contract. A no-op when neither source is wired.
-      if (injectableToolsPresent) refreshInjectedTools();
-      await refreshEditorContext();
+    async function* mixedRounds(): AsyncGenerator<() => Promise<void>, ConsoleTurnOutcome> {
+      for (;;) {
+        // Close the previous round before stopping, but do not spend another
+        // planner/compaction request on a bookkeeping-only loop.
+        if (bookkeepingCalls >= bookkeepingLimit) {
+          const stopped = boundaryStop();
+          if (stopped) return stopped;
+        }
+        // ── Turn-boundary refresh of injected tools (self-extension + plugins) ──
+        // Rebuild the model-facing tool set and gate maps HERE, at the top of each
+        // model-call round, so a tool the model registered via `self_extend` on a
+        // previous round (and any plugin (re)loaded by the caller between turns)
+        // becomes callable on the NEXT round — never mid-round, honouring the
+        // loader's turn-boundary contract. A no-op when neither source is wired.
+        if (injectableToolsPresent) refreshInjectedTools();
+        await refreshEditorContext();
 
-      // Checkpoint — between rounds / before issuing the next model call. On the
-      // first iteration this is redundant with the pre-abort check above and
-      // harmless; on later iterations it is what stops the loop AFTER a round
-      // has been fully closed out (every tool_use matched by a tool_result and
-      // the tool_result message pushed), so history is well-formed and the next
-      // send() resumes from it. The signal also reaches planner and summary
-      // requests; late responses are discarded before history is rewritten.
-      if (signal?.aborted) {
-        callbacks?.onNotice?.(
-          `Turn cancelled by operator after ${iterations} tool round(s) — used ${turnBudgetTokens()}${hasTurnTokenCap ? ` of ${maxTurnTokens}` : ""} tokens. Conversation is intact; send another message to continue.`,
-        );
-        return {
-          assistantText, toolCalls: runCalls, usage,
-          contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
-          budget: budgetSnapshot(), stopReason: "cancelled",
-        };
-      }
+        // Checkpoint — between rounds / before issuing the next model call. On the
+        // first iteration this is redundant with the pre-abort check above and
+        // harmless; on later iterations it is what stops the loop AFTER a round
+        // has been fully closed out (every tool_use matched by a tool_result and
+        // the tool_result message pushed), so history is well-formed and the next
+        // send() resumes from it. The signal also reaches planner and summary
+        // requests; late responses are discarded before history is rewritten.
+        if (signal?.aborted) {
+          callbacks?.onNotice?.(
+            `Turn cancelled by operator after ${iterations} tool round(s) — used ${turnBudgetTokens()}${hasTurnTokenCap ? ` of ${maxTurnTokens}` : ""} tokens. Conversation is intact; send another message to continue.`,
+          );
+          return {
+            assistantText, toolCalls: runCalls, usage,
+            contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
+            budget: budgetSnapshot(), stopReason: "cancelled",
+          };
+        }
 
-      appendInboundMessages();
-      await maintenance(false);
-      const boundaryOutcome = boundaryStop();
-      if (boundaryOutcome) return boundaryOutcome;
-      let result: NativeRuntimeResult;
-      const advertisedTools = requestTools();
-      try {
-        result = await requestPlanner(advertisedTools);
-      } catch (error) {
-        result = plannerFailure(error);
-      }
+        appendInboundMessages();
+        await maintenance(false);
+        const boundaryOutcome = boundaryStop();
+        if (boundaryOutcome) return boundaryOutcome;
+        let result: NativeRuntimeResult;
+        const advertisedTools = requestTools();
+        try {
+          result = await requestPlanner(advertisedTools);
+        } catch (error) {
+          result = plannerFailure(error);
+        }
 
-      const recoverableOutputCap = isRecoverableOutputCap(result);
-      if (signal?.aborted && !recoverableOutputCap) return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "cancelled" };
+        const recoverableOutputCap = isRecoverableOutputCap(result);
+        if (signal?.aborted && !recoverableOutputCap) return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "cancelled" };
 
-      if (result.stopReason === "error" || result.error || (result.checkpoint && !recoverableOutputCap)) {
-        // The runtime reports an operator abort structurally via `cancelled`
-        // rather than by message text, so an interrupted call is reported as
-        // a cancellation and not as a failure the operator has to interpret.
-        if (result.cancelled) {
+        if (result.stopReason === "error" || result.error || (result.checkpoint && !recoverableOutputCap)) {
+          // The runtime reports an operator abort structurally via `cancelled`
+          // rather than by message text, so an interrupted call is reported as
+          // a cancellation and not as a failure the operator has to interpret.
+          if (result.cancelled) {
+            return {
+              assistantText,
+              toolCalls: runCalls,
+              usage,
+              budget: budgetSnapshot(),
+              stopReason: "cancelled",
+            };
+          }
+          if (canUsePiReviewTools) {
+            if (result.checkpoint && !recoverableOutputCap) {
+              return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "error",
+                error: "Invalid output-cap checkpoint; refusing incomplete function calls." };
+            }
+            const recovery = await recoverDefensivePlanner(result);
+            if (recovery === "continue") continue;
+            return recovery;
+          }
+          // Only an inference request can be reissued here. Driver/tool errors may
+          // represent effects and must never inherit the planner reconnect policy.
+          const reconnect = plannerDispatched ? plannerReconnect(result, false) : "none";
+          if (reconnect === "retry" && plannerReconnects < MAX_PLANNER_RECONNECTS) {
+            await waitForPlannerReconnect();
+            continue;
+          }
+          if (reconnect === "unknown_usage") result = { ...result, error: unknownPlannerUsage(result.error) };
+          if ((thrownPlannerOverflow ?? contextOverflow(result.error)) && contextOverflowRecoveries < 3) {
+            const recovered = await maintenance(true);
+            const stopped = boundaryStop();
+            if (stopped) return stopped;
+            if (recovered) continue;
+          }
           return {
             assistantText,
             toolCalls: runCalls,
             usage,
+            contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
             budget: budgetSnapshot(),
-            stopReason: "cancelled",
+            stopReason: "error",
+            error: result.error ?? (result.checkpoint ? "Invalid output-cap checkpoint; refusing incomplete function calls." : "LLM runtime error"),
           };
         }
-        if (canUsePiReviewTools) {
-          if (result.checkpoint && !recoverableOutputCap) {
-            return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "error",
-              error: "Invalid output-cap checkpoint; refusing incomplete function calls." };
-          }
-          const recovery = await recoverDefensivePlanner(result);
-          if (recovery === "continue") continue;
-          return recovery;
+
+        plannerReconnects = 0;
+
+        if (recoverableOutputCap || (defensiveReview && result.stopReason === "max_tokens")) {
+          if (keepOutputCap(result, recoverableOutputCap)) continue;
+          return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(),
+            contextInputTokens: lastPlannerInputTokens || undefined, stopReason: signal?.aborted ? "cancelled" : "output_cap",
+            ...(conversationTitle ? { conversationTitle } : {}) };
         }
-        // Only an inference request can be reissued here. Driver/tool errors may
-        // represent effects and must never inherit the planner reconnect policy.
-        const reconnect = plannerDispatched ? plannerReconnect(result, false) : "none";
-        if (reconnect === "retry" && plannerReconnects < MAX_PLANNER_RECONNECTS) {
-          await waitForPlannerReconnect();
-          continue;
+
+        const toolUseBlocks = result.content.filter(
+          (b): b is Extract<NativeContentBlock, { type: "tool_use" }> => b.type === "tool_use",
+        );
+        if (canUsePiReviewTools && !validToolCallIds(toolUseBlocks)) {
+          return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "error", error: toolCallContractError };
         }
-        if (reconnect === "unknown_usage") result = { ...result, error: unknownPlannerUsage(result.error) };
-        if ((thrownPlannerOverflow ?? contextOverflow(result.error)) && contextOverflowRecoveries < 3) {
-          const recovered = await maintenance(true);
-          const stopped = boundaryStop();
-          if (stopped) return stopped;
-          if (recovered) continue;
-        }
-        return {
-          assistantText,
-          toolCalls: runCalls,
-          usage,
-          contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
-          budget: budgetSnapshot(),
-          stopReason: "error",
-          error: result.error ?? (result.checkpoint ? "Invalid output-cap checkpoint; refusing incomplete function calls." : "LLM runtime error"),
-        };
-      }
+        messages.push({ role: "assistant", content: result.content, ...(result.providerRaw ? { providerRaw: result.providerRaw } : {}) });
 
-      plannerReconnects = 0;
+        // Surface any visible text the runtime didn't stream token-by-token.
+        const turnText = result.content
+          .filter((b): b is Extract<NativeContentBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("");
+        if (turnText) assistantText += turnText;
 
-      if (recoverableOutputCap || (defensiveReview && result.stopReason === "max_tokens")) {
-        if (keepOutputCap(result, recoverableOutputCap)) continue;
-        return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(),
-          contextInputTokens: lastPlannerInputTokens || undefined, stopReason: signal?.aborted ? "cancelled" : "output_cap",
-          ...(conversationTitle ? { conversationTitle } : {}) };
-      }
-
-      const toolUseBlocks = result.content.filter(
-        (b): b is Extract<NativeContentBlock, { type: "tool_use" }> => b.type === "tool_use",
-      );
-      if (canUsePiReviewTools && !validToolCallIds(toolUseBlocks)) {
-        return { assistantText, toolCalls: runCalls, usage, budget: budgetSnapshot(), stopReason: "error", error: toolCallContractError };
-      }
-      messages.push({ role: "assistant", content: result.content, ...(result.providerRaw ? { providerRaw: result.providerRaw } : {}) });
-
-      // Surface any visible text the runtime didn't stream token-by-token.
-      const turnText = result.content
-        .filter((b): b is Extract<NativeContentBlock, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join("");
-      if (turnText) assistantText += turnText;
-
-      if (toolUseBlocks.length === 0) {
-        // The provider stopped for length with nothing to continue from: report the cut-off rather than a clean finish.
-        if (result.stopReason === "max_tokens") return {
-          assistantText, toolCalls: runCalls, usage,
-          contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
-          budget: budgetSnapshot(), stopReason: "output_cap",
-          ...(conversationTitle ? { conversationTitle } : {}),
-        };
-        return {
-          assistantText, toolCalls: runCalls, usage,
-          contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
-          budget: budgetSnapshot(), stopReason: "end_turn",
-          ...(conversationTitle ? { conversationTitle } : {}),
-        };
-      }
-
-      const toolResultBlocks: NativeContentBlock[] = [];
-      // Set once the abort fires partway through this round. We do NOT break out
-      // of the loop: CONVERSATION INTEGRITY requires that every tool_use block
-      // the assistant emitted (already pushed to history above) gets a matching
-      // tool_result, or the next model call rejects the history as malformed.
-      // So once cancelled we keep iterating, but instead of dispatching we
-      // append a synthetic "cancelled" tool_result for each outstanding block.
-      let cancelledMidRound = false;
-      for (const block of toolUseBlocks) {
-        if (isTitleMetadata(block.name)) {
-          const title = normalizeTitle(block.input.title);
-          const requestedTitle = advertisedTools.find(tool => tool === titleTool);
-          let content = conversationTitle ? "Conversation title recorded." : "No title recorded.";
-          if (!signal?.aborted && requestedTitle && title) {
-            if (canUsePiReviewTools) {
-              const result = await dispatchPiReviewTool({ ...block, input: { title } }, requestedTitle,
-                async call => ({ success: true, output: recordTitle(call.arguments) }), signal);
-              if (typeof result.output === "string") content = result.output;
-            } else content = recordTitle({ title });
-          }
-          toolResultBlocks.push({ type: "tool_result", tool_use_id: block.id,
-            content: signal?.aborted ? cancelledToolMessage : content,
-            ...(signal?.aborted ? { is_error: true } : {}) });
-          continue;
-        }
-        const call: ToolCall = { name: block.name, arguments: block.input };
-
-        // Checkpoint — before dispatching this tool. A tool already running in a
-        // PRIOR iteration of this loop cannot be interrupted (same-process JS is
-        // not hard-killable); the abort takes effect here, before the NEXT tool
-        // is dispatched. Every remaining block still gets a matching tool_result
-        // so history stays well-formed. This runs BEFORE the approval and guard
-        // gates so a cancel never consults, mutates, or bypasses any
-        // authorization state.
-        if (cancelledMidRound || signal?.aborted) {
-          cancelledMidRound = true;
-          const cancelResult: ToolResult = {
-            success: false,
-            output: null,
-            error: cancelledToolMessage,
+        if (toolUseBlocks.length === 0) {
+          // The provider stopped for length with nothing to continue from: report the cut-off rather than a clean finish.
+          if (result.stopReason === "max_tokens") return {
+            assistantText, toolCalls: runCalls, usage,
+            contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
+            budget: budgetSnapshot(), stopReason: "output_cap",
+            ...(conversationTitle ? { conversationTitle } : {}),
           };
-          recordUndispatchedTool(call, cancelResult);
-          toolResultBlocks.push(resultBlock(block.id, cancelResult));
-          continue;
+          return {
+            assistantText, toolCalls: runCalls, usage,
+            contextInputTokens: lastPlannerInputTokens > 0 ? lastPlannerInputTokens : undefined,
+            budget: budgetSnapshot(), stopReason: "end_turn",
+            ...(conversationTitle ? { conversationTitle } : {}),
+          };
         }
 
-        const localMetadata = canUsePiReviewTools && isLocalMcpMetadata(call.name);
-        const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
-        const metadataLoad = canUsePiReviewTools ? mixedMetadataLoad(call, advertisedTool) : undefined;
-        callbacks?.onToolStart?.(call);
-        const supportedPiCall = call.name === "finding" || isPiConsoleWorkspaceCall(call, advertisedTool) || isPiCodeIndexRead(call.name)
-          || (call.name === "ask_operator" && config.askOperator)
-          || call.name === skillReadTool?.name
-          || (call.name === "load_skill" && (Object.keys(call.arguments).length === 0 || isScopedReviewTool(call.name, config)))
-          || (call.name === "console_list_workflows" && config.workflowAuthoring)
-          || (isPiWorkflowReadTool(call.name) && config.workflowLifecycle)
-          || isPiWorkflowToolLoad(call, !!config.workflowLifecycle, !!config.workflowAuthoring)
-          || call.name === LIST_TOOLS_NAME
-          || (call.name === "web_search" && webSearchEnabled)
-          || (isPiReviewHistoryTool(call.name) && config.conversationHistory)
-          || localMetadata;
-        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal,
-          () => assertLookupAuthority(call, localMetadata, metadataLoad !== undefined));
-        let toolResult: ToolResult;
-        const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
-        const coreSkill = call.name === "load_skill" ? toolCatalog.coreSkill : undefined;
-        const piDefinition = metadataLoad ?? (canUsePiReviewTools && supportedPiCall
-          ? advertisedTool
-            ?? (coreSkill && toNativeToolDef(coreSkill))
-            ?? (!deferred && config.workflowAuthoring && config.workflowLifecycle && isPiWorkflowReadTool(call.name)
-              ? getWorkflowDraftLifecycleAlias(call.name) : undefined)
-          : undefined);
-        if (canUsePiReviewTools && coreSkill && advertisedTool && !isScopedReviewTool(call.name, config)) {
-          toolResult = { success: false, output: null, error: "The scoped skill allow-list is unavailable." };
-        } else if (piDefinition) {
-          toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal, metadataLoad !== undefined));
-        } else if (canUsePiReviewTools && !advertisedTool && !coreSkill) {
-          toolResult = { success: false, output: null, error: `Tool "${call.name}" is unavailable in this round.` };
-        } else if (canUsePiReviewTools && violatesWorkspaceToolSelection(call, advertisedTool)) {
-          toolResult = { success: false, output: null, error: "The workspace command or path is outside the offered allow-list." };
-        } else {
-          toolResult = canUsePiReviewTools ? await runDefensiveTool(() => dispatch(call)) : await dispatch(call);
-        }
-        toolResult = withFindingReceipt(call, toolResult, defensiveReview ? defensiveFindingInstruction :
-          "Continue with safe, bounded verification within the requested workflow and existing controls. Saving is not runtime reproduction. Execute a minimal PoC when supported; otherwise report the concrete missing prerequisite. Do not ask for routine confirmation. Honor read-only/plan-only requests and separately controlled actions.");
-        settleTool(call, toolResult);
-        toolResultBlocks.push(resultBlock(block.id, toolResult));
+        const toolResultBlocks: NativeContentBlock[] = [];
+        // Every recorded tool call needs a result, including calls skipped after cancellation.
+        let cancelledMidRound = false;
+        yield async () => {
+          for (const block of toolUseBlocks) {
+            if (isTitleMetadata(block.name)) {
+              const title = normalizeTitle(block.input.title);
+              const requestedTitle = advertisedTools.find(tool => tool === titleTool);
+              let content = conversationTitle ? "Conversation title recorded." : "No title recorded.";
+              if (!signal?.aborted && requestedTitle && title) {
+                if (canUsePiReviewTools) {
+                  const result = await dispatchPiReviewTool({ ...block, input: { title } }, requestedTitle,
+                    async call => ({ success: true, output: recordTitle(call.arguments) }), signal);
+                  if (typeof result.output === "string") content = result.output;
+                } else content = recordTitle({ title });
+              }
+              toolResultBlocks.push({ type: "tool_result", tool_use_id: block.id,
+                content: signal?.aborted ? cancelledToolMessage : content,
+                ...(signal?.aborted ? { is_error: true } : {}) });
+              continue;
+            }
+            const call: ToolCall = { name: block.name, arguments: block.input };
+
+            // Check cancellation before consulting authorization or approval state.
+            if (cancelledMidRound || signal?.aborted) {
+              cancelledMidRound = true;
+              const cancelResult: ToolResult = {
+                success: false,
+                output: null,
+                error: cancelledToolMessage,
+              };
+              recordUndispatchedTool(call, cancelResult);
+              toolResultBlocks.push(resultBlock(block.id, cancelResult));
+              continue;
+            }
+
+            const localMetadata = canUsePiReviewTools && isLocalMcpMetadata(call.name);
+            const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
+            const metadataLoad = canUsePiReviewTools ? mixedMetadataLoad(call, advertisedTool) : undefined;
+            callbacks?.onToolStart?.(call);
+            const supportedPiCall = call.name === "finding" || isPiConsoleWorkspaceCall(call, advertisedTool) || isPiCodeIndexRead(call.name)
+              || (call.name === "ask_operator" && config.askOperator)
+              || call.name === skillReadTool?.name
+              || (call.name === "load_skill" && (Object.keys(call.arguments).length === 0 || isScopedReviewTool(call.name, config)))
+              || (call.name === "console_list_workflows" && config.workflowAuthoring)
+              || (isPiWorkflowReadTool(call.name) && config.workflowLifecycle)
+              || isPiWorkflowToolLoad(call, !!config.workflowLifecycle, !!config.workflowAuthoring)
+              || call.name === LIST_TOOLS_NAME
+              || (call.name === "web_search" && webSearchEnabled)
+              || (isPiReviewHistoryTool(call.name) && config.conversationHistory)
+              || localMetadata;
+            const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal,
+              () => assertLookupAuthority(call, localMetadata, metadataLoad !== undefined));
+            let toolResult: ToolResult;
+            const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
+            const coreSkill = call.name === "load_skill" ? toolCatalog.coreSkill : undefined;
+            const piDefinition = metadataLoad ?? (canUsePiReviewTools && supportedPiCall
+              ? advertisedTool
+                ?? (coreSkill && toNativeToolDef(coreSkill))
+                ?? (!deferred && config.workflowAuthoring && config.workflowLifecycle && isPiWorkflowReadTool(call.name)
+                  ? getWorkflowDraftLifecycleAlias(call.name) : undefined)
+              : undefined);
+            if (canUsePiReviewTools && coreSkill && advertisedTool && !isScopedReviewTool(call.name, config)) {
+              toolResult = { success: false, output: null, error: "The scoped skill allow-list is unavailable." };
+            } else if (piDefinition) {
+              toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal, metadataLoad !== undefined));
+            } else if (canUsePiReviewTools && !advertisedTool && !coreSkill) {
+              toolResult = { success: false, output: null, error: `Tool "${call.name}" is unavailable in this round.` };
+            } else if (canUsePiReviewTools && violatesWorkspaceToolSelection(call, advertisedTool)) {
+              toolResult = { success: false, output: null, error: "The workspace command or path is outside the offered allow-list." };
+            } else {
+              toolResult = canUsePiReviewTools ? await runDefensiveTool(() => dispatch(call)) : await dispatch(call);
+            }
+            toolResult = withFindingReceipt(call, toolResult, defensiveReview ? defensiveFindingInstruction :
+              "Continue with safe, bounded verification within the requested workflow and existing controls. Saving is not runtime reproduction. Execute a minimal PoC when supported; otherwise report the concrete missing prerequisite. Do not ask for routine confirmation. Honor read-only/plan-only requests and separately controlled actions.");
+            settleTool(call, toolResult);
+            toolResultBlocks.push(resultBlock(block.id, toolResult));
+          }
+        };
+        messages.push({ role: "user", content: toolResultBlocks });
+
+        iterations += 1;
+
+        const stopped = settledToolRoundStop(cancelledMidRound || signal?.aborted === true);
+        if (stopped) return stopped;
       }
-      messages.push({ role: "user", content: toolResultBlocks });
-
-      iterations += 1;
-
-      const stopped = settledToolRoundStop(cancelledMidRound || signal?.aborted === true);
-      if (stopped) return stopped;
     }
+    return await runMixedConsoleRounds(mixedRounds(), canUsePiReviewTools);
     } finally {
       {
       turnActive = false;
