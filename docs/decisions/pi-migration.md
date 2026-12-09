@@ -171,3 +171,5 @@ The Linux ARM64 release artifact completed a live GPT-6 Luna committed diff scan
 A second Linux ARM64 committed diff rehearsal paired the current standalone CLI with Foxguard 0.14.3 from a cached ARM64 image. The report recorded Foxguard in the pre-pass, zero leads, the exact base and head, one of one files reviewed by Pi, and complete GPT-6 Luna usage of 479 tokens at $0.0000759. Tracked source remained unchanged.
 
 A completed local pinned Pi batch can be resumed with its original source selection after provider credentials are removed. The CLI checks the saved plan before requiring a model connection. Packaged Linux ARM64 qualification persisted a live GPT-6 Luna diff review at 473 tokens and $0.0000749, then resumed it in a network-disabled container. Resume kept the scan ID, full file coverage, and historical spend, and recorded zero current requests and zero new spend. The database and reports were outside the checkout, which stayed clean.
+
+At `be046b681`, all 208 CLI scan, Pi source review, and attached Pi batch regression cases passed after the offline resume change.
