@@ -50,7 +50,7 @@ pub use crate::rules::taint_engine::{NodeMatcher, TaintFinding, TaintSpec};
 use tree_sitter::Node;
 
 mod guards;
-use guards::{rewrites_positional_parameters, scope_guard_clears};
+use guards::{rewrites_positional_parameters, scope_guard_clears, ResolvedPaths};
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
@@ -68,14 +68,32 @@ pub fn analyze_tree(
     // Scope 1: the top-level program body (statements not inside any function).
     let mut top_state = TaintState::default();
     seed_parameter_sources(root, spec, &mut top_state);
-    walk_scope(root, source, spec, &mut top_state, &mut findings, true);
+    let mut top_resolved = ResolvedPaths::default();
+    walk_scope(
+        root,
+        source,
+        spec,
+        &mut top_state,
+        &mut top_resolved,
+        &mut findings,
+        true,
+    );
 
     // Scope 2..n: each function body, analyzed independently.
     collect_function_defs(root, &mut |func| {
         if let Some(body) = func.child_by_field_name("body") {
             let mut state = TaintState::default();
             seed_parameter_sources(func, spec, &mut state);
-            walk_scope(body, source, spec, &mut state, &mut findings, false);
+            let mut resolved = ResolvedPaths::default();
+            walk_scope(
+                body,
+                source,
+                spec,
+                &mut state,
+                &mut resolved,
+                &mut findings,
+                false,
+            );
         }
     });
 
@@ -365,6 +383,7 @@ fn walk_scope(
     source: &str,
     spec: &TaintSpec,
     state: &mut TaintState,
+    resolved: &mut ResolvedPaths,
     findings: &mut Vec<TaintFinding>,
     skip_functions: bool,
 ) {
@@ -382,11 +401,16 @@ fn walk_scope(
     };
 
     // A fail-closed allowlist / fixed-prefix guard directly in the scope body.
-    let guard_clears = scope_guard_clears(node, source, spec);
+    let guard_clears = scope_guard_clears(node, source, spec, resolved);
 
     match node.kind() {
-        "variable_assignment" => handle_assignment(node, source, spec, state),
+        "variable_assignment" => {
+            handle_assignment(node, source, spec, state);
+            resolved.assigned(node, source);
+        }
+        "for_statement" => resolved.looped(node, source),
         "command" => {
+            resolved.written_by_command(node, source);
             // `read VAR` / `mapfile VAR` reads untrusted stdin into VAR. When the
             // spec lists the builtin as a source, taint the variables it writes
             // before treating the node as a possible sink.
@@ -403,7 +427,15 @@ fn walk_scope(
 
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        walk_scope(child, source, spec, state, findings, skip_functions);
+        walk_scope(
+            child,
+            source,
+            spec,
+            state,
+            resolved,
+            findings,
+            skip_functions,
+        );
     }
 
     if let Some(variable) = release_version_guard {
@@ -1072,5 +1104,118 @@ remove_known() {
         let src =
             "f() {\n  [[ \"$1\" == /tmp/x/* && \"$1\" != *..* ]] || exit 1\n  curl \"$1\"\n}\n";
         assert_eq!(run(src, &ssrf_spec()).len(), 1);
+    }
+
+    // ── realpath / readlink -f followed by a fixed-prefix check (#1045 item 3) ──
+
+    #[test]
+    fn realpath_then_prefix_check_clears_path_taint() {
+        for src in [
+            "f() {\n  p=$(realpath -- \"$1\")\n  case \"$p\" in /safe/dir/*) ;; *) return 1 ;; esac\n  rm -- \"$p\"\n}\n",
+            "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+            "f() {\n  local p\n  p=\"$(readlink -f -- \"$1\")\"\n  [[ \"$p\" == /safe/* ]] || exit 1\n  cat \"$p\"\n}\n",
+            "f() {\n  local p=$(readlink -f \"$1\")\n  if [[ \"$p\" != /safe/* ]]; then exit 1; fi\n  cp \"$p\" /tmp/out\n}\n",
+            "f() {\n  p=`realpath -m \"$1\"` || return 1\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+            "f() {\n  p=$(readlink -fq \"$1\")\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+            "p=$(realpath \"$1\")\n[[ \"$p\" == /safe/* ]] || exit 1\nrm -- \"$p\"\n",
+        ] {
+            assert_eq!(path_findings(src), 0, "{src}");
+        }
+    }
+
+    #[test]
+    fn realpath_without_a_prefix_check_still_reports() {
+        for src in [
+            "f() {\n  p=$(realpath -- \"$1\")\n  rm -- \"$p\"\n}\n",
+            "f() {\n  p=$(readlink -f \"$1\")\n  rm -- \"$p\"\n}\n",
+        ] {
+            assert_eq!(path_findings(src), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn realpath_with_the_check_on_another_variable_still_reports() {
+        for src in [
+            "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$q\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+            "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$1\" == /safe/* ]] || return 1\n  rm -- \"$1\"\n}\n",
+        ] {
+            assert_eq!(path_findings(src), 1, "{src}");
+        }
+    }
+
+    #[test]
+    fn non_anchored_or_weak_checks_on_a_resolved_path_still_report() {
+        for guard in [
+            // substring, not a prefix
+            "[[ \"$p\" == *safe/dir/* ]] || return 1",
+            "[[ \"$p\" == *\"/safe/\"* ]] || return 1",
+            "[[ \"$p\" =~ /safe/ ]] || return 1",
+            "case \"$p\" in */safe/*) ;; *) return 1 ;; esac",
+            // no trailing slash: /safe-evil/x passes
+            "[[ \"$p\" == /safe* ]] || return 1",
+            // the prefix sits in a variable
+            "[[ \"$p\" == \"$BASE\"/* ]] || return 1",
+            // the reject branch does not stop
+            "[[ \"$p\" == /safe/* ]] || echo bad",
+        ] {
+            let src = format!("f() {{\n  p=$(realpath -- \"$1\")\n  {guard}\n  rm -- \"$p\"\n}}\n");
+            assert_eq!(path_findings(&src), 1, "{guard}");
+        }
+    }
+
+    #[test]
+    fn readlink_without_canonicalize_or_with_rewritten_output_still_reports() {
+        for resolver in [
+            // follows one link only, and `..` stays
+            "readlink \"$1\"",
+            "readlink -- \"$1\"",
+            "readlink -n \"$1\"",
+            // lexical only: a symlink inside the prefix still escapes
+            "realpath -s \"$1\"",
+            "realpath --no-symlinks \"$1\"",
+            // relative output cannot match an absolute prefix and is not a proof
+            "realpath --relative-to=/ \"$1\"",
+            // two operands, a pipeline and an unknown command
+            "realpath \"$1\" \"$2\"",
+            "realpath \"$1\" | head -n1",
+            "dirname \"$1\"",
+        ] {
+            let src = format!(
+                "f() {{\n  p=$({resolver})\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}}\n"
+            );
+            assert_eq!(path_findings(&src), 1, "{resolver}");
+        }
+        // text around the substitution is not the resolver's output
+        let prefixed = "f() {\n  p=\"x$(realpath \"$1\")\"\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n";
+        assert_eq!(path_findings(prefixed), 1);
+    }
+
+    #[test]
+    fn a_resolved_path_is_forgotten_after_another_write() {
+        for between in [
+            "p=\"$2\"",
+            "p=\"$p/../x\"",
+            "read -r p",
+            "if [ -n \"$X\" ]; then p=\"$2\"; fi",
+            "for p in \"$2\"; do :; done",
+        ] {
+            let src = format!(
+                "f() {{\n  p=$(realpath -- \"$1\")\n  {between}\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}}\n"
+            );
+            assert_eq!(path_findings(&src), 1, "{between}");
+        }
+        // an assignment in one branch is not proof that every path resolved
+        let conditional = "f() {\n  if [ -n \"$X\" ]; then p=$(realpath -- \"$1\"); else p=\"$1\"; fi\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n";
+        assert_eq!(path_findings(conditional), 1);
+        let reverse = "f() {\n  if [ -n \"$X\" ]; then p=\"$1\"; else p=$(realpath -- \"$1\"); fi\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n";
+        assert_eq!(path_findings(reverse), 1);
+    }
+
+    #[test]
+    fn a_resolved_path_prefix_never_clears_command_execution_or_ssrf() {
+        let eval = "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$p\" == /safe/* ]] || exit 1\n  eval \"$p\"\n}\n";
+        assert_eq!(run(eval, &command_injection_spec()).len(), 1);
+        let url = "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$p\" == /safe/* ]] || exit 1\n  curl \"$p\"\n}\n";
+        assert_eq!(run(url, &ssrf_spec()).len(), 1);
     }
 }
