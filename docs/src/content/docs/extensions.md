@@ -103,9 +103,9 @@ Set `ZERO_SANDBOX`, for example `env ZERO_SANDBOX=require 0`:
 
 ### Node scripts and servers
 
-For `node` 20 or later, 0 also passes `--permission`. It is the only layer on Windows and where bubblewrap cannot start. Node cannot block the network, so `require` still refuses without an OS sandbox.
+For `node` 20 or later, 0 also passes `--permission`. It is the only layer where no OS sandbox starts. Node cannot block the network, so `require` still refuses without an OS sandbox.
 
-0 refuses launchers it cannot wrap safely: wrappers such as `sudo`, `timeout` or `xargs` around `node`, shells given `-c`, interpreters given inline code, and flags that change node's permissions (`--allow-*`, `--no-permission`, `--env-file`, `LD_*`, `DYLD_*`). Start node directly, or set `ZERO_SANDBOX_NODE_PERMISSION=off`. On Windows, 0 also uses a Win32 Job Object for process-tree, child-count, and memory limits; `ZERO_SANDBOX=require` still refuses on Windows because network and filesystem ACLs are not enforced.
+0 refuses launchers it cannot wrap safely: wrappers such as `sudo`, `timeout` or `xargs` around `node`, shells given `-c`, interpreters given inline code, and flags that change node's permissions (`--allow-*`, `--no-permission`, `--env-file`, `LD_*`, `DYLD_*`). Start node directly, or set `ZERO_SANDBOX_NODE_PERMISSION=off`.
 
 ### Sandbox your own MCP servers
 
@@ -131,7 +131,9 @@ A sandboxed entry needs `cwd` (its read-only folder). It applies whatever `ZERO_
 
 ### What the sandbox does not do
 
-It is not a container or VM, and does not cover commands the model writes itself: a script with network can send out anything it can read. macOS uses deprecated `sandbox-exec`, Linux uses `bwrap` (user namespaces), and Windows uses a Win32 Job Object (`kill-on-close`, `ActiveProcessLimit=1` when `process` is off, and `ZERO_SANDBOX_MEMORY_MB` when set) without network filtering, filesystem ACLs, or `programs` enforcement, so `ZERO_SANDBOX=require` refuses there.
+It is not a container or VM, and does not cover commands the model writes itself: a script with network can send out anything it can read. macOS uses deprecated `sandbox-exec`, Linux uses `bwrap` (user namespaces), and Windows uses a fresh AppContainer per run inside a Win32 Job Object.
+
+On Windows the AppContainer can read the extension folder, declared read paths, the folder of each allowed program, and what Windows lets every app package read (the Windows and Program Files folders). It writes only to its scratch folder and declared write paths. 0 grants its SID on those paths for the run and removes the grants afterwards; a grant left by a killed run names a SID no later run gets. `network: false` gives no network at all; `network: true` allows internet and private network but never loopback, so a server that talks to `localhost` does not work there. The Job Object adds `kill-on-close`, `ActiveProcessLimit=1` when `process` is off, and the CPU limit. Windows refuses a `programs` list and a host allowlist.
 
 ## Connect a service
 

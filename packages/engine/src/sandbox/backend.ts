@@ -6,7 +6,8 @@
  *                         refuse to run when no backend works.
  *   ZERO_SANDBOX=off      run as before, no sandbox.
  *
- * Backends: macOS `sandbox-exec` (Seatbelt, deprecated by Apple but present) and Linux `bwrap`. Nothing here claims more
+ * Backends: macOS `sandbox-exec` (Seatbelt, deprecated by Apple but present), Linux `bwrap`, and on Windows a per-run
+ * AppContainer inside a Job Object (windows.ts). Nothing here claims more
  * than the generated profile and arguments do; see the tests for what was observed.
  */
 import { spawnSync } from "node:child_process";
@@ -87,7 +88,7 @@ export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, st
   const psPath = h.platform === "win32" && h.exists(systemPs) ? systemPs : null;
   if (psPath) {
     const r = h.probe(psPath, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
-    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (Win32 Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe present but not usable here: ${r.detail}` };
+    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (AppContainer: file and network isolation; Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe present but not usable here: ${r.detail}` };
   }
   const dockerPath = whichIn("docker", h.pathEnv, h.exists);
   const docker: ToolStatus = dockerPath ? { present: true, path: dockerPath, detail: "found (0 does not use it for extensions)" } : missing("docker not found");
@@ -101,7 +102,7 @@ export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, st
 export const resetSandboxDetection = (): void => { cached = undefined; };
 
 const positiveInt = (raw: string | undefined, max: number): number | undefined => { const n = Number(raw); return raw && Number.isInteger(n) && n > 0 && n <= max ? n : undefined; };
-/** Optional limits from the environment. CPU seconds work on macOS and Linux; the memory limit only on Linux (macOS does not enforce it). */
+/** Optional limits from the environment. CPU seconds work on macOS, Linux and Windows (Job Object); the memory limit only on Linux (macOS does not enforce it). */
 export function sandboxLimits(env: Readonly<Record<string, string | undefined>> = process.env, platform: NodeJS.Platform = process.platform): ResolvedSandbox["limits"] {
   const cpuSeconds = positiveInt(env.ZERO_SANDBOX_CPU_SECONDS, 86_400);
   const memoryMb = platform === "linux" ? positiveInt(env.ZERO_SANDBOX_MEMORY_MB, 1_048_576) : undefined;
@@ -196,22 +197,15 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   if (m.mode === "off") return allowlistAsked ? noEnforcer("ZERO_SANDBOX=off applies no sandbox") : { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
   if (!req.decl && m.mode === "auto") return allowlistAsked ? noEnforcer("the extension has no sandbox block, so nothing would enforce it") : { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
   const detected = options.status ?? detectSandbox(undefined, env);
-  // Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
-  // It does NOT enforce network filtering, filesystem ACLs, or declared programs.
-  // ZERO_SANDBOX=require must refuse unconditionally on Windows.
-  if (detected.backend === "windows" && m.mode === "require") {
-    return { kind: "refused", error: "ZERO_SANDBOX=require but the Windows Job Object sandbox cannot enforce network filtering, filesystem ACLs, or declared programs. Refusing instead of running with a weaker sandbox. Set ZERO_SANDBOX=auto to run with Job Object limits only." };
-  }
-  // The Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
-  // It cannot enforce which programs a sandboxed process may start, so a declared `programs` list
-  // would be unenforced: refuse instead of running with a weaker sandbox.
+  // The Windows AppContainer limits files and network, and the Job Object limits child processes, but nothing
+  // limits which programs a process with `process` may start, so a declared `programs` list would be unenforced.
   if (detected.backend === "windows" && (req.decl ?? DEFAULT_DECL).programs.length > 0) {
-    return { kind: "refused", error: `cannot start ${req.label}: it declares programs it may start, but the Windows Job Object cannot enforce program restrictions. Refusing instead of running with an unenforced program list.` };
+    return { kind: "refused", error: `cannot start ${req.label}: it declares programs it may start, but the Windows sandbox cannot limit which programs start. Refusing instead of running with an unenforced program list.` };
   }
   if (allowlistAsked && detected.backend !== "bwrap") {
     return noEnforcer(
       detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace"
-        : detected.backend === "windows" ? "Windows Job Object does not enforce network filtering or a host allowlist; the allowlist needs Linux bubblewrap with a network namespace"
+        : detected.backend === "windows" ? "the Windows AppContainer only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace"
         : `no sandbox backend is available (${detected.reason}); node's permission layer cannot enforce a host list`,
     );
   }

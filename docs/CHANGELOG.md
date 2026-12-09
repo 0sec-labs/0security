@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- **BREAKING:** Windows extension scripts and MCP servers with a `sandbox` block now run in a fresh AppContainer inside the Job Object (#962). Who is affected: on Windows, such a process can no longer read outside its extension folder, declared paths, program folders and system folders, write outside its scratch folder and declared write paths, or use the network with `network: false`; with `network: true` it still cannot reach loopback. `ZERO_SANDBOX=require` now works on Windows, and `ZERO_SANDBOX_CPU_SECONDS` applies there too. What to do: declare the paths and network the extension needs, or set `ZERO_SANDBOX=off` where you accept the risk.
 - `redteam evals --filter-failing <run|previous>` re-runs only the failed or inconclusive cells of a saved eval run, and `--filter-pattern <regex>` keeps cases by id.
 - Output `transform` (trim, lowercase, uppercase, strip-code-fences, regex, json-path; no eval) on targets and cases for `redteam evals`, applied before assertions.
 - `redteam evals --validate` is an offline doctor: unset environment variable names, missing script files and interpreters, command folders, dataset and cap problems and a large matrix, without calling a target.
