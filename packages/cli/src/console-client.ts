@@ -83,7 +83,7 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   }
   const abort = new AbortController();
   const localModels = options.localModel && remoteRegistry
-    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal, additionalModel: options.localRelayModel })
+    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal, firstSessionModel: options.localRelayModel })
     : undefined;
   return {
     async request(method, path, body, signal) {

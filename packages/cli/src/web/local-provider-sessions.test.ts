@@ -1,17 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import { LocalProviderSessions } from "./local-provider-sessions.js";
-import type { createLocalProviderRelay } from "./local-provider-relay.js";
+import type { createLocalProviderRelay, LocalProviderRelayOptions } from "./local-provider-relay.js";
 
-function fixture() {
+function fixture(firstSessionModel?: string) {
   const order: string[] = [];
   const relays: Array<Awaited<ReturnType<typeof createLocalProviderRelay>>> = [];
-  const createRelay = vi.fn(async () => {
+  const createRelay = vi.fn(async (_options: LocalProviderRelayOptions) => {
     const relay = { grant: { id: `grant-${relays.length}`, epoch: "epoch", provider: "chatgpt-codex" as const, models: ["local-model"], model: "local-model", expiresAt: new Date(Date.now() + 60000).toISOString() }, info: { providerId: "chatgpt-codex", model: "local-model" } as ConsoleRuntimeSnapshot, status: () => ({ phase: "registered" as const, lastPollAt: null, seenRequests: 0, activeRequests: 0, bytesForwarded: 0 }), start: vi.fn(() => { order.push("start"); }), close: vi.fn(async () => { order.push("close"); }) };
     relays.push(relay); order.push("grant"); return relay;
   });
   const registry = { handshake: vi.fn(), request: vi.fn(async (_backend: string, _path: string, _options: unknown) => { order.push("remote"); return Response.json({ session: { id: "chat" } }); }) };
-  const service = new LocalProviderSessions({ registry, createRelay });
+  const service = new LocalProviderSessions({ registry, createRelay, firstSessionModel });
   return { service, registry, relays, createRelay, order };
 }
 
@@ -24,6 +24,17 @@ describe("trusted local provider session orchestration", () => {
     expect(f.registry.request).toHaveBeenCalledWith("remote", "/api/console/sessions", expect.objectContaining({ method: "POST", body: expect.objectContaining({ costCeilingUsd: 0.05, modelSource: { kind: "local", grantId: "grant-0" }, runtime: { model: "local-model", providerId: "chatgpt-codex" } }) }));
     expect(JSON.stringify(result)).not.toContain("grant-0");
     await f.service.dispose();
+  });
+  it("grants the extra model only to the first session, including concurrent creation", async () => {
+    const f = fixture("triage-model");
+    f.registry.request.mockResolvedValueOnce(Response.json({ session: { id: "plan" } }));
+    try {
+      await Promise.all([f.service.create("remote", {}), f.service.create("remote", {})]);
+      expect(f.createRelay).toHaveBeenNthCalledWith(1, expect.objectContaining({ additionalModel: "triage-model" }));
+      expect(f.createRelay.mock.calls[1]?.[0]).not.toHaveProperty("additionalModel");
+    } finally {
+      await f.service.dispose();
+    }
   });
   it("rejects browser-supplied grants and foreign workspace/session configuration before touching local credentials", async () => {
     const f = fixture();
