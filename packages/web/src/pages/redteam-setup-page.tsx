@@ -32,7 +32,8 @@ export function RedteamSetupPage() {
   const config = useRedteamConfig();
   const initialOutput = useRedteamOutput();
   const options = useBuilderOptions();
-  const loaded = useLoadedConfig(config);
+  // A new file named by ?output= starts empty; otherwise the form opens ?config= or the default redteam.yaml.
+  const loaded = useLoadedConfig(config, Boolean(config) || !initialOutput);
   const save = useBuilderSave();
   const preview = useBuilderPreview();
   const navigate = useNavigate();

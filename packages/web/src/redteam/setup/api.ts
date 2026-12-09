@@ -25,8 +25,8 @@ export function useBuilderOptions() {
   });
 }
 
-/** An existing config as form state; disabled without `config`. A missing file (404) is not an error: the form starts empty. */
-export function useLoadedConfig(config: string | undefined) {
+/** An existing config as form state (`config`, else the default redteam.yaml). A missing file (404) is not an error: the form starts empty. */
+export function useLoadedConfig(config: string | undefined, enabled = true) {
   const { client } = useBackendApi();
   return useQuery({
     queryKey: queryKeys.redteamSetupLoad(client.backendId, config ?? ""),
@@ -35,7 +35,7 @@ export function useLoadedConfig(config: string | undefined) {
       if (response.status === 404) return null;
       return readJson<LoadedConfig>(response);
     },
-    enabled: Boolean(config),
+    enabled,
     staleTime: Infinity,
     retry: false,
   });

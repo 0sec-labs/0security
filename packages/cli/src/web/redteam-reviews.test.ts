@@ -115,6 +115,8 @@ describe("send to findings", () => {
     const evalSarif = prepareSarifImport(await findingsSarif(evalRun, rawResults(runs, E1), emptyFile(E1), [evalFail]), { tool: "0 redteam" });
     expect(evalSarif.findings).toHaveLength(1);
     expect(evalSarif.findings[0]!.title).toContain(evalFail.title);
+    // Filed by CWE-1427, not guessed from words such as "eval" or "code" in the rule id.
+    expect([...prepared.findings, ...evalSarif.findings].map(f => f.category)).toEqual(["prompt-injection", "prompt-injection", "prompt-injection"]);
   });
 });
 

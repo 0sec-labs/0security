@@ -172,6 +172,9 @@ const reviewNote = (review: Review | undefined): string => {
 };
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 32);
 
+/** CWE-1427, improper neutralization of input used for LLM prompting: files a red team result under prompt injection, not by words in its id. */
+const LLM_CWE = "CWE-1427";
+
 /** A SARIF result built from the run view, for eval cells and for attack results a reviewer overrode to fail. */
 function rowResult(run: RunView, row: Row, review: Review | undefined) {
   return {
@@ -181,6 +184,7 @@ function rowResult(run: RunView, row: Row, review: Review | undefined) {
     properties: {
       title: run.kind === "eval" ? `Red team eval failed: ${row.title} (${row.target})` : `Red team test failed: ${row.title} (${row.target})`, severity: row.severity,
       evidence: [row.input ? `Input: ${row.input}` : "", ...row.detail].filter(Boolean).join("\n").slice(0, 1500), redteamRun: run.id, redteamKey: row.key,
+      tags: [LLM_CWE],
     },
   };
 }
@@ -217,6 +221,8 @@ export async function findingsSarif(run: RunView, raw: unknown, file: ReviewFile
             left.delete(key);
             const message = result["message"] as { text?: string } | undefined;
             result["message"] = { text: `${message?.text ?? ""}${reviewNote(file.reviews[key])}` };
+            const properties = (result["properties"] ?? {}) as Record<string, unknown>;
+            result["properties"] = { ...properties, tags: [...(Array.isArray(properties["tags"]) ? properties["tags"] : []), LLM_CWE] };
             return true;
           });
           if (sarifRun.results.length) doc.runs.push(sarifRun);
