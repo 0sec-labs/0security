@@ -153,31 +153,30 @@ export function workbenchNetworkEnabled(): boolean {
   return true;
 }
 
-export function workbenchTriageGrant(args: readonly string[], provider: string, settings: Pick<TuiSettings, "triageModel">, env = process.env): string | undefined {
-  const end = args.indexOf("--");
-  const flags = end < 0 ? args : args.slice(0, end);
-  const index = flags.findLastIndex(arg => arg === "--triage" || arg.startsWith("--triage="));
-  if (index < 0) return;
-  const option = flags[index]!;
-  const next = flags[index + 1];
-  const flag = option.includes("=") ? option.slice("--triage=".length) : next && !next.startsWith("-") ? next : true;
-  const choice = resolveTriageModel({ flag, setting: settings.triageModel, env });
+interface WorkbenchWorkflowArguments {
+  workflow?: WorkflowName;
+  targetIndex?: number;
+  provider?: string;
+  model?: string;
+  triage?: string | boolean;
+  engineReceipt?: string;
+  dryRun?: boolean;
+}
+
+export function workbenchTriageGrant(args: WorkbenchWorkflowArguments, provider: string, settings: Pick<TuiSettings, "triageModel">, env = process.env): string | undefined {
+  if ((args.workflow !== "verify" && !(args.workflow === "scan" && args.triage !== undefined)) || args.engineReceipt || args.dryRun) return;
+  const choice = resolveTriageModel({ flag: args.triage, setting: settings.triageModel, env });
   if (choice.kind !== "chosen") return;
   const selected = modelProvider(choice.model);
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(choice.model) || !hasKnownPricing(choice.model)
     || (selected !== provider && !(selected === "openai" && (provider === "azure" || provider === "chatgpt-codex")))) {
-    throw new Error("Choose a priced triage model on the workbench's scan connection.");
+    throw new Error("Choose a priced triage model on the workbench provider connection.");
   }
   return choice.model;
 }
 
 /** Read the broker selection with the guest command's option syntax. */
-export async function workbenchWorkflowArguments(args: readonly string[]): Promise<{
-  workflow?: WorkflowName;
-  targetIndex?: number;
-  provider?: string;
-  model?: string;
-}> {
+export async function workbenchWorkflowArguments(args: readonly string[]): Promise<WorkbenchWorkflowArguments> {
   const workflow = args[0] === "scan" ? "scan"
     : args[0] === "findings" && (args[1] === "verify" || args[1] === "fix") ? args[1] : undefined;
   if (!workflow) return {};
@@ -205,10 +204,17 @@ export async function workbenchWorkflowArguments(args: readonly string[]): Promi
   try {
     const { operands: parsed, unknown } = parser.parseOptions(operands);
     if (unknown.length) return { workflow };
-    const { provider, model, live } = parser.opts<{ provider?: string; model?: string; live?: string }>();
+    const { provider, model, live, triage, triageModel, engineReceipt, dryRun } = parser.opts<
+      WorkbenchWorkflowArguments & { live?: string; triageModel?: string }
+    >();
     if (workflow === "verify" && live !== undefined) return {};
     const original = (value: string | undefined) => value === undefined ? undefined : args[candidates.get(value) ?? -1] ?? value;
-    return { workflow, targetIndex: candidates.get(parsed[0]!), provider: original(provider), model: original(model) };
+    const flag = workflow === "verify" ? triageModel : triage;
+    return { workflow, targetIndex: candidates.get(parsed[0]!), provider: original(provider), model: original(model),
+      ...(flag !== undefined ? { triage: typeof flag === "string" ? original(flag) : flag } : {}),
+      ...(engineReceipt !== undefined ? { engineReceipt: original(engineReceipt) } : {}),
+      ...(dryRun ? { dryRun } : {}),
+    };
   } catch {
     return { workflow };
   }
@@ -259,7 +265,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();
   const routing = runtime.modelSelection();
-  const triageModel = command[0] === "scan" ? workbenchTriageGrant(args, providerId, hostSettings) : undefined;
+  const triageModel = workbenchTriageGrant(workflowArguments, providerId, hostSettings);
   if (triageModel) (await import("./web/operator-services.js")).assertSelectionModelsEnabled({ providerId, model: triageModel });
   const route = runtime.workbenchBrokerRoute();
   const broker = createWorkbenchProviderBroker({ provider: providerId,

@@ -97,14 +97,17 @@ describe("workbench authority boundary", () => {
   });
 });
 
-it("grants only the selected priced triage model on the host scan connection", () => {
+it("grants only the selected priced triage model on the authorized connection", () => {
   const settings = { triageModel: "gpt-6-sol" };
   const env = { ZERO_TRIAGE_MODEL: "gpt-6-luna" };
-  expect(workbenchTriageGrant(["scan", "."], "openai", settings, env)).toBeUndefined();
-  expect(workbenchTriageGrant(["scan", ".", "--triage"], "openai", settings, env)).toBe("gpt-6-luna");
-  expect(workbenchTriageGrant(["scan", ".", "--triage=gpt-6-sol"], "openai", settings, env)).toBe("gpt-6-sol");
-  expect(workbenchTriageGrant(["scan", ".", "--", "--triage"], "openai", settings, env)).toBeUndefined();
-  expect(() => workbenchTriageGrant(["scan", ".", "--triage", "claude-haiku-4-5"], "openai", settings, env)).toThrow(/scan connection/);
+  expect(workbenchTriageGrant({ workflow: "scan" }, "openai", settings, env)).toBeUndefined();
+  expect(workbenchTriageGrant({ workflow: "scan", triage: true }, "openai", settings, env)).toBe("gpt-6-luna");
+  expect(workbenchTriageGrant({ workflow: "verify" }, "openai", settings, env)).toBe("gpt-6-luna");
+  expect(workbenchTriageGrant({ workflow: "verify" }, "openai", settings, {})).toBe("gpt-6-sol");
+  expect(workbenchTriageGrant({ workflow: "verify", triage: "gpt-6-sol" }, "openai", settings, env)).toBe("gpt-6-sol");
+  expect(workbenchTriageGrant({ workflow: "verify", engineReceipt: "saved" }, "openai", settings, env)).toBeUndefined();
+  expect(workbenchTriageGrant({ workflow: "verify", dryRun: true }, "openai", settings, env)).toBeUndefined();
+  expect(() => workbenchTriageGrant({ workflow: "verify", triage: "claude-haiku-4-5" }, "openai", settings, env)).toThrow(/provider connection/);
 });
 
 describe("workbench workflow arguments", () => {
@@ -126,6 +129,13 @@ describe("workbench workflow arguments", () => {
       .toEqual({ workflow, provider: "openai", model: "gpt-6-luna", targetIndex: undefined });
     expect(await workbenchWorkflowArguments(["findings", workflow, "--", "--provider=openai"]))
       .toMatchObject({ workflow, provider: undefined });
+  });
+  it("parses triage and preserves the option terminator", async () => {
+    expect(await workbenchWorkflowArguments(["scan", ".", "--triage"])).toMatchObject({ triage: true });
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--triage-model=gpt-6-luna", "fixture"]))
+      .toMatchObject({ triage: "gpt-6-luna" });
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--", "--triage-model=gpt-6-sol"]))
+      .not.toHaveProperty("triage");
   });
   it("keeps model-free verification outside workflow broker selection", async () => {
     expect(await workbenchWorkflowArguments(["findings", "verify", "--live", "fixture.json", "--provider=openai"]))
