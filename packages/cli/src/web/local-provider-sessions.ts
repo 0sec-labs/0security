@@ -8,7 +8,7 @@ const runtimeSchema = z.object({ providerId: z.string().min(1).max(256).optional
 const createSchema = z.object({ workflowId: z.string().min(1).max(128).optional(), title: z.string().max(200).optional(), costCeilingUsd: z.number().positive().max(1000).optional(), role: z.enum(["discovery", "attack", "verify", "report", "audit", "review"]).optional(), autonomyMode: z.string().optional(), runtime: runtimeSchema.optional(), findingId: z.string().max(256).optional(), findingIntent: z.enum(["investigate", "verify", "draft_fix", "impact"]).optional() }).strict();
 type Relay = Awaited<ReturnType<typeof createLocalProviderRelay>>;
 interface Managed { owner: string; relay: Relay; selection: ConsoleRuntimeSelection; configuring: boolean }
-interface LocalProviderSessionsOptions { registry: RelayRegistry; signal?: AbortSignal; firstSessionModel?: string; createRelay?: (options: LocalProviderRelayOptions) => Promise<Relay> }
+interface LocalProviderSessionsOptions { registry: RelayRegistry; signal?: AbortSignal; createRelay?: (options: LocalProviderRelayOptions) => Promise<Relay> }
 
 /** Local ownership map contains capabilities; none of its grant IDs are browser input. */
 export class LocalProviderSessions {
@@ -16,10 +16,7 @@ export class LocalProviderSessions {
   private lifetime = new AbortController();
   private creating = 0;
   private reconnecting = new Set<string>();
-  private nextAdditionalModel: string | undefined;
-  constructor(private readonly options: LocalProviderSessionsOptions) {
-    this.nextAdditionalModel = options.firstSessionModel;
-  }
+  constructor(private readonly options: LocalProviderSessionsOptions) {}
   private key(backendId: string, sessionId: string) { return JSON.stringify([backendId, sessionId]); }
   private signal() { return this.options.signal ? AbortSignal.any([this.lifetime.signal, this.options.signal]) : this.lifetime.signal; }
   private assertBackend(backendId: string) { if (!resourceId.safeParse(backendId).success || backendId === "local") throw new LocalProviderSessionError("Choose a registered remote host."); this.signal().throwIfAborted(); }
@@ -30,14 +27,12 @@ export class LocalProviderSessions {
     if (!value?.session || !resourceId.safeParse(value.session.id).success) throw new LocalProviderSessionError("The remote host returned an invalid conversation.", 502);
     return value.session;
   }
-  async create(backendId: string, input: unknown, ownerId = "local"): Promise<{ session: DesktopConsoleSession }> {
+  async create(backendId: string, input: unknown, ownerId = "local", additionalModel?: string): Promise<{ session: DesktopConsoleSession }> {
     this.assertBackend(backendId);
     const parsed = createSchema.safeParse(input);
     if (!parsed.success) throw new LocalProviderSessionError("Invalid remote conversation configuration; model grants are issued locally.");
     if (this.sessions.size + this.creating >= 32) throw new LocalProviderSessionError("Close a local model connection before creating another remote conversation.", 429);
     this.creating++;
-    const additionalModel = this.nextAdditionalModel;
-    this.nextAdditionalModel = undefined;
     let relay: Relay | undefined;
     try {
       relay = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection: parsed.data.runtime, ...(additionalModel ? { additionalModel } : {}), signal: this.signal() });

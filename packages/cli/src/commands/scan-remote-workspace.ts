@@ -79,7 +79,7 @@ export async function scanRemoteWorkspace(
     : undefined;
   const triageModel = triage?.kind === "chosen" ? triage.model : undefined;
   const interrupt = trapInterrupts(undefined, () => triageCancellation.abort());
-  const client = await deps.open(options.localModel && triageModel ? { ...options, localRelayModel: triageModel } : options).catch(error => { interrupt.dispose(); throw error; });
+  const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
@@ -106,7 +106,10 @@ export async function scanRemoteWorkspace(
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const title = `Scan ${target}`;
-    const createReviewSession = () => client.request("POST", "/api/console/sessions", { title, runtime, costCeilingUsd: budget });
+    const sessionConfig = { title, runtime, costCeilingUsd: budget };
+    const createReviewSession = () => client.request("POST", "/api/console/sessions", sessionConfig);
+    const createTriageSession = () => triageModel && client.createTriageSession
+      ? client.createTriageSession(sessionConfig, triageModel) : createReviewSession();
     const planningOnly = (options.resume !== undefined || options.batches !== "off")
       && client.createPlanningSession && await client.supportsCapability?.("source-review-model-free-planning-v1");
     const configureSession = async (created: unknown) => {
@@ -119,9 +122,9 @@ export async function scanRemoteWorkspace(
       }
       return id;
     };
-    const planSessionId = await configureSession(planningOnly ? await client.createPlanningSession!(title) : await createReviewSession());
+    const planSessionId = await configureSession(planningOnly ? await client.createPlanningSession!(title) : await createTriageSession());
     if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal,
-      ...(planningOnly ? { openTriageSession: async () => configureSession(await createReviewSession()) } : {}) })) return;
+      ...(planningOnly ? { openTriageSession: async () => configureSession(await createTriageSession()) } : {}) })) return;
     if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     if (planningOnly) await client.request("POST", `/api/console/sessions/${planSessionId}/delete`, {}).catch(() => undefined);

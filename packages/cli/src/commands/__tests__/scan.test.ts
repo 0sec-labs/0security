@@ -853,13 +853,14 @@ describe("bounded committed-source scan", () => {
     const scope = scoped ? join(folder(), "scope.md") : undefined;
     if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
     const config = { computer: "attached", dbPath, ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, localModel: true, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
-    vi.spyOn(f.deps, "open");
     const createPlanningSession = vi.fn((title: string) => f.client.request("POST", "/api/console/sessions", { title }));
-    Object.assign(f.client, { createPlanningSession });
+    const createTriageSession = vi.fn((body: unknown, _model: string) => f.client.request("POST", "/api/console/sessions", body));
+    Object.assign(f.client, { createPlanningSession, createTriageSession });
 
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     expect(createPlanningSession).toHaveBeenCalledOnce();
-    if (scoped) expect(f.deps.open).toHaveBeenCalledWith(expect.objectContaining({ localRelayModel: "gpt-6-luna" }));
+    if (scoped) expect(createTriageSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtime: expect.any(Object) }), "gpt-6-luna");
+    else expect(createTriageSession).not.toHaveBeenCalled();
     const report = JSON.parse(String(f.out[0]));
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

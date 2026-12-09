@@ -3,7 +3,7 @@ import type { ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import { LocalProviderSessions } from "./local-provider-sessions.js";
 import type { createLocalProviderRelay, LocalProviderRelayOptions } from "./local-provider-relay.js";
 
-function fixture(firstSessionModel?: string) {
+function fixture() {
   const order: string[] = [];
   const relays: Array<Awaited<ReturnType<typeof createLocalProviderRelay>>> = [];
   const createRelay = vi.fn(async (_options: LocalProviderRelayOptions) => {
@@ -11,7 +11,7 @@ function fixture(firstSessionModel?: string) {
     relays.push(relay); order.push("grant"); return relay;
   });
   const registry = { handshake: vi.fn(), request: vi.fn(async (_backend: string, _path: string, _options: unknown) => { order.push("remote"); return Response.json({ session: { id: "chat" } }); }) };
-  const service = new LocalProviderSessions({ registry, createRelay, firstSessionModel });
+  const service = new LocalProviderSessions({ registry, createRelay });
   return { service, registry, relays, createRelay, order };
 }
 
@@ -25,13 +25,13 @@ describe("trusted local provider session orchestration", () => {
     expect(JSON.stringify(result)).not.toContain("grant-0");
     await f.service.dispose();
   });
-  it("grants the extra model only to the first session, including concurrent creation", async () => {
-    const f = fixture("triage-model");
+  it("grants the extra model only to the scoring session, including concurrent creation", async () => {
+    const f = fixture();
     f.registry.request.mockResolvedValueOnce(Response.json({ session: { id: "plan" } }));
     try {
-      await Promise.all([f.service.create("remote", {}), f.service.create("remote", {})]);
-      expect(f.createRelay).toHaveBeenNthCalledWith(1, expect.objectContaining({ additionalModel: "triage-model" }));
-      expect(f.createRelay.mock.calls[1]?.[0]).not.toHaveProperty("additionalModel");
+      await Promise.all([f.service.create("remote", {}), f.service.create("remote", {}, "local", "triage-model")]);
+      expect(f.createRelay.mock.calls[0]?.[0]).not.toHaveProperty("additionalModel");
+      expect(f.createRelay).toHaveBeenNthCalledWith(2, expect.objectContaining({ additionalModel: "triage-model" }));
     } finally {
       await f.service.dispose();
     }

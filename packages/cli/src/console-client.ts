@@ -17,10 +17,11 @@ export interface ConsoleClient {
   attachedEngineId?(): Promise<string | undefined>;
   releaseLocalModel?(sessionId: string): Promise<void>;
   createPlanningSession?(title: string): Promise<unknown>;
+  createTriageSession?(body: unknown, model: string): Promise<unknown>;
   dispose(): void | Promise<void>;
 }
 export interface ConsoleTransportOptions {
-  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string; localModel?: boolean; localRelayModel?: string;
+  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string; localModel?: boolean;
 }
 interface Registry {
   handshake?(id: string): Promise<{ handshake?: BackendHandshake }>;
@@ -85,20 +86,24 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   }
   const abort = new AbortController();
   const localModels = options.localModel && remoteRegistry
-    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal, firstSessionModel: options.localRelayModel })
+    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal })
     : undefined;
+  const createRelayedSession = async (sessions: NonNullable<typeof localModels>, body: unknown, signal: AbortSignal, additionalModel?: string) => {
+    signal.throwIfAborted();
+    const input = body as { runtime?: { providerId?: string } };
+    const result = await sessions.create(backendId, { ...input, runtime: { ...input.runtime, providerId: input.runtime?.providerId ?? "openai" } }, undefined, additionalModel);
+    if (signal.aborted) {
+      await sessions.release(backendId, result.session.id);
+      signal.throwIfAborted();
+    }
+    return result;
+  };
   return {
     async request(method, path, body, signal) {
       const requestSignal = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal;
       requestSignal.throwIfAborted();
       if (localModels && method === "POST" && path === "/api/console/sessions") {
-        const input = body as { runtime?: { providerId?: string } };
-        const result = await localModels.create(backendId, { ...input, runtime: { ...input.runtime, providerId: input.runtime?.providerId ?? "openai" } });
-        if (requestSignal.aborted) {
-          await localModels.release(backendId, result.session.id);
-          requestSignal.throwIfAborted();
-        }
-        return result;
+        return createRelayedSession(localModels, body, requestSignal);
       }
       const value = await readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: requestSignal, timeoutMs: 30_000 }));
       const sessionAction = localModels && method === "POST"
@@ -124,7 +129,10 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     async attachedEngineId() {
       return (await registry.handshake?.(backendId))?.handshake?.engineId;
     },
-    ...(localModels ? { releaseLocalModel: (sessionId: string) => localModels.release(backendId, sessionId) } : {}),
+    ...(localModels ? {
+      releaseLocalModel: (sessionId: string) => localModels.release(backendId, sessionId),
+      createTriageSession: (body: unknown, model: string) => createRelayedSession(localModels, body, abort.signal, model),
+    } : {}),
     dispose() {
       abort.abort();
       if (localModels) return localModels.dispose().finally(() => registry.dispose());
