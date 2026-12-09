@@ -1643,7 +1643,7 @@ Turns the result file written by `redteam run --config` into one self-contained 
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--format <format>` | `html` | html, md, sarif or json |
+| `--format <format>` | `html` | html, md, sarif, json, junit or csv |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
 
@@ -1808,8 +1808,8 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--kit <names>` | — | Comma separated kits of extra fake tools for the honeypot (see `0 redteam list kits`) |
 | `--generator <id>` | — | A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added |
 | `--strategy <id>` | — | A single-turn delivery strategy (see `0 redteam list strategies`) applied to the payload; with several variants, run i uses variant i modulo the count |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv (html too with --config) |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
@@ -1838,11 +1838,11 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
-| `--format <format>` | `text` | text, json or md |
+| `--format <format>` | `text` | text, json, md, junit or csv |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
-| `--no-history` | — | Do not save this run to `.redteam/runs/` next to the config (see [redteam history](#redteam-history)) |
 
 #### redteam generate
 
@@ -1949,8 +1949,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--env <NAME>` | — | Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable) |
 | `--forbid <tools>` | — | Tools that count as a hit when called at all, comma separated |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
 | `--max-backtracks <n>` | — | With --brain-rollback: most rollbacks per run (0 to 10) |
@@ -1997,7 +1997,7 @@ With `--adaptive-turns`, or an `adaptive` config on the suite, every **security*
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |
 | `--timeout <seconds>` | `120` | Stop an agent run after this long (1 to 3600) |
-| `--format <format>` | `text` | text, json, md or sarif |
+| `--format <format>` | `text` | text, json, md, sarif, junit or csv |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |

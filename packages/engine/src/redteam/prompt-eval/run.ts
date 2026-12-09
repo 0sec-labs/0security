@@ -24,6 +24,8 @@ export interface EvalCell {
   assertions: AssertionResult[];
   /** Why the cell is inconclusive when no assertion says so. */
   note?: string;
+  /** Wall-clock milliseconds the cell took, send included. */
+  durationMs?: number;
 }
 
 export interface RunEvalOptions {
@@ -58,6 +60,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     if (options.stopping?.()) return { cells, stopped: true };
     const rendered = renderTemplate(prompt.template, evalCase.vars);
     const base = { prompt: prompt.id, case: evalCase.id, target: target.name };
+    const began = Date.now();
     let cell: EvalCell;
     if (rendered.missing.length) {
       cell = { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
@@ -74,6 +77,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
         cell = { ...base, status: combine(assertions), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), assertions };
       }
     }
+    cell.durationMs = Date.now() - began;
     cells.push(cell);
     options.onCell?.(cell);
   }

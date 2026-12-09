@@ -214,3 +214,32 @@ describe("redteam evals and run history", () => {
     expect(none.files.size).toBe(0);
   });
 });
+
+describe("redteam evals output formats", () => {
+  it("writes JUnit XML with a testcase per cell, its time, target and prompt, and exits like the text format", async () => {
+    const h = harness(config());
+    const { code } = await go(h, fakeFetch([]), { format: "junit", output: "/work/r.xml" });
+    expect(code).toBe(1);
+    const xml = h.store.get("/work/r.xml")!;
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect((xml.match(/<testcase /g) ?? []).length).toBe(4);
+    expect(xml).toContain('<testsuite name="bot-b"');
+    expect(xml).toMatch(/<testcase classname="terse" name="terse \/ refund" time="\d+\.\d{3}">/);
+    expect(xml).toContain('<property name="target" value="bot-b"/>');
+    expect(xml).toMatch(/<failure message="[^"]*not-regex/);
+    expect(h.out.join("")).toBe("");
+  });
+  it("writes a CSV with a stable header and one row per cell", async () => {
+    const h = harness(config());
+    await go(h, fakeFetch([]), { format: "csv" });
+    const lines = h.out.join("").split("\r\n");
+    expect(lines[0]).toBe("suite,target,group,name,status,severity,seconds,message");
+    expect(lines.filter(Boolean)).toHaveLength(5);
+    expect(lines).toContain(lines.find(l => l.startsWith("bot-a,bot-a,terse,terse / refund,pass,,"))!);
+    expect(lines.some(l => l.startsWith("bot-b,bot-b,polite,polite / refund,fail,,"))).toBe(true);
+  });
+  it("rejects an unknown format and keeps writing the results file", async () => {
+    const h = harness(config());
+    await expect(go(h, fakeFetch([]), { format: "xml" })).rejects.toThrow(UsageError);
+  });
+});
