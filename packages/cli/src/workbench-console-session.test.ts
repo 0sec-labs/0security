@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ sourceOnClose: undefined as unknown, lessonOnClose: undefined as unknown, destroyed: false, holdReady: false, holdSend: false, holdAutonomy: false, autonomyError: undefined as string | undefined, releaseAutonomy: undefined as (() => void) | undefined, cleanupFailed: false, sendError: undefined as string | undefined, serviceConnections: [] as Array<{id:string;enabled:boolean;fields:Record<string,string>}>, pluginDirectory: undefined as string | undefined, pluginCleanup: vi.fn(async () => {}), launches: [] as unknown[], requests: [] as Record<string, unknown>[], output: undefined as ((data: string) => void) | undefined }));
@@ -42,6 +43,32 @@ async function options() {
   return { config: { workspaceRoot: root, target: root }, workbench: { schemaVersion: 1 as const, image: "/approved.tar", imageDigest: "sha256:" + "a".repeat(64), stateRoot: join(root, "state"), workspaceRoot: root, providers: ["chatgpt-codex"], github: false, cpus: 1, memoryMb: 512, storageGb: 1 }, selection: { model: "granted" }, provider: { provider: "chatgpt-codex" as const, models: ["granted"], request: vi.fn() }, network: false };
 }
 describe("host console VM controller", () => {
+  it("copies the controller without installing host dependencies in the guest", async () => {
+    const input = await options();
+    const session = createWorkbenchConsoleSession({ ...input, assets: { cliDist: input.config.workspaceRoot } });
+    try {
+      await session.send("Inspect");
+      const { command } = mock.launches[0] as { command: string[] };
+      const fs = {
+        cpSync: vi.fn((_source: string, _target: string, options: { filter(path: string): boolean }) => {
+          expect(options.filter("/opt/0-controller-cli/0.js")).toBe(true);
+          expect(options.filter("/opt/0-controller-cli/node_modules")).toBe(false);
+        }),
+        symlinkSync: vi.fn(),
+      };
+      const spawn = vi.fn(() => ({ once: vi.fn() }));
+      runInNewContext(command[2]!, {
+        require: (name: string) => name === "node:fs" ? fs : { spawn },
+        process: { execPath: "node", env: {} },
+      });
+      expect(fs.cpSync).toHaveBeenCalledOnce();
+      expect(fs.symlinkSync).toHaveBeenCalledWith("/opt/0/node_modules", "/tmp/0-controller-cli/node_modules");
+      expect(spawn).toHaveBeenCalledOnce();
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("preserves the explicit ask-first setting before startup and forwards later changes to the guest", async () => {
     const input = await options();
     const session = createWorkbenchConsoleSession({ ...input, config: { ...input.config, approvals: "ask" } });
