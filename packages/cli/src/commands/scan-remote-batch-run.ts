@@ -12,7 +12,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -78,12 +78,13 @@ export async function runRemoteWorkspaceBatches(input: {
   }
   const score = options.triage !== undefined && options.resume === undefined;
   const min = score ? triageMin(options) : 0;
+  const protectLeads = score && min > 0 && options.prepass !== "off" && !options.triageSkipHighRisk;
   if (score) {
     if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_CAPABILITY)) throw new UsageError("Update the selected engine to use remote-only triage.");
     const selection = resolveTriageModel({ flag: options.triage, setting: loadGlobalSettings().triageModel, env: process.env });
     if (selection.kind === "chosen") throw new UsageError("Remote-only triage currently uses the engine's selected scan model.");
-    if (min > 0 && options.prepass !== "off" && !options.triageSkipHighRisk) {
-      throw new UsageError("Remote-only triage with the prepass enabled currently supports ordering only. Omit --triage-min to keep every unit.");
+    if (protectLeads && !await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY)) {
+      throw new UsageError("Update the selected engine to protect static scanner leads during triage, or omit --triage-min to keep every unit.");
     }
   }
   assertLocalEngineAvailable(options.dbPath);
@@ -176,7 +177,11 @@ export async function runRemoteWorkspaceBatches(input: {
             : AbortSignal.timeout(Math.max(1, ctx.deadline - Date.now()));
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${route}/source-review/batch-triage`,
-            { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min, skipHighRisk: options.triageSkipHighRisk === true }, signal,
+            { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+              skipHighRisk: options.triageSkipHighRisk === true, ...(protectLeads ? {
+                prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
+                  ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },
+              } : {}) }, signal,
           ));
           if (interrupt.requested()) return true;
           if (!triage.ok) deps.err(`Remote triage failed (${triage.reason}, $${triage.spentUsd.toFixed(4)} spent). Reviewing every unit.`);

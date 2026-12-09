@@ -370,6 +370,27 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])("protects static leads from triage skips (scanner completed: %s)", async completed => {
+    const { managed, fetch, workspacePath, head } = fixture();
+    vi.spyOn(prepass, "runPrePass").mockImplementation(async folder => {
+      expect(readFileSync(join(folder, "review.ts"), "utf8")).toContain("retentionDays");
+      return completed ? {
+        tools: ["foxguard"], total: 1,
+        leads: [{ path: "review.ts", ruleId: "retention-review", title: "Check retention", severity: "medium" }],
+      } as Awaited<ReturnType<typeof prepass.runPrePass>> : undefined;
+    });
+    if (completed) fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":0}]'));
+    const result = await scoreConsoleSourceBatches(managed, {
+      selection: { version: 1, mode: "on", batchSize: 1 }, head, budgetUsd: 0.03, min: 1, skipHighRisk: false, prepass: {},
+    }, { sourceReviewWorkspace: workspacePath });
+    if (completed) {
+      expect(result).toMatchObject({ ok: true, calls: 1, decisions: [{ score: 0, skipped: false, kept: "pre-pass lead" }] });
+    } else {
+      expect(result).toMatchObject({ ok: false, calls: 0, spentUsd: 0 });
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  });
+
   it("plans a pinned PR across batches and admits only files in that diff", async () => {
     const { managed, fetch, workspacePath, git, head: base } = fixture();
     writeFileSync(join(workspacePath, "route-a.ts"), "app.get('/a', () => 'a');\n");

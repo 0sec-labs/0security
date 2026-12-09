@@ -1,4 +1,5 @@
 import { UNIT_KINDS } from "@0/engine";
+import { SCANNERS } from "@0/engine/shared";
 import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
@@ -51,8 +52,14 @@ export const remoteBatchTriageInput = z.object({
   budgetUsd: z.number().finite().positive(),
   min: z.number().int().min(0).max(3),
   skipHighRisk: z.boolean(),
+  prepass: z.object({
+    scanners: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length)
+      .refine(ids => new Set(ids).size === ids.length).optional(),
+    engineRulesDigest: engineRulesDigest.optional(),
+  }).strict().optional(),
 }).strict();
 
+export const REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY = "source-review-remote-batch-triage-prepass-v1";
 export const REMOTE_BATCH_TRIAGE_CAPABILITY = "source-review-remote-batch-triage-v1";
 
 const triageUsage = { spentUsd: z.number().finite().nonnegative(), calls: z.number().int().nonnegative() };

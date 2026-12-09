@@ -1,11 +1,14 @@
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches, type InventoryUnit } from "@0/engine";
+import { DEFAULT_SCANNERS } from "@0/engine/shared";
+import { checkRulesScanners } from "../scan-rules.js";
+import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
 import { cleanPinnedHead, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
-import { MAX_PINNED_TRIAGE_BYTES, triageUnits } from "../scan-triage.js";
+import { MAX_PINNED_TRIAGE_BYTES, triageUnits, type TriageLead } from "../scan-triage.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime, configuredEngineRulesDigest } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
@@ -82,13 +85,26 @@ export async function scoreConsoleSourceBatches(
   const request = remoteBatchTriageInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
-  const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk } = request.data;
+  const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk, prepass } = request.data;
   if (!workspacePath || !runtime || !costCeilingUsd || budgetUsd > Math.min(costCeilingUsd, options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Remote batch triage requires a bounded workspace and model budget.", 403);
   }
   const plan = await planConsoleSourceBatches(managed, selection, options);
   if (plan.mode !== "batched" || plan.head !== head || plan.base !== base) {
     throw new ConsoleGatewayError("The pinned source changed before triage.", 409);
+  }
+  const scanners = prepass?.scanners ?? [...DEFAULT_SCANNERS];
+  if (prepass?.scanners?.some(id => !(options.sourceReviewScanners ?? DEFAULT_SCANNERS).includes(id))) {
+    throw new ConsoleGatewayError("The engine operator did not allow a requested static scanner.", 403);
+  }
+  const rules = prepass && selection.engineRules ? [...(options.sourceReviewRules ?? [])] : [];
+  if (prepass && (prepass.engineRulesDigest !== plan.engineRulesDigest
+      || (rules.length && configuredEngineRulesDigest(rules) !== prepass.engineRulesDigest))) {
+    throw new ConsoleGatewayError("The engine custom rules changed since this batch was planned.", 409);
+  }
+  if (rules.length) {
+    try { checkRulesScanners(scanners, "auto"); }
+    catch { throw new ConsoleGatewayError("Select Semgrep or OpenGrep to use the engine's custom rule pack.", 403); }
   }
   const current = () => managed.status === "ready" && managed.runtime === runtime && managed.executionEpoch === executionEpoch
     && managed.costCeilingUsd === costCeilingUsd && managed.workspacePath === workspacePath && !managed.turn
@@ -102,17 +118,37 @@ export async function scoreConsoleSourceBatches(
   const modelName = bounded.resolvedModel();
   const deadline = Date.now() + 25_000;
   const cancellation = new AbortController();
-  const callSignal = signal ? AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
+  const timeLimit = AbortSignal.timeout(25_000);
+  const callSignal = AbortSignal.any(signal ? [signal, cancellation.signal, timeLimit] : [cancellation.signal, timeLimit]);
   managed.sourceReviewAbort = cancellation;
   try {
+    const readSource = (paths: readonly string[]) => {
+      if (callSignal.aborted || !current() || realpathSync.native(workspacePath) !== workspacePath) {
+        throw new Error("The engine workspace changed or triage was cancelled.");
+      }
+      return readPinnedCommitText(workspacePath, head, paths, MAX_PINNED_TRIAGE_BYTES);
+    };
+    const leads: TriageLead[] = [];
+    if (prepass) {
+      const incomplete = { ok: false as const, reason: "The engine could not complete the static prepass for triage", spentUsd: 0, calls: 0 };
+      try {
+        for (const batch of plan.batches) {
+          const paths = [...new Set(batch.units.filter(unit => !ids || ids.has(unit.id)).flatMap(unit => unit.files ?? [unit.path]))];
+          if (!paths.length) continue;
+          const captured = await readSource(paths);
+          if (captured.size !== paths.length || callSignal.aborted) return incomplete;
+          const files = [...captured].map(([path, content]) => ({ path, content }));
+          const result = await scanPinnedPrepass({ head, base, files }, callSignal, scanners, rules);
+          if (!result || result.tools.length !== scanners.length || scanners.some(id => !result.tools.includes(id))) return incomplete;
+          leads.push(...result.leads.filter(lead => lead.path !== undefined && captured.has(lead.path)));
+        }
+        if (prepass.engineRulesDigest && configuredEngineRulesDigest(rules) !== prepass.engineRulesDigest) return incomplete;
+      } catch { return incomplete; }
+    }
     const model = directTriageModel({}, modelName, deadline, async () => bounded, undefined, callSignal);
     const result = await triageUnits({
       units, folder: workspacePath, min, skipHighRisk,
-      leads: [], model, modelName, budgetUsd, signal: callSignal, deadline,
-      readSource: paths => {
-        if (!current() || realpathSync.native(workspacePath) !== workspacePath) throw new Error("The engine workspace changed.");
-        return readPinnedCommitText(workspacePath, head, paths, MAX_PINNED_TRIAGE_BYTES);
-      },
+      leads, model, modelName, budgetUsd, signal: callSignal, deadline, readSource,
     });
     if (!current()) throw new ConsoleGatewayError("The engine workspace changed during triage.", 409);
     return result;

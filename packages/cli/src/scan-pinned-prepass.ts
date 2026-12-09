@@ -36,11 +36,16 @@ export async function withPinnedPrepassSource<T>(source: PinnedScanSource, scan:
 }
 
 /** Scan the exact regular blobs approved for the model with repository scanner config disabled. */
-export async function runPinnedPrepass(
+export function scanPinnedPrepass(
   source: PinnedScanSource, signal?: AbortSignal, scanners = parseScannerList(undefined), rules: string[] = [],
+): Promise<PrePassLeads | undefined> {
+  return withPinnedPrepassSource(source, folder =>
+    runPrePass(folder, scanners, rules, { signal, timeoutSeconds: 10, repoIgnores: false }));
+}
+
+export async function runPinnedPrepass(
+  source: PinnedScanSource, signal?: AbortSignal, scanners?: string[], rules?: string[],
 ): Promise<{ tools: string[]; leads: PinnedPrepassLead[] }> {
-  return withPinnedPrepassSource(source, async folder => {
-    const prepass = await runPrePass(folder, scanners, rules, { signal, timeoutSeconds: 10, repoIgnores: false });
-    return { tools: prepass?.tools ?? [], leads: scopedPrepassLeads(source, prepass) };
-  });
+  const prepass = await scanPinnedPrepass(source, signal, scanners, rules);
+  return { tools: prepass?.tools ?? [], leads: scopedPrepassLeads(source, prepass) };
 }
