@@ -23,18 +23,22 @@ restore() {
 }
 mv node_modules node_modules.release-build
 trap restore EXIT
-cp "$BIN" "$smoke_dir/0"
+smoke_name=0
+case "$BIN" in
+  *.exe) smoke_name=0.exe ;;
+esac
+cp "$BIN" "$smoke_dir/$smoke_name"
 # A release binary can be launched from inside any source checkout. Its
 # embedded UI must win over an unrelated stale workspace build.
 mkdir -p "$smoke_dir/packages/web/dist"
 printf '<html><body>stale checkout dashboard</body></html>' > "$smoke_dir/packages/web/dist/index.html"
 (
   cd "$smoke_dir"
-  ./0 --version
-  ./0 --help | grep -q "AI security agents for code, dependencies"
+  "./$smoke_name" --version
+  "./$smoke_name" --help | grep -q "AI security agents for code, dependencies"
   # Run the dashboard from the same empty directory. This must use the
   # manifest embedded by bun-compile, not workspace assets.
-  ./0 --db-path dashboard.db --port 48123 --no-open --ready-json > dashboard.log 2>&1 &
+  "./$smoke_name" --db-path dashboard.db --port 48123 --no-open --ready-json > dashboard.log 2>&1 &
   echo $! > dashboard.pid
 )
 dashboard_pid="$(cat "$smoke_dir/dashboard.pid")"
