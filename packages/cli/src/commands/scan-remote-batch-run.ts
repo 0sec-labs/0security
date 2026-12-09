@@ -24,7 +24,7 @@ export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, b
 
 export async function runRemoteWorkspaceBatches(input: {
   target: string; paths?: string[]; known?: KnownSet; reportPolicy?: Pick<PassContext["extras"], "scope" | "scopeSarifSuppress" | "suppressions">; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
-  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal; triageModel?: string;
+  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal; triageModel?: string; openTriageSession?: () => Promise<string>;
 }): Promise<boolean> {
   const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
@@ -178,17 +178,24 @@ export async function runRemoteWorkspaceBatches(input: {
       const scoringUnits = batches.flatMap(batch => batch.units);
       if (budgetUsd > 0 && scoringUnits.length > 0) {
         const accounting: NonNullable<PassContext["extras"]["triage"]> = {
-          status: "unconfirmed", budgetUsd, reportedSpendUsd: null, reportedCalls: null,
+          status: "failed", budgetUsd, reportedSpendUsd: 0, reportedCalls: 0,
           ...(triageModel ? { model: triageModel } : {}),
         };
         ctx.extras.triage = accounting;
         let accepted: Extract<z.infer<typeof remoteBatchTriageResult>, { ok: true }> | undefined;
+        let triageSessionId: string | undefined;
         try {
+          triageSessionId = await input.openTriageSession?.();
+          const triageRoute = triageSessionId ? `/api/console/sessions/${triageSessionId}` : route;
           const signal = input.triageSignal
             ? AbortSignal.any([input.triageSignal, AbortSignal.timeout(Math.max(1, ctx.deadline - Date.now()))])
             : AbortSignal.timeout(Math.max(1, ctx.deadline - Date.now()));
+          if (interrupt.requested()) return true;
+          accounting.status = "unconfirmed";
+          accounting.reportedSpendUsd = null;
+          accounting.reportedCalls = null;
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
-            "POST", `${route}/source-review/batch-triage`,
+            "POST", `${triageRoute}/source-review/batch-triage`,
             { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
@@ -216,6 +223,8 @@ export async function runRemoteWorkspaceBatches(input: {
         } catch (error) {
           if (interrupt.requested()) return true;
           deps.err(`Remote triage did not return usable decisions (${error instanceof Error ? error.message : String(error)}). Reviewing every unit.`);
+        } finally {
+          if (triageSessionId) await client.request("POST", `/api/console/sessions/${triageSessionId}/delete`, {}).catch(() => undefined);
         }
         if (accepted) {
           accounting.status = "completed";

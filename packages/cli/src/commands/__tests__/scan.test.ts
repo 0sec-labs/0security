@@ -820,6 +820,7 @@ describe("bounded committed-source scan", () => {
         return { plan } as never;
       }
       if (path.endsWith("/batch-triage")) {
+        expect(id).toBe("remote-2");
         expect(scoped || explicitScanner).toBe(true);
         expect(body).toMatchObject(scoped
           ? { selection: { files: ["a.ts", "b.ts"] }, head, min: 0, model: "gpt-6-luna" }
@@ -857,7 +858,7 @@ describe("bounded committed-source scan", () => {
     Object.assign(f.client, { createPlanningSession });
 
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
-    expect(createPlanningSession).toHaveBeenCalledTimes(scoped || explicitScanner ? 0 : 1);
+    expect(createPlanningSession).toHaveBeenCalledOnce();
     if (scoped) expect(f.deps.open).toHaveBeenCalledWith(expect.objectContaining({ localRelayModel: "gpt-6-luna" }));
     const report = JSON.parse(String(f.out[0]));
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
