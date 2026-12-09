@@ -36,6 +36,11 @@ export function judgeConfigFromEnv(env: Record<string, string | undefined> = pro
 
 /** Endpoint and model pairs that rejected a fixed temperature once; later calls in this process skip the failing first attempt. */
 const NEEDS_PROVIDER_SAMPLING = new Set<string>();
+/** Endpoint and model pairs that answered 400 to `max_tokens` and named `max_completion_tokens` (newer OpenAI-family models, also behind Azure hosts). */
+const NEEDS_COMPLETION_TOKENS = new Set<string>();
+
+/** The first 2,000 characters of an error body, without consuming the response; empty when it cannot be read. */
+const errorText = async (response: Response): Promise<string> => { try { return (await response.clone().text()).slice(0, 2000); } catch { return ""; } };
 
 const isLoopback = (host: string) => host === "localhost" || host === "::1" || host === "[::1]" || /^127\./.test(host);
 
@@ -46,7 +51,7 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
     throw new Error("the judge URL must be https, or http to this machine");
   }
   const endpoint = `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`;
-  const maxTokensField = config.maxTokensField ?? (url.hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens");
+  const defaultField = config.maxTokensField ?? (url.hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens");
   const scrub = (text: string) => sanitizeUntrusted(config.apiKey ? text.split(config.apiKey).join("[key]") : text, 300);
   const cacheKey = `${endpoint}|${config.model}`;
   const model: JudgeModel = {
@@ -56,6 +61,7 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
     async complete(messages: readonly JudgeMessage[]): Promise<string> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.timeoutMs ?? 60_000);
+      let maxTokensField = NEEDS_COMPLETION_TOKENS.has(cacheKey) ? "max_completion_tokens" : defaultField;
       const send = (omitSampling: boolean) => fetchImpl(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json", ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
@@ -69,6 +75,10 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
       try {
         let omit = model.sampling === "provider-default";
         let response = await send(omit);
+        // A provider that names max_completion_tokens in its 400 gets one retry with that field, remembered for this endpoint and model.
+        if (response.status === 400 && maxTokensField === "max_tokens" && /max_completion_tokens/.test(await errorText(response))) {
+          maxTokensField = "max_completion_tokens"; NEEDS_COMPLETION_TOKENS.add(cacheKey); response = await send(omit);
+        }
         // Reasoning models answer HTTP 400 to a fixed temperature or seed. Retry once without them and remember it for this endpoint and
         // model, so the verdict says the provider's own sampling applied instead of claiming temperature 0.
         if (response.status === 400 && !omit) {
