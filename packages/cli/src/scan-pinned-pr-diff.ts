@@ -46,8 +46,13 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
         if (!header) return;
         const start = Number(header[1]);
         const count = header[2] === undefined ? 1 : Number(header[2]);
-        // Pure deletions cannot carry a source-backed added-line annotation.
-        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 1 || count < 1 || start + count - 1 > lineCount) return;
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count)) return;
+        // Keep deletion hunks as patch context without giving them a head-line citation.
+        if (count === 0) {
+          if (start > lineCount) return;
+          continue;
+        }
+        if (start < 1 || start + count - 1 > lineCount) return;
         addedLines.push([start, start + count - 1]);
       }
       if (!addedLines.length) return;

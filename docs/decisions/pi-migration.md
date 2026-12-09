@@ -269,3 +269,5 @@ At `31047cf34`, a live GPT-6 Luna partial PR review ran over authenticated loopb
 At `ffd2b3e75`, the packaged macOS ARM64 CLI completed the local matcher-filtered PR review with live GPT-6 Luna. The receipt marked the review partial and recorded the exact base, head, one reviewed file, and one finding on the added line at `settings.ts:1`. It used 1,144 tokens at $0.0003468. Resume with the OpenAI key removed kept the same receipt and finding at zero new cost. The checkout stayed clean.
 
 The shared findings publisher uses `partial-pr` coverage when a Pi source receipt marks a matcher-filtered review. This applies to scan JSON and SARIF, including empty reports and CI jobs that pass `--scan-scope diff`. The published findings retain their original evidence.
+
+Pinned PR reviews accept files containing both added lines and deletion-only hunks. Pi receives the entire bounded patch as context and can cite only added head lines. A file with no added lines still requires the existing review route when it is in scope. The packaged macOS ARM64 full and matcher-filtered PR fixtures both passed with mixed hunks.

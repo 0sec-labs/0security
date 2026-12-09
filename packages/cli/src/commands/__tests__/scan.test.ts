@@ -930,6 +930,26 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(report.threadId, dbPath).sourceReview?.partialPr).toBe(partial ? true : undefined);
   });
 
+  it("reviews mixed addition and removal hunks through Pi with added-line citations only", async () => {
+    const { dir, dbPath, commit } = committed();
+    writeFileSync(join(dir, "app.js"), "export const removed = true;\nexport const context = true;\n");
+    const base = commit();
+    writeFileSync(join(dir, "app.js"), "export const context = true;\nexport const authRequired = false;\n");
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02 }));
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      prDiff: { base, head, files: [{
+        path: "app.js", patch: expect.stringContaining("-export const removed = true;"), addedLines: [[2, 2]],
+      }] },
+    }));
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1 } });
+  });
+
   it("preserves the existing route for a PR that removes a complete file", async () => {
     const { dir, base, dbPath } = committed();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: "ignore" });

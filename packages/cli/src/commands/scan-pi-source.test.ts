@@ -284,7 +284,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([false, true])("report
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   try {
     git("init", "-q", "--template=");
-    await writeFile(join(repo, "app.js"), "export const context = true;\n");
+    await writeFile(join(repo, "app.js"), "export const removed = true;\nexport const context = true;\n");
     git("add", "app.js");
     git("commit", "-qm", "Initial settings");
     const base = git("rev-parse", "HEAD");
@@ -322,6 +322,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([false, true])("report
     expect(body.tools ?? []).toEqual([]);
     const sent = JSON.stringify(body.input);
     expect(sent).toContain("addedLines");
+    expect(sent).toContain("-export const removed = true;");
     expect(sent).toContain("IN_SCOPE_ADVISORY");
     expect(sent).not.toContain("OUTSIDE_SCOPE_ADVISORY");
     expect(sent).not.toContain("UNSELECTED_RELEASE_NOTES");

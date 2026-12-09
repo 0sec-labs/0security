@@ -39,6 +39,7 @@ on:
       - "packages/engine/src/runtime/pi/**"
       - "packages/engine/src/console/turn-engine/**"
       - "packages/cli/src/commands/scan-pi-*.ts"
+      - "packages/cli/src/scan-pinned-pr-diff.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
       - "packages/cli/src/web/console-source-review*.ts"
       - "packages/cli/src/workbench-pinned-source*.ts"
