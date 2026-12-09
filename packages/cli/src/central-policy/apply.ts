@@ -95,7 +95,7 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
   if (!enforced) return options;
   const { effective } = enforced.outcome;
   const cap = enforced.scoped.rules.budgets?.maxFixUsd;
-  const next: FixOptions = { ...options, ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}), ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}) };
+  const next: FixOptions = { ...options, centralPolicyDigest: scopedPolicyDigest(enforced), ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}), ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}) };
   // A variant thread has its own cap; it may not exceed the fix cap either.
   if (cap !== undefined && options.variantBudget !== undefined && Number(options.variantBudget) > cap) next.variantBudget = String(cap);
   const central = enforced.fixPolicy;

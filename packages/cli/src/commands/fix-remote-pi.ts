@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
 import { REMOTE_PI_FIX_CAPABILITY, remotePiFixInput, remotePiFixReceipt, remotePiFixResult } from "../remote-pi-fix.js";
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
@@ -8,14 +9,14 @@ const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSIO
 const response = z.object({ proposal: remotePiFixResult });
 
 export async function proposeFixOnAttachedPi(
-  open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput,
+  open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput & { centralPolicyDigest?: string },
   head: string, payloadDigest: string, signal: AbortSignal, receiptId?: string,
 ): Promise<PiFixOutcome> {
   const deadline = Date.now() + input.timeoutMs;
   const failure = { failed: true, timedOut: false, budgetExhausted: false };
-  const { finding, model, provider, reasoning, budget } = input;
+  const { finding, model, provider, reasoning, budget, centralPolicyDigest } = input;
   const payload = remotePiFixInput.safeParse({
-    head, payloadDigest, timeoutMs: Math.max(1, Math.min(25_000, Math.floor(input.timeoutMs))),
+    head, payloadDigest, centralPolicyDigest, timeoutMs: Math.max(1, Math.min(25_000, Math.floor(input.timeoutMs))),
     finding: {
       id: finding.id, title: finding.title.slice(0, 300), description: finding.description.slice(0, 2500),
       severity: finding.severity, category: finding.category, path: finding.path,
@@ -32,9 +33,10 @@ export async function proposeFixOnAttachedPi(
   const recover = async (connection: ConsoleClient, receipt: string, cancellation: AbortSignal): Promise<PiFixOutcome> => {
     const saved = remotePiFixReceipt.parse(await connection.request("GET",
       `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(receipt)}/source-review/fix-status`, undefined, cancellation));
-    if (saved.workspace !== workspace || saved.findingId !== finding.id || saved.head !== head || saved.payloadDigest !== payloadDigest) {
+    if (saved.workspace !== workspace || saved.findingId !== finding.id || saved.head !== head || saved.payloadDigest !== payloadDigest
+      || saved.centralPolicyDigest !== centralPolicyDigest) {
       return { ...(dispatched ? { ...failure, costUnknown: true as const } : unspent),
-        error: "The retained remediation receipt does not match this finding and pinned workspace." };
+        error: "The retained remediation receipt does not match this finding, pinned workspace, and central policy." };
     }
     return saved.proposal;
   };
@@ -47,6 +49,9 @@ export async function proposeFixOnAttachedPi(
     }
     if (!await client.supportsCapability?.(REMOTE_PI_FIX_CAPABILITY)) {
       return { ...unspent, error: "The selected engine lacks pinned source remediation support." };
+    }
+    if (centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
+      return { ...unspent, error: "The selected engine cannot confirm the CLI's signed central policy." };
     }
     const created = await client.request("POST", "/api/console/sessions", {
       title: "Pinned source remediation", runtime: { model, providerId: provider, reasoningEffort: reasoning }, costCeilingUsd: budget,

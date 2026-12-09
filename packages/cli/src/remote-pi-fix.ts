@@ -6,7 +6,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const path = z.string().min(1).max(300);
 
 export const remotePiFixInput = z.object({
-  head, payloadDigest: digest, timeoutMs: z.number().int().positive().max(25_000),
+  head, payloadDigest: digest, centralPolicyDigest: digest.optional(), timeoutMs: z.number().int().positive().max(25_000),
   finding: z.object({
     id: z.string().min(1).max(256), title: z.string().max(300), description: z.string().max(2500),
     severity: z.string().max(40), category: z.string().max(256), path,
@@ -27,5 +27,5 @@ export const remotePiFixResult = z.object({
 
 export const remotePiFixReceipt = z.object({
   state: z.literal("complete"),
-  workspace: z.string(), findingId: z.string(), head, payloadDigest: digest, proposal: remotePiFixResult,
+  workspace: z.string(), findingId: z.string(), head, payloadDigest: digest, centralPolicyDigest: digest.optional(), proposal: remotePiFixResult,
 });

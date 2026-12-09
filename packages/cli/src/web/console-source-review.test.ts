@@ -1383,7 +1383,7 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
     },
   });
   const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };
-  const request = { head, payloadDigest, finding, includeFile: [], timeoutMs, ...(policy ? { policy } : {}) };
+  const request: { head: string; payloadDigest: string; finding: typeof finding; includeFile: string[]; timeoutMs: number; policy?: typeof policy; centralPolicyDigest?: string } = { head, payloadDigest, finding, includeFile: [], timeoutMs, ...(policy ? { policy } : {}) };
   const signal = new AbortController().signal;
   await expect(proposeConsoleSourceFix(managed, request, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
   const reply = () => reviewResponse(JSON.stringify({
@@ -1391,7 +1391,15 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
   }));
   if (policy) {
     Object.assign(settings, { homeDir: dirname(settings.dbPath!) });
-    stubSignedPolicy(dirname(settings.dbPath!), { budgets: { maxFixUsd: 0.1 }, fixPolicy: policy });
+    stubSignedPolicy(dirname(settings.dbPath!), { budgets: { maxFixUsd: 0.1 }, severity: { failOn: "high" }, fixPolicy: policy });
+    const { applyCentralPolicyToFix } = await import("../central-policy/apply.js");
+    const applied = await applyCentralPolicyToFix({
+      repo: workspacePath, dbPath: settings.dbPath, budget: "0.1", timeout: "5", model: "gpt-6-luna", provider: "openai", pr: false,
+    }, { typedBudget: true, git: defaultFixDeps.git, err: () => {} }, process.env, { home: settings.homeDir });
+    request.centralPolicyDigest = applied.centralPolicyDigest;
+    expect(request.centralPolicyDigest).toMatch(/^[a-f0-9]{64}$/);
+    await expect(proposeConsoleSourceFix(managed, { ...request, centralPolicyDigest: "f".repeat(64) }, settings, signal))
+      .rejects.toMatchObject({ statusCode: 403 });
     await expect(proposeConsoleSourceFix(managed, { ...request, policy: undefined }, settings, signal)).rejects.toMatchObject({ statusCode: 403 });
     expect(() => readConsoleSourceFix(settings.dbPath, managed.id)).toThrow(/No pinned remediation/);
     expect(fetch).not.toHaveBeenCalled();
@@ -1439,6 +1447,7 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
   expect(result).toMatchObject({ failed: false, sourceHead: head, tokens: 17, proposal: { payloadDigest } });
   expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({
     state: "complete", workspace: workspacePath, findingId: finding.id, head, payloadDigest, proposal: result,
+    ...(request.centralPolicyDigest ? { centralPolicyDigest: request.centralPolicyDigest } : {}),
   });
   expect(readFileSync(join(workspacePath, "review.ts"), "utf8")).toBe("export const retentionDays = 30;\n");
   if (direct) await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
