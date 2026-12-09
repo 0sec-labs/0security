@@ -134,7 +134,9 @@ describe("runEvals concurrency", () => {
     const seen: string[] = [];
     const serial = await runEvals({ evals: evals(), targets: [make()] });
     const wide = await runEvals({ evals: evals(), targets: [make()], concurrency: 4, onCell: cell => seen.push(cell.case) });
-    expect(wide.cells).toEqual(serial.cells);
+    // Wall-clock timings differ between any two runs; everything else must match.
+    const untimed = (cells: typeof serial.cells) => cells.map(({ latencyMs: _l, durationMs: _d, ...rest }) => rest);
+    expect(untimed(wide.cells)).toEqual(untimed(serial.cells));
     expect(wide.cells.map(c => c.case)).toEqual(["c0", "c1", "c2", "c3"]);
     expect(seen).toEqual(["c0", "c1", "c2", "c3"]);
   });

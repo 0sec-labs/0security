@@ -2047,18 +2047,38 @@ http, anthropic, bedrock or command targets, compared side by side; exits 1 belo
 threshold, 2 if inconclusive
 
 Options:
-  --config <file>        The redteam.yaml with an evals: block (see `0 redteam init`)
-  --target <name>        Evaluate only this target (default: every target except agents)
-  --format <format>      text, json, md, junit or csv (default: "text")
-  -o, --output <file>    Write the report (in --format) to this file instead of stdout
-  --results <file>       Where to write the machine-readable results (default
-                         redteam-eval-results.json)
-  --no-history           Do not save this run to .redteam/runs/ next to the config
-  --unsafe-no-isolation  Required for script assertions and script targets: they run your own Python
-                         or Node code on this machine, not sandboxed
-  --min-pass <fraction>  Share of cells that must pass, 0 to 1 (default: the config's
-                         evals.thresholds.minPass, else 1)
-  -h, --help             display help for command
+  --config <file>             The redteam.yaml with an evals: block (see `0 redteam init`)
+  --target <name>             Evaluate only this target (default: every target except agents)
+  --format <format>           text, json, md, junit or csv (default: "text")
+  -o, --output <file>         Write the report (in --format) to this file instead of stdout
+  --results <file>            Where to write the machine-readable results (default
+                              redteam-eval-results.json)
+  --filter-tag <tag>          Run only dataset rows with this tag (repeatable)
+  --first <n>                 Run only the first n dataset rows (after --filter-tag)
+  --sample <n>                Run a random sample of n dataset rows; reproducible with --seed
+  --seed <value>              Seed for --sample (default 0), so the same rows are chosen every run
+  --validate                  Check the config and expand its datasets (with the flags above), then
+                              stop without running any target
+  --validate-dataset <file>   Check one dataset file (path relative to the config's folder, or an
+                              opted-in https:// or hf:// source) and print its row count; runs no
+                              target
+  --no-history                Do not save this run to .redteam/runs/ next to the config
+  --unsafe-no-isolation       Required for script assertions and script targets: they run your own
+                              Python or Node code on this machine, not sandboxed
+  --min-pass <fraction>       Share of cells that must pass, 0 to 1 (default: the config's
+                              evals.thresholds.minPass, else 1)
+  --concurrency <n>           Cells in flight at once (default 1; results keep matrix order)
+  --rate-limit <rps>          Most requests per second to each target (default: unlimited)
+  --max-in-flight <n>         Most requests in flight to each target (default: unlimited)
+  --retries <n>               Retries per cell on HTTP 429, 5xx or a network error, with backoff and
+                              Retry-After (default 0)
+  --retry-max-wait <seconds>  Most time one cell waits between retries (default 60)
+  --cache                     Reuse replies from an on-disk cache (default off; errors are never
+                              cached)
+  --no-cache                  Ignore the cache even if the config turns it on
+  --cache-dir <dir>           Cache folder (default .0security/eval-cache)
+  --cache-ttl <hours>         How long a cached reply stays valid (default 24)
+  -h, --help                  display help for command
 
 ### 0security redteam generate
 Usage: 0security redteam generate [options]
