@@ -26,7 +26,7 @@ export function RedteamRunsPage() {
   const setupHref = withConfig("/redteam/setup", config);
   const actions = <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button>;
   return <RedteamFrame>
-    <PageHeader title="Red team" summary={query.data ? <>Runs saved in <code className="font-mono text-xs">{query.data.dir}</code>. Read-only; nothing here starts a run.</> : "Saved red team and eval runs for this project."} actions={actions} />
+    <PageHeader title="Red team" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
@@ -40,13 +40,10 @@ function FirstRun({ data, setupHref }: { data: RunsResponse; setupHref: string }
   const configName = data.configPath || "redteam.yaml";
   return <>
     <EmptyState icon={<CapyShieldIcon />} title="No red team runs yet"
-      body={<>Every <code className="font-mono text-xs">redteam run --config</code> and <code className="font-mono text-xs">redteam evals</code> run is saved to <code className="font-mono text-xs break-all">{data.dir || ".redteam/runs"}</code> and shows up here.</>}
       action={data.configExists ? undefined : <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up {configName.split(/[\\/]/).at(-1)}</Button>} />
     <Card className="gap-3 p-5">
       <p className="text-sm font-medium">Make a first run</p>
-      <p className="text-sm text-muted-foreground-1">{data.configExists ? <>Your config is at <code className="font-mono text-xs break-all">{configName}</code>. Run it from the project folder:</> : <>Write a config first (the setup page, or <code className="font-mono text-xs">0security redteam init</code>), then run it:</>}</p>
       <TextBlock>{`0security redteam run --config ${data.configExists ? configName : "redteam.yaml"}`}</TextBlock>
-      <p className="text-xs text-muted-foreground-2">Add <code className="font-mono">--no-history</code> to a run to keep it out of this list.</p>
     </Card>
     <Skipped data={data} />
   </>;
@@ -77,7 +74,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
       </div>
       <TrendChart runs={shown} config={config} />
     </Card>
-    {data.truncated ? <p role="status" className="text-sm text-muted-foreground-1">More runs exist than are listed; only the newest are shown.</p> : null}
+    {data.truncated ? <p role="status" className="text-sm text-muted-foreground-1">Showing the newest runs only.</p> : null}
     <section aria-label="Runs" className="flex min-w-0 flex-col gap-3">
       <div role="search" className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-48 flex-1">

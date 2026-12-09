@@ -93,7 +93,7 @@ function ResultsTab({ run }: { run: RunView }) {
     <div role="search" className="flex flex-wrap items-center gap-2">
       <Input type="search" aria-label="Search results" placeholder="Search tests, strategies, reasons" autoComplete="off" className="max-w-sm min-w-48 flex-1" value={text} onChange={event => setText(event.target.value)} />
       <Select aria-label="Verdict" className="w-40" value={verdict} onValueChange={value => setVerdict(value as "" | Verdict)} options={options} />
-      <span role="status" className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{rows.length} of {run.rows.length} results · failures first</span>
+      <span role="status" className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{rows.length} of {run.rows.length} results</span>
     </div>
     {rows.length === 0 ? <EmptyState variant="inline" title="No result matches these filters." /> : <Card className="overflow-hidden p-0">
       <Table className="min-w-[760px] table-fixed">
@@ -138,9 +138,8 @@ function ResultsTab({ run }: { run: RunView }) {
 const CONTROL_STATUS: Record<"fail" | "pass" | "untested", Verdict | "untested"> = { fail: "fail", pass: "pass", untested: "untested" };
 
 function FrameworksTab({ run }: { run: RunView }) {
-  if (!run.coverage.length) return <EmptyState variant="inline" title="This run carries no framework tags. Add frameworks to the config (for example OWASP) to see which controls were tested." />;
+  if (!run.coverage.length) return <EmptyState variant="inline" title="No framework tags in this run." />;
   return <div className="flex min-w-0 flex-col gap-3">
-    <p className="text-xs text-muted-foreground-2">The mapping is guidance, not a compliance statement.</p>
     <Card className="overflow-hidden p-0">
       <Table className="min-w-[680px]">
         <TableHeader><TableRow className="hover:bg-transparent">
@@ -167,7 +166,6 @@ function MatrixTab({ run }: { run: RunView }) {
   const targets = matrix.targets.length ? matrix.targets : [""];
   const selected = picked ? cells.get(picked) : undefined;
   return <div className="flex min-w-0 flex-col gap-4">
-    <p className="text-xs text-muted-foreground-2">Cases by prompt and target. Each cell shows its verdict with a shape as well as a colour; pick one to read its assertions and reply.</p>
     <Card className="w-fit max-w-full overflow-hidden p-0">
       <Table className="w-auto">
         <TableHeader>
@@ -217,7 +215,6 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
     <div className="flex flex-wrap items-center gap-3">
       <span className="text-sm text-muted-foreground-1">Baseline</span>
       <Select aria-label="Baseline run" className="w-72" value={baseline ?? ""} onValueChange={choose} options={same.map(item => ({ value: item.id, label: `${displayTime(item.createdAt)} (${item.id.slice(-8)})` }))} />
-      <span className="text-xs text-muted-foreground-2">This run is compared against the baseline, test by test.</span>
     </div>
     {comparison.error ? <ErrorState error={comparison.error} onRetry={() => void comparison.refetch()} />
       : !data ? <LoadingState label="Comparing runs" />
@@ -230,10 +227,10 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
           { label: "Removed", value: data.removed.length },
           { label: "Unchanged", value: data.unchanged },
         ]} />
-        {!data.regressions.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No verdict changed between these runs.</p> : null}
-        <ChangeTable title="Regressions" hint="Not failing in the baseline, failing now (new failing tests included)." changes={data.regressions} kind={run.kind} tone="danger" />
-        <ChangeTable title="Fixes" hint="Failing in the baseline, passing now." changes={data.fixes} kind={run.kind} tone="success" />
-        <ChangeTable title="Other changes" hint="Moves to or from inconclusive." changes={data.otherChanges} kind={run.kind} />
+        {!data.regressions.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No changes.</p> : null}
+        <ChangeTable title="Regressions" changes={data.regressions} kind={run.kind} tone="danger" />
+        <ChangeTable title="Fixes" changes={data.fixes} kind={run.kind} tone="success" />
+        <ChangeTable title="Other changes" changes={data.otherChanges} kind={run.kind} />
         <ChangeTable title="New tests" changes={data.added} kind={run.kind} />
         <ChangeTable title="Removed tests" changes={data.removed} kind={run.kind} />
         <p className="text-xs text-muted-foreground-2"><Link className="underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${data.a.id}`, config)}>Open the baseline run</Link></p>

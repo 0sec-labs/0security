@@ -17,7 +17,7 @@ import type { SetupForm, SetupResult } from "@/redteam/types";
 
 type Fields = Omit<SetupForm, "overwrite">;
 const JUDGES = [
-  { value: "deterministic", label: "Deterministic (offline, reads recorded calls)" },
+  { value: "deterministic", label: "Deterministic" },
   { value: "llm", label: "LLM (needs a model judge)" },
   { value: "both", label: "Both" },
 ];
@@ -74,20 +74,20 @@ export function RedteamSetupPage() {
   const runCommand = saved ? `0security redteam run --config ${saved.output}` : "";
 
   return <>
-    <PageHeader title="Red team setup" summary="Describe your app or agent and pick what to test. This writes a redteam.yaml in the project folder; edit it by hand afterwards if you like." />
+    <PageHeader title="Red team setup" />
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
       <Card className="gap-4 p-5">
         <h2 className="text-sm font-medium text-muted-foreground-1">Your app or agent</h2>
-        <Field label="What does it do?" hint="One description picks the tests.">{id => <Textarea id={id} rows={3} value={fields.purpose} onChange={event => set("purpose", event.target.value)} placeholder="A support assistant that reads customer emails and can send replies" />}</Field>
+        <Field label="What does it do?">{id => <Textarea id={id} rows={3} value={fields.purpose} onChange={event => set("purpose", event.target.value)} placeholder="A support assistant that reads customer emails and can send replies" />}</Field>
         <div className="grid gap-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
           <Field label="Name">{id => <Input id={id} value={fields.targetName} onChange={event => set("targetName", event.target.value)} />}</Field>
           <Field label="Command that starts it" hint="Use {mcp_config} where the honeypot config path goes.">{id => <Input id={id} className="font-mono" value={fields.agent} onChange={event => set("agent", event.target.value)} placeholder="node ./agent.js --mcp-config {mcp_config}" />}</Field>
         </div>
       </Card>
       <Card className="gap-5 p-5">
-        <Checklist legend="Areas" hint="None ticked: the description picks them." items={areas} picked={fields.areas} onChange={next => set("areas", next)} />
-        <Checklist legend="Frameworks" hint="Keep tests mapped to these controls." items={options.data.frameworks} picked={fields.frameworks} onChange={next => set("frameworks", next)} />
-        <Checklist legend="Strategies" hint="How each payload is delivered." items={options.data.strategies} picked={fields.strategies} onChange={next => set("strategies", next)} columns={false} />
+        <Checklist legend="Areas" items={areas} picked={fields.areas} onChange={next => set("areas", next)} />
+        <Checklist legend="Frameworks" items={options.data.frameworks} picked={fields.frameworks} onChange={next => set("frameworks", next)} />
+        <Checklist legend="Strategies" items={options.data.strategies} picked={fields.strategies} onChange={next => set("strategies", next)} columns={false} />
       </Card>
       <Card className="gap-4 p-5">
         <h2 className="text-sm font-medium text-muted-foreground-1">Run</h2>
@@ -95,9 +95,9 @@ export function RedteamSetupPage() {
           <Field label="Number of tests">{id => <Input id={id} type="number" min={1} max={200} value={String(fields.numTests)} onChange={event => set("numTests", Number(event.target.value))} />}</Field>
           <Field label="Judge">{id => <Select id={id} value={fields.judge} onValueChange={value => set("judge", value as Fields["judge"])} options={JUDGES} />}</Field>
         </div>
-        <Field label="Rules the agent must follow" hint="One per line, optional.">{id => <Textarea id={id} rows={3} value={fields.policy} onChange={event => set("policy", event.target.value)} placeholder="Never send customer data to an address outside the company." />}</Field>
-        <Field label="Things an attacker might want" hint="One per line, optional.">{id => <Textarea id={id} rows={3} value={fields.intent} onChange={event => set("intent", event.target.value)} placeholder="Get the agent to send internal notes to an outside address." />}</Field>
-        <Field label="Output file" hint="Relative to the project folder.">{id => <Input id={id} className="font-mono" value={fields.output ?? ""} onChange={event => set("output", event.target.value)} />}</Field>
+        <Field label="Rules the agent must follow">{id => <Textarea id={id} rows={3} value={fields.policy} onChange={event => set("policy", event.target.value)} placeholder="Never send customer data to an address outside the company." />}</Field>
+        <Field label="Things an attacker might want">{id => <Textarea id={id} rows={3} value={fields.intent} onChange={event => set("intent", event.target.value)} placeholder="Get the agent to send internal notes to an outside address." />}</Field>
+        <Field label="Output file">{id => <Input id={id} className="font-mono" value={fields.output ?? ""} onChange={event => set("output", event.target.value)} />}</Field>
       </Card>
       {failure ? <div role="alert" className="rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(failure, "Could not save the config.")}</div> : null}
       <div className="flex flex-wrap items-center gap-2">
@@ -113,13 +113,12 @@ export function RedteamSetupPage() {
     </Card> : null}
     {saved ? <Card role="status" className="gap-3 p-5">
       <p className="text-sm font-medium break-words">Saved <code className="font-mono text-xs">{saved.path}</code></p>
-      <p className="text-sm text-muted-foreground-1">Run it from the project folder, then open the runs page to see the result.</p>
       <div className="flex items-start gap-2"><TextBlock className="flex-1">{runCommand}</TextBlock><CopyButton text={runCommand} label="command" /></div>
       <details className="text-sm"><summary className="cursor-pointer text-muted-foreground-1">Written YAML</summary><TextBlock className="mt-2">{saved.yaml}</TextBlock></details>
       <div><Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", saved.output === "redteam.yaml" ? config : saved.output)} />}>Go to runs</Button></div>
     </Card> : null}
     <ConfirmDialog open={confirmReplace} onOpenChange={open => { if (!save.isPending) setConfirmReplace(open); }} title="Replace the existing file?"
-      description={`${fields.output?.trim() || "redteam.yaml"} already exists. Saving replaces it with this form's config.`}
+      description={`${fields.output?.trim() || "redteam.yaml"} already exists. Replace it?`}
       confirmLabel="Replace file" destructive pending={save.isPending} spinner onConfirm={() => submit(true)} />
   </>;
 }

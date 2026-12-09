@@ -63,7 +63,7 @@ export function TrendChart({ runs, config }: { runs: readonly RunMeta[]; config?
   const [ref, width] = useWidth<HTMLDivElement>(640);
   const series = trendSeries(runs);
   const points = series.flatMap(item => item.points);
-  if (points.length === 0) return <p className="text-sm text-muted-foreground-1">No run with a conclusive test yet, so there is no trend to draw.</p>;
+  if (points.length === 0) return <p className="text-sm text-muted-foreground-1">No trend yet.</p>;
   const H = 200; const M = { top: 12, right: 16, bottom: 26, left: 42 };
   const plotW = Math.max(120, width - M.left - M.right); const plotH = H - M.top - M.bottom;
   const times = points.map(point => point.time);
@@ -95,9 +95,8 @@ export function TrendChart({ runs, config }: { runs: readonly RunMeta[]; config?
     <figcaption className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground-1">
       {series.map(item => <span key={item.kind} className="inline-flex items-center gap-1.5">
         <span aria-hidden="true" className={cn("inline-block h-0.5 w-4 rounded-full", SERIES_CLASS[item.kind].swatch)} />
-        {SERIES_LABEL[item.kind]}, latest {percent(item.points.at(-1)!.rate)} over {item.points.length} {item.points.length === 1 ? "run" : "runs"}
+        {SERIES_LABEL[item.kind]}
       </span>)}
-      <span>Share of conclusive tests that failed; lower is better.</span>
     </figcaption>
   </figure>;
 }
