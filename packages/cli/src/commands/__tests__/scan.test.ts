@@ -859,9 +859,15 @@ describe("bounded committed-source scan", () => {
     const report = JSON.parse(String(f.out[0]));
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });
+    if (scoped || explicitScanner) expect(report.triage).toEqual({
+      status: "completed", budgetUsd: expect.any(Number), reportedSpendUsd: 0.001, reportedCalls: 1, model: "gpt-6-luna",
+    });
+    else expect(report).not.toHaveProperty("triage");
     expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
-    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
+    const resumedReport = JSON.parse(String(f.out[1]));
+    expect(resumedReport).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
+    expect(resumedReport).not.toHaveProperty("triage");
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
     expect(f.requests.filter(([, path]) => path.endsWith("/batch-triage"))).toHaveLength(scoped || explicitScanner ? 1 : 0);
     if (knownPath) {

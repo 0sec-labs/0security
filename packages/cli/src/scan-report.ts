@@ -54,6 +54,14 @@ export interface ScanOutcome {
   completedAt: string;
   budgetUsd: number;
   costUsd?: number;
+  /** Separate, per-invocation accounting for engine-owned batch triage. */
+  triage?: {
+    status: "completed" | "failed" | "unconfirmed";
+    budgetUsd: number;
+    reportedSpendUsd: number | null;
+    reportedCalls: number | null;
+    model?: string;
+  };
   /** Sum of actual reported input/output usage for this invocation, absent if any thread lacks usage. */
   tokens?: number;
   /** What the scan used, measured the same way for one thread and for batches (see `ScanUsage`). */
@@ -362,6 +370,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     completedAt: outcome.completedAt,
     budgetUsd: outcome.budgetUsd,
     ...(outcome.usage ? usageJson(outcome, outcome.usage) : outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+    ...(outcome.triage ? { triage: outcome.triage } : {}),
     // Input plus output tokens of every thread of the scan, helper threads included (the session charges their calls to it).
     ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
     ...(outcome.threadIds && outcome.threadIds.length > 1 ? { threadIds: outcome.threadIds } : {}),

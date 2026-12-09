@@ -301,6 +301,7 @@ The JSON report has `schemaVersion: 1` and:
 - `status`: `complete`, `partial`, `budget_exhausted`, `timed_out` or `failed`. `coverage.stoppedBy` says why a scan stopped. `failure` (with `cause` and `message`) appears on failure; with batches, `coverage.retries` and `coverage.failures` list retries and pending batches.
 - `totals` (`total`, `bySeverity`, `dismissed`, `merged`, `unlocated`) and the model's closing `summary`.
 - Cost: **`costUsd` is `null` when any thread did not report its cost; `null` is not zero.** Use `costKnown` and `costLowerBoundUsd`. Also `model`, `partial`, `batches`, `budgetUsd`, `spentUsd` and `usage` (tokens and threads).
+- Engine-owned batch triage has a separate `triage` object for the current invocation. It reports the triage budget, status, model when known, and the engine-reported spend and call count. Spend and calls are `null` when the engine response could not be confirmed. The main cost fields continue to cover review.
 - `warnings`: when a scan found nothing but its tool calls never named some source files. Status stays `complete`; run again or use `--passes 2`.
 - `target`: the folder name, or the git URL without credentials.
 - Per finding: `severity`, `category`, `location` (path relative to the scanned folder, start and end line), `evidence`, `cvssScore` and `suggestedFix` (`replacement`, `explanation`) when given, and `foundInPasses` with `--passes`.

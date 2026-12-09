@@ -177,6 +177,11 @@ export async function runRemoteWorkspaceBatches(input: {
       const budgetUsd = triageBudget(options, budget);
       const scoringUnits = batches.flatMap(batch => batch.units);
       if (budgetUsd > 0 && scoringUnits.length > 0) {
+        const accounting: NonNullable<PassContext["extras"]["triage"]> = {
+          status: "unconfirmed", budgetUsd, reportedSpendUsd: null, reportedCalls: null,
+          ...(triageModel ? { model: triageModel } : {}),
+        };
+        ctx.extras.triage = accounting;
         let accepted: Extract<z.infer<typeof remoteBatchTriageResult>, { ok: true }> | undefined;
         try {
           const signal = input.triageSignal
@@ -191,6 +196,9 @@ export async function runRemoteWorkspaceBatches(input: {
               } : {}) }, signal,
           ));
           if (interrupt.requested()) return true;
+          accounting.reportedSpendUsd = triage.spentUsd;
+          accounting.reportedCalls = triage.calls;
+          accounting.status = "failed";
           if (!triage.ok) deps.err(`Remote triage failed (${triage.reason}, $${triage.spentUsd.toFixed(4)} spent). Reviewing every unit.`);
           else {
             const decisions = new Map(triage.decisions.map(decision => [decision.unitId, decision]));
@@ -210,6 +218,8 @@ export async function runRemoteWorkspaceBatches(input: {
           deps.err(`Remote triage did not return usable decisions (${error instanceof Error ? error.message : String(error)}). Reviewing every unit.`);
         }
         if (accepted) {
+          accounting.status = "completed";
+          accounting.model = accepted.decisions[0]?.model ?? accounting.model;
           recordSkips(ledger, scan.id, accepted.decisions, min);
           batches = orderBatches(batches, accepted.decisions);
           deps.err(triageSummary(accepted, min, budgetUsd, accepted.decisions[0]?.model ?? "engine model"));
