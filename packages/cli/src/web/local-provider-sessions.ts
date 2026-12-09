@@ -8,7 +8,7 @@ const runtimeSchema = z.object({ providerId: z.string().min(1).max(256).optional
 const createSchema = z.object({ workflowId: z.string().min(1).max(128).optional(), title: z.string().max(200).optional(), costCeilingUsd: z.number().positive().max(1000).optional(), role: z.enum(["discovery", "attack", "verify", "report", "audit", "review"]).optional(), autonomyMode: z.string().optional(), runtime: runtimeSchema.optional(), findingId: z.string().max(256).optional(), findingIntent: z.enum(["investigate", "verify", "draft_fix", "impact"]).optional() }).strict();
 type Relay = Awaited<ReturnType<typeof createLocalProviderRelay>>;
 interface Managed { owner: string; relay: Relay; selection: ConsoleRuntimeSelection; configuring: boolean }
-interface LocalProviderSessionsOptions { registry: RelayRegistry; signal?: AbortSignal; createRelay?: (options: LocalProviderRelayOptions) => Promise<Relay> }
+interface LocalProviderSessionsOptions { registry: RelayRegistry; signal?: AbortSignal; additionalModel?: string; createRelay?: (options: LocalProviderRelayOptions) => Promise<Relay> }
 
 /** Local ownership map contains capabilities; none of its grant IDs are browser input. */
 export class LocalProviderSessions {
@@ -35,7 +35,7 @@ export class LocalProviderSessions {
     this.creating++;
     let relay: Relay | undefined;
     try {
-      relay = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection: parsed.data.runtime, signal: this.signal() });
+      relay = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection: parsed.data.runtime, ...(this.options.additionalModel ? { additionalModel: this.options.additionalModel } : {}), signal: this.signal() });
       const session = await this.request(backendId, "/api/console/sessions", "POST", { ...parsed.data, runtime: { ...parsed.data.runtime, providerId: relay.info.providerId, model: relay.info.model }, modelSource: { kind: "local", grantId: relay.grant.id } });
       this.signal().throwIfAborted();
       const key = this.key(backendId, session.id);

@@ -18,7 +18,8 @@ import { trapInterrupts } from "../scan-interrupt.js";
 import { scanTimeout } from "../scan-timeout.js";
 import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote-batch-run.js";
 import { loadTierMap } from "../scan-tiers.js";
-import { loadSettings } from "../state/settings.js";
+import { resolveTriageModel } from "../triage-model.js";
+import { loadGlobalSettings, loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
 import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
@@ -73,8 +74,12 @@ export async function scanRemoteWorkspace(
     throw new UsageError("This policy set exceeds the limits for one bounded remote review.");
   }
   const triageCancellation = new AbortController();
+  const triage = options.triage !== undefined && options.resume === undefined && options.batches !== "off"
+    ? resolveTriageModel({ flag: options.triage, setting: loadGlobalSettings().triageModel })
+    : undefined;
+  const triageModel = triage?.kind === "chosen" ? triage.model : undefined;
   const interrupt = trapInterrupts(undefined, () => triageCancellation.abort());
-  const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
+  const client = await deps.open(options.localModel && triageModel ? { ...options, localRelayModel: triageModel } : options).catch(error => { interrupt.dispose(); throw error; });
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
@@ -102,7 +107,7 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageSignal: triageCancellation.signal })) return;
+    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal })) return;
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");

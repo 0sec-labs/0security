@@ -16,7 +16,7 @@ export function supportsLocalRelayRoute(provider: string, route: { baseUrl: stri
 }
 
 /** Resolve the selected local account without exporting credentials or host resources. */
-export async function createLocalRelayProvider(selection: ConsoleRuntimeSelection = {}, signal?: AbortSignal): Promise<LocalRelayProvider> {
+export async function createLocalRelayProvider(selection: ConsoleRuntimeSelection = {}, signal?: AbortSignal, additionalModel?: string): Promise<LocalRelayProvider> {
   const [{ createWebConsoleRuntime }, { createWorkbenchProviderBroker }] = await Promise.all([
     import("./operator-services.js"), import("@0/engine"),
   ]);
@@ -38,7 +38,7 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
       : "Local model relay requires a configured Responses connection and an explicit model.");
   }
   const routing = runtime.modelSelection();
-  const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])];
+  const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto"), ...(additionalModel ? [additionalModel] : [])])];
   const route = runtime.workbenchBrokerRoute();
   if (!supportsLocalRelayRoute(provider, route)) throw new Error("Local model relay requires the canonical Responses endpoint.");
   const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, signal });
@@ -70,10 +70,11 @@ export interface LocalProviderRelayOptions {
   registry: RelayRegistry;
   backendId: string;
   selection?: ConsoleRuntimeSelection;
+  additionalModel?: string;
   signal?: AbortSignal;
   onError?: (message: string) => void;
   /** Trusted local injection for tests; never accepted from a browser/remote host. */
-  createProvider?: (selection: ConsoleRuntimeSelection, signal: AbortSignal) => Promise<LocalRelayProvider>;
+  createProvider?: (selection: ConsoleRuntimeSelection, signal: AbortSignal, additionalModel?: string) => Promise<LocalRelayProvider>;
 }
 function object(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 function id(value: unknown): value is string { return typeof value === "string" && value.length > 0 && value.length <= 160 && !/[\x00-\x20\x7f]/.test(value); }
@@ -186,7 +187,7 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
   const peer = await options.registry.handshake(options.backendId);
   const epoch = peer.handshake?.serverInstanceId;
   if (peer.backend.status !== "connected" || !id(epoch)) throw new Error("Provider relay requires a connected, identified host.");
-  const local = await (options.createProvider ?? createLocalRelayProvider)(options.selection ?? {}, signal);
+  const local = await (options.createProvider ?? createLocalRelayProvider)(options.selection ?? {}, signal, options.additionalModel);
   const base = "/api/console/provider-relays";
   let grant: LocalProviderRelayGrant;
   try {

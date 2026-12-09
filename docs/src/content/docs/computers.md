@@ -121,4 +121,4 @@ Pass `--local-model` to run a bounded Pi review on the attached engine while the
 0security scan /path/on/engine --computer my-engine --local-model --provider openai --model gpt-6-luna --diff HEAD~1 --batches off
 ```
 
-If the attached engine cannot admit the bounded review, the CLI stops. For local relay triage, use the same model as the review.
+If the attached engine cannot admit the bounded review, the CLI stops. Remote-only batches can use a separate triage model on the same Responses connection.

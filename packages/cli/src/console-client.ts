@@ -18,7 +18,7 @@ export interface ConsoleClient {
   dispose(): void | Promise<void>;
 }
 export interface ConsoleTransportOptions {
-  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string; localModel?: boolean;
+  engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string; localModel?: boolean; localRelayModel?: string;
 }
 interface Registry {
   handshake?(id: string): Promise<{ handshake?: BackendHandshake }>;
@@ -83,7 +83,7 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   }
   const abort = new AbortController();
   const localModels = options.localModel && remoteRegistry
-    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal })
+    ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal, additionalModel: options.localRelayModel })
     : undefined;
   return {
     async request(method, path, body, signal) {

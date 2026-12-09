@@ -851,8 +851,11 @@ describe("bounded committed-source scan", () => {
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
     const scope = scoped ? join(folder(), "scope.md") : undefined;
     if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
-    const config = { computer: "attached", dbPath, ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
+    const config = { computer: "attached", dbPath, ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, localModel: true, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
+    vi.spyOn(f.deps, "open");
+
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
+    if (scoped) expect(f.deps.open).toHaveBeenCalledWith(expect.objectContaining({ localRelayModel: "gpt-6-luna" }));
     const report = JSON.parse(String(f.out[0]));
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

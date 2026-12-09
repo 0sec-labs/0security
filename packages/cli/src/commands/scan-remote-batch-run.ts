@@ -2,8 +2,6 @@ import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { knownReviewSettings, type KnownSet } from "../scan-known.js";
 import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary } from "../scan-triage.js";
-import { loadGlobalSettings } from "../state/settings.js";
-import { resolveTriageModel } from "../triage-model.js";
 import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -26,7 +24,7 @@ export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, b
 
 export async function runRemoteWorkspaceBatches(input: {
   target: string; paths?: string[]; known?: KnownSet; reportPolicy?: Pick<PassContext["extras"], "scope" | "scopeSarifSuppress" | "suppressions">; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
-  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal;
+  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal; triageModel?: string;
 }): Promise<boolean> {
   const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
@@ -79,15 +77,11 @@ export async function runRemoteWorkspaceBatches(input: {
   const score = options.triage !== undefined && options.resume === undefined;
   const min = score ? triageMin(options) : 0;
   const protectLeads = score && min > 0 && options.prepass !== "off" && !options.triageSkipHighRisk;
-  let triageModel: string | undefined;
+  const { triageModel } = input;
   if (score) {
     if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_CAPABILITY)) throw new UsageError("Update the selected engine to use remote-only triage.");
-    const selection = resolveTriageModel({ flag: options.triage, setting: loadGlobalSettings().triageModel, env: process.env });
-    if (selection.kind === "chosen") {
-      if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY)) {
-        throw new UsageError("Update the selected engine to use a separate triage model.");
-      }
-      triageModel = selection.model;
+    if (triageModel && !await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY)) {
+      throw new UsageError("Update the selected engine to use a separate triage model.");
     }
     if (protectLeads && !await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY)) {
       throw new UsageError("Update the selected engine to protect static scanner leads during triage, or omit --triage-min to keep every unit.");

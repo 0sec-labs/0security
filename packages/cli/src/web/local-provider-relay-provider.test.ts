@@ -43,7 +43,8 @@ it.each([
   const captured = await fixture.createRuntime();
   captured.runtime.resolvedProvider = () => providerId;
   captured.runtime.workbenchBrokerRoute = () => ({ baseUrl, wireApi: "responses" });
-  const relay = await createLocalRelayProvider({ providerId, model: "selected" });
+  const relay = await createLocalRelayProvider({ providerId, model: "selected" }, undefined, "triage-model");
+  expect(relay.grant.models).toEqual(["selected", "worker-model", "triage-model"]);
   expect(relay.grant.provider).toBe(providerId);
   expect(fixture.createBroker).toHaveBeenCalledWith(expect.objectContaining({ provider: providerId, baseUrl, wireApi: "responses" }));
   captured.runtime.workbenchBrokerRoute = () => ({ baseUrl, wireApi: "chat_completions" });
