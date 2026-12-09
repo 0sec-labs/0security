@@ -346,11 +346,11 @@ export class ToolExecutor {
           !this.ctx.delegationTools.some(tool => tool.name === call.name)) {
         return { success: false, output: null, error: `Tool "${call.name}" is not available to this delegated agent` };
       }
-      signal?.throwIfAborted();
-      assertAuthority?.();
-
       const gated = await this._beforeCommandGate(call, opts?.preapproved);
       if (gated) return gated;
+
+      signal?.throwIfAborted();
+      assertAuthority?.();
 
       if (call.name === "bash" || call.name === "str_replace") this._workerTree.recordLocalEffect(this.ctx.scanId, call.name);
       return await this._dispatch(call);

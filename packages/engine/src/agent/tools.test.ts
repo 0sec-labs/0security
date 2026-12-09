@@ -1749,3 +1749,42 @@ describe("parsePocStepsArg strictness (0#stored-finding-revalidation)", () => {
     expect(steps?.[0]?.action).toEqual({ type: "note", text: "observe" });
   });
 });
+
+it.each(["cancel", "authority"] as const)("rechecks %s after workspace edit approval", async reason => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "0-approved-edit-")));
+  const path = join(folder, "policy.txt");
+  writeFileSync(path, "retentionDays = 365\n");
+  const approvalRequested = Promise.withResolvers<void>();
+  const approval = Promise.withResolvers<boolean>();
+  const controller = new AbortController();
+  let authorized = true;
+  const executor = new ToolExecutor({
+    target: folder, scanId: "pending-edit-approval", role: "review", findings: [], attackResults: [], targetInfo: {},
+    workspaceRoot: folder, scopePath: folder, approvals: "ask",
+    approveTool: () => {
+      approvalRequested.resolve();
+      return approval.promise;
+    },
+  }, null);
+  try {
+    const pending = executor.execute({
+      name: "str_replace",
+      arguments: { path: "policy.txt", old_string: "365", new_string: "30" },
+    }, {
+      signal: controller.signal,
+      assertAuthority: () => { if (!authorized) throw new Error("Workspace edit authority revoked."); },
+    });
+    await approvalRequested.promise;
+    if (reason === "cancel") controller.abort(new Error("Tool call cancelled."));
+    else authorized = false;
+    approval.resolve(true);
+    expect(await pending).toMatchObject({
+      success: false, error: expect.stringMatching(reason === "cancel" ? /cancelled/ : /authority revoked/),
+    });
+    expect(readFileSync(path, "utf8")).toBe("retentionDays = 365\n");
+  } finally {
+    approval.resolve(false);
+    await executor.cleanup();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
