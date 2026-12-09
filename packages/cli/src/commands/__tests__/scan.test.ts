@@ -636,7 +636,7 @@ describe("bounded committed-source scan", () => {
           ...(committedDiff || partialPr ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head: returnedHead, ...(partialPr ? { partialPr: true } : {}), ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", model: "engine-resolved-model", head: returnedHead, ...(partialPr ? { partialPr: true } : {}), ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
       await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), ...(mode === "ineligible local relay" ? { localModel: true } : {}), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
@@ -658,7 +658,7 @@ describe("bounded committed-source scan", () => {
       expect(f.deps.startConsole).not.toHaveBeenCalled();
       if (mode === "custom matcher partial PR" || workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || (committedDiff && mode !== "custom matcher inconsistent diff") || mode === "local console" || mode === "custom scanner" || mode === "custom matchers" || mode === "known SARIF") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
-        expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
+        expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, model: "engine-resolved-model", costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}), ...(partialPr ? { partialPr: true } : {}) }, fileCoverage: { opened: 1 } });
       } else if (incomplete) {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({
@@ -814,7 +814,7 @@ describe("bounded committed-source scan", () => {
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(scope ? { model: "engine-resolved-model" } : {}), ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
     if (mode === "active hotspot follow-up") {
       await runScan(target, options({ computer: "attached", dbPath, hotspotFollowUp: true, coverageRounds: "1" }), f.deps);
       expect(f.err).toContain("--hotspot-follow-up requires a local checkout.");
@@ -824,7 +824,7 @@ describe("bounded committed-source scan", () => {
     await runScan(target, options({ computer: "attached", dbPath, ...(mode === "disabled hotspot follow-up" ? { hotspotFollowUp: true, coverageRounds: "0" } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     if (scope) {
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
-        sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
+        model: "engine-resolved-model", sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
         findings: [{ scope: "out-of-scope", scopeReason: "excluded by the fixture policy" }],
       });
       expect(process.exitCode ?? 0).toBe(0);

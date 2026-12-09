@@ -15,6 +15,7 @@ import { readOnlyFiles } from "../inventory-options.js";
 import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
 import { trapInterrupts } from "../scan-interrupt.js";
+import { usageOf } from "../scan-usage.js";
 import { scanTimeout } from "../scan-timeout.js";
 import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote-batch-run.js";
 import { loadTierMap } from "../scan-tiers.js";
@@ -151,6 +152,9 @@ export async function scanRemoteWorkspace(
       ...(typeof inputTokens === "number" && typeof outputTokens === "number" ? { tokens: inputTokens + outputTokens } : {}),
       ...(result.done.error ? { error: result.done.error } : {}),
       ...(result.done.reply ? { summary: result.done.reply } : {}),
+      ...(sourceReview?.model ? { usage: usageOf([result], sourceReview.model, undefined, {
+        reviewed: !result.done.failed && sourceReview.reviewed === sourceReview.files ? 1 : 0, total: 1,
+      }) } : {}),
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
       ...reportPolicy,

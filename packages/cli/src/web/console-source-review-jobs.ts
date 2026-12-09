@@ -162,7 +162,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       failed: !covered && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
       interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
       ...(terminal.error ? { error: terminal.error } : {}),
-      sourceReview: { runner: "pi", head: prepared.source.head, ...(prepared.partialPr ? { partialPr: true } : {}), ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: files.length - unopened.length,
+      sourceReview: { runner: "pi", model: result.model ?? prepared.receipt.model, head: prepared.source.head, ...(prepared.partialPr ? { partialPr: true } : {}), ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: files.length - unopened.length,
         ...(covered && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}),
         ...(prepared.repositoryContext ? { repositoryContext: prepared.repositoryContext } : {}),
         ...(prepared.context?.length ? { contextFiles: prepared.context.map(file => file.name) } : {}),

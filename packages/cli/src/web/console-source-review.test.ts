@@ -779,7 +779,7 @@ describe("durable server-owned bounded source review", () => {
     const restored = { ...managed, id: "restored", savedId: managed.id };
     const done = consoleSourceReviewStatus(host, restored, { version: 1 });
     if (done.state !== "complete") throw new Error("Missing report");
-    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, base, files: 1, reviewed: 1 } });
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, base, files: 1, reviewed: 1, model: expect.any(String) } });
     await expect(startConsoleSourceReview(host, restored, { version: 1, head, base: head, paths: ["review.ts"] }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();

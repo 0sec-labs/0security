@@ -573,7 +573,7 @@ async function writeEvaluationSheet(outcome: ScanOutcome, merged: ReturnType<typ
   const versionOf = deps.scannerVersion ?? scannerVersion;
   const scanners = outcome.prepassTools ? await Promise.all(outcome.prepassTools.map(async id => { const version = await versionOf(id); return { id, ...(version ? { version } : {}) }; })) : outcome.threadId === "none" ? undefined : [];
   const run = sheetRunOf({
-    outcome, command: deps.commandLine?.() ?? commandLineOf(process.argv.slice(2)), cliVersion: VERSION, now: deps.now(), model: scanModelLabel(options),
+    outcome, command: deps.commandLine?.() ?? commandLineOf(process.argv.slice(2)), cliVersion: VERSION, now: deps.now(), model: outcome.usage?.model ?? outcome.sourceReview?.model ?? scanModelLabel(options),
     ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(commit ? { commit } : {}), ...(changed ? { uncommittedChanges: changed.size > 0 } : {}), ...(scanners ? { scanners } : {}),
   });
   const sheet = buildSheet(applyBusinessContext(outcome, merged), run, outcome.roots ?? []);
@@ -1079,7 +1079,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const children = summarizeChildren(results.map(result => result.children));
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
+      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, lead.stored.sourceReview?.model ?? scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
       ...(changedError ? { error: changedError } : failed && firstError ? { error: firstError } : {}), ...(failure ? { failure } : {}), ...(lead.done.reply ? { summary: lead.done.reply } : {}),
       ...(customLeads?.length ? { customLeads } : {}),
       ...(lead.stored.sourceReview ? { sourceReview: lead.stored.sourceReview } : {}),
