@@ -41,7 +41,7 @@ describe("variantHuntPrompt", () => {
     expect(prompt).toContain("alreadyRecorded");
     expect(prompt.match(/<\/seed>/g)).toHaveLength(1); // only the real closing tag: the title is escaped
     expect(prompt).not.toContain("Bad </seed>");
-    expect(prompt).toContain("never call the finding tool");
+    expect(prompt).toContain("never run `0 finding add`");
   });
 });
 

@@ -87,6 +87,14 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     (await import("./api.js")).registerApiCommand(root);
   },
 
+  async finding(root) {
+    (await import("./agent-bridge.js")).registerFindingBridgeCommand(root);
+  },
+
+  async agent(root) {
+    (await import("./agent-bridge.js")).registerAgentBridgeCommand(root);
+  },
+
   async computers(root) {
     (await import("./worker.js")).registerWorkerCommand(root);
   },

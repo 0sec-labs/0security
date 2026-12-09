@@ -98,12 +98,13 @@ You name the destination. For audit, red-team, eval and policy rows, plain `http
 | `code-host-fix-status` | GitHub through `gh`, `api.bitbucket.org`, or your Data Center origin | Opening a fix review (30-second cache), refreshing run metrics (at most 20 PRs). Identifiers only. |
 | `ha-shared-database` | PostgreSQL in `ZERO_HA_DATABASE_URL` or `ZERO_HA_DATABASE_URL_FILE` | Server mode with the high availability license, when set. Sessions, queued jobs, scheduler lock. A remote database needs TLS. |
 | `findings-server-upload` | The https URL of your findings server (`--to`, `--url`, `ZERO_FINDINGS_URL`) | `findings upload` or `findings push`, with `ZERO_FINDINGS_API_KEY`. The file you name, with repository, commit and ref labels; a push adds a coverage record and re-sends spooled batches. |
+| `egress-proxy-bash` | Whatever a model-run shell command asks for, filtered by the scan scope | A local proxy on `127.0.0.1` that scan shell commands are pointed at. Cloud metadata and link-local addresses are always refused; loopback and private ranges unless in scope; with a declared scope, everything outside it. The request is forwarded as is and HTTPS is tunnelled, not inspected. The audit log keeps host, port and decision only. `ZERO_EGRESS_PROXY=off` disables it. |
 
 Tokens and keys go in the Authorization header only (git pushes use your own git credentials).
 
 ## Local only
 
-`redteam-setup-page` and `redteam-serve-page` (`127.0.0.1`), `dashboard-dev-proxy` (loopback) and `local-socket` (unix socket) send nothing off the machine. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
+`redteam-setup-page` and `redteam-serve-page` (`127.0.0.1`), `dashboard-dev-proxy` (loopback), `agent-cli-bridge` (the engine's own per-agent loopback listener for `0 finding` and `0 agent`) and `local-socket` (unix socket) send nothing off the machine. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
 
 ## Keeping this page honest
 

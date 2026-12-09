@@ -16,6 +16,23 @@ const stored = (overrides: Partial<Finding> = {}): Finding => ({
 const outcome: ScanOutcome = { target: "repo", threadId: "t1", startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:01:00.000Z", budgetUsd: 5, costUsd: 0.4, budgetExhausted: false, failed: false, summary: "covered src/" };
 const base = (findings: Finding[]): ScanReport => ({ target: "", scanDepth: "default", startedAt: "", completedAt: "", durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings, warnings: [{ stage: "report", message: "Export reconstructed from retained scan rows." }] });
 
+describe("database integrity and corruption in reports", () => {
+  it("records the end-of-run integrity check in report.json and warns when it failed", () => {
+    expect((scanJson(outcome, [stored()]) as Record<string, any>).databaseIntegrity).toBeUndefined();
+    const ok = { ...outcome, databaseIntegrity: { ok: true, check: "quick_check" as const } };
+    expect((scanJson(ok, [stored()]) as Record<string, any>).databaseIntegrity).toEqual({ ok: true, check: "quick_check" });
+    expect(toScanReport(ok, base([stored()])).warnings.some(w => /integrity/i.test(w.message))).toBe(false);
+    const bad = { ...outcome, databaseIntegrity: { ok: false, check: "quick_check" as const, message: "Tree 5 page 5 cell 3: 2nd reference to page 12" } };
+    expect((scanJson(bad, [stored()]) as Record<string, any>).databaseIntegrity).toMatchObject({ ok: false });
+    expect(toScanReport(bad, base([stored()])).warnings.map(w => w.message).join("\n")).toMatch(/integrity check failed.*2nd reference/);
+  });
+  it("writes the database_corrupt cause as the scan failure", () => {
+    const failed = { ...outcome, failed: true, failure: { cause: "database_corrupt", message: "The scan database is corrupt" } };
+    expect((scanJson(failed, [stored()]) as Record<string, any>).failure).toMatchObject({ cause: "database_corrupt" });
+    expect(toScanReport(failed, base([stored()])).scanFailure?.cause).toBe("database_corrupt");
+  });
+});
+
 describe("scanJson", () => {
   it("is versioned and carries counts, location, evidence, fingerprint and the fix", () => {
     const report = scanJson(outcome, [stored()]) as Record<string, any>;

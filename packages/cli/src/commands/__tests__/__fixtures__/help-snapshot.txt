@@ -47,6 +47,89 @@ Examples:
   0security findings list --severity high --format json
   0security sentinels list --presets
 
+### 0security agent (hidden)
+Usage: 0security agent [options] [command]
+
+Start and manage helper agents from an agent's shell (agent interface)
+
+Options:
+  -h, --help            display help for command
+
+Commands:
+  run [options]         Start a helper agent; prints its result, or a job id while it runs
+  list                  List the helpers this agent started
+  get <id>              Show one helper
+  stop [options] [id]   Stop one helper, or all of them
+  wait [options] <job>  Wait for a job from `agent run`; prints the result, or the job id again if
+                        it is still running
+  help [command]        display help for command
+
+### 0security agent get
+Usage: 0security agent get [options] <id>
+
+Show one helper
+
+Arguments:
+  id          Agent id
+
+Options:
+  -h, --help  display help for command
+
+### 0security agent list
+Usage: 0security agent list [options]
+
+List the helpers this agent started
+
+Options:
+  -h, --help  display help for command
+
+### 0security agent run
+Usage: 0security agent run [options]
+
+Start a helper agent; prints its result, or a job id while it runs
+
+Options:
+  --task <text>                  Self-contained task for the helper
+  --name <name>                  Display name
+  --role <role>                  Operator-configured model role
+  --model <id>                   Model id, within the parent's approved choices
+  --max-turns <n>                Turn budget
+  --allowed-tools <list>         Comma-separated tool allowlist for the helper and its descendants
+  --allowed-http-methods <list>  Comma-separated HTTP methods the helper may use
+  --expected-workspace <spec>    <path>#<head>[#<origin>] or JSON: the checkout the helper must find
+  --context <text>               Shared background for the task
+  --agent-id <id>                Send a follow-up task to this running helper (with --task only)
+  --wait                         Block the helper's result behind `0 agent wait <job>` instead of
+                                 backgrounding it
+  --json <source>                Read the arguments as one JSON object (task or tasks): `-` for
+                                 stdin
+  --file <path>                  Read the arguments as one JSON object from a file
+  -h, --help                     display help for command
+
+### 0security agent stop
+Usage: 0security agent stop [options] [id]
+
+Stop one helper, or all of them
+
+Arguments:
+  id          Agent id
+
+Options:
+  --all       Stop every helper
+  -h, --help  display help for command
+
+### 0security agent wait
+Usage: 0security agent wait [options] <job>
+
+Wait for a job from `agent run`; prints the result, or the job id again if it is still running
+
+Arguments:
+  job                  Job id
+
+Options:
+  --timeout <seconds>  Longest wait before reporting `running` (default 25, at most 110)
+  -h, --help           display help for command
+
 ### 0security api (hidden)
 Usage: 0security api [options] [path]
 
@@ -867,6 +950,66 @@ removed
 Options:
   --pub <file>       Public key (PEM) that matches the signing key (required)
   --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
+
+### 0security finding (hidden)
+Usage: 0security finding [options] [command]
+
+Record or update a finding from an agent's shell (agent interface)
+
+Options:
+  -h, --help             display help for command
+
+Commands:
+  add [options]          Save a finding; prints {findingId, message}
+  update [options] <id>  Set a finding's status
+  help [command]         display help for command
+
+### 0security finding add
+Usage: 0security finding add [options]
+
+Save a finding; prints {findingId, message}
+
+Options:
+  --json <source>                 Read the fields as one JSON object: `-` for stdin, or the JSON
+                                  text
+  --file <path>                   Read the fields as one JSON object from a file
+  --title <text>
+  --description <text>
+  --severity <text>
+  --category <text>
+  --template-id <text>
+  --evidence-request <text>
+  --evidence-response <text>
+  --evidence-analysis <text>
+  --source-path <text>
+  --source-start-line <n>
+  --source-end-line <n>
+  --source-original <text>
+  --suggested-replacement <text>
+  --fix-explanation <text>
+  --poc-steps <text>
+  --verification-spec <text>
+  --impact-assessment <text>
+  --confidence <n>
+  --cve <text>
+  --cwe <text>
+  --cvss <text>
+  --cvss-score <n>
+  --evidence-paths <text>
+  -h, --help                      display help for command
+
+### 0security finding update
+Usage: 0security finding update [options] <id>
+
+Set a finding's status
+
+Arguments:
+  id                 Finding id
+
+Options:
+  --status <status>  discovered | confirmed | false-positive
+  --reason <text>    Why (required with false-positive)
   -h, --help         display help for command
 
 ### 0security findings

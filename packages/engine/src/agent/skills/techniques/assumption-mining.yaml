@@ -1,6 +1,6 @@
 id: assumption-mining
 name: "Assumption mining: find what the code silently relies on"
-description: "Audit a code base by listing the implicit assumptions each function depends on (the input was already validated, the caller owns the object, the value is never null, the size is bounded, the caller holds the lock), then look for a reachable caller that does not establish the assumption. Use when asked to audit a subsystem, hunt logic bugs, or when pattern searches find nothing. Record each broken assumption with the finding tool."
+description: "Audit a code base by listing the implicit assumptions each function depends on (the input was already validated, the caller owns the object, the value is never null, the size is bounded, the caller holds the lock), then look for a reachable caller that does not establish the assumption. Use when asked to audit a subsystem, hunt logic bugs, or when pattern searches find nothing. Record each broken assumption with `0 finding add`."
 summary: "List what each function silently relies on, then find a caller that breaks it."
 category: "Code review"
 version: 1
@@ -63,7 +63,7 @@ content: |
 
   ### 6. Record
 
-  Call `finding` once for each broken assumption with: a title that names the assumption and the caller that breaks it; severity from the impact and how easy it is to reach; one of the listed categories (missing authorization, injection and similar fit most); `source_path`, `source_start_line` and `source_end_line` for the function or the offending caller; the assumption, the chain, the evidence and the impact in the description; and a `suggested_replacement` together with `fix_explanation` (at most 600 characters, plain words: what to change and why it closes the hole, using only names and lines you read) that establishes the assumption at the right place, in the function when every caller needs it. One root cause with several callers is one finding listing the callers.
+  Run `0 finding add` once for each broken assumption with: a title that names the assumption and the caller that breaks it; severity from the impact and how easy it is to reach; one of the listed categories (missing authorization, injection and similar fit most); `source_path`, `source_start_line` and `source_end_line` for the function or the offending caller; the assumption, the chain, the evidence and the impact in the description; and a `suggested_replacement` together with `fix_explanation` (at most 600 characters, plain words: what to change and why it closes the hole, using only names and lines you read) that establishes the assumption at the right place, in the function when every caller needs it. One root cause with several callers is one finding listing the callers.
 
   ### 7. Finish
 

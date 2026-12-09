@@ -1,6 +1,8 @@
 
 /** Shared built-in gate tables. Session contributions extend copies, never these defaults. */
 export const NETWORK_CAPABLE_TOOLS: Readonly<Record<string, true>> = Object.freeze({
+  // `0 finding` / `0 agent` (agent/cli-bridge.ts) run inside a bash call, so they are gated as bash; `spawn_agent` stays
+  // listed for the registered tool and for stored sessions that still call it.
   bash: true,
   spawn_agent: true,
   start_scan: true,

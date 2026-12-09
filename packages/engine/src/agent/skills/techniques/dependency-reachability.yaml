@@ -61,7 +61,7 @@ content: |
 
   ### 5. Record
 
-  Call `finding` once per advisory and package, with:
+  Run `0 finding add` once per advisory and package, with:
 
   - category `supply-chain`;
   - a title that starts with the verdict: `[reachable] lodash 4.17.15: GHSA-...`, `[not-reached] ...`, `[cannot-tell] ...`;

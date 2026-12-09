@@ -25,6 +25,7 @@ export type FailureCause =
   | "console_lost"
   | "console_crashed"
   | "target_changed"
+  | "database_corrupt"
   | "unknown";
 
 export interface ScanFailure {
@@ -35,7 +36,7 @@ export interface ScanFailure {
   message: string;
 }
 
-import { PROVIDER_REFUSAL_ADVICE, classifyProviderRefusal, parseProviderRefusal, type ProviderRefusalRecord } from "@0/engine/shared";
+import { PROVIDER_REFUSAL_ADVICE, isDatabaseCorruptionText, classifyProviderRefusal, parseProviderRefusal, type ProviderRefusalRecord } from "@0/engine/shared";
 
 const MAX_MESSAGE = 240;
 
@@ -106,6 +107,7 @@ const LABEL: Record<FailureCause, string> = {
   console_lost: "The scan lost contact with its console",
   console_crashed: "The console stopped",
   target_changed: "The scan changed files in the target",
+  database_corrupt: "The scan database is corrupt (a concurrent writer or an unclean shutdown damaged it); the scan stopped and did not retry",
   unknown: "The scan thread failed",
 };
 
@@ -121,6 +123,8 @@ const AUTH_HINT = (provider: string | undefined): string => `Fix: check that the
 /** Which cause an error string stands for. Order matters: the specific causes come before the general ones. */
 export function causeOf(raw: string | undefined): FailureCause {
   const text = raw ?? "";
+  // First: a damaged database says nothing about the network or the provider and no retry can repair it.
+  if (isDatabaseCorruptionText(text)) return "database_corrupt";
   if (/cost ceiling|budget/i.test(text) && !/api error|provider/i.test(text)) return "budget";
   if (/\bcancell?ed\b|aborted by (the )?(operator|user)|operation was aborted/i.test(text)) return "cancelled";
   if (/lost contact with the console|backend response exceeds/i.test(text)) return "console_lost";
@@ -183,7 +187,7 @@ export function scanFailure(input: { failed: boolean; changedError?: string | un
   if (input.failed) return carried ?? classifyFailure(input.hardError);
   // The cause names why the scan stopped. Network drops of batches that stayed unreviewed are a separate count (coverage.retries,
   // coverage.failures); they never sit next to a budget, time limit or ceiling stop as if they were its cause. A refusal always stays.
-  if (carried?.cause === "provider_refusal") return carried;
+  if (carried?.cause === "provider_refusal" || carried?.cause === "database_corrupt") return carried;
   if (input.budgetExhausted) return classifyFailure(undefined, "budget");
   if (input.timedOut) return classifyFailure(undefined, "timeout");
   if (input.ceilingHits?.length) return classifyFailure(undefined, "batch_ceiling");
