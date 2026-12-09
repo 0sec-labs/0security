@@ -1,11 +1,13 @@
 import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
+import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
   reply?: string;
   error?: string;
+  failure?: ScanFailure;
   costUsd?: number;
   tokens?: number;
   inputTokens?: number;
@@ -86,7 +88,8 @@ export async function runBoundedPiText(input: {
   if (costUsd > input.budget) return { ...measured, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
   if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
       || response.content.some(block => block.type !== "text")) {
-    return { ...measured, timedOut, error: `${input.label} did not complete.` };
+    const failure = response?.error && !response.cancelled && !signal.aborted ? classifyFailure(response.error) : undefined;
+    return { ...measured, timedOut, ...(failure ? { failure } : {}), error: `${input.label} did not complete.` };
   }
   return { ...measured, ...(provider ? { provider } : {}),
     reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };

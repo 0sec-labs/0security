@@ -25,7 +25,8 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || Number(options.coverageRounds ?? 0) !== 0 || Number(options.retries ?? 0) !== 0
+    || Number(options.coverageRounds ?? 0) !== 0
+    || ((options.engineUrl || options.computer) && Number(options.retries ?? 0) !== 0)
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -131,7 +132,7 @@ export async function runPinnedSourceBatch(input: {
   const outcome: BatchOutcome = {
     threadId: reserved.runId, durable: "settled", reviewed, failed, costUsd: cost, interrupted,
     budgetExhausted: result.budgetExhausted === true, timedOut, batchTimedOut,
-    ...(result.error ? { error: result.error } : {}),
+    ...(result.error ? { error: result.error } : {}), ...(failed && result.failure ? { failure: result.failure } : {}),
     evidence: unitEvidence({ stored: { findings }, done: { usage } }),
   };
   const completedAt = deps.now().toISOString();
@@ -145,7 +146,7 @@ export async function runPinnedSourceBatch(input: {
   const receipt: PinnedSourceReceipt = {
     runId: reserved.runId, leaseId: reserved.leaseId, scanId: setup.scan.id, batch: batch.index, gitHead: source.head,
     unitIds: batch.units.map(unit => unit.id), costUsd: cost, reviewed,
-    ...(!reviewed ? { failureCause: interrupted ? "cancelled" : timedOut || batchTimedOut ? "timeout" : outcome.budgetExhausted ? "budget" : "incomplete" } : {}),
+    ...(!reviewed ? { failureCause: interrupted ? "cancelled" : timedOut || batchTimedOut ? "timeout" : outcome.budgetExhausted ? "budget" : outcome.failure?.cause ?? "incomplete" } : {}),
     unitResults: unitResultRows({ scanId: setup.scan.id, units: batch.units, outcome, record: unitRecord(result.model ?? input.modelLabel, options, input.roots), startedAt, finishedAt: completedAt }),
   };
   try {

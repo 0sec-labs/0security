@@ -431,6 +431,50 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).toHaveBeenCalled();
   });
 
+  it.each([{ metered: true, retries: "1" }, { metered: true, retries: undefined }, { metered: false, retries: "1" }])(
+    "retries a transient Pi batch only after its spend settles (%j)", async ({ metered, retries }) => {
+    const { dir, head, dbPath } = committed(1);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    const ledger = new CoverageLedger(dbPath);
+    const calls = new Map<string, number>();
+    const failure = { cause: "provider_server" as const, transient: true, message: "Provider HTTP 503." };
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      const paths = input.source.files.map(file => file.path);
+      const key = paths.join(",");
+      const attempt = (calls.get(key) ?? 0) + 1;
+      calls.set(key, attempt);
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      const scan = ledger.latestScan(dir)!;
+      expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+      if (calls.size === 1 && attempt === 1) {
+        return { findings: [], reviewed: [], error: failure.message, failure,
+          ...(metered ? { costUsd: 0.02 } : { costUnknown: true }) };
+      }
+      return { findings: [], reviewed: paths, costUsd: 0.01 };
+    });
+    try {
+      await runScan(dir, options({ dbPath, batches: "on", batchSize: "1", retries, concurrency: "1" }), f.deps);
+      const scan = ledger.latestScan(dir)!;
+      const report = JSON.parse(String(f.out[0]));
+      expect(f.client.request).not.toHaveBeenCalled();
+      if (metered) {
+        expect(report).toMatchObject({ status: "complete", coverage: { retries: {
+          allowed: expect.any(Number), total: 1, batches: [expect.objectContaining({ attempts: 2, causes: ["provider_server"], recovered: true })],
+        } } });
+        if (retries !== undefined) expect(report.coverage.retries.allowed).toBe(Number(retries));
+        expect(scan.spentUsd).toBeCloseTo(0.04);
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+        expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(3);
+      } else {
+        expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+        expect(report.coverage.retries.total).toBe(0);
+        expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+      }
+    } finally { ledger.close(); }
+  });
+
   it.each(["files", "diff", "pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
     const { dir, base, head, dbPath } = committed(3);
     const list = join(folder(), "selected.txt");

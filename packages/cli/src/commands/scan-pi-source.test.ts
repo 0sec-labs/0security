@@ -20,7 +20,8 @@ describe("bounded source receipt", () => {
 });
 
 describe("Pi runtime integration", () => {
-  it.each(["explicit", "configured"])("uses one metered Responses request with no callable tools (%s model)", async selection => {
+  it.each(["explicit", "configured", "metered failure", "unmetered failure"])(
+    "uses one Responses request with no callable tools (%s)", async selection => {
     vi.stubEnv("OPENAI_API_KEY", "fixture-token");
     vi.stubEnv("OPENAI_BASE_URL", "https://review.fixture/v1");
     vi.stubEnv("OPENAI_WIRE_API", "responses");
@@ -31,7 +32,11 @@ describe("Pi runtime integration", () => {
     vi.stubEnv("ZERO_WORKBENCH_PROVIDER_PROXY_TOKEN", "");
     const responseText = JSON.stringify({ reviewed: ["app.js"], findings: [finding] });
     const finalItem = { type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: responseText, annotations: [] }] };
-    const events = [
+    const providerFailure = selection.endsWith("failure");
+    const events = providerFailure ? [{ type: "response.failed", response: { id: "r1", status: "failed",
+      error: { code: "server_error", message: "Service unavailable." },
+      ...(selection === "metered failure" ? { usage: { input_tokens: 350, output_tokens: 60 } } : {}),
+    } }] : [
       { type: "response.created", response: { id: "r1", status: "in_progress" } },
       { type: "response.output_item.added", output_index: 0, item: { ...finalItem, status: "in_progress", content: [] } },
       { type: "response.output_item.done", output_index: 0, item: finalItem },
@@ -50,10 +55,18 @@ describe("Pi runtime integration", () => {
     });
     vi.stubGlobal("fetch", fetch);
     try {
-      const result = await runPiSourceScan({ ...input, model: selection === "explicit" ? input.model : undefined, provider: "openai", timeoutMs: 5_000 });
+      const result = await runPiSourceScan({ ...input, model: selection !== "configured" ? input.model : undefined, provider: "openai", timeoutMs: 5_000 });
       expect(fetch).toHaveBeenCalledTimes(1);
-      expect(result).toMatchObject({ tokens: 410, costUsd: expect.any(Number), reviewed: ["app.js"], findings: [{ status: "discovered" }] });
-      expect(result?.costUsd).toBeGreaterThan(0);
+      if (selection === "metered failure") {
+        expect(result).toMatchObject({ reviewed: [], findings: [], tokens: 410,
+          costUsd: expect.any(Number), failure: { cause: "provider_server", transient: true } });
+      } else if (selection === "unmetered failure") {
+        expect(result).toMatchObject({ reviewed: [], findings: [], costUnknown: true });
+        expect(result?.failure).toBeUndefined();
+      } else {
+        expect(result).toMatchObject({ tokens: 410, costUsd: expect.any(Number), reviewed: ["app.js"], findings: [{ status: "discovered" }] });
+        expect(result?.costUsd).toBeGreaterThan(0);
+      }
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

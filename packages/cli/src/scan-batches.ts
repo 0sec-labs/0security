@@ -385,7 +385,12 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
           recordAttempt(outcome, startedAt);
         }
         if (outcome.failure && !outcome.reviewed) causes.push(outcome.failure.cause);
-        if (outcome.durable || outcome.interrupted) break;
+        // A retry may use a new lease after a metered
+        // attempt settles. Pending receipts retain their lease and stop here.
+        if (outcome.interrupted || (outcome.durable && (
+          outcome.durable !== "settled" ||
+          outcome.costUsd === undefined || !Number.isFinite(outcome.costUsd) || outcome.costUsd < 0
+        ))) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
         const allowedRetries = outcome.failure?.cause === "provider_connection" ? connectionRetries : maxRetries;
@@ -394,7 +399,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
           break;
         }
         // The provider's own Retry-After wins over the backoff when it asks for longer.
-        const asked = retryAfterMs(outcome.error ?? outcome.failure?.message);
+        const asked = retryAfterMs(outcome.error) ?? retryAfterMs(outcome.failure?.message);
         const delay = Math.max(retryDelayMs(rateLimited ? rateLimitStreak : attempts, random), asked ?? 0);
         if (rateLimited) slowDown(delay, label);
         if (ceiling - batchCharged < floor && input.budgetUsd - spent >= floor) {
