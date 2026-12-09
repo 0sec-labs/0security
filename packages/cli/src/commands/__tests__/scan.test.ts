@@ -802,7 +802,7 @@ describe("bounded committed-source scan", () => {
     if (knownPath) writeFileSync(knownPath, original);
     let engineId = "remote-plan-engine";
     Object.assign(f.client, { attachedEngineId: async () => engineId,
-      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-model-free-planning-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
     const rulesDigest = "a".repeat(64);
     const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
@@ -853,8 +853,11 @@ describe("bounded committed-source scan", () => {
     if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
     const config = { computer: "attached", dbPath, ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, localModel: true, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
     vi.spyOn(f.deps, "open");
+    const createPlanningSession = vi.fn((title: string) => f.client.request("POST", "/api/console/sessions", { title }));
+    Object.assign(f.client, { createPlanningSession });
 
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
+    expect(createPlanningSession).toHaveBeenCalledTimes(scoped || explicitScanner ? 0 : 1);
     if (scoped) expect(f.deps.open).toHaveBeenCalledWith(expect.objectContaining({ localRelayModel: "gpt-6-luna" }));
     const report = JSON.parse(String(f.out[0]));
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
@@ -864,8 +867,7 @@ describe("bounded committed-source scan", () => {
     });
     else expect(report).not.toHaveProperty("triage");
     expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
-    const createPlanningSession = vi.fn((title: string) => f.client.request("POST", "/api/console/sessions", { title }));
-    Object.assign(f.client, { createPlanningSession });
+    createPlanningSession.mockClear();
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
     expect(createPlanningSession).toHaveBeenCalledExactlyOnceWith(`Scan ${target}`);
     const resumedReport = JSON.parse(String(f.out[1]));

@@ -106,14 +106,20 @@ export async function scanRemoteWorkspace(
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const title = `Scan ${target}`;
-    const created = options.resume !== undefined && client.createPlanningSession
-      ? await client.createPlanningSession(title)
-      : await client.request("POST", "/api/console/sessions", { title, runtime, costCeilingUsd: budget });
-    const { session: { id } } = session.parse(created);
-    await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal })) return;
+    const createReviewSession = () => client.request("POST", "/api/console/sessions", { title, runtime, costCeilingUsd: budget });
+    const planningOnly = (options.resume !== undefined || (options.batches !== "off" && options.triage === undefined))
+      && client.createPlanningSession && await client.supportsCapability?.("source-review-model-free-planning-v1");
+    const configureSession = async (created: unknown) => {
+      const { session: { id } } = session.parse(created);
+      await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
+      return id;
+    };
+    const planSessionId = await configureSession(planningOnly ? await client.createPlanningSession!(title) : await createReviewSession());
+    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal })) return;
     if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
+    if (planningOnly) await client.request("POST", `/api/console/sessions/${planSessionId}/delete`, {}).catch(() => undefined);
+    const id = planningOnly ? await configureSession(await createReviewSession()) : planSessionId;
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
