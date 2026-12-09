@@ -176,6 +176,35 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, dirtyPath), "utf8")).toBe("export const retentionDays = 60;\n");
   });
 
+  it.each([true, false])("honors the repository-configured prepass and checks source drift (%s)", async changesDuringPrepass => {
+    const { dir, head, dbPath } = committed();
+    writeFileSync(join(dir, "app.js"), "export const retentionDays = 60;\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([" M app.js"]);
+    f.deps.prePass = vi.fn(async (folder, scanners, _rules, scanOptions) => {
+      expect(folder).toBe(dir);
+      expect(scanners).toEqual(["semgrep"]);
+      expect(scanOptions).toMatchObject({ repoIgnores: true });
+      if (changesDuringPrepass) writeFileSync(join(dir, "app.js"), "export const retentionDays = 90;\n");
+      return { tools: ["semgrep"], leads: [], total: 0 };
+    });
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(source).toMatchObject({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        files: [{ path: "app.js", content: "export const retentionDays = 60;\n" }] });
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, repoIgnores: true, scanner: ["semgrep"] }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(changesDuringPrepass ? 0 : 1);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ costUsd: changesDuringPrepass ? 0 : 0.01,
+      status: changesDuringPrepass ? "failed" : "complete",
+      sourceReview: { head, prepass: { tools: ["semgrep"], leads: 0, input: "worktree" }, reviewed: changesDuringPrepass ? 0 : 1 },
+    });
+    if (changesDuringPrepass) expect(f.err.join("\n")).toContain("Selected source changed");
+  });
+
   it("runs the prepass and Pi on the same captured dirty source", async () => {
     const { dir, head, dbPath } = committed(1);
     const captured = "export const retentionDays = 60;\n";

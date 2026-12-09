@@ -48,13 +48,14 @@ export async function tryPiSourceReview(input: {
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
-  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff && (options.prepass === "off" || !options.repoIgnores);
+  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff;
   if (input.allowUnrelatedChanges && !allowUnrelatedChanges) return {};
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
-  const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope, allowUnrelatedChanges }) : undefined)
-    ?? (input.workbenchEligible ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
+  const livePrepass = allowUnrelatedChanges && options.prepass !== "off" && options.repoIgnores === true;
+  const source = (input.eligible && !livePrepass ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope, allowUnrelatedChanges }) : undefined)
+    ?? (input.workbenchEligible && !livePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
     ?? (allowUnrelatedChanges && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
@@ -87,11 +88,18 @@ export async function tryPiSourceReview(input: {
   try {
     if (options.prepass !== "off") {
       const scan = (folder: string) => input.runPrePass(folder, controller.signal);
-      prePass = { result: allowUnrelatedChanges ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
-      leads = prePass.result ? scopedPrepassLeads(source, prePass.result) : undefined;
+      prePass = { result: allowUnrelatedChanges && !livePrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
+      if (livePrepass && !controller.signal.aborted) {
+        const current = await pinWorktreeSource(resolved.folder, reviewScopeFiles(resolved.folder, scope, matcherFlags(options)));
+        if (current?.head !== source.head || current.worktreeDigest !== source.worktreeDigest) {
+          result = { findings: [], reviewed: [], costUsd: 0, tokens: 0,
+            error: "Selected source changed during the repository-configured prepass. Pi review did not start." };
+        }
+      }
+      if (!result && prePass.result) leads = scopedPrepassLeads(source, prePass.result);
       deadline = Date.now() + timeoutMs;
     }
-    if (!controller.signal.aborted) result = await run(budget, ceiling => {
+    if (!result && !controller.signal.aborted) result = await run(budget, ceiling => {
       if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
       if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
         assertLocalEngineAvailable(options.dbPath);
@@ -152,7 +160,7 @@ export async function tryPiSourceReview(input: {
   const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
   const completedAt = deps.now().toISOString();
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-  const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0 } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+  const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...(livePrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
   const cost = result.costUnknown ? undefined : result.costUsd;
   const measured = result.inputTokens !== undefined && result.outputTokens !== undefined;
   const complete = !stopped && !result.error && reviewed.length === files.length;
@@ -162,7 +170,7 @@ export async function tryPiSourceReview(input: {
     ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
   } : undefined;
   if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
-  const summary = prDiff && !result.error && !stopped
+  const summary = !dispatched && result.error ? result.error : prDiff && !result.error && !stopped
     ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
     : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? "files in the worktree snapshot" : "committed source files"}.`;
   const outcome: ScanOutcome = {

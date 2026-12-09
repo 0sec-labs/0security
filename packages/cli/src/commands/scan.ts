@@ -993,7 +993,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths, err: deps.err,
     });
-    const scopedDirtySource = !!before?.size && !options.diff && (options.prepass === "off" || !options.repoIgnores);
+    const scopedDirtySource = !!before?.size && !options.diff;
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
       eligible: !batched && (before?.size === 0 || scopedDirtySource) && total === 1 && !pocImage, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: resolved.folder === "/workspace" && !batched && total === 1 && !pocImage,
