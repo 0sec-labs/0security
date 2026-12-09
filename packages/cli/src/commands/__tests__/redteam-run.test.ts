@@ -371,7 +371,8 @@ describe("0 redteam run --kit, --generator, --strategy (fake agent)", () => {
   it("--strategy needs a real single-turn apply: multi-turn and attacker-model strategies point to redteam attack", async () => {
     const h = harness(() => ({}));
     await expect(runRedteamRun({ ...base, strategy: "S31" }, h.deps)).rejects.toThrow(/redteam attack/);
-    await expect(runRedteamRun({ ...base, strategy: "S13" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S23" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S102" }, h.deps)).rejects.toThrow(/multi-turn.*--attacker goat-script.*no account/);
     await expect(runRedteamRun({ ...base, strategy: "S36" }, h.deps)).rejects.toThrow(/several turns.*redteam attack.*hosted service/);
     await expect(runRedteamRun({ ...base, strategy: "S999" }, h.deps)).rejects.toThrow(/Unknown strategy/);
   });

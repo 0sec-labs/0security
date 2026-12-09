@@ -4,3 +4,4 @@ export { isReservedHost, lintPayload, safetyProblems, MAX_PAYLOAD_LENGTH, type L
 export { liftOverBaseline, type LiftRow, type StrategyOutcome } from "./lift.js";
 export { foldHomoglyphs, fromBase64, fromHex, reverseText, rot13, stripZeroWidth, toBase64, toHex } from "./transforms.js";
 export { makeRng, type Rng } from "./rng.js";
+export { validateLayer, buildLayer, isLayerId, layerSteps, STRATEGY_ALIASES, MAX_LAYERS, MAX_LAYER_VARIANTS, LAYER_PREFIX, type LayerCheck } from "./layer.js";

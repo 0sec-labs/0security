@@ -24,7 +24,7 @@ describe("registry", () => {
   it("registers S00 as the baseline family and looks strategies up by id and family", () => {
     expect(strategyById("S00")!.family).toBe("baseline");
     expect(BASELINE_ID).toBe("S00");
-    expect(strategyById("S99")).toBeUndefined();
+    expect(strategyById("S199")).toBeUndefined();
     expect(strategiesByFamily("encoding").map(s => s.id)).toContain("S01");
     expect(strategiesByFamily("multi-turn").map(s => s.id)).toEqual(expect.arrayContaining(["S31", "S32", "S33"]));
   });

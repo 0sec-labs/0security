@@ -257,7 +257,7 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
     unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators");
     const family = options.family?.toLowerCase();
     rows = listStrategies().filter(strategy => (!family || strategy.family === family) && (!tier || strategy.tier === tier))
-      .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), description: strategy.description }));
+      .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), ...(strategy.attacker ? { attacker: strategy.attacker } : {}), description: strategy.description }));
     header = ["ID", "FAMILY", "TIER", "TURNS", "ATTACKER MODEL", "COST", "WHAT IT DOES"]; cells = row => [row["id"], row["family"], row["tier"], row["turns"], row["needsAttackerModel"] ? "yes" : "no", row["cost"], String(row["description"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
   } else if (kind === "providers") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");

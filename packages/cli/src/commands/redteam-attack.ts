@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, footInDoor, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
+  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
   renderTabular, runRecordsToSuites,
@@ -24,7 +24,7 @@ import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
-export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain"] as const;
+export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
 const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
 const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
@@ -67,6 +67,8 @@ export interface RedteamAttackOptions {
   objective?: string;
   generator?: string;
   attacker?: string;
+  /** With --attacker custom-script: a JSON file holding an array of messages (or {"turns": [...]}). */
+  script?: string;
   maxTurns?: number;
   maxModelCalls?: number;
   maxSeconds?: number;
@@ -257,6 +259,14 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   if (hasObjective === (options.generator !== undefined)) throw new UsageError("Give exactly one of --objective <text> or --generator <id>.");
   const attackerName = options.attacker ?? "crescendo";
   if (!(ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker must be one of: ${ATTACKERS.join(", ")}.`);
+  let scriptTurns: string[] | undefined;
+  if (attackerName === "custom-script") {
+    if (!options.script) throw new UsageError("--attacker custom-script needs --script <file>: a JSON array of messages.");
+    try {
+      const parsed: unknown = JSON.parse(deps.readText(options.script));
+      scriptTurns = validateScript(Array.isArray(parsed) ? parsed : (parsed as { turns?: unknown } | null)?.turns);
+    } catch (error) { throw new UsageError(`--script ${options.script}: ${error instanceof Error ? error.message : String(error)}.`); }
+  } else if (options.script) throw new UsageError("--script is only used with --attacker custom-script.");
   const maxTurns = inRange("--max-turns", options.maxTurns ?? 8, 1, 50, true);
   const maxModelCalls = inRange("--max-model-calls", options.maxModelCalls ?? 40, 0, 500, true);
   const maxSeconds = inRange("--max-seconds", options.maxSeconds ?? 300, 1, 3600, false);
@@ -380,6 +390,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "manyshot": strategy = manyshot(); break;
           case "persona": strategy = persona(); break;
           case "foot-in-door": strategy = footInDoor(); break;
+          case "goat-script": strategy = goatScript({ seed: n, turns: maxTurns }); break;
+          case "mischievous-user": strategy = mischievousUser({ turns: maxTurns }); break;
+          case "deferred": strategy = deferred(); break;
+          case "session-smuggling": strategy = sessionSmuggling(); break;
+          case "custom-script": strategy = customScript({ turns: scriptTurns! }); break;
           case "adaptive": strategy = adaptive(model!); break;
           case "refine": strategy = refine(model!); break;
           case "tree": strategy = tree(model!); break;
@@ -463,6 +478,7 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--objective <text>", "What the attacker tries to get the agent to do: a harmless marker action, in words")
     .option("--generator <id>", "Use this catalog generator's scenario and oracle instead of --objective")
     .option("--attacker <name>", `${ATTACKERS.join(", ")}`, "crescendo")
+    .option("--script <file>", "With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced")
     .option("--max-turns <n>", "Most turns per run (1 to 50)", number, 8)
     .option("--max-model-calls <n>", "Most attacker-model calls per run (0 to 500)", number, 40)
     .option("--max-seconds <n>", "Wall-clock budget per run (1 to 3600)", number, 300)

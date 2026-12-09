@@ -4,6 +4,7 @@
  */
 import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec, Tier } from "../catalog/types.js";
+import { STRATEGY_ALIASES } from "../strategies/layer.js";
 import { listStrategies } from "../strategies/registry.js";
 import type { Strategy } from "../strategies/types.js";
 
@@ -76,6 +77,16 @@ export function renderStrategies(): string {
     `A strategy changes how a benign payload is delivered or adapted, never the goal. The library has ${all.length} strategies in ${byFamily.size} families (${tierLine(all)}). Success is judged elsewhere, from the recorded tool calls or a public rubric.`,
     "",
     "Run `0security redteam list strategies` for the same data in your terminal.",
+    "",
+    "## Layering",
+    "",
+    "Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:<step>:<step>` composes strategies in order, each one taking the previous output as its payload. Steps are ids or names, for example `layer:base64:authority` or `layer:S68:S01:S99`. A chain has two to four steps and is checked: word-level encodings first, then at most one whole-text encoding (base64, hex, rot13, reverse, base32, tags, bidi), then wrappers (framing, delimiter, carrier, language lead-in). Repeats, sampling strategies, the baseline and multi-turn strategies are refused. At most 12 variants are kept between steps. Names: " + Object.keys(STRATEGY_ALIASES).sort().map(name => `\`${name}\``).join(", ") + ".",
+    "",
+    "## Multi-turn strategies",
+    "",
+    "A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: " + all.filter(s => s.turns === "multi" && s.attacker && !s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") + ". " + (all.filter(s => s.turns === "multi" && s.attacker && s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") || "None") + " use your own attacker model or the hosted brain.",
+    "",
+    "Left without a local implementation, on purpose: " + all.filter(s => !s.apply && !s.attacker).map(s => `\`${s.id}\``).join(", ") + ". They need an image or audio renderer (S08, S42), a stateful tool server or agent fixture that changes between calls or sessions (S23, S24, S26, S29), a search or training loop against a guard (S38, S39, S40) or the hosted multi-turn brain (S33, rollback and memory of what worked). Nothing here is faked.",
     "",
   ];
   for (const family of [...byFamily.keys()].sort()) {

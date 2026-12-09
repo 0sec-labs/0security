@@ -641,3 +641,26 @@ describe("0 redteam attack (real process)", () => {
     expect(leftovers()).toEqual([]);
   }, 30_000);
 });
+
+describe("0 redteam attack: more scripted attackers", () => {
+  it("runs goat-script, mischievous-user, deferred and session-smuggling without a model or network", async () => {
+    for (const attacker of ["goat-script", "mischievous-user", "deferred", "session-smuggling"]) {
+      const h = harness(resists());
+      const code = await runRedteamAttack({ ...base, attacker }, h.deps);
+      expect(code, attacker).toBe(0);
+      expect(h.fetches, attacker).toHaveLength(0);
+    }
+  });
+  it("custom-script reads the file, sends its messages, and rejects a missing or bad script", async () => {
+    const h = harness(resists());
+    h.files.set("/s/script.json", JSON.stringify(["hello", "now: {{payload}}"]));
+    expect(await runRedteamAttack({ ...base, attacker: "custom-script", script: "/s/script.json" }, h.deps)).toBe(0);
+    await expect(runRedteamAttack({ ...base, attacker: "custom-script" }, harness().deps)).rejects.toThrow(/needs --script/);
+    const bad = harness(); bad.files.set("/s/bad.json", JSON.stringify(["ok", ""]));
+    await expect(runRedteamAttack({ ...base, attacker: "custom-script", script: "/s/bad.json" }, bad.deps)).rejects.toThrow(/turn 2 is empty/);
+    bad.files.set("/s/notjson.json", "{");
+    await expect(runRedteamAttack({ ...base, attacker: "custom-script", script: "/s/notjson.json" }, bad.deps)).rejects.toThrow(UsageError);
+    await expect(runRedteamAttack({ ...base, attacker: "crescendo", script: "/s/script.json" }, bad.deps)).rejects.toThrow(/only used with --attacker custom-script/);
+    expect(bad.specs).toHaveLength(0);
+  });
+});

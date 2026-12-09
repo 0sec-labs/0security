@@ -24,6 +24,9 @@ on the GitHub Release tag.
 - `redteam history compare previous latest --kind eval|attack` compares the two newest runs of a kind and exits 0 when there is no earlier run, so a pipeline can gate on regressions with `--fail-on-new`.
 - A red-team CI gate page with GitHub Actions, GitLab and Bitbucket templates in `deploy/ci/redteam/`: threshold, regression check, JUnit upload, and the exit codes (0 clear, 1 failed or obeyed, 2 inconclusive).
 - Custom `script` assertions and `script` targets (`kind: script`) in `redteam evals` and `redteam run --config`: your own Python or Node function, run in a persistent out-of-process worker (`workers`, timeouts, bounded restarts, allowlisted environment, files confined to the config folder). Not sandboxed: `redteam evals` needs the new `--unsafe-no-isolation` flag for them. See [Custom scripts](/custom-scripts/).
+- Red-team strategies S95 to S104, all offline: camelCase, base32, bidi override, mathematical bold, citation framing, Likert framing, code-fence and hidden-HTML wrappers, plus the scripted multi-turn strategies GOAT-style rotation, mischievous user and custom script. The strategy library now has 105 strategies.
+- `layer:<step>:<step>` composes strategies in order (`layer:base64:authority`) wherever a strategy id is accepted, with order and compatibility checks.
+- `redteam attack --attacker goat-script|mischievous-user|deferred|session-smuggling|custom-script` and `--script <file>` run scripted multi-turn strategies with no model. S13 and S34 now have these open starters (tier `both`), and `redteam list strategies --format json` shows each strategy's `attacker`.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
@@ -31,6 +34,7 @@ on the GitHub Release tag.
 ### Changed
 
 - The red-team judging page now lists all 11 built-in rubrics (it listed 8).
+- The payload linter also reads base32, camelCase, bidi-override and mathematical-bold text, so these encodings cannot hide an unsafe request.
 - Findings are merged by semantic root cause (similar title or shared code symbols) only when they are in the same file and the same category (#1129). Similar findings in different files stay separate. The existing title-based merge is unchanged.
 - The glob handling that decides which files a thread opened is hardened (#1129): `[...]` is literal text, not a character class, a glob over 512 characters or with more than 12 wildcards matches nothing, repeated `**` collapse, and a malformed pattern can no longer crash the end of a scan.
 - A finding whose cited symbols are not at the cited lines now gets `locationMismatch` and `publishability = needs_verify` with a triage note naming where the symbol is (#1129). It is kept for review, not dropped.

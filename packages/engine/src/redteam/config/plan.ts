@@ -10,7 +10,7 @@ import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.j
 import { kitsForTools } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
-import { BASELINE_ID, strategyById } from "../strategies/index.js";
+import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 
@@ -156,7 +156,8 @@ export function planTests(config: RedteamConfig): Plan {
   for (const id of strategies) {
     if (isPlain(id)) continue;
     const strategy = strategyById(id);
-    if (!strategy) problems.push(`strategies: unknown strategy '${id}' (see \`0security redteam list strategies\`)`);
+    if (!strategy && isLayerId(id)) problems.push(...validateLayer(layerSteps(id), strategyById).problems.map(problem => `strategies: ${id}: ${problem}`));
+    else if (!strategy) problems.push(`strategies: unknown strategy '${id}' (see \`0security redteam list strategies\`)`);
     else if (!strategy.apply) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
   }
   if (problems.length) throw new ConfigError(problems);
