@@ -758,12 +758,14 @@ describe("bounded committed-source scan", () => {
     } finally { ledger.close(); }
   });
 
-  it.each(["files", "diff", "pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
+  it.each(["files", "diff", "pr", "dirty diff", "dirty pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
     const { dir, base, head, dbPath } = committed(3);
     const list = join(folder(), "selected.txt");
     writeFileSync(list, "route-0.js\nroute-2.js\n");
     const f = fakes(finishedSnapshot(), []);
-    f.deps.changedFiles = async () => new Set();
+    const dirty = kind.startsWith("dirty");
+    if (dirty) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
+    f.deps.changedFiles = async () => new Set(dirty ? ["?? draft.js"] : []);
     f.deps.gitHead = async () => head;
     f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
     const seen = new Set<string>();
@@ -771,7 +773,7 @@ describe("bounded committed-source scan", () => {
       expect(input.reasoning).toBe("low");
       expect(input.source.head).toBe(head);
       expect(input.source.base).toBe(kind === "files" ? undefined : base);
-      expect(Boolean(input.prDiff)).toBe(kind === "pr");
+      expect(Boolean(input.prDiff)).toBe(kind.endsWith("pr"));
       expect(input.beforeDispatch?.(0.03)).toBe(true);
       const reviewed = input.source.files.map(file => file.path);
       for (const file of reviewed) seen.add(file);
@@ -782,7 +784,7 @@ describe("bounded committed-source scan", () => {
     const rules = join(pack, "nested", "rules.yml");
     writeFileSync(rules, "rules: []\n");
     const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
-      ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
+      ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind.endsWith("pr") ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete" });
@@ -792,6 +794,14 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
     expect(f.err).toContainEqual(expect.stringContaining("Usage: 0 batches in this run, cost $0.0000"));
     const inferenceCount = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    if (dirty) {
+      const source = join(dir, "app.js");
+      const committedSource = readFileSync(source, "utf8");
+      writeFileSync(source, "export const retentionDays = 60;\n");
+      await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+      expect(f.err.at(-1)).toContain("original committed-source review settings");
+      writeFileSync(source, committedSource);
+    }
     writeFileSync(rules, "rules: [] # modified\n");
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));

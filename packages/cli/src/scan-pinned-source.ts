@@ -42,6 +42,12 @@ function pinnedGit(folder: string) {
 const worktreeStatus = async (run: ReturnType<typeof pinnedGit>["run"]): Promise<string> =>
   decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"));
 
+function unrelatedStatusEntry(entry: string, paths: readonly string[]): boolean {
+  const path = entry.slice(3);
+  return entry[2] === " " && path.length > 0
+    && paths.every(selected => selected !== path && !selected.startsWith(`${path}/`) && !path.startsWith(`${selected}/`));
+}
+
 const changedSources = async (run: ReturnType<typeof pinnedGit>["run"], base: string, head: string): Promise<string[]> =>
   decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0").filter(Boolean);
 
@@ -56,17 +62,22 @@ export async function cleanPinnedHead(folder: string): Promise<string | undefine
 }
 
 /** Resolve the engine's ref and changed source paths before capturing either commit. */
-export async function resolvePinnedSourceDiff(folder: string, ref: string, options: { allChanges?: boolean } = {}): Promise<{ head: string; base: string; paths: string[] } | undefined> {
+export async function resolvePinnedSourceDiff(folder: string, ref: string, options: { allChanges?: boolean; allowUnrelatedChanges?: boolean } = {}): Promise<{ head: string; base: string; paths: string[] } | undefined> {
   try {
     const { run, resolve } = pinnedGit(folder);
-    if (decode(await run("rev-parse", "--show-prefix")).trim() || await worktreeStatus(run)) return;
+    if (decode(await run("rev-parse", "--show-prefix")).trim()) return;
+    const before = await worktreeStatus(run);
+    if (before && !options.allowUnrelatedChanges) return;
     const head = await resolve("HEAD");
     const base = await resolve(ref);
     if (!SHA.test(head) || !SHA.test(base)) return;
     const paths = options.allChanges
       ? decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", base, head, "--")).split("\0").filter(Boolean)
       : await changedSources(run, base, head);
-    if (head !== await resolve("HEAD") || base !== await resolve(ref) || await worktreeStatus(run)) return;
+    const statusMatches = (status: string) => status.split("\0").every(entry =>
+      !entry || (options.allowUnrelatedChanges && unrelatedStatusEntry(entry, paths)));
+    if (!statusMatches(before) || head !== await resolve("HEAD") || base !== await resolve(ref)
+      || !statusMatches(await worktreeStatus(run))) return;
     return { head, base, paths };
   } catch { return undefined; }
 }
@@ -97,10 +108,10 @@ export async function readPinnedCommitText(
 }
 
 /** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
-export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[]; allowUnrelatedChanges?: boolean } = {}): Promise<PinnedScanSource | undefined> {
+export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[]; protectedPaths?: readonly string[]; allowUnrelatedChanges?: boolean } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
-  const protectedPaths = [...new Set([...paths, ...(options.changedPaths ?? [])])];
+  const protectedPaths = [...new Set([...paths, ...(options.changedPaths ?? []), ...(options.protectedPaths ?? [])])];
   if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_PINNED_SOURCE_FILES || wanted.size !== paths.length
     || paths.some(path => !path || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some(segment => !segment || segment === "." || segment === ".."))) return;
   try {
@@ -112,8 +123,7 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
         if (!entry) return true;
         const path = entry.slice(3);
         if ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(path)) return true;
-        return options.allowUnrelatedChanges === true && entry[2] === " " && path.length > 0
-          && protectedPaths.every(selected => selected !== path && !selected.startsWith(`${path}/`) && !path.startsWith(`${selected}/`));
+        return options.allowUnrelatedChanges === true && unrelatedStatusEntry(entry, protectedPaths);
       });
     };
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;

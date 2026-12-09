@@ -984,11 +984,14 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
-    const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff), pinnedBase = workbenchSource?.base ?? (before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined);
+    const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff);
+    const allowUnrelatedDiffChanges = Boolean(before?.size && options.diff && !options.computer && !options.engineUrl);
+    const pinnedBase = workbenchSource?.base ?? (before?.size === 0 || allowUnrelatedDiffChanges
+      ? await localPinnedBatchBase(resolved.folder, options, scope, allowUnrelatedDiffChanges) : undefined);
     const pinnedBatchEligible = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase)
       && (deps.runPiSourceScan || options.engineUrl || options.computer) && total === 1 && !pocImage));
-    const worktreeBatch = pinnedBatchEligible && before?.size ? await captureWorktreeBatch(resolved.folder, scope, options) : undefined;
-    const preferPinnedBatches = pinnedBatchEligible && Boolean(before?.size === 0 || workbenchSource || worktreeBatch);
+    const worktreeBatch = pinnedBatchEligible && before?.size && !options.diff ? await captureWorktreeBatch(resolved.folder, scope, options) : undefined;
+    const preferPinnedBatches = pinnedBatchEligible && Boolean(before?.size === 0 || workbenchSource || worktreeBatch || (allowUnrelatedDiffChanges && pinnedBase));
     const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
