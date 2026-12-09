@@ -51,6 +51,7 @@ export interface CheckResult { command: string; code: number; output: string; /*
 export interface FindingToFix extends FixPromptFinding {
   fingerprint: string;
   scanTarget?: string;
+  fixExplanation?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
 }
@@ -178,7 +179,7 @@ const defaults: FixDeps = {
         ...(typeof scanTarget === "string" ? { scanTarget } : {}),
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
-        ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}) } : {}),
+        ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
         ...(typeof row.evidenceResponse === "string" && row.evidenceResponse ? { snippet: row.evidenceResponse } : {}),
       };
     } finally { db.close(); }

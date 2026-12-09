@@ -58,6 +58,21 @@ function runtime(output: unknown = proposal, usage: unknown = { inputTokens: 200
   return { factory, executeNative };
 }
 
+it.each([true, false])("limits a Pi edit to the cited finding range (intersects=%s)", async intersects => {
+  const input = await fixture("example.js", false, false, original + "export const enabled = true;\n");
+  const finding = { ...input.finding, startLine: 1, endLine: 2,
+    fixExplanation: "Log the public name instead of the credential." };
+  const line = intersects ? 2 : 3;
+  const { factory, executeNative } = runtime({ ...proposal, startLine: line, endLine: line });
+  const outcome = await proposePiFix({ ...input, finding }, factory);
+  expect(outcome).toMatchObject({ failed: !intersects, tokens: 240 });
+  expect(executeNative.mock.calls).toHaveLength(1);
+  expect(JSON.stringify(executeNative.mock.calls[0])).toContain(finding.fixExplanation);
+  const source = readFileSync(join(input.folder, "example.js"), "utf8");
+  expect(source).toBe(intersects ? original.replace("console.log(info.apiToken);", proposal.replacement) + "export const enabled = true;\n"
+    : original + "export const enabled = true;\n");
+});
+
 it("identifies a sole eligible committed source and rejects ambiguous or moved revisions", async () => {
   const single = await fixture();
   const head = (await single.git(single.folder, ["rev-parse", "HEAD"])).trim();
