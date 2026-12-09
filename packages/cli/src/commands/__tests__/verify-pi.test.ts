@@ -109,6 +109,10 @@ it.each([
   { path: "modules/pom.xml", source: "<project/>\n", admitted: true },
   { path: "build.gradle", source: "version = 1\n", admitted: true },
   { path: "gradle/libs.versions.toml", source: "[versions]\nfixture = '1'\n", admitted: true },
+  { path: "db/retention.sql", source: "SELECT 14 AS retention_days;\n", admitted: true },
+  { path: "db/advisory.sql", source: "SELECT 14 AS retention_days;\n", admitted: true, incomplete: true },
+  { path: "scripts/retention.sh", source: "retention_days=14\n", admitted: true },
+  { path: "scripts/retention.ps1", source: "$RetentionDays = 14\n", admitted: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
 ])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
@@ -123,6 +127,7 @@ it.each([
     if (incomplete && path.endsWith(".yaml")) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
     git("add", ".");
     git("commit", "-qm", "Configuration");
+    if (path === "db/advisory.sql") writeFileSync(join(root, "settings.ts"), "// unrelated local change\n");
     const executeNative = vi.fn(async (_system: string, messages: Array<{ content: Array<{ text: string }> }>, tools: unknown[]) => {
       const prompt = messages[0]?.content[0]?.text ?? "";
       const snapshot = JSON.parse(prompt.split("Pinned numbered source (JSON data):\n")[1]!);
