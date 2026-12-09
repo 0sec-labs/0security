@@ -36,6 +36,7 @@ on:
       - "scripts/smoke-folder-access.mjs"
       - "scripts/smoke-scan-autostart.mjs"
       - "scripts/smoke-provider-routes.mjs"
+      - "packages/cli/src/commands/scan-pi-source.test.ts"
       - "packages/cli/src/commands/__tests__/fix-pi.test.ts"
       - "packages/cli/src/commands/__tests__/verify-pi.test.ts"
       - "scripts/check-host-console-worker-bun.ts"
@@ -211,20 +212,21 @@ jobs:
         # One script shared with `scripts/ci-local.sh --only standalone-smoke`.
         shell: bash
         run: bash scripts/smoke-standalone-binary.sh "dist-bin/${{ matrix.asset }}"
-      - name: Exercise packaged Pi remediation and verification
+      - name: Exercise packaged Pi review, remediation, and verification
         shell: bash
         env:
           RELEASE_ASSET: ${{ matrix.asset }}
         run: |
           set -euo pipefail
           release_cli="$(node -p 'require("node:path").resolve("dist-bin", process.env.RELEASE_ASSET)')"
+          export ZERO_SCAN_RELEASE_CLI="$release_cli"
           export ZERO_FIX_REHEARSAL_CLI="$release_cli"
           export ZERO_VERIFY_RELEASE_CLI="$release_cli"
           cases='through the (release|packaged) CLI'
           if [[ "$RUNNER_OS" == Windows ]]; then
             cases='portable patch verification|through the packaged CLI'
           fi
-          pnpm --filter @0/cli exec vitest run src/commands/__tests__/fix-pi.test.ts src/commands/__tests__/verify-pi.test.ts -t "$cases"
+          pnpm --filter @0/cli exec vitest run src/commands/scan-pi-source.test.ts src/commands/__tests__/fix-pi.test.ts src/commands/__tests__/verify-pi.test.ts -t "$cases"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}

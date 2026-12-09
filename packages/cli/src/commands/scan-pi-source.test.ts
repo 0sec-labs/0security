@@ -1,3 +1,9 @@
+import { execFile, execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { continuePiSourceCoverage, runPiSourceScan } from "./scan-pi-source.js";
 
@@ -225,4 +231,73 @@ describe("committed policy verdicts", () => {
       reviewed: [], findings: [], costUsd: 0.02, error: expect.stringContaining("invalid"),
     });
   });
+});
+
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive PR finding through the packaged CLI", async () => {
+  const repo = await mkdtemp(join(tmpdir(), "pi-release-pr-"));
+  const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
+    OPENAI_API_KEY: "fixture-key", OPENAI_WIRE_API: "responses", DO_NOT_TRACK: "1", ZERO_SKIP_UPDATE_CHECK: "1" };
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+    "-c", "commit.gpgsign=false", ...args], { cwd: repo, env, encoding: "utf8" }).trim();
+
+  const requests: string[] = [];
+  const reply = JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 2, severity: "high", confidence: 0.9,
+    fixExplanation: "Require authentication for protected requests." }] });
+  const item = { type: "message", id: "m1", role: "assistant", status: "completed",
+    content: [{ type: "output_text", text: reply, annotations: [] }] };
+  const events = [
+    { type: "response.created", response: { id: "r1", status: "in_progress" } },
+    { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
+    { type: "response.output_item.done", output_index: 0, item },
+    { type: "response.completed", response: { id: "r1", status: "completed", model: input.model, output: [item],
+      usage: { input_tokens: 350, output_tokens: 60 } } },
+  ];
+  const server = createServer(async (request, response) => {
+    if (request.url === "/v1/models") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: input.model }] }));
+      return;
+    }
+    if (request.url !== "/v1/responses") { response.writeHead(404).end(); return; }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    requests.push(Buffer.concat(chunks).toString());
+    response.writeHead(200, { "content-type": "text/event-stream" })
+      .end(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    git("init", "-q", "--template=");
+    await writeFile(join(repo, "app.js"), "export const context = true;\n");
+    git("add", "app.js");
+    git("commit", "-qm", "Initial settings");
+    const base = git("rev-parse", "HEAD");
+    await writeFile(join(repo, "app.js"), "export const context = true;\nexport const authRequired = false;\n");
+    git("add", "app.js");
+    git("commit", "-qm", "Change authentication setting");
+    const head = git("rev-parse", "HEAD");
+    const port = (server.address() as { port: number }).port;
+    const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
+      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", "sarif",
+      "--fail-on", "high", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+    { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
+      .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+    expect(run.code, run.stderr).toBe(1);
+    expect(requests).toHaveLength(1);
+    const body = JSON.parse(requests[0]!);
+    expect(body.tools ?? []).toEqual([]);
+    expect(JSON.stringify(body.input)).toContain("addedLines");
+    const sarif = JSON.parse(run.stdout);
+    expect(sarif.runs[0].results).toHaveLength(1);
+    expect(sarif.runs[0].results[0].locations[0].physicalLocation).toMatchObject({
+      artifactLocation: { uri: "app.js" }, region: { startLine: 2 },
+    });
+    expect(run.stdout).toContain(base);
+    expect(run.stdout).toContain(head);
+    expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(done => server.close(() => done()));
+    await rm(repo, { recursive: true, force: true });
+  }
 });
