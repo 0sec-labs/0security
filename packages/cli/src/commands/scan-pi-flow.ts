@@ -60,7 +60,7 @@ export async function tryPiSourceReview(input: {
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
   scope?: string[]; steering: Steering; eligible: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
-  const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
+  const { options, deps, resolved, model, budget: scanBudget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
   const isPolicyReview = options.skill === "policy-check" && steering.policies.length > 0;
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
@@ -79,172 +79,227 @@ export async function tryPiSourceReview(input: {
   const liveWorktreePrepass = allowUnrelatedChanges && !options.diff && repoPrepass;
   const pinCommitted = (selected: string[]) => pinScanSource(resolved.folder, selected, options.diff, { changedPaths: scope, allowUnrelatedChanges });
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
-  const source = committed
+  const pinned = committed
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
     ?? (allowUnrelatedChanges && !options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
-  if (!source) return {};
+  if (!pinned) return {};
+  const source = pinned;
   const partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
     && scope && source.files.length < scope.length);
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
-  let prePass: PiSourceReview["prePass"];
-
   const context = boundedSteeringContext(steering.context);
-  let leads: ReturnType<typeof scopedPrepassLeads> | undefined;
   const controller = new AbortController();
   const interrupt = trapInterrupts(undefined, () => controller.abort());
-  let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
-  let dispatched = false;
-  let retried = false;
-  let coverageUsed = 0;
-  const coverageAllowed = coverageRounds(options);
-  const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
-  const unitIds = source.files.map(file => file.path);
-  const selectedPaths = new Set(unitIds);
-  const folder = resolved.roots.at(-1) ?? resolved.folder;
-  let interruptExitCode: number | undefined;
+  const passes = Number(options.passes ?? "1");
   const timeoutMs = scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
-  let deadline = Date.now() + timeoutMs;
-  const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
-    ...(paths ? { coverageFollowup: true } : {}),
-    source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
-    ...(options.reasoning ? { reasoning: options.reasoning } : {}),
-    ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
-    ...(context.length ? { context } : {}),
-    ...(extras.known ? { known: knownIn(extras.known.items, paths ?? selectedPaths) } : {}),
-    policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
-    ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
-  });
+  const multiPassDeadline = passes > 1 ? Date.now() + timeoutMs : undefined;
   try {
-    if (options.prepass !== "off") {
-      const scan = (folder: string) => input.runPrePass(folder, controller.signal);
-      const snapshotPrepass = allowUnrelatedChanges && !repoPrepass;
-      prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
-      if (!snapshotPrepass && !controller.signal.aborted && (committed || liveWorktreePrepass)) {
-        const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
-        const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
-        if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
-          || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
-          result = { findings: [], reviewed: [], costUsd: 0, tokens: 0,
-            error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
-              : "Selected source changed during the prepass. Pi review did not start." };
-        }
-      }
-      if (!result && prePass.result) leads = scopedPrepassLeads(source, prePass.result);
-      deadline = Date.now() + timeoutMs;
-    }
-    if (!result && !controller.signal.aborted) result = await run(budget, ceiling => {
-      if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
-      if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
-        assertLocalEngineAvailable(options.dbPath);
-        const ledger = new CoverageLedger(options.dbPath);
-        try {
-          attempt.reservation = ledger.transaction(() => {
-            const scan = ledger.createScan({ folder: resolved.folder, label: resolved.label, gitHead: source.head, gitBase: source.base,
-              batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: STANDALONE_PI_REVIEW_KEY },
-              unitIds.map(path => ({ id: path, path, kind: "other", batch: 0 })));
-            const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
-              scanId: scan.id, gitHead: source.head, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
-            });
-            if (!claim) throw new Error("The standalone Pi scan could not reserve its budget.");
-            ledger.addThread(scan.id, claim.runId);
-            return { scanId: scan.id, claim };
-          });
-        } finally { ledger.close(); }
-      }
-      dispatched = true;
-      return true;
-    });
-    const first = result;
-    if (dispatched && first && Number(options.retries ?? DEFAULT_RETRIES) > 0) {
-      const next = await retryPiSourceScan({ first, deadline, signal: controller.signal,
-        budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
-        run: (remaining, _timeoutMs, beforeDispatch) => run(remaining, beforeDispatch, { model: first.model ?? model, provider: first.provider ?? options.provider }),
+    if (passes === 1) return await runPass(scanBudget);
+    const reviews: NonNullable<PiSourceReview["review"]>[] = [];
+    let prePass: PiSourceReview["prePass"];
+    let passError: string | undefined;
+    for (let index = 0; index < passes && !controller.signal.aborted; index++) {
+      if (index > 0 && Date.now() >= multiPassDeadline!) break;
+      const pass = await runPass(scanBudget / passes).catch((error): PiSourceReview => {
+        if (!reviews.length) throw error;
+        passError = error instanceof Error ? error.message : String(error);
+        return {};
       });
-      if (next) {
-        retried = true;
-        result = next;
-      }
+      prePass ??= pass.prePass;
+      if (pass.review) reviews.push(pass.review);
+      if (!pass.review && reviews.length === 0) return { prePass };
     }
-    const initialCoverage = result;
-    if (dispatched && initialCoverage?.coverageIncomplete && coverageAllowed > 0) {
-      const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline, requireCompletePass: Boolean(policies?.length),
-        signal: controller.signal, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
-        run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
-          { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths),
-      });
-      result = continued.result;
-      coverageUsed = continued.rounds;
-    }
-  } catch (error) {
-    if (!dispatched && !controller.signal.aborted) throw error;
+    if (!reviews.length) return { prePass };
+    const first = reviews[0]!;
+    const outcomes = reviews.map(review => review.outcome);
+    const measured = outcomes.reduce((totals, outcome) => {
+      const usage = outcome.usage!;
+      return { input: totals.input + usage.inputTokens, output: totals.output + usage.outputTokens,
+        cost: totals.cost + usage.costUsd, unmeasured: totals.unmeasured + usage.threads.unmeasured };
+    }, { input: 0, output: 0, cost: 0, unmeasured: 0 });
+    const costComplete = measured.unmeasured === 0;
+    const tokensComplete = outcomes.every(outcome => outcome.usage!.tokensComplete);
+    const completed = outcomes.filter(outcome => outcome.usage!.batches.reviewed === 1).length;
+    const merged = mergePasses(reviews.map(review => review.merged), resolved.roots, { dedupe: options.dedupe !== false });
+    const covered = reviews.reduce((best, review) => (review.outcome.sourceReview?.reviewed ?? 0) > (best.outcome.sourceReview?.reviewed ?? 0) ? review : best);
+    const outcome: ScanOutcome = {
+      ...first.outcome, completedAt: deps.now().toISOString(), budgetUsd: scanBudget,
+      threadIds: outcomes.map(pass => pass.threadId), passes: { requested: passes, completed, failed: passes - completed },
+      costUsd: costComplete ? measured.cost : undefined, tokens: tokensComplete ? measured.input + measured.output : undefined,
+      usage: { costUsd: measured.cost, costComplete, inputTokens: measured.input, outputTokens: measured.output,
+        tokensComplete, model: first.outcome.usage!.model, spentUsd: costComplete ? measured.cost : null,
+        threads: { total: outcomes.length, unmeasured: measured.unmeasured }, batches: { total: passes, reviewed: completed } },
+      sourceReview: covered.outcome.sourceReview, fileCoverage: covered.outcome.fileCoverage,
+      failed: completed === 0 && outcomes.every(pass => pass.failed), budgetExhausted: outcomes.some(pass => pass.budgetExhausted),
+      interrupted: controller.signal.aborted, timedOut: outcomes.some(pass => pass.timedOut)
+        || (completed < passes && Date.now() >= multiPassDeadline!),
+      error: outcomes.find(pass => pass.error)?.error ?? passError,
+      summary: `Completed ${completed} of ${passes} pinned Pi review passes.`,
+    };
+    return { review: { outcome, merged, report: toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged }) },
+      prePass, interruptExitCode: interrupt.exitCode() };
   } finally {
-    interruptExitCode = interrupt.exitCode();
     interrupt.dispose();
   }
-  const stopped = interruptExitCode !== undefined;
-  if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
-  if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
-  if (!result) return allowUnrelatedChanges ? {} : { prePass };
 
-  const held = attempt.reservation;
-  const threadId = held?.claim.runId ?? randomUUID();
-  const findings = stopped ? [] : tagCustomFindings(result.findings, prePass?.result?.leads.filter(lead => lead.ruleSource === "custom"));
-  const reviewed = stopped ? [] : result.reviewed;
-  const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
-  const completedAt = deps.now().toISOString();
-  const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-  const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...(allowUnrelatedChanges && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
-  const cost = result.costUnknown ? undefined : result.costUsd;
-  const measured = (!dispatched && cost === 0 && result.tokens === 0)
-    || (result.inputTokens !== undefined && result.outputTokens !== undefined);
-  const complete = !stopped && !result.error && reviewed.length === files.length;
-  const settledReceipt: PinnedSourceReceipt | undefined = held && cost !== undefined && cost <= held.claim.budgetShareUsd ? {
-    runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, gitHead: source.head,
-    unitIds, costUsd: cost, reviewed: complete && cost > 0,
-    ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
-  } : undefined;
-  if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
-  const summary = !dispatched && result.error ? result.error : prDiff && !result.error && !stopped
-    ? `${findings.length === 0 ? "No security findings" : "Security review complete"} ${partialPr ? "in the selected PR files for" : "for"} head ${source.head} against base ${source.base}.`
-    : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? "files in the worktree snapshot" : "committed source files"}.`;
-  const outcome: ScanOutcome = {
-    ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
-    ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
-    sourceReview: sourceReceipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
-    ...(result.error ? { error: result.error } : {}), ...(cost !== undefined ? { costUsd: cost } : {}),
-    usage: {
-      costUsd: cost ?? 0, costComplete: cost !== undefined,
-      inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0, tokensComplete: measured,
-      model: result.model ?? model ?? options.model ?? "provider default", spentUsd: cost ?? null,
-      threads: { total: 1, unmeasured: cost === undefined ? 1 : 0 },
-      batches: { total: 1, reviewed: complete ? 1 : 0 },
-    },
-    ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
-    ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
-    summary: retried ? `${summary} Retried once after a metered provider failure.` : summary,
-    fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
-  };
-  const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
-  const db = new osecDB(options.dbPath);
-  try {
-    db.transaction(() => {
-      db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
-      for (const finding of findings) db.saveFinding(threadId, finding);
-      const knownFindings = report.known ? report.findings.map(({ id, knownStatus, knownBy, confirmedIndependently }) =>
-        ({ id, knownStatus, knownBy, confirmedIndependently })) : undefined;
-      db.completeScan(threadId, { source: "pi-committed-review", folder, ...(knownFindings ? { knownFindings } : {}), ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [], benchmarkMeta: { ...report.benchmarkMeta, model: outcome.usage?.model } } });
+  async function runPass(budget: number): Promise<PiSourceReview> {
+    let prePass: PiSourceReview["prePass"];
+    let leads: ReturnType<typeof scopedPrepassLeads> | undefined;
+    let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
+    let dispatched = false;
+    let retried = false;
+    let coverageUsed = 0;
+    const coverageAllowed = coverageRounds(options);
+    const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
+    const unitIds = source.files.map(file => file.path);
+    const selectedPaths = new Set(unitIds);
+    const folder = resolved.roots.at(-1) ?? resolved.folder;
+    let interruptExitCode: number | undefined;
+    let deadline = multiPassDeadline ?? Date.now() + timeoutMs;
+    const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
+      ...(paths ? { coverageFollowup: true } : {}),
+      source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
+      ...(options.reasoning ? { reasoning: options.reasoning } : {}),
+      ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
+      ...(context.length ? { context } : {}),
+      ...(extras.known ? { known: knownIn(extras.known.items, paths ?? selectedPaths) } : {}),
+      policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
+      ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
     });
-  } finally { db.close(); }
-  if (held) {
-    const ledger = new CoverageLedger(options.dbPath);
     try {
-      if (settledReceipt) new LedgerCoordinator(ledger).reconcilePinnedSource(held.claim.leaseId);
-      ledger.setStatus(held.scanId, stopped ? "interrupted" : complete ? "completed" : result.timedOut ? "timed_out" : result.budgetExhausted ? "budget_exhausted" : "failed");
-    } finally { ledger.close(); }
+      if (options.prepass !== "off") {
+        const scan = (folder: string) => input.runPrePass(folder, controller.signal);
+        const snapshotPrepass = allowUnrelatedChanges && !repoPrepass;
+        prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
+        if (!snapshotPrepass && !controller.signal.aborted && (committed || liveWorktreePrepass)) {
+          const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
+          const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
+          if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
+            || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
+            result = { findings: [], reviewed: [], costUsd: 0, tokens: 0,
+              error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
+                : "Selected source changed during the prepass. Pi review did not start." };
+          }
+        }
+        if (!result && prePass.result) leads = scopedPrepassLeads(source, prePass.result);
+        deadline = multiPassDeadline ?? Date.now() + timeoutMs;
+      }
+      if (!result && multiPassDeadline !== undefined && Date.now() >= deadline) {
+        result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, timedOut: true };
+      }
+      if (!result && !controller.signal.aborted) result = await run(budget, ceiling => {
+        if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
+        if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
+          assertLocalEngineAvailable(options.dbPath);
+          const ledger = new CoverageLedger(options.dbPath);
+          try {
+            attempt.reservation = ledger.transaction(() => {
+              const scan = ledger.createScan({ folder: resolved.folder, label: resolved.label, gitHead: source.head, gitBase: source.base,
+                batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: STANDALONE_PI_REVIEW_KEY },
+                unitIds.map(path => ({ id: path, path, kind: "other", batch: 0 })));
+              const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
+                scanId: scan.id, gitHead: source.head, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
+              });
+              if (!claim) throw new Error("The standalone Pi scan could not reserve its budget.");
+              ledger.addThread(scan.id, claim.runId);
+              return { scanId: scan.id, claim };
+            });
+          } finally { ledger.close(); }
+        }
+        dispatched = true;
+        return true;
+      });
+      const first = result;
+      if (dispatched && first && Number(options.retries ?? DEFAULT_RETRIES) > 0) {
+        const next = await retryPiSourceScan({ first, deadline, signal: controller.signal,
+          budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+          run: (remaining, _timeoutMs, beforeDispatch) => run(remaining, beforeDispatch, { model: first.model ?? model, provider: first.provider ?? options.provider }),
+        });
+        if (next) {
+          retried = true;
+          result = next;
+        }
+      }
+      const initialCoverage = result;
+      if (dispatched && initialCoverage?.coverageIncomplete && coverageAllowed > 0) {
+        const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline, requireCompletePass: Boolean(policies?.length),
+          signal: controller.signal, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+          run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
+            { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths),
+        });
+        result = continued.result;
+        coverageUsed = continued.rounds;
+      }
+    } catch (error) {
+      if (!dispatched && !controller.signal.aborted) throw error;
+    } finally {
+      interruptExitCode = interrupt.exitCode();
+    }
+    const stopped = interruptExitCode !== undefined;
+    if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
+    if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
+    if (!result) return allowUnrelatedChanges ? {} : { prePass };
+
+    const held = attempt.reservation;
+    const threadId = held?.claim.runId ?? randomUUID();
+    const findings = stopped ? [] : tagCustomFindings(result.findings, prePass?.result?.leads.filter(lead => lead.ruleSource === "custom"));
+    const reviewed = stopped ? [] : result.reviewed;
+    const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
+    const completedAt = deps.now().toISOString();
+    const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
+    const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...(allowUnrelatedChanges && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+    const cost = result.costUnknown ? undefined : result.costUsd;
+    const measured = (!dispatched && cost === 0 && result.tokens === 0)
+      || (result.inputTokens !== undefined && result.outputTokens !== undefined);
+    const complete = !stopped && !result.error && reviewed.length === files.length;
+    const settledReceipt: PinnedSourceReceipt | undefined = held && cost !== undefined && cost <= held.claim.budgetShareUsd ? {
+      runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, gitHead: source.head,
+      unitIds, costUsd: cost, reviewed: complete && cost > 0,
+      ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
+    } : undefined;
+    if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
+    const summary = !dispatched && result.error ? result.error : prDiff && !result.error && !stopped
+      ? `${findings.length === 0 ? "No security findings" : "Security review complete"} ${partialPr ? "in the selected PR files for" : "for"} head ${source.head} against base ${source.base}.`
+      : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? "files in the worktree snapshot" : "committed source files"}.`;
+    const outcome: ScanOutcome = {
+      ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
+      ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
+      sourceReview: sourceReceipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
+      ...(result.error ? { error: result.error } : {}), ...(cost !== undefined ? { costUsd: cost } : {}),
+      usage: {
+        costUsd: cost ?? 0, costComplete: cost !== undefined,
+        inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0, tokensComplete: measured,
+        model: result.model ?? model ?? options.model ?? "provider default", spentUsd: cost ?? null,
+        threads: { total: 1, unmeasured: cost === undefined ? 1 : 0 },
+        batches: { total: 1, reviewed: complete ? 1 : 0 },
+      },
+      ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
+      ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
+      summary: retried ? `${summary} Retried once after a metered provider failure.` : summary,
+      fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
+    };
+    const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
+    const db = new osecDB(options.dbPath);
+    try {
+      db.transaction(() => {
+        db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
+        for (const finding of findings) db.saveFinding(threadId, finding);
+        const knownFindings = report.known ? report.findings.map(({ id, knownStatus, knownBy, confirmedIndependently }) =>
+          ({ id, knownStatus, knownBy, confirmedIndependently })) : undefined;
+        db.completeScan(threadId, { source: "pi-committed-review", folder, ...(knownFindings ? { knownFindings } : {}), ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [], benchmarkMeta: { ...report.benchmarkMeta, model: outcome.usage?.model } } });
+      });
+    } finally { db.close(); }
+    if (held) {
+      const ledger = new CoverageLedger(options.dbPath);
+      try {
+        if (settledReceipt) new LedgerCoordinator(ledger).reconcilePinnedSource(held.claim.leaseId);
+        ledger.setStatus(held.scanId, stopped ? "interrupted" : complete ? "completed" : result.timedOut ? "timed_out" : result.budgetExhausted ? "budget_exhausted" : "failed");
+      } finally { ledger.close(); }
+    }
+    return { review: { outcome, merged, report }, prePass, interruptExitCode };
   }
-  return { review: { outcome, merged, report }, prePass, interruptExitCode };
 }
 
 /** Recover standalone receipts without revisiting source or asking a model to repeat the request. */

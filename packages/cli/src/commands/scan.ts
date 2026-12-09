@@ -995,7 +995,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scopedDirtySource = !!before?.size;
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
-      eligible: !batched && (before?.size === 0 || scopedDirtySource) && total === 1 && !pocImage, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: resolved.folder === "/workspace" && !batched && total === 1 && !pocImage,
+      eligible: !batched && (before?.size === 0 || scopedDirtySource) && !pocImage, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: resolved.folder === "/workspace" && !batched && total === 1 && !pocImage,
       runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
     });
     if (bounded.review) {
