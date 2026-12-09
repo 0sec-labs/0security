@@ -220,7 +220,8 @@ RUN ln -s /app/dist/0.js /usr/local/bin/0security \
 
 # tini is PID 1 so SIGTERM reaches `0` (graceful drain) and zombies are reaped.
 # openssh-client: `0 computers add --ssh` runs ssh and scp (host key checking stays on).
-RUN apt-get update && apt-get install -y --no-install-recommends tini openssh-client \
+# procps supplies ps for host worker process ownership and teardown checks.
+RUN apt-get update && apt-get install -y --no-install-recommends tini openssh-client procps \
     && rm -rf /var/lib/apt/lists/*
 
 # State for the web console: HOME=/data puts everything under /data/.0 (database,
