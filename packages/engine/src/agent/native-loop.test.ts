@@ -1704,8 +1704,9 @@ it("uses the Pi worker loop when phase policy excludes all tools", async () => {
   }
 });
 
-it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered defensive worker calls in one Pi loop (%s)", async mode => {
-  const cancelled = mode === "cancelled";
+it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rounds"])("schedules ordered defensive worker calls in one Pi loop (%s)", async mode => {
+  const cancelledBeforeDispatch = mode === "cancelled before dispatch";
+  const cancelled = mode === "cancelled" || cancelledBeforeDispatch;
   const separateRounds = mode === "multiple rounds";
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
@@ -1734,13 +1735,17 @@ it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered def
       config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
         scanId: "pi-native-round", maxTurns: 4, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!, codeIndexToolDefinitions.callees_of!] },
       runtime, db: null, signal: controller.signal,
-      onToolUpdate: (_turn, _calls, results) => { if (cancelled && results.length === 1) controller.abort(); },
+      onToolUpdate: (_turn, calls, results) => {
+        if (cancelledBeforeDispatch && calls.length === 1 && results.length === 0) controller.abort();
+        if (mode === "cancelled" && results.length === 1) controller.abort();
+      },
     });
     expect(hostLoop).toHaveBeenCalledOnce();
     expect(singleTool).not.toHaveBeenCalled();
     const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
     expect(results).toEqual([
-      expect.objectContaining({ tool_use_id: "callers", is_error: false, content: expect.stringContaining("configuredRetention") }),
+      expect.objectContaining({ tool_use_id: "callers", is_error: cancelledBeforeDispatch,
+        content: expect.stringContaining(cancelledBeforeDispatch ? "cancelled" : "configuredRetention") }),
       expect.objectContaining({ tool_use_id: "routes", is_error: cancelled,
         content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
       expect.objectContaining({ tool_use_id: "callees", is_error: cancelled,

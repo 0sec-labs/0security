@@ -95,7 +95,10 @@ export function createTurnTools(host: TurnToolsHost) {
         const dispatch = () => executor.execute(call, { correlationId, signal: executionSignal });
         const execute = async (): Promise<ToolResult> => {
           if (denied) return { success: false, output: null, error: denied };
-          if (scheduledByPi) return dispatch();
+          if (scheduledByPi) {
+            if (executionSignal.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
+            return dispatch();
+          }
           const schema = defensiveReview ? piCodeIndexReadSchemas.get(block.name) : undefined;
           if (!schema) return dispatch();
           const offered = offeredTools.find(tool => tool.name === block.name);
