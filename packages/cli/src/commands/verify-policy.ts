@@ -17,5 +17,5 @@ export function retainedVerificationPolicy(file: string, candidate: VerifyCandid
   if (!rule || normalizedPolicyDigest(rule) !== receipt.policyDigest) {
     throw new UsageError("The supplied policy does not match the finding's retained Pi policy digest.");
   }
-  return { policyDigest: receipt.policyDigest, input: { finding: candidate.id, id: rule.id, rule: rule.rule, appliesTo: rule.appliesTo } };
+  return { policyDigest: receipt.policyDigest, input: { finding: candidate.id, id: rule.id, rule: rule.rule, appliesTo: rule.appliesTo, originalHead: report.sourceReview?.head } };
 }

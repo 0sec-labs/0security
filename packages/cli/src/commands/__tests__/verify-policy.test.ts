@@ -47,7 +47,7 @@ it.each(["matched", "modified", "missing digest"] as const)("checks retained pol
       expect(report.items[0]).toMatchObject({ verdict: "true-positive", policyDigest });
       expect(defaultVerifyDeps.loadCandidates(dbPath)[0]?.verification?.policyDigest).toBe(policyDigest);
       expect(piVerify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        policies: [{ finding: "retention-finding", id: "retention", rule: entry.rule, appliesTo: [] }],
+        policies: [{ finding: "retention-finding", id: "retention", rule: entry.rule, appliesTo: [], originalHead: "a".repeat(40) }],
       }));
     } else {
       await expect(run).rejects.toThrow(/retained Pi policy digest/);
