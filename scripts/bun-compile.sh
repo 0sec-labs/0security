@@ -29,8 +29,6 @@ ROOT_DIR="$(pwd -P)"
 TARGET="${1:-}"
 OUTFILE="${2:-dist-bin/0}"
 
-mkdir -p "$(dirname "$OUTFILE")"
-
 if [ -n "$TARGET" ]; then
   TARGET_ARG="--target=$TARGET"
   NATIVE_TARGET="${TARGET#bun-}"
@@ -103,6 +101,12 @@ BUILT_IN_SENTRY_DSN="$(node "${ROOT_DIR}/scripts/built-in-sentry-dsn.mjs")"
 # Validated release PostHog project key (same rules; not printed).
 BUILT_IN_POSTHOG_KEY="$(node "${ROOT_DIR}/scripts/built-in-posthog-key.mjs")"
 
+case "$OUTFILE" in
+  /*|[A-Za-z]:/*) ;;
+  *) OUTFILE="$ROOT_DIR/$OUTFILE" ;;
+esac
+mkdir -p "$(dirname "$OUTFILE")"
+
 cd packages/cli
 
 # Determine test license pubkey: only inject when ZERO_E2E_TEST_LICENSE=1
@@ -119,7 +123,7 @@ fi
 bun build src/index.ts \
   --compile \
   ${TARGET_ARG} \
-  --outfile "../../$OUTFILE" \
+  --outfile "$OUTFILE" \
   --define "__ZERO_VERSION__=\"$PKG_VERSION\"" \
   --define "__ZERO_RELEASE_CHANNEL__=\"$RELEASE_CHANNEL\"" \
   --define "__ZERO_BUILD_COMMIT__=\"$BUILD_COMMIT\"" \
