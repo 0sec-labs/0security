@@ -359,6 +359,13 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       });
       expect(preflight.status).toBe(409);
       expect(await preflight.json()).toMatchObject({ error: expect.stringContaining("not ready for a bounded source review") });
+      const mismatched = await request(`${route}/source-review/start`, "POST", {
+        version: 1, head: "f".repeat(40), base, paths: ["app.js"],
+      });
+      expect(mismatched.ok).toBe(true);
+      expect(await mismatched.json()).toMatchObject({
+        sourceReview: { state: "blocked", sessionId: id, error: expect.stringContaining("requested pinned diff") },
+      });
       expect(requests).toHaveLength(0);
       return;
     }

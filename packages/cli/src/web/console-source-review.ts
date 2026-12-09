@@ -265,7 +265,6 @@ export async function prepareConsoleSourceReview(
   }
   try { if (realpathSync.native(workspacePath) !== workspacePath) throw notReady(); }
   catch { throw notReady(); }
-  const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const selectedPaths = remoteFiles ?? requestedPaths;
   const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;
@@ -274,16 +273,23 @@ export async function prepareConsoleSourceReview(
     throw notReady();
   }
   const explicitDiff = base ? await resolvePinnedSourceDiff(workspacePath, base, { allowUnrelatedChanges: true }) : undefined;
-  if (base && (!explicitDiff || explicitDiff.base !== base || explicitDiff.head !== head)) throw notReady();
+  if (base && (!explicitDiff || explicitDiff.base !== base || explicitDiff.head !== head)) {
+    throw new ConsoleGatewayError("The engine checkout does not match the requested pinned diff.", 403);
+  }
   const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, {
     changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
   });
   const expectedHead = diff?.head ?? head;
-  if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
+  if (source && expectedHead !== undefined && source.head !== expectedHead) {
+    throw new ConsoleGatewayError("The engine checkout does not match the requested pinned revision.", 403);
+  }
+  if (!source || !ready() || options.signal?.aborted) throw notReady();
 
   const requiresPatch = Boolean((base && !request.remoteBatch && !request.committedDiff) || request.remoteBatchPr || remoteDiff?.pr);
   const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
+
+  const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
 
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
   if (request.repositoryContext) {
