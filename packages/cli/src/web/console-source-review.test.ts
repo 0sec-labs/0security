@@ -181,6 +181,28 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("returns retry metadata after a metered failure settles (metered=%s)", async metered => {
+    const { managed, request, fetch } = fixture();
+    const host = jobHost();
+    const event = { type: "response.failed", response: { id: "failed-review", status: "failed",
+      error: { code: "server_error", message: "Service unavailable." },
+      ...(metered ? { usage: { input_tokens: 12, output_tokens: 5 } } : {}),
+    } };
+    fetch.mockResolvedValue(new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { "content-type": "text/event-stream" } }));
+    await startConsoleSourceReview(host, managed, request);
+    await managed.turn;
+    const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+    const state = restarted.savedSourceReviewStatus(managed.id);
+    if (metered) {
+      expect(state).toMatchObject({ state: "complete", opened: 0, pathsDigest: sourceReviewPathsDigest(request.paths),
+        usage: { inputTokens: 12, outputTokens: 5 }, failure: { cause: "provider_server", transient: true } });
+    } else {
+      expect(state).toMatchObject({ state: "unresolved" });
+      expect(state).not.toHaveProperty("failure");
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("refuses workspace and budget policy violations before reserving or dispatching", async () => {
     const { managed, fetch, workspacePath } = fixture();
     const host = jobHost();

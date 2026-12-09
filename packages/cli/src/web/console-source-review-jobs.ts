@@ -1,6 +1,7 @@
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
+import { providerRetryFailure } from "../scan-failure.js";
 import { tagCustomFindings } from "../scan-rules.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
@@ -10,7 +11,7 @@ import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./co
 const version = z.object({ version: z.literal(1) }).strict();
 const terminalSchema = z.object({
   usage: z.object({ inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), costUsd: z.number().nonnegative() }),
-  cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(), error: z.string().optional(),
+  cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(), error: z.string().optional(), failure: providerRetryFailure.optional().catch(undefined),
 });
 type Terminal = z.infer<typeof terminalSchema>;
 
@@ -67,7 +68,7 @@ function jobStatus(managed: ReviewIdentity, dbPath?: string,
     const base = { version: 1 as const, sessionId, head: scan.gitHead!, ...(scan.gitBase ? { base: scan.gitBase } : {}), files: units.length, pathsDigest: sourceReviewPathsDigest(units.map(unit => unit.path)),
       opened: units.filter(unit => unit.status === "reviewed").length };
     const reportId = scan.threadIds[0];
-    const terminal = reportId ? readTerminal(dbPath, reportId) : undefined;
+    const terminal = reportId && !ledger.activeLeases(scanId).length ? readTerminal(dbPath, reportId) : undefined;
     if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal };
     return { ...base, state: managed.sourceReviewAbort ? "running" : "unresolved",
       ...(scan.status === "timed_out" ? { timedOut: true } : {}),
@@ -120,12 +121,14 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
     const findings = covered ? tagCustomFindings(result.findings, customLeads) : [];
     const completedAt = host.now().toISOString();
+    const failure = !covered && !cancelled && !result.timedOut && !result.budgetExhausted
+      ? providerRetryFailure.safeParse(result.failure).data : undefined;
     const terminal: Terminal = { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost },
       cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,
-      ...(result.error ? { error: result.error } : {}) };
+      ...(result.error ? { error: result.error } : {}), ...(failure ? { failure } : {}) };
     const receipt: PinnedSourceReceipt = { runId: claim.runId, leaseId: claim.leaseId, scanId: id, batch: 0,
       gitHead: prepared.source.head, unitIds: files, costUsd: cost, reviewed: covered,
-      ...(!covered ? { failureCause: cancelled ? "cancelled" : terminal.timedOut ? "timeout" : terminal.budgetExhausted ? "budget" : "incomplete" } : {}),
+      ...(!covered ? { failureCause: cancelled ? "cancelled" : terminal.timedOut ? "timeout" : terminal.budgetExhausted ? "budget" : failure?.cause ?? "incomplete" } : {}),
     };
     const target = `source:${prepared.workspacePath}`;
     const report = toScanReport({ target, threadId: claim.runId, startedAt, completedAt,

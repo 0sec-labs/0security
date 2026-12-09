@@ -25,7 +25,7 @@ export async function runRemoteWorkspaceBatches(input: {
 }): Promise<boolean> {
   const { target, paths, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
-  const forced = options.batches === "on" || options.resume !== undefined || options.serveLedger || options.workers !== undefined;
+  const forced = options.batches === "on" || options.resume !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0;
   const plain = ["scan", "review", "policy-check", "pr-diff-review"].includes(options.skill);
   const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
   if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)

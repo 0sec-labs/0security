@@ -8,6 +8,8 @@ import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { scopedPrepassLeads, type PinnedPrepassLead } from "../scan-pinned-prepass.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { pinScanSource } from "../scan-pinned-source.js";
+import { providerRetryFailure, scrubFailureText } from "../scan-failure.js";
+import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
@@ -39,6 +41,8 @@ const sourceStatus = z.object({
   base: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   files: z.number().int().min(1).max(40).optional(),
   reportId: z.uuid().optional(),
+  pathsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  failure: providerRetryFailure.optional().catch(undefined),
   opened: z.number().int().min(0).max(40).optional(),
   cancelled: z.boolean().optional(),
   error: z.string().transform(message => message.slice(0, 2048)).optional(),
@@ -64,7 +68,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && (!localScanner || ctx.sourceHead) && !options.matchers && !options.repoMatchers
     && !options.centralGuard && !ctx.known?.length
-    && options.coverageRounds === undefined && options.retries === undefined);
+    && Number(options.coverageRounds ?? 0) === 0 && Number(options.retries ?? 0) === 0);
 }
 
 export async function startAttachedSourcePass(client: ConsoleClient, id: string, ctx: PassContext, budget: number, prepass?: PrePassLeads): Promise<PassResult | undefined> {
@@ -167,7 +171,7 @@ export async function tryAttachedSourceReview(
   const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";
   const receipt = report?.sourceReview;
-  const measured = state?.usage;
+  const measured = state?.state === "complete" ? state.usage : undefined;
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
@@ -189,7 +193,12 @@ export async function tryAttachedSourceReview(
   const failed = !verifiedReport || report?.scanStatus === "failed" || report?.scanStatus === "partial";
   const error = state?.state === "blocked" && state.error ? state.error : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
   const trustedCost = costUsd !== undefined && costUsd <= budget ? costUsd : undefined;
+  const retryFailure = verifiedReport && failed && receipt?.reviewed === 0 && !interrupted && !timedOut && !budgetExhausted
+    && selection && state?.pathsDigest === sourceReviewPathsDigest(selection.paths)
+    && trustedCost !== undefined && trustedCost > 0 && (measured?.inputTokens ?? 0) > 0 && measured?.outputTokens !== undefined
+    ? state.failure : undefined;
   return {
+    ...(retryFailure ? { failure: { ...retryFailure, message: scrubFailureText(retryFailure.message) } } : {}),
     threadId: verifiedReport ? state!.reportId! : id,
     stored: verifiedReport ? report! : emptyStoredReport(startedAt),
     done: { session: {}, failed, claimBlocked: false,

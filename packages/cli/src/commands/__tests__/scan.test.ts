@@ -388,7 +388,7 @@ describe("bounded committed-source scan", () => {
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
-    const config = { computer: "attached", dbPath, batchSize: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
+    const config = { computer: "attached", dbPath, batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });
@@ -586,7 +586,7 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
-  it.each([[{ concurrency: "2" }, false], [{ workers: "2" }, false], [{ concurrency: "2" }, true]] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j)", async (scheduling, custom) => {
+  it.each([[{ concurrency: "2" }, false], [{ workers: "2" }, false], [{ concurrency: "2" }, true], [{ concurrency: "1", retries: "1" }, false]] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j)", async (scheduling, custom) => {
     const { dir, head, dbPath } = committed(3);
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set();
@@ -604,7 +604,8 @@ describe("bounded committed-source scan", () => {
     f.deps.runPiSourceScan = localInference;
     Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || (custom && id === "source-review-scanner-leads-v1") });
     const selections = new Map<string, string[]>();
-    const reports = new Map<string, string[]>();
+    const reports = new Map<string, { files: string[]; failed: boolean }>();
+    const retry = "retries" in scheduling;
     let sessions = 0;
     f.client.request.mockImplementation(async (method, path, body) => {
       f.requests.push([method, path, body]);
@@ -626,15 +627,17 @@ describe("bounded committed-source scan", () => {
           expect(ledger.activeLeases(scan.id).some(lease => lease.pinnedRunId)).toBe(true);
         } finally { ledger.close(); }
         const reportId = `0548c530-383d-4c4d-9875-${id.slice(1).padStart(12, "0")}`;
-        reports.set(reportId, selected);
+        const failed = retry && reports.size === 0;
+        reports.set(reportId, { files: selected, failed });
         return { sourceReview: { version: 1, state: "complete", sessionId: id, head, files: selected.length, reportId,
-          opened: selected.length, usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
+          opened: failed ? 0 : selected.length, pathsDigest: sourceReviewPathsDigest(selected),
+          ...(failed ? { failure: { cause: "provider_server", transient: true, message: "Service unavailable." } } : {}), usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
       }
       throw new Error(`Unexpected engine request ${path}`);
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
-      const files = reports.get(id)!;
-      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: files.length, reviewed: files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
+      const { files, failed } = reports.get(id)!;
+      return { ...storedReport([]), ...(failed ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head, files: files.length, reviewed: failed ? 0 : files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
     });
     const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", ...(custom ? { scanner: ["semgrep"], rules: [rules] } : { prepass: "off" }), ...scheduling, budget: "0.2" };
     await runScan(dir, options(config), f.deps);
@@ -642,6 +645,8 @@ describe("bounded committed-source scan", () => {
     expect(report.status).toBe("complete");
     expect(selections.size).toBeGreaterThan(1);
     expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
+    expect(report.coverage.retries.total).toBe(retry ? 1 : 0);
+    if (retry) expect(report.coverage.retries.batches[0]).toMatchObject({ causes: ["provider_server"], recovered: true });
     expect(localInference).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     const ledger = new CoverageLedger(dbPath);

@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import type { ConsoleClient } from "../console-client.js";
+import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { tryAttachedSourceReview } from "./scan-remote-source.js";
 
 it("does not start remote inference after the scan deadline", async () => {
@@ -51,3 +52,24 @@ it("aborts an in-flight remote start at the deadline and cancels only the origin
   expect(request.mock.calls[0]?.[3]?.aborted).toBe(true);
   expect(request.mock.calls[1]?.[3]?.aborted).toBe(false);
 });
+
+it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing report"])(
+  "only exposes retryable failure for a verified attached receipt (%s)", async mode => {
+    const selection = { head: "a".repeat(40), paths: ["retention.ts"] };
+    const failure = { cause: "provider_server", transient: true, message: "Service unavailable." };
+    const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: {
+      version: 1, sessionId: "session", state: mode === "unresolved" ? "unresolved" : "complete", head: selection.head, files: 1,
+      pathsDigest: sourceReviewPathsDigest(mode === "wrong paths" ? ["other.ts"] : selection.paths),
+      opened: 0, reportId: "0548c530-383d-4c4d-9875-000000000001", failure,
+      usage: { costUsd: 0.01, inputTokens: 12, ...(mode !== "missing tokens" ? { outputTokens: 0 } : {}) },
+    } }));
+    const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+    const loadReport = vi.fn().mockResolvedValue(mode === "missing report" ? undefined : {
+      scanStatus: "failed", sourceReview: { runner: "pi", head: selection.head, files: 1, reviewed: 0 },
+    });
+    const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport };
+    const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1, { selection });
+    expect(result?.failure).toEqual(mode === "verified" ? failure : undefined);
+    if (mode === "unresolved") expect(result?.costUsd).toBeUndefined();
+    expect(request).toHaveBeenCalledOnce();
+  });

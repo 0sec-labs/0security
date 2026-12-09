@@ -91,6 +91,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       prepass: remote.stored.sourceReview?.prepass,
       budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
       ...(remote.done.error ? { error: remote.done.error } : {}),
+      ...(remote.failure ? { failure: remote.failure } : {}),
     };
   };
 }
