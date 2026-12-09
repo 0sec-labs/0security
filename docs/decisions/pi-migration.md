@@ -177,3 +177,5 @@ At `be046b681`, all 208 CLI scan, Pi source review, and attached Pi batch regres
 A settled pinned batch resume skips the static pre-pass and assembles the report from retained review receipts. A second Linux ARM64 offline resume used an image without Foxguard and preserved the scan ID, base and head, coverage and historical spend with zero new tokens.
 
 At `2e2dae111`, the rebuilt macOS ARM64 binary passed native host-console worker bootstrap, database writes, clean shutdown, and scoped read and edit restoration from checkpoints against the loopback provider fixture. All 119 CI action, image, and recipe contract tests passed on the same revision.
+
+At `3e2786093`, 194 local Linux-profile, runner, admission, broker and proxy regression tests passed. Colima's Linux ARM64 guest did not expose `/dev/kvm`, and the repository's manual KVM probe had no recorded runs. The remaining live Linux workbench cancellation check requires a runner with a usable KVM device and the pinned guest image.
