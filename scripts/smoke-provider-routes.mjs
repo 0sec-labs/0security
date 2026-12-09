@@ -22,6 +22,7 @@ const only = onlyIndex >= 0 ? new Set((args[onlyIndex + 1] ?? "").split(",").fil
 const cli = realpathSync(resolve(entry));
 const command = cli.endsWith(".js") ? process.execPath : cli;
 const prefix = cli.endsWith(".js") ? [cli] : [];
+const azureKey = "placeholder-azure-key";
 const bedrockModel = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
 
 // api = the pi-ai api module the route loads; path = the request that proves the route got that far.
@@ -47,6 +48,18 @@ const cases = [
     name: "openai-responses", api: "openai-responses", path: /^\/v1\/responses$/, status: 401,
     env: base => ({ ZERO_SELECTED_PROVIDER: "openai", OPENAI_API_KEY: "sk-placeholder-placeholder", OPENAI_BASE_URL: `${base}/v1`, OPENAI_WIRE_API: "responses", ZERO_MODEL: "placeholder-model" }),
   },
+  ...[
+    { name: "azure-completions", api: "openai-completions", wire: "chat_completions", path: /^\/openai\/v1\/chat\/completions$/ },
+    { name: "azure-responses", api: "openai-responses", wire: "responses", path: /^\/openai\/v1\/responses$/ },
+  ].map(({ name, api, wire, path }) => ({
+    name, api, path, status: 401,
+    env: base => ({
+      ZERO_SELECTED_PROVIDER: "azure", ZERO_MODEL: "placeholder-deployment", AZURE_OPENAI_AUTH: "api-key",
+      AZURE_OPENAI_API_KEY: azureKey, AZURE_OPENAI_BASE_URL: `${base}/openai/v1`, AZURE_OPENAI_WIRE_API: wire,
+    }),
+    checkHeaders: headers => headers["api-key"] === azureKey && headers.authorization === undefined,
+    secrets: [azureKey],
+  })),
   {
     name: "google", api: "google-generative-ai", path: /^\/v1beta\/models\/[^/]+:streamGenerateContent$/, status: 401,
     env: base => ({ ZERO_SELECTED_PROVIDER: "google", GEMINI_API_KEY: "placeholder-gemini-key", GOOGLE_GEMINI_BASE_URL: `${base}/v1beta`, ZERO_MODEL: "gemini-2.5-pro" }),
@@ -66,7 +79,10 @@ for (const item of cases) {
   const server = createServer((req, res) => {
     req.resume();
     req.on("end", () => {
-      requests.push({ method: req.method, path: new URL(req.url ?? "/", "http://stub.invalid").pathname });
+      requests.push({
+        method: req.method, path: new URL(req.url ?? "/", "http://stub.invalid").pathname,
+        ...(item.checkHeaders ? { authMatches: item.checkHeaders(req.headers) } : {}),
+      });
       res.writeHead(item.status, { "content-type": "application/json", "x-amzn-errortype": "UnrecognizedClientException" });
       res.end(JSON.stringify({ message: "The security token included in the request is invalid.", error: { message: "invalid api key", type: "authentication_error" } }));
     });
@@ -103,6 +119,8 @@ for (const item of cases) {
     failures.push(`${item.name} (${item.api}): the artifact could not load the provider module\n${output}`);
   } else if (!hit) {
     failures.push(`${item.name} (${item.api}): no ${item.path} request reached the stub (saw ${JSON.stringify(requests)})\n${output}`);
+  } else if (hit.authMatches === false) {
+    failures.push(`${item.name}: expected an api-key header and no bearer authorization`);
   } else if ((item.secrets ?? []).some(secret => output.includes(secret))) {
     failures.push(`${item.name}: a placeholder credential was printed`);
   } else {
