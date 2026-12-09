@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
 import { scanModelLabel, scanProviderOf, type ScanOptions } from "../commands/scan.js";
+import type { VerifyOptions } from "../commands/verify.js";
 import type { FixOptions } from "../commands/fix.js";
 import { repoIdentifier } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
@@ -111,4 +112,33 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
     };
   }
   return next;
+}
+
+/** The attached engine proves credential provenance and repository scope independently before submitting inference. */
+export async function applyCentralPolicyToAttachedVerification(
+  options: VerifyOptions, err: (text: string) => void, env: NodeJS.ProcessEnv, deps: EnforceDeps = {},
+): Promise<VerifyOptions> {
+  const enforced = await enforceCentralPolicy({
+    command: "scan", scanRoots: [process.cwd()], detectRepo: async () => undefined, err, dbPath: options.dbPath,
+    request: model => {
+      const selected = { ...options, ...(model ? { model } : {}) };
+      const label = scanModelLabel(selected, env);
+      return {
+        command: "scan", skill: "verify", model: label === "provider default" ? undefined : label,
+        modelTyped: selected.model !== undefined, provider: scanProviderOf({ ...selected, model: label === "provider default" ? undefined : label }, env),
+        // The engine checks the captured key against its own environment at admission.
+        providerKeyInEnv: true,
+        budgetUsd: Number(options.budget), budgetTyped: true, timeoutSeconds: Number(options.timeout), timeoutTyped: true,
+        exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false,
+      };
+    },
+  }, env, deps);
+  if (!enforced) return options;
+  const effective = enforced.outcome.effective;
+  return {
+    ...options, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(effective.model !== undefined ? { model: effective.model } : {}),
+    ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}),
+    ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}),
+  };
 }

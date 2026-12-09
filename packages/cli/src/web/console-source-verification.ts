@@ -21,6 +21,7 @@ export function readConsoleSourceVerification(dbPath: string | undefined, sessio
     const parsed = remotePiVerificationResult.safeParse(summary?.verification);
     return parsed.success ? { state: "complete" as const, verification: parsed.data,
       ...(typeof summary.claimsDigest === "string" ? { claimsDigest: summary.claimsDigest, workspace: summary.workspace } : {}),
+      ...(typeof summary.centralPolicyDigest === "string" ? { centralPolicyDigest: summary.centralPolicyDigest } : {}),
       ...(typeof summary.policyDigest === "string" ? { policyDigest: summary.policyDigest } : {}) } : { state: "unresolved" as const };
   } finally { db.close(); }
 }
@@ -52,7 +53,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, PI_VERIFICATION_OUTPUT_LIMIT);
   const { budget, timeoutMs: capMs } = await applyEngineSourcePolicy({
-    workspacePath, runtime: bounded, skill: "verify", budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
+    workspacePath, runtime: bounded, skill: "verify", expectedPolicyDigest: request.data.centralPolicyDigest, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
   });
   if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   const deadline = started + capMs;
@@ -73,7 +74,8 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   const policyDigest = verificationPolicyDigest(request.data.policies);
   const finish = (value: unknown) => {
     const verification = remotePiVerificationResult.parse(value);
-    db.completeScan(id, { source: "pi-pinned-verification", claimsDigest: verificationClaimsDigest(request.data.findings), workspace: workspacePath, ...(policyDigest ? { policyDigest } : {}), verification });
+    db.completeScan(id, { source: "pi-pinned-verification", claimsDigest: verificationClaimsDigest(request.data.findings), workspace: workspacePath, ...(policyDigest ? { policyDigest } : {}),
+      ...(request.data.centralPolicyDigest ? { centralPolicyDigest: request.data.centralPolicyDigest } : {}), verification });
     return verification;
   };
   try {

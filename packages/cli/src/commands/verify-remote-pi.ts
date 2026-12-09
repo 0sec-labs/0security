@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
+import { ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
 import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
@@ -20,25 +21,27 @@ function verifiedOutcome(verification: z.infer<typeof remotePiVerificationResult
 
 async function loadAttachedReceipt(client: ConsoleClient, sessionId: string, signal?: AbortSignal) {
   const status = z.object({ state: z.literal("complete"), verification: remotePiVerificationResult,
-    claimsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), policyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workspace: z.string().optional() });
+    claimsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), policyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workspace: z.string().optional() });
   return status.parse(await client.request("GET", `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(sessionId)}/source-review/verify-status`, undefined, signal));
 }
 
 function matchesVerificationReceipt(
   receipt: Awaited<ReturnType<typeof loadAttachedReceipt>>,
-  input: { folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[] },
+  input: { folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[]; centralPolicyDigest?: string },
 ): boolean {
   return receipt.workspace === input.folder && receipt.claimsDigest === verificationClaimsDigest(input.findings)
-    && receipt.policyDigest === verificationPolicyDigest(input.policies);
+    && receipt.policyDigest === verificationPolicyDigest(input.policies)
+    && receipt.centralPolicyDigest === input.centralPolicyDigest;
 }
 
 export async function recoverAttachedVerification(input: {
-  client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[]; signal?: AbortSignal;
+  client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[]; centralPolicyDigest?: string; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   try {
     const receipt = await loadAttachedReceipt(input.client, input.sessionId, input.signal);
     if (!matchesVerificationReceipt(receipt, input)) {
-      return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings, policy evidence, and engine workspace." };
+      return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings, policy, and engine workspace." };
     }
     return { ...verifiedOutcome(receipt.verification, Infinity), id: input.sessionId };
   } catch {
@@ -48,7 +51,7 @@ export async function recoverAttachedVerification(input: {
 
 export async function verifyOnAttachedPi(input: {
   client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[];
-  model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  centralPolicyDigest?: string; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   const { client, folder, findings, model, provider, reasoning, budget } = input;
   const duration = Math.max(1, Math.min(2 ** 31 - 1, Math.floor(input.timeoutMs)));
@@ -57,7 +60,7 @@ export async function verifyOnAttachedPi(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const timedOut = () => !input.signal?.aborted && (timeout.aborted || Date.now() >= deadline);
   const stopped = () => timedOut() ? { timedOut: true as const, error: "Verification reached its deadline." } : { error: "Verification cancelled." };
-  const payload = remotePiVerificationInput.safeParse({ findings, policies: input.policies, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
+  const payload = remotePiVerificationInput.safeParse({ findings, policies: input.policies, centralPolicyDigest: input.centralPolicyDigest, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
   if (!payload.success) return { tokens: 0, costUsd: 0, error: "Engine verification requires bounded findings with cited source paths." };
   let sessionId: string | undefined;
   let route: string | undefined;
@@ -69,6 +72,9 @@ export async function verifyOnAttachedPi(input: {
     return { costUsd, tokens, costUnknown, id: sessionId, ...stopped() };
   };
   try {
+    if (input.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
+      return { costUsd: 0, tokens: 0, error: "The selected engine cannot confirm the CLI's signed central policy." };
+    }
     const runtime = { model, providerId: provider, reasoningEffort: reasoning };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions",
       { title: "Pinned source verification", runtime, costCeilingUsd: budget }, signal));

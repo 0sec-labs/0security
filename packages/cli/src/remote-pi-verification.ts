@@ -43,6 +43,7 @@ export function verificationPolicyDigest(policies: readonly RemoteVerificationPo
 export const remotePiVerificationInput = z.object({
   policies: z.array(policy).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT).optional(),
   findings: z.array(claim).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT),
+  centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   timeoutMs: z.number().int().positive().max(25_000),
 }).strict().refine(({ findings, policies }) => !policies || (
   policies.length === findings.length && new Set(policies.map(entry => entry.finding)).size === policies.length

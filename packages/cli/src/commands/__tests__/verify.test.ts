@@ -108,15 +108,17 @@ describe("bounded Pi verification", () => {
     await expect(runVerify([], { ...config, apply: true }, h.deps)).rejects.toThrow(/advisory/);
   });
 
-  it.each(["matched", "wrong workspace", "wrong claim", "unbound", "unresolved"] as const)("reads the saved engine receipt after a lost response without replay (%s)", async mode => {
+  it.each(["matched", "matched central policy", "wrong workspace", "wrong claim", "unbound", "unresolved"] as const)("reads the saved engine receipt after a lost response without replay (%s)", async mode => {
     const finding = cand("a");
     const h = harness([finding], () => undefined);
-    const post = vi.fn(async () => { throw new Error("response lost"); });
+    const centralPolicyDigest = mode === "matched central policy" ? "e".repeat(64) : undefined;
+    const post = vi.fn(async (_body: unknown) => { throw new Error("response lost"); });
     const get = vi.fn(async () => mode !== "unresolved" ? { state: "complete",
       ...(mode === "unbound" ? {} : {
         workspace: mode === "wrong workspace" ? "/engine/other" : "/engine/source",
         claimsDigest: verificationClaimsDigest([{ ...receiptClaim(finding), description: mode === "wrong claim" ? "Different claim" : finding.description }]),
       }),
+      centralPolicyDigest,
       verification: {
       costUsd: 0.002, tokens: 15, model: "gpt-6-luna", evidence: { head: "a".repeat(40), lines: [["src/a.ts", 3]] },
       reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }),
@@ -124,17 +126,18 @@ describe("bounded Pi verification", () => {
     h.deps.open = async () => ({
       dispose() {},
       supportsCapability: async () => true,
-      async request(method, path) {
+      async request(method, path, body) {
         if (path === "/api/console/sessions") return { session: { id: "fixture" } };
-        if (path.endsWith("/verify")) return post();
+        if (path.endsWith("/verify")) return post(body);
         if (method === "GET" && path === "/api/console/saved/fixture/source-review/verify-status") return get();
         return {};
       },
     });
-    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna" }), h.deps);
+    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna", centralPolicyDigest }), h.deps);
     expect(post).toHaveBeenCalledOnce();
     expect(get).toHaveBeenCalledOnce();
-    if (mode === "matched") {
+    if (centralPolicyDigest) expect(post).toHaveBeenCalledWith(expect.objectContaining({ centralPolicyDigest }));
+    if (mode === "matched" || mode === "matched central policy") {
       expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
       expect(h.saved.get("a")).toMatchObject({ sourceHead: "a".repeat(40), sourceScope: "finding-files", verdict: "uncertain" });
     } else {
@@ -219,6 +222,20 @@ describe("bounded Pi verification", () => {
     const result = await recoverAttachedVerification({ client: { request } as never, sessionId: "fixture",
       folder: "/engine/source", findings, policies });
     expect(request).toHaveBeenCalledExactlyOnceWith("GET", "/api/console/saved/fixture/source-review/verify-status", undefined, undefined);
+    if (mode === "matched") expect(result).toMatchObject({ costUsd: 0.002, tokens: 15 });
+    else expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("does not match") });
+  });
+
+  it.each(["matched", "changed", "omitted"] as const)("binds a retained verdict to the attached central policy (%s)", async mode => {
+    const findings = [{ id: "a", title: "Retention", category: "privacy", description: "Check the setting.", path: "src/a.ts" }];
+    const digest = "e".repeat(64);
+    const request = vi.fn(async () => ({
+      state: "complete", workspace: "/engine/source", claimsDigest: verificationClaimsDigest(findings),
+      centralPolicyDigest: digest, verification: { costUsd: 0.002, tokens: 15 },
+    }));
+    const result = await recoverAttachedVerification({ client: { request } as never, sessionId: "fixture",
+      folder: "/engine/source", findings, centralPolicyDigest: mode === "matched" ? digest : mode === "changed" ? "f".repeat(64) : undefined });
+    expect(request).toHaveBeenCalledOnce();
     if (mode === "matched") expect(result).toMatchObject({ costUsd: 0.002, tokens: 15 });
     else expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("does not match") });
   });

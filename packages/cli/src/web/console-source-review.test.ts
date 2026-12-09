@@ -225,15 +225,27 @@ describe("server-owned bounded source review preflight", () => {
     settings.homeDir = dirname(settings.dbPath!);
     stubSignedPolicy(settings.homeDir, { keySources: { storedCredentials: false }, budgets: { maxScanUsd: 0.1 } });
     vi.stubEnv("OPENAI_API_KEY", "other-fixture-key");
-    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
+    const claim = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
       category: "privacy", path: "review.ts", startLine: 1 }] };
+    const { applyCentralPolicyToAttachedVerification } = await import("../central-policy/apply.js");
+    const verificationOptions = {
+      engineUrl: "http://engine.fixture", model: "gpt-6-luna", provider: "openai", dbPath: settings.dbPath,
+      budget: "1", perFinding: "0.1", concurrency: "1", batch: "1", maxConsecutiveFailures: "1", timeout: "5",
+    };
+    const applied = await applyCentralPolicyToAttachedVerification(verificationOptions, () => {}, process.env, { home: settings.homeDir });
+    expect(applied).toMatchObject({ budget: "0.1", centralPolicyDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const input = { ...claim, centralPolicyDigest: applied.centralPolicyDigest };
     const signal = new AbortController().signal;
     await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 403 });
     expect(() => readConsoleSourceVerification(settings.dbPath, managed.id)).toThrow(/No pinned verification/);
     expect(fetch).not.toHaveBeenCalled();
     vi.stubEnv("OPENAI_API_KEY", "fixture-account-key");
+    await expect(verifyConsoleSource(managed, { ...input, centralPolicyDigest: "f".repeat(64) }, settings, signal))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(() => readConsoleSourceVerification(settings.dbPath, managed.id)).toThrow(/No pinned verification/);
     fetch.mockResolvedValueOnce(reviewResponse("A setting is present at review.ts:1."));
     await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({ tokens: 17, evidence: { head } });
+    expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toMatchObject({ centralPolicyDigest: applied.centralPolicyDigest });
     expect(fetch).toHaveBeenCalledOnce();
   });
 
