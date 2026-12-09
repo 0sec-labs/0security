@@ -1,5 +1,4 @@
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
-import { runPiHostTool } from "../../runtime/pi/host-tool.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
 import type { ToolExecutor } from "../tools.js";
@@ -113,20 +112,10 @@ export function createTurnTools(host: TurnToolsHost) {
         const dispatch = () => executor.execute(call, { correlationId, signal: executionSignal });
         const execute = async (): Promise<ToolResult> => {
           if (denied) return { success: false, output: null, error: denied };
-          if (scheduledByPi) {
-            if (executionSignal.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
-            return dispatch();
+          if (scheduledByPi && executionSignal.aborted) {
+            return { success: false, output: null, error: "Tool call cancelled before dispatch." };
           }
-          if (!defensiveReview || !isPiDefensiveWorkerTool(block.name)) return dispatch();
-          const toolLabel = workerToolLabel(block.name);
-          const offered = offeredTools.find(tool => tool.name === block.name);
-          if (!offered) return { success: false, output: null, error: `The ${toolLabel} tool is unavailable in this round.` };
-          const rejected = `Pi rejected the ${toolLabel} arguments.`;
-          if (!acceptsWorkerInput(block)) {
-            return { success: false, output: null, error: rejected };
-          }
-          return runPiHostTool(block, offered, workerToolParameters(offered), dispatch,
-            { rejected, failed: `The ${toolLabel} dispatch failed.` }, executionSignal);
+          return dispatch();
         };
         const execution = execute().then(toolResult => ({ toolResult, toolEndedAt: Date.now() }));
         return { block, call, correlationId, toolStartedAt, execution };
@@ -233,38 +222,44 @@ export function createTurnTools(host: TurnToolsHost) {
     };
 
     const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name));
-    const defensiveRound = defensiveReview && toolUseBlocks.length > 0
-      && (piTools.length === offeredTools.length || toolUseBlocks.every(block => isPiDefensiveWorkerTool(block.name)));
-    const invalidIds = toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length;
-    const ordinary = async () => {
-      if (defensiveRound && invalidIds) {
-        for (const block of toolUseBlocks) await executeBlock(block, true, "The model supplied an invalid or duplicate tool call ID.");
-      } else {
-        for (const block of toolUseBlocks) await executeBlock(block);
-      }
-    };
-    if (!defensiveRound || invalidIds) return { execute: ordinary };
+    const scopedCatalog = piTools.length === offeredTools.length;
+    const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block => isPiDefensiveWorkerTool(block.name));
+    const invalidIds = defensiveReview && (toolUseBlocks.some(block => !block.id)
+      || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length);
+    if (!defensiveReview || invalidIds || piBlocks.length === 0) {
+      return {
+        async execute() {
+          for (const block of toolUseBlocks) {
+            await executeBlock(block, false, invalidIds ? "The model supplied an invalid or duplicate tool call ID." : undefined);
+          }
+        },
+      };
+    }
 
     const rejected = (block: (typeof toolUseBlocks)[number]) => {
       if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
       if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";
       return `Pi rejected the ${workerToolLabel(block.name)} arguments.`;
     };
+    const executePendingBlock = (block: (typeof toolUseBlocks)[number]) => {
+      if (scopedCatalog || isPiDefensiveWorkerTool(block.name)) return executeBlock(block, true, rejected(block));
+      return executeBlock(block, true);
+    };
     let next = 0;
     let failure: { error: unknown } | undefined;
     const piRound = {
       tools: piTools,
-      blocks: toolUseBlocks,
+      blocks: piBlocks,
       parameters: workerToolParameters,
       rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
         && acceptsWorkerInput(block) ? undefined : rejected(block),
       async dispatch(block: (typeof toolUseBlocks)[number]) {
         if (failure) return { success: false };
         try {
-          // If Pi skipped a call, record its failed result before the next call.
+          // Preserve provider order around host calls and calls Pi skipped.
           while (toolUseBlocks[next] && toolUseBlocks[next]?.id !== block.id) {
             const skipped = toolUseBlocks[next++]!;
-            await executeBlock(skipped, true, rejected(skipped));
+            await executePendingBlock(skipped);
           }
           if (!toolUseBlocks[next]) throw new Error("Pi dispatched an unexpected worker call.");
           next++;
@@ -277,7 +272,7 @@ export function createTurnTools(host: TurnToolsHost) {
       },
       async finish() {
         if (failure) throw failure.error;
-        for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected(block));
+        for (const block of toolUseBlocks.slice(next)) await executePendingBlock(block);
       },
     };
     return { piRound };
