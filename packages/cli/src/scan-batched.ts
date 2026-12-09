@@ -214,6 +214,9 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
         throw new UsageError("Resume requires the original committed-source review settings.");
       }
       if ((scan.gitHead ?? undefined) !== head) {
+        if (scan.executionMode === "pinned-source") {
+          throw new UsageError(`Resume requires the original pinned git HEAD (${short(scan.gitHead)}, now ${short(head)}). Start a new scan or use --rescan --force to review the current revision.`);
+        }
         if (!input.force) throw new UsageError(`The git HEAD of ${input.folder} changed since scan ${scan.id} began (${short(scan.gitHead)}, now ${short(head)}), so its unit ids may not match the code. Run a new scan, or pass --force to continue anyway.`);
         input.err(`warning: continuing scan ${scan.id} although the git HEAD changed (${short(scan.gitHead)}, now ${short(head)}); some units may no longer match the code`);
       }

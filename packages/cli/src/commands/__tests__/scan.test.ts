@@ -90,7 +90,7 @@ describe("bounded committed-source scan", () => {
     }
     write("export const authRequired = false;\n");
     const head = commit();
-    return { dir, base, head, dbPath: join(folder(), "scans.db") };
+    return { dir, base, head, commit, dbPath: join(folder(), "scans.db") };
   }
 
   it.each([{}, { scanner: ["foxguard"] }, { retries: "0", coverageRounds: "0" }])(
@@ -1260,15 +1260,16 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("rescans selected source units through Pi and retains linked findings (dirty=%s)", async dirty => {
-    const { dir, head, dbPath } = committed(2);
+  it.each(["clean", "worktree", "new commit"])("rescans selected source units through Pi and retains linked findings (%s)", async state => {
+    const { dir, head, commit, dbPath } = committed(2);
+    let currentHead = head;
     const f = fakes(finishedSnapshot(), []);
     const changedPath = join(dir, "route-1.js");
     const original = readFileSync(changedPath, "utf8");
     const changedText = original + "// Updated retention policy fixture.\n";
     let modified = false;
     f.deps.changedFiles = async () => new Set(modified ? ["route-1.js"] : []);
-    f.deps.gitHead = async () => head;
+    f.deps.gitHead = async () => currentHead;
     const reviewed: string[][] = [];
     let rescan = false;
     f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
@@ -1289,27 +1290,33 @@ describe("bounded committed-source scan", () => {
     try {
       const selected = ledger.units(first.coverage.scanId).find(unit => unit.path === "route-1.js")!;
       rescan = true;
-      if (dirty) {
+      if (state === "worktree") {
         modified = true;
         writeFileSync(changedPath, changedText);
       }
+      if (state === "new commit") {
+        writeFileSync(changedPath, changedText);
+        currentHead = commit();
+        await runScan(dir, options({ ...config, resume: first.coverage.scanId, force: true }), f.deps);
+        expect(f.err).toContainEqual(expect.stringContaining("Resume requires the original pinned git HEAD"));
+      }
       reviewed.length = 0;
-      await runScan(dir, options({ ...config, rescan: first.coverage.scanId, rescanUnits: selected.unitId }), f.deps);
+      await runScan(dir, options({ ...config, rescan: first.coverage.scanId, rescanUnits: selected.unitId, ...(state === "new commit" ? { force: true } : {}) }), f.deps);
       const second = JSON.parse(String(f.out[1]));
       expect(reviewed).toEqual([["route-1.js"]]);
       expect(second).toMatchObject({ status: "complete", costUsd: 0.01,
         findings: [expect.objectContaining({ id: "f1", foundInScans: [first.coverage.scanId], rescanStatus: "already-known" })],
       });
-      expect(ledger.getScan(second.coverage.scanId)).toMatchObject({ executionMode: "pinned-source", spentUsd: 0.01 });
+      expect(ledger.getScan(second.coverage.scanId)).toMatchObject({ executionMode: "pinned-source", gitHead: currentHead, spentUsd: 0.01 });
       expect(ledger.rescanLink(second.coverage.scanId)).toMatchObject({ previousScanId: first.coverage.scanId, unitIds: [selected.unitId] });
       expect(ledger.getScan(first.coverage.scanId)?.spentUsd).toBeCloseTo(0.03);
-      await runScan(dir, options({ ...config, resume: second.coverage.scanId }), f.deps);
+      await runScan(dir, options({ ...config, resume: second.coverage.scanId, force: true }), f.deps);
       expect(JSON.parse(String(f.out[2]))).toMatchObject({ status: "complete", costUsd: 0 });
       expect(reviewed).toEqual([["route-1.js"]]);
-      if (dirty) {
+      if (state === "worktree") {
         expect(second.coverage.pinnedWorktree).toMatchObject({ head, digest: expect.stringMatching(/^[a-f0-9]{64}$/) });
         writeFileSync(changedPath, original + "// Changed after rescan.\n");
-        await runScan(dir, options({ ...config, resume: second.coverage.scanId }), f.deps);
+        await runScan(dir, options({ ...config, resume: second.coverage.scanId, force: true }), f.deps);
         expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
         expect(reviewed).toEqual([["route-1.js"]]);
       }

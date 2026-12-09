@@ -2693,8 +2693,8 @@ Options:
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
                                without the flag: runBatches
   --resume <scan>              Continue the units an earlier batched scan of this folder did not
-                               reach (a scan id from its report, or latest); refuses when the git
-                               HEAD changed unless --force
+                               reach (a scan id from its report, or latest); pinned scans require
+                               the original git HEAD
   --rescan <scan>              Queue the units of an earlier batched scan of this folder again as a
                                new scan linked to it (a scan id, or latest), with whatever --model
                                and settings you give now. The earlier scan and its results are kept;
@@ -2702,8 +2702,7 @@ Options:
                                each
   --rescan-units <ids|glob>    With --rescan: only the units whose id, path or path:line matches one
                                of these comma-separated names or globs (default: all units)
-  --force                      With --resume or --rescan: continue even though the folder's git HEAD
-                               changed
+  --force                      Allow a changed git HEAD for --rescan or an unpinned --resume
   --coverage [scan]            Print the coverage ledger of a batched scan of this folder (the
                                latest, or the id given) and exit; --format json for JSON. Batch
                                numbers start at 1, as in the scan's own lines
