@@ -426,6 +426,9 @@ describe("bounded committed-source scan", () => {
       results: [{
         ruleId: "broken-access-control", level: "warning", message: { text: "Broken access control" },
         locations: [{ physicalLocation: { artifactLocation: { uri: "app.js" }, region: { startLine: 1 } } }],
+      }, {
+        ruleId: "outside-scope", level: "warning", message: { text: "Finding outside the selected files" },
+        locations: [{ physicalLocation: { artifactLocation: { uri: "other.js" }, region: { startLine: 1 } } }],
       }],
     }] }));
     const finding = { ...storedFinding, title: "Authentication disabled", category: "broken-access-control",
@@ -444,7 +447,7 @@ describe("bounded committed-source scan", () => {
     }));
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     const first = JSON.parse(String(f.out[0]));
-    expect(first.known).toMatchObject({ total: 1, findings: { alreadyKnown: 1, confirmedIndependently: 1, new: 1 } });
+    expect(first.known).toMatchObject({ total: 2, findings: { alreadyKnown: 1, confirmedIndependently: 1, new: 1 } });
     expect(first.findings.map((item: { knownStatus?: string }) => item.knownStatus).sort()).toEqual(statuses);
     const saved = retainedScanSnapshot(first.threadId, dbPath);
     expect(saved.known).toEqual(first.known);

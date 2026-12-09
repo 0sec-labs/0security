@@ -76,6 +76,7 @@ export async function tryPiSourceReview(input: {
   const coverageAllowed = coverageRounds(options);
   const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
   const unitIds = source.files.map(file => file.path);
+  const selectedPaths = new Set(unitIds);
   const folder = resolved.roots.at(-1) ?? resolved.folder;
   let interruptExitCode: number | undefined;
   const timeoutMs = scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
@@ -86,7 +87,7 @@ export async function tryPiSourceReview(input: {
     ...(options.reasoning ? { reasoning: options.reasoning } : {}),
     ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
     ...(context.length ? { context } : {}),
-    ...(extras.known ? { known: paths ? knownIn(extras.known.items, paths) : extras.known.items } : {}),
+    ...(extras.known ? { known: knownIn(extras.known.items, paths ?? selectedPaths) } : {}),
     policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
     ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
   });
