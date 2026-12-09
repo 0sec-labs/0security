@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
-import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-source-central-policy.js";
+import { applyEngineSourcePolicy, attachedSourceBatchKey, resolveEngineBatchPolicyDigest } from "./console-source-central-policy.js";
 import { engineCentralPolicyRequested } from "../central-policy/config.js";
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
@@ -56,6 +56,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     throw new ConsoleGatewayError("The engine could not read the pinned batch source sizes.", 409);
   }
   const fits = committedBatchFits(sizes);
+  const enginePolicyDigest = parsed.data.bindEnginePolicy ? await resolveEngineBatchPolicyDigest(workspacePath, options.homeDir) : undefined;
   const currentDiff = await resolveDiff();
   const sameRevision = diff ? currentDiff?.head === head && currentDiff.base === diff.base
     : head === await cleanPinnedHead(workspacePath);
@@ -79,7 +80,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
     return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path));
   })) throw new ConsoleGatewayError("The engine could not create a complete bounded plan for these source files.", 409);
-  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
+  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(enginePolicyDigest ? { enginePolicyDigest } : {}), ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
 }
@@ -104,7 +105,7 @@ export async function scoreConsoleSourceBatches(
     throw new ConsoleGatewayError("Remote batch triage requires a bounded workspace and model budget.", 403);
   }
   const plan = await planConsoleSourceBatches(managed, selection, options);
-  if (plan.mode !== "batched" || plan.head !== head || plan.base !== base) {
+  if (plan.mode !== "batched" || plan.head !== head || plan.base !== base || plan.enginePolicyDigest !== request.data.enginePolicyDigest) {
     throw new ConsoleGatewayError("The pinned source changed before triage.", 409);
   }
   const scanners = prepass?.scanners ?? [...DEFAULT_SCANNERS];
@@ -140,7 +141,7 @@ export async function scoreConsoleSourceBatches(
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, undefined, selectedModel);
   const admitted = await applyEngineSourcePolicy({ workspacePath, runtime: bounded, options, budget: budgetUsd,
-    expectedPolicyDigest: request.data.centralPolicyDigest, attachedPolicyEnvelope: request.data.attachedPolicyEnvelope, timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
+    expectedPolicyDigest: request.data.centralPolicyDigest, enginePolicyDigest: request.data.enginePolicyDigest, attachedPolicyEnvelope: request.data.attachedPolicyEnvelope, timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
   if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
   const deadline = startTime + admitted.timeoutMs;
   if (deadline <= Date.now()) throw new ConsoleGatewayError("The triage deadline expired before reservation.", 403);

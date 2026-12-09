@@ -55,6 +55,7 @@ const requestSchema = z.object({
   coverageFollowups: z.number().int().min(1).max(MAX_COVERAGE_ROUNDS).optional(),
   timeoutMs: z.number().int().min(1).max(120_000).optional(),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  enginePolicyDigest: engineRulesDigest.optional(),
   attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
@@ -99,6 +100,10 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, hotspotFollowUp: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
     const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
+  }
+  if (request.enginePolicyDigest) {
+    const selection = attachedSelectionKey({ ...request, enginePolicyDigest: undefined });
+    return createHash("sha256").update(JSON.stringify([request.enginePolicyDigest, selection])).digest("hex");
   }
   if (request.centralPolicyDigest) {
     const selection = attachedSelectionKey({ ...request, centralPolicyDigest: undefined });
@@ -339,7 +344,7 @@ export async function prepareConsoleSourceReview(
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs, scanCapUsd } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
-    expectedPolicyDigest: request.centralPolicyDigest, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
+    expectedPolicyDigest: request.centralPolicyDigest, enginePolicyDigest: request.enginePolicyDigest, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
   const batchBudget = request.attachedBatchId ? {
     key: attachedSourceBatchKey(workspacePath, source.head, source.base, request.attachedBatchId),

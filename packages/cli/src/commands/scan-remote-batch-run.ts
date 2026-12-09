@@ -10,7 +10,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -43,7 +43,8 @@ export async function runRemoteWorkspaceBatches(input: {
   const sharedBatchBudget = await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY);
   const selection = {
     version: 1, batchSize, mode: forced ? "on" : "auto",
-    ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}), ...(paths ? { files: paths } : {}),
+    ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}),
+    ...(await client.supportsCapability?.(ENGINE_BATCH_POLICY_CAPABILITY) ? { bindEnginePolicy: true } : {}), ...(paths ? { files: paths } : {}),
     ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
   };
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));
@@ -102,6 +103,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const hotspotRounds = options.hotspotFollowUp ? coverageRounds(options) : 0;
     const runtimeSettings = [
       ...(options.centralPolicyDigest ? [{ centralPolicyDigest: options.centralPolicyDigest }] : []),
+      ...(plan.enginePolicyDigest ? [{ enginePolicyDigest: plan.enginePolicyDigest }] : []),
       ...(hotspotRounds ? [{ hotspotRounds }] : []),
       options.provider ?? null, options.model ?? null, options.prepass !== "off",
       ...(paths ? [[...paths].sort()] : []),
@@ -116,7 +118,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || hotspotRounds || options.centralPolicyDigest || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || hotspotRounds || options.centralPolicyDigest || plan.enginePolicyDigest || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const rescan = options.rescan?.trim();
@@ -165,7 +167,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
-      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined },
+      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, enginePolicyDigest: plan.enginePolicyDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined },
       ...(known ? { known: known.items } : {}),
       extras: { ...input.reportPolicy, ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}) },
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
@@ -204,7 +206,8 @@ export async function runRemoteWorkspaceBatches(input: {
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${triageRoute}/source-review/batch-triage`,
             { selection, head: plan.head, base: plan.base, ...(options.centralPolicyDigest ? { centralPolicyDigest: options.centralPolicyDigest } : {}),
-              ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+              ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}),
+              ...(plan.enginePolicyDigest ? { enginePolicyDigest: plan.enginePolicyDigest } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },

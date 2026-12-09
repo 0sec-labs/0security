@@ -985,9 +985,10 @@ describe("bounded committed-source scan", () => {
     const original = sarif("Existing retention concern");
     if (knownPath) writeFileSync(knownPath, original);
     const centralPolicyDigest = "a".repeat(64);
+    let enginePolicyDigest = signed ? "e".repeat(64) : undefined;
     let engineId = "remote-plan-engine";
     Object.assign(f.client, { attachedEngineId: async () => engineId,
-      supportsCapability: async (id: string) => (signed && id === "source-review-central-policy-match-v1") || ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-model-free-planning-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
+      supportsCapability: async (id: string) => (signed && ["source-review-central-policy-match-v1", "source-review-engine-batch-policy-v1"].includes(id)) || ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-model-free-planning-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
     const rulesDigest = "a".repeat(64);
     const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
@@ -1002,7 +1003,8 @@ describe("bounded committed-source scan", () => {
       if (path.endsWith("/batch-plan")) {
         if (explicitScanner) expect(body).toMatchObject({ engineRules: true });
         if (scoped) expect(body).toMatchObject({ files: ["a.ts", "b.ts"] });
-        return { plan } as never;
+        if (signed) expect(body).toMatchObject({ bindEnginePolicy: true });
+        return { plan: { ...plan, ...(enginePolicyDigest ? { enginePolicyDigest } : {}) } } as never;
       }
       if (path.endsWith("/batch-triage")) {
         expect(id).toBe("remote-2");
@@ -1019,7 +1021,7 @@ describe("bounded committed-source scan", () => {
       const selectedHead = plan.head;
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
       expect(selection).toMatchObject({ head: selectedHead, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
-      if (signed) expect(body).toMatchObject({ centralPolicyDigest });
+      if (signed) expect(body).toMatchObject({ centralPolicyDigest, enginePolicyDigest });
       if (knownPath) expect(body).toMatchObject({ known: selection.paths.includes("a.ts") ? [expect.objectContaining({ path: "a.ts" })] : [] });
       if (path.endsWith("/preflight")) return { preflight: { version: 1, head: selectedHead, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
@@ -1071,8 +1073,11 @@ describe("bounded committed-source scan", () => {
       expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
     }
     if (signed) {
+      const before = f.err.length;
       await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId, centralPolicyDigest: "b".repeat(64) }), f.deps);
-      expect(f.err).toContainEqual(expect.stringContaining("original engine, workspace, pinned commit, and review settings"));
+      enginePolicyDigest = "f".repeat(64);
+      await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
+      expect(f.err.slice(before).filter(line => line.includes("original engine, workspace, pinned commit, and review settings"))).toHaveLength(2);
       expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
     }
     if (!scoped && !explicitScanner && !signed) {

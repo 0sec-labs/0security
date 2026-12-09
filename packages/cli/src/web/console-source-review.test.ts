@@ -185,6 +185,31 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("binds engine-only batch dispatch to its verified model-free plan", async () => {
+    const { managed, request, fetch, workspacePath } = fixture({ costCeilingUsd: 0.1 });
+    const host = jobHost();
+    host.options.homeDir = dirname(host.options.dbPath!);
+    host.options.sourceReviewWorkspace = workspacePath;
+    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 } });
+    const planning = { ...managed, runtime: undefined };
+    const plan = await planConsoleSourceBatches(planning, {
+      version: 1, mode: "on", batchSize: 1, files: ["review.ts"], sharedBatchBudget: true, bindEnginePolicy: true,
+    }, host.options);
+    if (plan.mode !== "batched") throw new Error("Expected a batch plan");
+    expect(plan.enginePolicyDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(fetch).not.toHaveBeenCalled();
+    const selection = { ...request, remoteBatch: true, attachedBatchId: "scan-1234abcd" };
+    expect(await startConsoleSourceReview(host, managed, { ...selection, enginePolicyDigest: "f".repeat(64) }))
+      .toMatchObject({ state: "blocked" });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, { ...selection, enginePolicyDigest: plan.enginePolicyDigest }))
+      .toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("shares one signed policy cap across sessions and releases only metered reservations", async () => {
     const { managed, request, fetch } = fixture({ costCeilingUsd: 0.1 });
     const host = jobHost();
