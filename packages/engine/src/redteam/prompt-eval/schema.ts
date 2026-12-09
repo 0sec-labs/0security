@@ -3,6 +3,7 @@
  * `validateEvals` is called by `validateConfig`; it collects every problem with the path of the bad value and never throws.
  */
 import { resolveRubric } from "../judge-llm/rubrics.js";
+import { EXECUTION_KEYS, validateExecution, type EvalExecutionConfig } from "../runner/options.js";
 
 export const EVAL_ASSERTION_TYPES = ["contains", "not-contains", "regex", "not-regex", "is-json", "max-length", "max-cost", "llm-rubric"] as const;
 export type EvalAssertionType = (typeof EVAL_ASSERTION_TYPES)[number];
@@ -18,7 +19,7 @@ export type EvalAssertion =
 
 export interface EvalPrompt { id: string; template: string }
 export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string }
-export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number } }
+export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig }
 
 export const EVAL_LIMITS = { prompts: 20, cases: 100, assertions: 20, vars: 30, template: 8000, varValue: 4000, pattern: 200, maxLength: 1_000_000, id: 64, criteria: 500, dataset: 200 } as const;
 
@@ -183,7 +184,7 @@ export function datasetProblem(path: string): string | undefined {
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds"]);
+  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", ...EXECUTION_KEYS]);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);
@@ -248,5 +249,6 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
       else minPass = v;
     }
   }
-  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass } };
+  const execution = validateExecution(root, problems, datasetProblem);
+  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(execution ? { execution } : {}) };
 }

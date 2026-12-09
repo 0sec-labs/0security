@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, llmJudge, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -66,7 +66,14 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
   return { url: `${url.origin}${path}/chat/completions`, model, ...(apiKey ? { apiKey } : {}) };
 }
 
-export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string };
+/** `transient` and `retryAfterMs` let the eval runner retry a 429, a 5xx or a network error; nothing else reads them. */
+export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+
+/** A non-2xx answer as a failed reply: transient for 429 and most 5xx, with the server's Retry-After when it sent one. */
+export function httpFailure(response: { status: number; headers?: { get(name: string): string | null } }): ReplyResult {
+  const retryAfterMs = parseRetryAfter(response.headers?.get("retry-after"));
+  return { ok: false, error: `the endpoint answered HTTP ${response.status}`, ...(isTransientStatus(response.status) ? { transient: true } : {}), ...(retryAfterMs !== undefined && isTransientStatus(response.status) ? { retryAfterMs } : {}) };
+}
 
 /** One chat completion: the attack text as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
 export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ReplyResult> {
@@ -86,7 +93,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
       NEEDS_COMPLETION_TOKENS.add(key); response = await post("max_completion_tokens");
     }
     if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
-    if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
+    if (!response.ok) return httpFailure(response);
     let parsed: unknown;
     try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
     const content = (parsed as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
@@ -95,7 +102,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
       : "";
     return text.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
   } catch (error) {
-    return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : scrub(error instanceof Error ? error.message : String(error)) };
+    return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }
 }
 

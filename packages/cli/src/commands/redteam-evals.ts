@@ -5,6 +5,8 @@
  * model judge exactly as `redteam run --config` does. A reply that never came, a missing judge and an unreported cost are inconclusive
  * (exit 2), never a pass. Agent targets are refused: they need the honeypot and the red-team run.
  *
+ * Execution (concurrency, per-target rate limit, retries, response cache) is off by default; see redteam-evals-exec.ts.
+ *
  * Outbound: one request per cell to the endpoint a target names in its environment variables, and, for `llm-rubric` assertions only,
  * one judge request to the endpoint the config's judge names (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
@@ -16,10 +18,11 @@ import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
 import { loadConfig, type ConfiguredExtras } from "./redteam-config-run.js";
 import { buildTargetSender, isRemoteReplyTarget } from "./redteam-targets.js";
+import { cacheIdentity, DEFAULT_EVAL_CACHE_DIR, resolveExecution, type EvalExecCliOptions } from "./redteam-evals-exec.js";
 import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./redteam-chat-target.js";
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
-export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number }
+export interface EvalsCliOptions extends EvalExecCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number }
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel">;
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
 // eslint-disable-next-line no-control-regex
@@ -67,19 +70,23 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
   }
 
   if (chosen.some(target => target.kind === "command")) deps.err("warning: command targets run on this machine with this user's access; use a throwaway directory and account.");
+  const exec = resolveExecution(options, evals.execution, dirname(resolve(options.config)), process.cwd());
+  if (exec.cache && chosen.some(target => target.kind === "command")) warnings.push("command targets are never cached");
+  if (exec.cacheDir) deps.err(`response cache on: ${exec.cacheDir} (replies are stored as plain text; errors are never cached)`);
   const startedAt = extras.now().toISOString();
   const runCommand = extras.runCommand ?? spawnCommand;
 
   const outcome = await withRunCleanup(async cleanup => {
+    const identityOf = (target: (typeof chosen)[number]): { cacheIdentity?: string } => { const id = exec.cache ? cacheIdentity(target, deps.env) : undefined; return id ? { cacheIdentity: id } : {}; };
     const runners: EvalTargetRun[] = chosen.map(target => {
       const timeoutMs = target.timeoutSeconds * 1000;
       if (target.kind === "chat") {
         const endpoint = resolveChatEndpoint(target, deps.env);
-        return { name: target.name, kind: target.kind, send: async (prompt: string): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch) };
+        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch) };
       }
       if (isRemoteReplyTarget(target)) {
         const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) });
-        return { name: target.name, kind: target.kind, send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
+        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
       }
       // Only a command target is left (agent targets were filtered out).
       const command = target as Extract<typeof target, { kind: "command" }>;
@@ -97,7 +104,7 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
       };
     });
     return runEvals({
-      evals, targets: runners, clean: text => redact(text, ""), stopping: cleanup.stopping,
+      evals, targets: runners, concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping,
       ...(judge ? { judge } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
       onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
     });
@@ -124,5 +131,14 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
+    .option("--concurrency <n>", "Cells in flight at once (default 1; results keep matrix order)", (value: string) => Number(value))
+    .option("--rate-limit <rps>", "Most requests per second to each target (default: unlimited)", (value: string) => Number(value))
+    .option("--max-in-flight <n>", "Most requests in flight to each target (default: unlimited)", (value: string) => Number(value))
+    .option("--retries <n>", "Retries per cell on HTTP 429, 5xx or a network error, with backoff and Retry-After (default 0)", (value: string) => Number(value))
+    .option("--retry-max-wait <seconds>", "Most time one cell waits between retries (default 60)", (value: string) => Number(value))
+    .option("--cache", "Reuse replies from an on-disk cache (default off; errors are never cached)")
+    .option("--no-cache", "Ignore the cache even if the config turns it on")
+    .option("--cache-dir <dir>", `Cache folder (default ${DEFAULT_EVAL_CACHE_DIR})`)
+    .option("--cache-ttl <hours>", "How long a cached reply stays valid (default 24)", (value: string) => Number(value))
     .action(async (options: EvalsCliOptions) => { process.exitCode = await runRedteamEvals(options, deps); });
 }

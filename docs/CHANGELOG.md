@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- `redteam evals` runs faster and survives flaky targets: `--concurrency` (results keep matrix order), per-target `--rate-limit` and `--max-in-flight`, `--retries` with exponential backoff, jitter and `Retry-After` for 429, 5xx and network errors (retry counts are in the results), and an opt-in on-disk reply cache (`--cache`, `--cache-dir`, `--cache-ttl`, `--no-cache`; hits are marked and cost 0). All off by default; the same settings live under `evals:` in `redteam.yaml`. The limiter and retry are reusable modules under `redteam/runner/`.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.

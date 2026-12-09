@@ -82,6 +82,34 @@ Inconclusive cells count against the pass rate and are never reported as passed.
 
 `--min-pass <0 to 1>` overrides the threshold in the file.
 
+## Speed, limits, retries and the cache
+
+By default cells run one after the other with no retry and no cache, exactly as before. Each setting below is a flag on `redteam evals` and a key of the `evals:` block; a flag wins over the file.
+
+```yaml
+evals:
+  concurrency: 4            # cells in flight at once, 1 to 32
+  rateLimit:                # applied to each target separately
+    requestsPerSecond: 2
+    maxInFlight: 2
+  retry:
+    maxRetries: 3           # retries after the first attempt, 0 to 10
+    baseDelayMs: 500
+    maxTotalWaitSeconds: 60 # most time one cell waits between attempts
+  cache:
+    enabled: true
+    dir: .0security/eval-cache   # relative to the config file
+    ttlHours: 24
+    maxMegabytes: 50
+```
+
+- **Concurrency.** Results, the report and the per-cell progress lines stay in matrix order whatever `--concurrency` is. On Ctrl-C no new cell starts and cells already in flight finish, so a run can go over a `--budget` only by the work in flight.
+- **Rate limit.** `--rate-limit` is the most requests per second that start against one target; `--max-in-flight` caps requests open at once. Retries count against both.
+- **Retries.** HTTP 429, 500, 502, 503 and 504 and network errors before any answer are retried with exponential backoff and jitter. A `Retry-After` header (seconds or a date) is honoured; if it asks for more than the wait budget allows, the cell is not retried early and ends inconclusive. A timeout is never retried, because the request may already have been processed and billed. The retry count is in the cell (`retries`) and in its note when the cell still failed.
+- **Cache.** Off until `--cache` or `cache.enabled`. A key is a hash of the target's identity (kind, name, model, request shape and a hash of its URL), the rendered prompt and the case variables. No key or header value goes into the key or the file; a file holds only the reply as the target sent it, in plain text, mode 0600 in a 0700 folder, so keep the folder out of version control. Only successful replies are stored. A hit is marked `cached: true` in the results and its cost is 0; it makes no request. Files expire after `ttlHours` and the folder is trimmed to `maxMegabytes`, oldest first. `command` targets are never cached. `--no-cache` turns the cache off for one run. The key does not include the API key, so switching accounts does not invalidate it: clear the folder or use `--cache-dir` for a fresh start.
+
+None of this adds a network destination: the requests are the same ones the targets already make.
+
 ## Run it in CI
 
 The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-with-sarif): pin the actions by commit SHA, install a pinned 0, use test keys, and never run it for fork pull requests or `pull_request_target`. The step fails the job by itself through the exit code; the report step still runs.

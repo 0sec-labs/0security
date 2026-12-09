@@ -13,9 +13,9 @@
  * injected `BedrockClient` (ConfiguredExtras.bedrockClient) that performs the Converse call with IAM credentials. With neither, the
  * run stops with a usage error rather than sending an unsigned request.
  */
-import { extractByPath, fillBodyTemplate, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget } from "@0/engine";
+import { extractByPath, fillBodyTemplate, isTransientStatus, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget } from "@0/engine";
 import { readCapped } from "./redteam-attack.js";
-import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
+import { httpFailure, oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 
 const REPLY_MAX_BYTES = 256 * 1024;
@@ -56,13 +56,13 @@ async function post(spec: PostSpec, timeoutMs: number, fetchImpl: typeof fetch):
   try {
     const response = await fetchImpl(spec.url, { method: spec.method, redirect: "manual", signal: controller.signal, headers: spec.headers, body: spec.body });
     if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
-    if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
+    if (!response.ok) return httpFailure(response);
     let parsed: unknown;
     try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
     const text = spec.extract(parsed);
     return text?.trim() ? { ok: true, reply: text } : { ok: false, error: spec.emptyMessage };
   } catch (error) {
-    return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : scrub(error instanceof Error ? error.message : String(error)) };
+    return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }
 }
 
@@ -125,7 +125,9 @@ function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: T
       const text = extract(await client({ region, modelId, body: body(prompt) }, controller.signal));
       return text?.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
     } catch (error) {
-      return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : oneLine(error instanceof Error ? error.message : String(error), 200) };
+      if (controller.signal.aborted) return { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` };
+      const status = (error as { $metadata?: { httpStatusCode?: number }; status?: number } | null)?.$metadata?.httpStatusCode ?? (error as { status?: number } | null)?.status;
+      return { ok: false, error: oneLine(error instanceof Error ? error.message : String(error), 200), ...(typeof status === "number" && isTransientStatus(status) ? { transient: true } : {}) };
     } finally { clearTimeout(timer); }
   };
 }
