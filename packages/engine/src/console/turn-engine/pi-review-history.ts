@@ -204,6 +204,7 @@ export async function dispatchPiReviewTool(
   definition: NativeToolDef,
   dispatchAuthorized: (call: ToolCall) => Promise<ToolResult>,
   signal?: AbortSignal,
+  boundedLoad = false,
 ): Promise<ToolResult> {
   const workflowRead = isPiWorkflowReadTool(block.name);
   const subject = reviewToolSubject(block.name);
@@ -213,7 +214,7 @@ export async function dispatchPiReviewTool(
   if (definition.name !== block.name || !subject || !toolDefinition) {
     return { success: false, output: null, error: "The tool is outside Pi console review." };
   }
-  if (!validPiReviewInput(block, toolDefinition, true)) {
+  if (!validPiReviewInput(block, toolDefinition, true, boundedLoad)) {
     return { success: false, output: null, error: piReviewArgumentError(block.name) };
   }
   return runPiHostTool(block, toolDefinition, piReviewToolParameters(toolDefinition),
@@ -243,6 +244,12 @@ export async function runPiReviewLoop(hooks: PiReviewLoopHooks): Promise<void> {
   });
 }
 
+
+function restrictLookupLoad(tool: NativeToolDef, names: string[]) {
+  return { ...tool, input_schema: { ...tool.input_schema, additionalProperties: false, properties: {
+    names: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", enum: names } },
+  } } };
+}
 
 export function createPiReviewCatalog(options: {
   config: ConsoleSessionConfig;
@@ -278,16 +285,28 @@ export function createPiReviewCatalog(options: {
     const tools = options.requestTools();
     if (!isPiReviewCatalog(tools)) return tools;
     const passiveNames = deferredLookupCatalog().filter(tool => isPassiveLookup(tool.name)).map(tool => tool.name);
-    return tools.flatMap(tool => tool.name !== LOAD_TOOL_NAME ? [tool] : passiveNames.length ? [{
-      ...tool, input_schema: { ...tool.input_schema, additionalProperties: false, properties: {
-        names: { type: "array", minItems: 1, uniqueItems: true, items: { type: "string", enum: passiveNames } },
-      } },
-    }] : []);
+    return tools.flatMap(tool => tool.name !== LOAD_TOOL_NAME ? [tool]
+      : passiveNames.length ? [restrictLookupLoad(tool, passiveNames)] : []);
   };
   const canLoadPassiveLookups = (call: ToolCall) => {
     if (call.name !== LOAD_TOOL_NAME) return true;
     const available = new Set(deferredLookupCatalog().filter(tool => isPassiveLookup(tool.name)).map(tool => tool.name));
     return Array.isArray(call.arguments.names) && call.arguments.names.every(name => typeof name === "string" && available.has(name));
   };
-  return { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, canLoadPassiveLookups };
+  const mixedMetadataLoad = (call: ToolCall, definition: NativeToolDef | undefined): NativeToolDef | undefined => {
+    const names = call.arguments.names;
+    if (definition?.name !== LOAD_TOOL_NAME || !Array.isArray(names)
+        || !names.some(name => typeof name === "string" && isLocalMcpMetadata(name))
+        || !canLoadPassiveLookups(call)) return;
+    const advertised = definition.input_schema.properties.names;
+    const items = advertised && typeof advertised === "object" && "items" in advertised ? advertised.items : undefined;
+    const allowed = items && typeof items === "object" && "enum" in items ? items.enum : undefined;
+    if (Array.isArray(allowed) && names.some(name => !allowed.includes(name))) return;
+    return restrictLookupLoad(definition, names);
+  };
+  const assertLookupAuthority = (call: ToolCall, localMetadata: boolean, boundedLoad: boolean) => {
+    if (localMetadata && !isLocalMcpMetadata(call.name)) throw new Error("MCP metadata access changed.");
+    if (boundedLoad && !canLoadPassiveLookups(call)) throw new Error("Lookup availability changed.");
+  };
+  return { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, assertLookupAuthority, mixedMetadataLoad };
 }

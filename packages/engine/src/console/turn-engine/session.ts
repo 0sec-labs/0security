@@ -914,12 +914,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         contextInputTokens: lastPlannerInputTokens || undefined,
         ...(conversationTitle ? { conversationTitle } : {}) };
     };
-    const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, canLoadPassiveLookups } =
+    const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound, assertLookupAuthority, mixedMetadataLoad } =
       createPiReviewCatalog({ config, workflowLimitsTurnTools, webSearchEnabled, deferredDefinitions: () => toolCatalog.deferredDefinitions,
         requestTools, isTitleMetadata });
-    const assertLocalMetadata = (name: string) => {
-      if (!isLocalMcpMetadata(name)) throw new Error("MCP metadata access changed.");
-    };
     if (canUsePiReviewTools && injectableToolsPresent) refreshInjectedTools();
     if (canUsePiReviewTools && isPiReviewCatalog(requestTools())) {
       const outcome = await runScopedReviewTurn({
@@ -954,10 +951,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           callbacks?.onToolStart?.(call);
           const result = await runDefensiveTool(async () => call.name === "load_skill" && !isScopedReviewTool(call.name, config)
             ? { success: false, output: null, error: "The scoped skill allow-list is unavailable." }
-            : dispatchAuthorized(call, callbacks?.onNotice, signal, () => {
-              if (call.name.startsWith("mcp__")) assertLocalMetadata(call.name);
-              if (!canLoadPassiveLookups(call)) throw new Error("Lookup availability changed.");
-            }));
+            : dispatchAuthorized(call, callbacks?.onNotice, signal,
+              () => assertLookupAuthority(call, call.name.startsWith("mcp__"), true)));
           const settled = withFindingReceipt(call, result, defensiveFindingInstruction);
           settleTool(call, settled, false);
           return settled;
@@ -1160,8 +1155,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         }
 
         const localMetadata = canUsePiReviewTools && isLocalMcpMetadata(call.name);
-        callbacks?.onToolStart?.(call);
         const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
+        const metadataLoad = canUsePiReviewTools ? mixedMetadataLoad(call, advertisedTool) : undefined;
+        callbacks?.onToolStart?.(call);
         const supportedPiCall = call.name === "finding" || isPiConsoleWorkspaceCall(call, advertisedTool) || isPiCodeIndexRead(call.name)
           || (call.name === "ask_operator" && config.askOperator)
           || call.name === skillReadTool?.name
@@ -1173,18 +1169,19 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           || (call.name === "web_search" && webSearchEnabled)
           || (isPiReviewHistoryTool(call.name) && config.conversationHistory)
           || localMetadata;
-        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal, localMetadata ? () => assertLocalMetadata(call.name) : undefined);
+        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal,
+          () => assertLookupAuthority(call, localMetadata, metadataLoad !== undefined));
         let toolResult: ToolResult;
         const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
         const coreSkill = call.name === "load_skill" ? toolCatalog.coreSkill : undefined;
-        const piDefinition = canUsePiReviewTools && supportedPiCall
+        const piDefinition = metadataLoad ?? (canUsePiReviewTools && supportedPiCall
           ? advertisedTool
             ?? (coreSkill && toNativeToolDef(coreSkill))
             ?? (!deferred && config.workflowAuthoring && config.workflowLifecycle && isPiWorkflowReadTool(call.name)
               ? getWorkflowDraftLifecycleAlias(call.name) : undefined)
-          : undefined;
+          : undefined);
         if (piDefinition) {
-          toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal));
+          toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal, metadataLoad !== undefined));
         } else if (canUsePiReviewTools && !advertisedTool && !coreSkill) {
           toolResult = { success: false, output: null, error: `Tool "${call.name}" is unavailable in this round.` };
         } else if (canUsePiReviewTools && violatesWorkspaceToolSelection(call, advertisedTool)) {

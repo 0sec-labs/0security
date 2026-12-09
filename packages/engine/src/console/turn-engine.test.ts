@@ -4217,3 +4217,46 @@ it.each([false, true])("keeps deferred local metadata in one Pi review loop (rev
     else expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
   } finally { scheduler.mockRestore(); await session.cleanup(); }
 });
+
+it.each([false, true])("schedules local metadata loading through Pi in a mixed catalog (revoked=%s)", async revoke => {
+  const pi = await import("./turn-engine/pi-review-history.js");
+  const scheduler = vi.spyOn(pi, "runPiReviewLoop");
+  const dispatch = vi.spyOn(pi, "dispatchPiReviewTool");
+  const name = "mcp__zeroverse__get_capabilities";
+  let trusted = true;
+  const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
+  const mcpHost = {
+    closeAll: async () => {},
+    callTool,
+    registeredTools: () => [name, ...Array.from({ length: 12 }, (_, i) => `mcp__docs__record_${i}`)]
+      .map(name => ({ name, description: "Read a catalog record.", parameters: {} })),
+    toolGateFlags: (tool: string) => ({ readOnly: trusted && tool === name, networkCapable: !trusted || tool !== name }),
+  } as unknown as ExtensionMcpHost;
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "load", name: "load_tool", input: { names: [name] } }], stopReason: "tool_use", durationMs: 1 },
+    ...(!revoke ? [{ content: [{ type: "tool_use" as const, id: "read", name, input: {} }], stopReason: "tool_use" as const, durationMs: 1 }] : []),
+    endTurn("Metadata reviewed."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "review", tools: [], mcpHost, refineObjective: false });
+  try {
+    const result = await session.send("Read local metadata.", {
+      onToolStart: () => { if (revoke) trusted = false; },
+    });
+    expect(result.stopReason).toBe("end_turn");
+    expect(scheduler).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledTimes(revoke ? 1 : 2);
+    expect(dispatch.mock.calls[0]?.[1].input_schema).toMatchObject({ properties: { names: { items: { enum: [name] } } } });
+    expect(result.toolCalls.map(call => call.result.success)).toEqual(revoke ? [false] : [true, true]);
+    if (revoke) {
+      expect(callTool).not.toHaveBeenCalled();
+      expect(session.exportCheckpoint().loadedMcpTools).not.toContain(name);
+    } else {
+      expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
+      expect(session.exportCheckpoint().loadedMcpTools).toContain(name);
+    }
+  } finally {
+    dispatch.mockRestore();
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
