@@ -24,7 +24,7 @@ import { readPinnedRepoContext, type RepositoryContextMode } from "../scan-pinne
 import { runPinnedPrepass } from "../scan-pinned-prepass.js";
 import { pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
-import { ConsoleGatewayError, type ManagedSession } from "./console-gateway-types.js";
+import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
 const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const pathList = z.array(z.string().min(1).max(256)).min(1).max(MAX_PINNED_SOURCE_FILES)
@@ -119,7 +119,7 @@ export class EmptyRemoteSourceDiff extends ConsoleGatewayError {
 
 const notReady = () => new ConsoleGatewayError("This console session is not ready for a bounded source review.", 409);
 
-interface ReviewAdmission {
+interface ReviewAdmission extends Pick<ConsoleGatewayOptions, "remoteProviderRelays"> {
   homeDir?: string;
   signal?: AbortSignal;
   sourceReviewCostCapUsd?: number;
@@ -181,6 +181,18 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
   } catch { throw notReady(); }
 }
 
+export function boundedAttachedSourceRuntime(
+  managed: ManagedSession, runtime: NonNullable<ManagedSession["runtime"]>,
+  options: Pick<ConsoleGatewayOptions, "remoteProviderRelays">, outputCap = 4096,
+) {
+  if (!managed.modelRelayId) return boundedConsoleSourceRuntime(runtime, undefined, outputCap);
+  try {
+    const bounded = options.remoteProviderRelays?.boundedRuntime(managed.modelRelayId, managed.id, runtime, outputCap);
+    if (bounded) return bounded;
+  } catch { throw notReady(); }
+  throw notReady();
+}
+
 export async function prepareConsoleSourceReview(
   managed: ManagedSession,
   input: unknown,
@@ -208,12 +220,13 @@ export async function prepareConsoleSourceReview(
   const { head, base, remoteWorkspace, remoteDiff, remoteFiles, paths: requestedPaths } = request;
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
+  const relayId = managed.modelRelayId;
   const reasoningEffort = runtime?.reasoningConfiguration()?.effort;
   const ready = () => managed.status === "ready" && managed.execution.backend === "local" && managed.execution.status === "ready"
     && managed.execution.workspacePath === workspacePath && consoleExecutionProfile(options.homeDir) === "local"
     && !managed.turn && !managed.initialization && !managed.configuration && !managed.pendingConfiguration
     && !managed.pending.size && !managed.queued.length && !managed.forceStopBlocked && !managed.workflowDraining && !managed.workspaceError
-    && !managed.modelRelayId && !managed.requiresModelRelay && !managed.workflowId && !managed.skillId && !managed.verifier
+    && managed.modelRelayId === relayId && (!managed.requiresModelRelay || Boolean(relayId)) && !managed.workflowId && !managed.skillId && !managed.verifier
     && !managed.analysisOnly && !managed.focusedFinding && ["audit", "review", "report"].includes(managed.role)
     && !managed.initialMessages.length && session?.messages.length === 0 && managed.session === session
     && !managed.lastOutcome && managed.usage.inputTokens === 0 && managed.usage.outputTokens === 0
@@ -252,7 +265,7 @@ export async function prepareConsoleSourceReview(
   }
   try { if (realpathSync.native(workspacePath) !== workspacePath) throw notReady(); }
   catch { throw notReady(); }
-  const runtimeForReview = boundedConsoleSourceRuntime(runtime);
+  const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const selectedPaths = remoteFiles ?? requestedPaths;
   const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;

@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { PI_VERIFICATION_OUTPUT_LIMIT, verifyOnPi } from "../commands/verify-pi.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest } from "../remote-pi-verification.js";
-import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime } from "./console-source-review.js";
+import { assertRemoteReviewPolicy, boundedAttachedSourceRuntime } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
 function receiptId(sessionId: string): string {
@@ -48,10 +48,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     || managed.sourceReviewAbort) {
     throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   }
-  const bounded = relayId
-    ? options.remoteProviderRelays?.boundedRuntime(relayId, managed.id, runtime, PI_VERIFICATION_OUTPUT_LIMIT)
-    : boundedConsoleSourceRuntime(runtime, undefined, PI_VERIFICATION_OUTPUT_LIMIT);
-  if (!bounded) throw new ConsoleGatewayError("The local model relay is unavailable.", 409);
+  const bounded = boundedAttachedSourceRuntime(managed, runtime, options, PI_VERIFICATION_OUTPUT_LIMIT);
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();

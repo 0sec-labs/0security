@@ -151,6 +151,53 @@ describe("server-owned bounded source review preflight", () => {
     }
   });
 
+  it.each(["openai", "azure", "chatgpt-codex"] as const)("runs an attached pinned PR through a bounded %s relay", async provider => {
+    const { managed, workspacePath, head: base, fetch, git } = fixture();
+    writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 14;\n");
+    git("add", "review.ts");
+    git("commit", "-m", "Update retention");
+    const head = git("rev-parse", "HEAD");
+    const broker = new RemoteProviderRelayBroker({ epoch: "fixture" });
+    const grant = broker.create({ epoch: "fixture", provider, models: ["gpt-6-luna"], model: "gpt-6-luna" });
+    managed.modelRelayId = grant.id;
+    managed.requiresModelRelay = true;
+    managed.runtime = broker.runtime(grant.id, managed.id);
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    host.options.remoteProviderRelays = broker;
+    const input = { version: 1, head, base, paths: ["review.ts"] };
+    try {
+      if (provider === "chatgpt-codex") {
+        await expect(startConsoleSourceReview(host, managed, input)).resolves.toMatchObject({ state: "ineligible" });
+        expect(broker.poll(grant.id).requests).toEqual([]);
+        return;
+      }
+      await expect(preflightConsoleSourceReview(managed, input, host.options)).resolves.toMatchObject({ head, base, files: 1 });
+      expect(broker.poll(grant.id).requests).toEqual([]);
+      expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "running", head, base });
+      let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      const body = JSON.parse(request!.body);
+      expect(body).toMatchObject({ max_output_tokens: 4096, stream: true, store: false });
+      expect(JSON.stringify(body.input)).toContain("addedLines");
+      expect(body.tools ?? []).toEqual([]);
+      const response = reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] }));
+      broker.events(grant.id, request!.requestId, { epoch: "fixture", sessionId: managed.id, events: [
+        { kind: "headers", status: 200, contentType: "text/event-stream" },
+        { kind: "chunk", data: Buffer.from(await response.text()).toString("base64") },
+        { kind: "end" },
+      ] });
+      await managed.turn;
+      const result = consoleSourceReviewStatus(host, managed, { version: 1 });
+      expect(result).toMatchObject({ state: "complete", head, base, opened: 1, usage: { inputTokens: 12, outputTokens: 5 } });
+      expect(await startConsoleSourceReview(host, managed, input)).toEqual(result);
+      expect(broker.poll(grant.id).requests).toEqual([]);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      broker.close(grant.id);
+    }
+  });
+
   it("rejects a worker binding with a different reasoning effort", async () => {
     const { managed, request, fetch } = fixture();
     const runtime = managed.runtime!;
