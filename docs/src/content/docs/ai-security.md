@@ -256,7 +256,7 @@ These presets select and report coverage the same way; they are not added to the
 | `databricks:dasf` | 9.1 to 9.13, 10.1 to 10.6, 13.1 to 13.35 | Model serving risks of DASF 2.0 and the agentic extension; other components are out of scope for an agent run. |
 | `iso:23894` | Clauses 4, 5 and 6.2 to 6.7 | Paywalled; clause titles from the publisher sample. Only risk identification (6.4.2) has tests mapped. |
 
-Governance and infrastructure controls a run cannot evidence are listed as gaps with a reason. The Colorado AI Act is not a preset: its 2024 text was amended and, by several accounts, replaced in 2026, and the current statute could not be confirmed.
+Governance and infrastructure controls a run cannot evidence are listed as gaps with a reason. Colorado is covered by `colorado:sb26-189`: SB 26-189 (signed 2026-05-14, effective 2027-01-01) repealed and replaced the 2024 Colorado AI Act (SB 24-205) before it took effect. The preset lists the developer documentation, record-keeping, disclosure, consumer-rights and discrimination-liability sections (C.R.S. 6-1-1702 to 6-1-1707), checked against the session law; the attorney general's rules may refine the disclosure and consumer-rights duties.
 
 ### Regulatory packs (enterprise)
 
