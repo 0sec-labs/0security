@@ -1746,7 +1746,10 @@ describe("bounded committed-source scan", () => {
     expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
     if (withCoverage) expect(report.coverage.rounds).toEqual({ allowed: 2, used: selections.size });
     expect(report.coverage.retries.total).toBe(retry ? 1 : 0);
-    if (retry) expect(report.coverage.retries.batches[0]).toMatchObject({ causes: ["provider_server"], recovered: true });
+    if (retry) {
+      expect(report.coverage.retries.batches[0]).toMatchObject({ causes: ["provider_server"], recovered: true });
+      expect(report.coverage.batchRuns).toEqual(expect.arrayContaining([expect.objectContaining({ attempts: 2, costUsd: 0.04 })]));
+    }
     expect(localInference).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     const ledger = new CoverageLedger(dbPath);
@@ -1851,6 +1854,19 @@ describe("bounded committed-source scan", () => {
       } finally { recoveryLedger.close(); }
       return;
     }
+    const loadReport = vi.mocked(f.deps.loadReport);
+    const retained = loadReport.getMockImplementation()!;
+    loadReport.mockImplementationOnce(async (...args) => {
+      const report = await retained(...args);
+      return { ...report, sourceReview: { ...report.sourceReview!, model: "wrong-model" } };
+    });
+    await runScan(dir, resume, f.deps);
+    const held = new CoverageLedger(dbPath);
+    try {
+      expect(held.activeLeases(scanId)).toHaveLength(1);
+      expect(held.getScan(scanId)?.spentUsd).toBe(0);
+    } finally { held.close(); }
+    loadReport.mockClear();
     await runScan(dir, resume, f.deps);
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
     expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));

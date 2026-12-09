@@ -44,6 +44,7 @@ export async function recoverAttachedBatchReceipts(
       const report = await ctx.deps.loadReport(client, status.reportId, timeout);
       const source = report.sourceReview;
       if (!source || source.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase || source.files !== binding.files
+          || (source.model !== undefined && source.model !== binding.model)
           || source.reviewed !== status.opened || status.opened > binding.files) continue;
       const reviewed = status.opened === binding.files && report.scanStatus === "complete"
         && !status.cancelled && !status.timedOut && !status.budgetExhausted && status.usage.costUsd > 0;

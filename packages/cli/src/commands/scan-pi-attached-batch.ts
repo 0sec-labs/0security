@@ -89,6 +89,10 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
         return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
           error: remote?.done.error ?? `The attached batch in session ${id} has no settled receipt.` };
       }
+      const receiptModel = remote.stored.sourceReview?.model;
+      if (receiptModel !== undefined && receiptModel !== actualModel) {
+        return { findings: [], reviewed: [], costUnknown: true, error: "The attached batch receipt does not match the preflight model." };
+      }
       retainRelay = false;
       const { inputTokens, outputTokens } = remote.done.usage;
       const input = typeof inputTokens === "number" ? inputTokens : undefined;

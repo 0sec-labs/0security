@@ -616,7 +616,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
       const pinned = await pinnedBatches?.run(passCtx, batch, batchBudget, scopedFiles, files.size, prePass);
       if (pinned) {
         if (pinned.pass) { ran.set(pinned.pass.threadId, pinned.pass); stats.threadIds.push(pinned.pass.threadId); }
-        stats.costUsd = pinned.outcome.costUsd ?? null;
+        stats.costUsd = stats.costUsd === null || pinned.outcome.costUsd === undefined ? null : stats.costUsd + pinned.outcome.costUsd;
         return pinned.outcome;
       }
       pass = await runPass(passCtx, batch.index, { batch: info, budget: batchBudget, prePass, files: [...files].filter(file => inScope.has(file)).sort(), ...(passCtx.known ? { known: knownIn(passCtx.known, files) } : {}) });
@@ -721,7 +721,9 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const hardError = results.map(result => (!result.budgetExhausted && !result.timedOut && !result.interrupted ? result.done.error : undefined)).find(Boolean);
   const failure = scanFailure({ failed, changedError, budgetExhausted: run.budgetHit, timedOut: run.timedOut, batchFailures: run.failures, hardError, ceilingHits: run.ceilingHits });
   for (const item of run.retried) if (!item.recovered) deps.err(`batch ${item.batch}: still failing after ${item.attempts - 1} ${item.attempts === 2 ? "retry" : "retries"}`);
-  const usage = usageOf(results, scanModelLabel(options), ledger.getScan(scan.id)?.spentUsd, batchTally(units), attemptsComplete);
+  const receiptModel = results[0]?.stored.sourceReview?.model;
+  const measuredModel = receiptModel && results.every(result => result.stored.sourceReview?.model === receiptModel) ? receiptModel : undefined;
+  const usage = usageOf(results, measuredModel ?? scanModelLabel(options), ledger.getScan(scan.id)?.spentUsd, batchTally(units), attemptsComplete);
   if (ctx.pinnedBatch && count === 0) { usage.costComplete = true; usage.tokensComplete = true; }
   const outcome: ScanOutcome = {
     target: resolved.reportTarget, roots: resolved.roots, threadId: threadIds[0] ?? "none", startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,

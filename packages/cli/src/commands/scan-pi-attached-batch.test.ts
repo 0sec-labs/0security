@@ -3,7 +3,7 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused"] as const)(
+it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused", "mismatched receipt model"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
@@ -31,7 +31,7 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
     openClient: async () => client, remoteOnly: !base, options: { prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
     resolved: { folder: "/remote/repo", label: "repo" },
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
-      sourceReview: { runner: "pi", head, ...diff, files: 1, reviewed: 1, ...(base ? {} : { repositoryContext: "threat-model" }), contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
+      sourceReview: { runner: "pi", ...(mode === "mismatched receipt model" ? { model: "different-model" } : {}), head, ...diff, files: 1, reviewed: 1, ...(base ? {} : { repositoryContext: "threat-model" }), contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
   } as unknown as PassContext;
   const controller = new AbortController();
   const beforeDispatch = vi.fn(() => {
@@ -63,6 +63,11 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
     expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
     expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
     expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], error: "The engine declined the pinned batch before inference." });
+    return;
+  }
+  if (mode === "mismatched receipt model") {
+    expect(result).toMatchObject({ costUnknown: true, reviewed: [], error: expect.stringContaining("preflight model") });
+    expect(releaseLocalModel).not.toHaveBeenCalled();
     return;
   }
   expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
