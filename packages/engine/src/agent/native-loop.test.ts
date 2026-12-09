@@ -1637,7 +1637,9 @@ describe("toolFailureText", () => {
   });
 });
 
-it.each([false, true])("schedules ordered defensive worker calls as one Pi round (cancelled=%s)", async cancelled => {
+it.each(["single round", "cancelled", "multiple rounds"])("schedules ordered defensive worker calls in one Pi loop (%s)", async mode => {
+  const cancelled = mode === "cancelled";
+  const separateRounds = mode === "multiple rounds";
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
   const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
@@ -1648,18 +1650,21 @@ it.each([false, true])("schedules ordered defensive worker calls as one Pi round
     'app.get("/retention", configuredRetention);',
   ].join("\n"));
   const controller = new AbortController();
+  const calls = [
+    { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
+    { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
+  ] as const;
   const runtime = createMockRuntime([
-    { content: [
-      { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
-      { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
-    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    ...(separateRounds ? calls.map(call => [call]) : [[...calls]]).map(content => ({
+      content, stopReason: "tool_use" as const, durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+    })),
     { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
       durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
   ]);
   try {
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
-        scanId: "pi-native-round", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
+        scanId: "pi-native-round", maxTurns: 3, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
       runtime, db: null, signal: controller.signal,
       onToolUpdate: (_turn, _calls, results) => { if (cancelled && results.length === 1) controller.abort(); },
     });
@@ -1671,7 +1676,7 @@ it.each([false, true])("schedules ordered defensive worker calls as one Pi round
       expect.objectContaining({ tool_use_id: "routes", is_error: cancelled,
         content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
     ]);
-    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : 25, outputTokens: cancelled ? 5 : 7 });
+    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 35 : 25, outputTokens: cancelled ? 5 : separateRounds ? 12 : 7 });
   } finally {
     hostLoop.mockRestore();
     singleTool.mockRestore();
@@ -1705,7 +1710,7 @@ it.each([false, true])("keeps native worker lookup rounds within the offered too
         scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
       runtime, db: null,
     }));
-    expect(hostLoop).toHaveBeenCalledTimes(duplicate ? 0 : 1);
+    expect(hostLoop).toHaveBeenCalledOnce();
     expect(singleTool).not.toHaveBeenCalled();
     expect(state.summary).toBe("Reviewed the retention setting.");
     expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });

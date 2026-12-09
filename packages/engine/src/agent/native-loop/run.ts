@@ -1,3 +1,5 @@
+import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
+import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
@@ -348,8 +350,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     config, state, recentToolResultTexts, loopStartedAt,
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
-  const { executeToolCalls } = createTurnTools({
-    state, defensiveReview: config.role === "review" || config.role === "report" || config.role === "audit",
+  const defensiveReview = config.role === "review" || config.role === "report" || config.role === "audit";
+  const { prepareToolRound } = createTurnTools({
+    state, defensiveReview,
     onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   });
@@ -357,6 +360,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     config, state, runtime, onEvent, db, executionSignal, pricingModel,
   });
   try {
+  async function* workerTurns() {
   while (!state.done && !turnLimitReached()) {
     if (executionSignal.aborted) {
       state.summary = "Error: Agent execution cancelled.";
@@ -791,7 +795,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    await executeToolCalls(toolUseBlocks, nativeTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
+    const round = prepareToolRound(toolUseBlocks, nativeTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
+    yield round;
+
 
     // Inline-validation notes (#554): append as text blocks to the SAME
     // tool-results user message so the verdict reaches the agent next turn
@@ -920,6 +926,44 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         role: config.role,
       });
     }
+  }
+  }
+
+  refreshPackTools();
+  const rounds = workerTurns();
+  if (defensiveReview && nativeTools.length > 0 && nativeTools.every(tool => piCodeIndexReadSchemas.has(tool.name))) {
+    let active: ReturnType<typeof prepareToolRound>["piRound"];
+    try {
+      // The worker owns cancellation so it can persist results for skipped calls.
+      await runPiHostLoop({
+        async prepareRound() {
+          active = undefined;
+          for (;;) {
+            const round = await rounds.next();
+            if (round.done) return false;
+            if (round.value.piRound) {
+              active = round.value.piRound;
+              return true;
+            }
+            await round.value.execute();
+          }
+        },
+        toolsForRound: () => active?.tools ?? [],
+        request: async () => active?.blocks ?? [],
+        rejection: block => active?.rejection(block),
+        dispatch: async block => active ? active.dispatch(block) : { success: false },
+        async finishRound() {
+          if (!active) return { action: "end" };
+          await active.finish();
+          active = undefined;
+          return { action: "continue" };
+        },
+      });
+    } finally {
+      await rounds.return(undefined);
+    }
+  } else {
+    for await (const round of rounds) await round.execute();
   }
 
   // Sync final state

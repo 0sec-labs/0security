@@ -9,7 +9,7 @@ interface PiHostLoopHooks {
   toolsForRound(): NativeToolDef[];
   request(definitions: NativeToolDef[]): Promise<NativeContentBlock[] | undefined>;
   dispatch(block: NativeCall): Promise<{ success: boolean }>;
-  finishRound(): AgentTurnDecision | undefined;
+  finishRound(): AgentTurnDecision | undefined | Promise<AgentTurnDecision | undefined>;
   parameters?(definition: NativeToolDef): NativeToolDef["input_schema"];
   rejection?(block: NativeCall, definition: NativeToolDef, preparedArgs: unknown): string | undefined;
   signal?: AbortSignal;

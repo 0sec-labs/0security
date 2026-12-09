@@ -40,7 +40,7 @@ export function createTurnTools(host: TurnToolsHost) {
   } = host;
 
   /** One turn's tool calls, run serially in model order; results are appended to the passed collections. */
-  async function executeToolCalls(
+  function prepareToolRound(
     toolUseBlocks: Extract<NativeContentBlock, { type: "tool_use" }>[],
     offeredTools: readonly NativeToolDef[],
     toolCalls: ToolCall[],
@@ -49,8 +49,7 @@ export function createTurnTools(host: TurnToolsHost) {
     actionLog: ToolCallLogEntry[],
     textContent: string,
     turnTelemetry: TurnTelemetry,
-  ): Promise<void> {
-
+  ) {
     const executeBlock = async (callBlock: (typeof toolUseBlocks)[number], scheduledByPi = false, denied?: string) => {
       const batch = [callBlock];
       const pending = batch.map((block) => {
@@ -208,15 +207,16 @@ export function createTurnTools(host: TurnToolsHost) {
     const piTools = offeredTools.filter(tool => piCodeIndexReadSchemas.has(tool.name));
     const passiveRound = defensiveReview && toolUseBlocks.length > 0
       && (piTools.length === offeredTools.length || toolUseBlocks.every(block => piCodeIndexReadSchemas.has(block.name)));
-    if (!passiveRound) {
-      for (const block of toolUseBlocks) await executeBlock(block);
-      return;
-    }
+    const invalidIds = toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length;
+    const ordinary = async () => {
+      if (passiveRound && invalidIds) {
+        for (const block of toolUseBlocks) await executeBlock(block, true, "The model supplied an invalid or duplicate tool call ID.");
+      } else {
+        for (const block of toolUseBlocks) await executeBlock(block);
+      }
+    };
+    if (!passiveRound || invalidIds) return { execute: ordinary };
 
-    if (toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length) {
-      for (const block of toolUseBlocks) await executeBlock(block, true, "The model supplied an invalid or duplicate tool call ID.");
-      return;
-    }
     const rejected = (block: (typeof toolUseBlocks)[number]) => {
       if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
       if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";
@@ -224,14 +224,12 @@ export function createTurnTools(host: TurnToolsHost) {
     };
     let next = 0;
     let failure: { error: unknown } | undefined;
-    await runPiHostLoop({
-      prepareRound: async () => !executionSignal.aborted,
-      toolsForRound: () => piTools,
-      request: async () => toolUseBlocks,
-      finishRound: () => ({ action: "end" }),
-      signal: executionSignal,
-      rejection: block => piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success ? undefined : rejected(block),
-      async dispatch(block) {
+    const piRound = {
+      tools: piTools,
+      blocks: toolUseBlocks,
+      rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
+        && piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success ? undefined : rejected(block),
+      async dispatch(block: (typeof toolUseBlocks)[number]) {
         if (failure) return { success: false };
         try {
           // If Pi skipped a call, record its failed result before the next call.
@@ -241,17 +239,32 @@ export function createTurnTools(host: TurnToolsHost) {
           }
           if (!toolUseBlocks[next]) throw new Error("Pi dispatched an unexpected worker call.");
           next++;
-          await executeBlock(block, true);
+          await executeBlock(block, true, executionSignal.aborted ? rejected(block) : undefined);
           return { success: toolResults.at(-1)?.success === true };
         } catch (error) {
           failure = { error };
           return { success: false };
         }
       },
-    });
-    if (failure) throw failure.error;
-    for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected(block));
+      async finish() {
+        if (failure) throw failure.error;
+        for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected(block));
+      },
+    };
+    return {
+      piRound,
+      async execute() {
+        await runPiHostLoop({
+          prepareRound: async () => !executionSignal.aborted,
+          toolsForRound: () => piRound.tools,
+          request: async () => piRound.blocks,
+          finishRound: () => ({ action: "end" }),
+          signal: executionSignal, rejection: piRound.rejection, dispatch: piRound.dispatch,
+        });
+        await piRound.finish();
+      },
+    };
   }
 
-  return { executeToolCalls };
+  return { prepareToolRound };
 }
