@@ -8,6 +8,7 @@ import { matcherFlags } from "../inventory-options.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
+import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
@@ -44,7 +45,7 @@ export async function tryPiSourceReview(input: {
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
-    || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
+    || options.centralGuard || (options.known?.length && policies) || (steering.policies.length && !policies)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -84,7 +85,9 @@ export async function tryPiSourceReview(input: {
     source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
     ...(options.reasoning ? { reasoning: options.reasoning } : {}),
     ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
-    ...(context.length ? { context } : {}), policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
+    ...(context.length ? { context } : {}),
+    ...(extras.known ? { known: paths ? knownIn(extras.known.items, paths) : extras.known.items } : {}),
+    policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
     ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
   });
   try {
@@ -202,7 +205,9 @@ export async function tryPiSourceReview(input: {
     db.transaction(() => {
       db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
       for (const finding of findings) db.saveFinding(threadId, finding);
-      db.completeScan(threadId, { source: "pi-committed-review", folder, ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [], benchmarkMeta: { ...report.benchmarkMeta, model: outcome.usage?.model } } });
+      const knownFindings = report.known ? report.findings.map(({ id, knownStatus, knownBy, confirmedIndependently }) =>
+        ({ id, knownStatus, knownBy, confirmedIndependently })) : undefined;
+      db.completeScan(threadId, { source: "pi-committed-review", folder, ...(knownFindings ? { knownFindings } : {}), ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [], benchmarkMeta: { ...report.benchmarkMeta, model: outcome.usage?.model } } });
     });
   } finally { db.close(); }
   if (held) {
@@ -246,6 +251,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
       budgetUsd: Number(options.budget), costUsd: 0, tokens: 0, failed: status === "failed",
       interrupted: status === "interrupted", timedOut: status === "timed_out", budgetExhausted: status === "budget_exhausted",
       allowPartial: options.allowPartial, sourceReview: stored.sourceReview, fileCoverage: stored.fileCoverage, error: stored.error,
+      savedKnownSummary: stored.known,
       summary: `Recovered standalone Pi scan ${scan.id} from its saved receipt.`,
       usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
         spentUsd, model: stored.benchmarkMeta?.model ?? options.model ?? "saved provider model",

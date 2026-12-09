@@ -95,6 +95,7 @@ export interface ScanOutcome {
   failOnSkip?: boolean;
   /** `--known`: what other tools already reported. Findings are labelled against it; `onlyNew` leaves the matched ones out. */
   known?: { items: readonly KnownItem[]; tools: readonly string[]; onlyNew?: boolean };
+  savedKnownSummary?: ScanKnownSummary;
   /** `--scope` or `--repo-scope`: the declared scope. Findings it names out of scope are labelled, listed apart and left out of the counts and the exit code. */
   scope?: ScopeDeclaration;
   /** `--suppressions` or `--suppressions-ref`: committed accepted risks. Findings an active entry covers are labelled accepted, kept in every report and left out of the counts and the exit code. */
@@ -225,7 +226,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
 
 /** The findings with their status against the known set, those already known left out with --only-new, and the counts of all of them. */
 export function markKnown<T extends Finding>(outcome: ScanOutcome, findings: readonly T[]): { findings: T[]; summary?: ScanKnownSummary } {
-  if (!outcome.known) return { findings: [...findings] };
+  if (!outcome.known) return { findings: [...findings], summary: outcome.savedKnownSummary };
   const marked = classifyKnown(findings, outcome.known.items) as unknown as T[];
   const tally = { new: 0, alreadyKnown: 0, confirmedIndependently: 0 };
   for (const finding of marked) { if (finding.knownStatus === "new") tally.new++; else { tally.alreadyKnown++; if (finding.confirmedIndependently) tally.confirmedIndependently++; } }

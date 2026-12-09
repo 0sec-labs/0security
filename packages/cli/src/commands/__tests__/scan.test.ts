@@ -418,6 +418,45 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("keeps the known SARIF report view across a bounded Pi resume (only new=%s)", async onlyNew => {
+    const { dir, dbPath } = committed();
+    const sarifPath = join(folder(), "prior.sarif");
+    writeFileSync(sarifPath, JSON.stringify({ version: "2.1.0", runs: [{
+      tool: { driver: { name: "Policy Scanner" } },
+      results: [{
+        ruleId: "broken-access-control", level: "warning", message: { text: "Broken access control" },
+        locations: [{ physicalLocation: { artifactLocation: { uri: "app.js" }, region: { startLine: 1 } } }],
+      }],
+    }] }));
+    const finding = { ...storedFinding, title: "Authentication disabled", category: "broken-access-control",
+      evidence: { ...storedFinding.evidence, analysis: "Reviewed the file and confirmed the configured authentication flag is disabled." } };
+    const fresh = { ...finding, id: "f2", title: "Retention exceeds policy", category: "other" };
+    const statuses = onlyNew ? ["new"] : ["already-known", "new"];
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [finding as never, fresh as never], reviewed: ["app.js"], costUsd: 0.02, inputTokens: 12, outputTokens: 5 };
+    });
+    await runScan(dir, options({ dbPath, known: [sarifPath], onlyNew, prepass: "off" }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      known: [expect.objectContaining({ path: "app.js", ruleId: "broken-access-control" })],
+    }));
+    expect(f.deps.startConsole).not.toHaveBeenCalled();
+    const first = JSON.parse(String(f.out[0]));
+    expect(first.known).toMatchObject({ total: 1, findings: { alreadyKnown: 1, confirmedIndependently: 1, new: 1 } });
+    expect(first.findings.map((item: { knownStatus?: string }) => item.knownStatus).sort()).toEqual(statuses);
+    const saved = retainedScanSnapshot(first.threadId, dbPath);
+    expect(saved.known).toEqual(first.known);
+    expect(saved.findings.map(item => item.knownStatus).sort()).toEqual(statuses);
+    rmSync(sarifPath);
+    await runScan(dir, options({ dbPath, resume: first.threadId, batches: "auto" }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    const resumed = JSON.parse(String(f.out[1]));
+    expect(resumed.known).toEqual(first.known);
+    expect(resumed.findings.map((item: { knownStatus?: string }) => item.knownStatus).sort()).toEqual(statuses);
+  });
+
   it("retains custom-rule provenance for a bounded Pi finding", async () => {
     const { dir, dbPath } = committed();
     const rules = join(folder(), "rules.yml");
