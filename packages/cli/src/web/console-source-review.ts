@@ -42,6 +42,7 @@ const requestSchema = z.object({
     leads: z.array(z.object({ path: z.string().max(256), line: z.number().int().positive(),
       rule: z.string().min(1).max(120), custom: z.literal(true).optional() }).strict()).max(60),
   }).strict().optional(),
+  retryOnce: z.literal(true).optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
   repositoryContext: z.enum(["threat-model", "with-overview"]).optional(),
@@ -56,6 +57,7 @@ const requestSchema = z.object({
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
+  .refine(input => !input.retryOnce || !input.remoteBatch, "A batch retry is managed by the caller")
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
@@ -73,9 +75,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
-    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
+  if (request.retryOnce || request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
+    const key = attachedSelectionKey({ ...request, retryOnce: undefined, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
+    const selection = { key, retryOnce: request.retryOnce, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
@@ -155,6 +157,7 @@ export async function prepareConsoleSourceReview(
   workspacePath: string;
   budget: number;
   provider: string;
+  retryOnce?: true;
   selectionKey?: string;
 }> {
   const request = validateSourceReviewInput(input);
@@ -283,7 +286,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, context, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, context, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

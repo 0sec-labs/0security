@@ -1,3 +1,5 @@
+import { setTimeout as wait } from "node:timers/promises";
+import { retryAfterMs } from "../scan-batches.js";
 import type { AttachedReviewReservation } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { ATTACK_CATEGORIES, contextBlock, modelProvider, policyBlock, type Finding, type PolicyEntry, type ScanReport, type SteeringFile } from "@0/engine/shared";
@@ -82,4 +84,34 @@ export async function runPiSourceScan(input: {
   } catch {
     return { ...empty, reply: undefined, error: "Pi returned an invalid committed-source finding or coverage receipt." };
   }
+}
+
+/** Continue once within the same reservation after the first attempt returns measured spend. */
+export async function retryPiSourceScan(input: {
+  first: PiSourceScanResult; budget: number; deadline: number; signal?: AbortSignal;
+  run: (remaining: number, timeoutMs: number, beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
+}): Promise<PiSourceScanResult | undefined> {
+  const { first, budget, deadline, signal, run } = input;
+  const cost = first.costUsd;
+  if (!first.failure?.transient || first.costUnknown || first.budgetExhausted || first.timedOut
+      || cost === undefined || !Number.isFinite(cost) || cost < 0) return;
+  const remaining = budget - cost;
+  const delay = Math.max(2000, retryAfterMs(first.failure.message) ?? 0);
+  if (remaining <= 0 || Date.now() + delay >= deadline || signal?.aborted) return;
+  await wait(delay, undefined, { signal }).catch(() => undefined);
+  if (signal?.aborted || Date.now() >= deadline) return;
+
+  let dispatched = false;
+  const next = await run(remaining, Math.max(1, deadline - Date.now()), ceiling => {
+    if (dispatched || signal?.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
+    dispatched = true;
+    return true;
+  }).catch(() => undefined);
+  if (!dispatched) return;
+  if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
+    return { findings: [], reviewed: [], costUnknown: true, timedOut: next?.timedOut, error: "Pi source review retry did not return a valid usage receipt." };
+  }
+  const add = (a?: number, b?: number) => a !== undefined && b !== undefined ? a + b : undefined;
+  return { ...next, costUsd: cost + next.costUsd, tokens: add(first.tokens, next.tokens),
+    inputTokens: add(first.inputTokens, next.inputTokens), outputTokens: add(first.outputTokens, next.outputTokens) };
 }

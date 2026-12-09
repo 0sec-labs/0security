@@ -1,3 +1,4 @@
+import { DEFAULT_RETRIES } from "../scan-batches.js";
 import { ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
 import { checkRulesScanners } from "../scan-rules.js";
 import { existsSync } from "node:fs";
@@ -16,7 +17,7 @@ import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -91,9 +92,11 @@ export async function scanRemoteWorkspace(
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
-    if (Number(options.retries ?? 0) > 0) throw new UsageError("A positive retry limit on an engine-only checkout requires remote batches. Use --batches on.");
+    const retries = Number(options.retries ?? DEFAULT_RETRIES);
+    const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
+    if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { retryOnce, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

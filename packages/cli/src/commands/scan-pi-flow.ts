@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -20,7 +19,8 @@ import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
-import { DEFAULT_RETRIES, retryAfterMs } from "../scan-batches.js";
+import { DEFAULT_RETRIES } from "../scan-batches.js";
+import { retryPiSourceScan } from "./scan-pi-source.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -100,29 +100,14 @@ export async function tryPiSourceReview(input: {
       return true;
     });
     const first = result;
-    // Like the console's continuation, a standalone review can continue once.
-    // Both attempts draw from the same reservation and settle as one saved review.
-    if (dispatched && first?.failure?.transient && !first.costUnknown && !first.budgetExhausted && !first.timedOut
-        && first.costUsd !== undefined && Number.isFinite(first.costUsd) && first.costUsd >= 0
-        && Number(options.retries ?? DEFAULT_RETRIES) > 0) {
-      const remaining = (attempt.reservation?.claim.budgetShareUsd ?? budget) - first.costUsd;
-      const delay = Math.max(2000, retryAfterMs(first.failure.message) ?? 0);
-      if (remaining > 0 && Date.now() + delay < deadline && !controller.signal.aborted) {
-        await wait(delay, undefined, { signal: controller.signal }).catch(() => undefined);
-        if (!controller.signal.aborted && Date.now() < deadline) {
-          const next = await run(remaining, ceiling => {
-            if (retried || controller.signal.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
-            retried = true;
-            return true;
-          }, { model: first.model ?? model, provider: first.provider ?? options.provider }).catch(() => undefined);
-          if (retried) {
-            const add = (a?: number, b?: number) => a !== undefined && b !== undefined ? a + b : undefined;
-            result = next && !next.costUnknown && next.costUsd !== undefined && Number.isFinite(next.costUsd) && next.costUsd >= 0 && next.costUsd <= remaining
-              ? { ...next, costUsd: first.costUsd + next.costUsd, tokens: add(first.tokens, next.tokens),
-                inputTokens: add(first.inputTokens, next.inputTokens), outputTokens: add(first.outputTokens, next.outputTokens) }
-              : { findings: [], reviewed: [], costUnknown: true, timedOut: next?.timedOut, error: "Pi source review retry did not return a valid usage receipt." };
-          }
-        }
+    if (dispatched && first && Number(options.retries ?? DEFAULT_RETRIES) > 0) {
+      const next = await retryPiSourceScan({ first, deadline, signal: controller.signal,
+        budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+        run: (remaining, _timeoutMs, beforeDispatch) => run(remaining, beforeDispatch, { model: first.model ?? model, provider: first.provider ?? options.provider }),
+      });
+      if (next) {
+        retried = true;
+        result = next;
       }
     }
   } catch (error) {

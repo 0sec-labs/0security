@@ -1,6 +1,6 @@
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
-import { runPiSourceScan } from "../commands/scan-pi-source.js";
+import { retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
 import { providerRetryFailure } from "../scan-failure.js";
 import { tagCustomFindings } from "../scan-rules.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
@@ -104,10 +104,19 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: prepared.provider, leads: prepared.prepass?.leads, context: prepared.context, policies: prepared.policies,
-      budget: claim.budgetShareUsd, timeoutMs: Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000), signal,
-      beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
+    const timeoutMs = Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000);
+    const deadline = Date.now() + timeoutMs;
+    const run = (budget: number, time: number, admit: (ceiling: number) => boolean) => runPiSourceScan({
+      source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model,
+      provider: prepared.provider, leads: prepared.prepass?.leads, context: prepared.context, policies: prepared.policies,
+      budget, timeoutMs: time, signal,
+      beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling >= 0
+        && ceiling <= prepared.receipt.maximumCostUsd && admit(ceiling),
     }, prepared.run);
+    const budget = claim.budgetShareUsd;
+    const first = await run(budget, timeoutMs, ceiling => ceiling <= budget);
+    const continued = prepared.retryOnce && first ? await retryPiSourceScan({ first, budget, deadline, signal, run }) : undefined;
+    const result = continued ?? first;
     const cost = result?.costUsd;
     if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
       if (signal.aborted) ledger.setStatus(id, "interrupted");
@@ -121,7 +130,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
     const findings = covered ? tagCustomFindings(result.findings, customLeads) : [];
     const completedAt = host.now().toISOString();
-    const failure = !covered && !cancelled && !result.timedOut && !result.budgetExhausted
+    const failure = !prepared.retryOnce && !covered && !cancelled && !result.timedOut && !result.budgetExhausted
       ? providerRetryFailure.safeParse(result.failure).data : undefined;
     const terminal: Terminal = { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost },
       cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,

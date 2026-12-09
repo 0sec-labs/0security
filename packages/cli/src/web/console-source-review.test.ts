@@ -181,6 +181,36 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("continues an attached standalone review within its original receipt (metered retry=%s)", async metered => {
+    const { managed, request, fetch } = fixture();
+    const host = jobHost();
+    const failed = { type: "response.failed", response: { id: "failed-review", status: "failed",
+      error: { code: "server_error", message: "Service unavailable." }, usage: { input_tokens: 12, output_tokens: 5 },
+    } };
+    const failureResponse = (event: unknown) =>
+      new Response(`data: ${JSON.stringify(event)}\n\n`, { headers: { "content-type": "text/event-stream" } });
+    fetch.mockResolvedValueOnce(failureResponse(failed)).mockImplementationOnce(async () => {
+      const ledger = new CoverageLedger(host.options.dbPath);
+      try { expect(ledger.activeLeases(attachedPinnedSourceScanId(managed.id))).toHaveLength(1); }
+      finally { ledger.close(); }
+      return metered ? reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] }))
+        : failureResponse({ ...failed, response: { ...failed.response, usage: undefined } });
+    });
+    const withRetry = { ...request, retryOnce: true };
+    await startConsoleSourceReview(host, managed, withRetry);
+    await managed.turn;
+    const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+    const state = restarted.savedSourceReviewStatus(managed.id);
+    if (metered) {
+      expect(state).toMatchObject({ state: "complete", opened: 1, usage: { inputTokens: 24, outputTokens: 10 } });
+    } else {
+      expect(state).toMatchObject({ state: "unresolved" });
+    }
+    expect(await startConsoleSourceReview(host, managed, withRetry)).toEqual(state);
+    await expect(startConsoleSourceReview(host, managed, request)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])("returns retry metadata after a metered failure settles (metered=%s)", async metered => {
     const { managed, request, fetch } = fixture();
     const host = jobHost();
