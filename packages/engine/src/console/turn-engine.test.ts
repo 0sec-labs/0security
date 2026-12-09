@@ -3762,7 +3762,8 @@ it("limits deferred Pi workflow discovery and loading to the current policy", as
   } finally { scheduler.mockRestore(); await session.cleanup(); }
 });
 
-it("stops a scoped Pi turn before another request when the skill allow-list disappears", async () => {
+it.each(["tool result", "editor refresh"])("stops a scoped Pi turn when the skill allow-list disappears during %s", async revokeDuring => {
+  let firstRoundFinished = false;
   let allowedSkillIds: string[] | undefined = [];
   const runtime = new ScriptedRuntime([{
     content: [{ type: "tool_use", id: "list-catalog", name: "list_tools", input: {} }],
@@ -3771,6 +3772,10 @@ it("stops a scoped Pi turn before another request when the skill allow-list disa
   const session = createConsoleSession({
     runtime, role: "review", refineObjective: false,
     skillDiscoveryOptions: () => ({ homeDir: null, allowedSkillIds }),
+    ...(revokeDuring === "editor refresh" ? { skillEditor: { read: () => {
+      if (firstRoundFinished) allowedSkillIds = undefined;
+      return undefined;
+    } } } : {}),
     tools: [
       { name: "load_skill", description: "Load an allowed skill.",
         parameters: { skill_id: { type: "string", description: "Skill ID" } } },
@@ -3779,7 +3784,10 @@ it("stops a scoped Pi turn before another request when the skill allow-list disa
   });
   try {
     const outcome = await session.send("List the tools.", {
-      onToolResult: () => { allowedSkillIds = undefined; },
+      onToolResult: () => {
+        firstRoundFinished = true;
+        if (revokeDuring === "tool result") allowedSkillIds = undefined;
+      },
     });
     expect(outcome).toMatchObject({
       stopReason: "error", error: "The scoped Pi review tool catalog changed outside the review allow-list.",

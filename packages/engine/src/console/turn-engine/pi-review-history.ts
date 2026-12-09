@@ -299,6 +299,7 @@ export async function dispatchPiReviewTool(
 }
 
 interface PiReviewLoopHooks {
+  prepareRound(): Promise<boolean>;
   toolsForRound(): NativeToolDef[];
   request(definitions: NativeToolDef[]): Promise<NativeContentBlock[] | undefined>;
   dispatch(block: NativeCall): Promise<ToolResult>;
@@ -337,9 +338,10 @@ export async function runPiReviewLoop(hooks: PiReviewLoopHooks): Promise<void> {
   }));
   await runAgentLoop([{ role: "user", content: "Review saved conversation context.", timestamp: Date.now() }],
     { messages: [], tools: [] }, {
-      prepareRequest: ({ context }) => {
-        definitions = hooks.toolsForRound();
-        return Promise.resolve({ context: { ...context, tools: agentTools(definitions) } });
+      prepareRequest: async ({ context }) => {
+        // Host maintenance can change the tools available for the next request.
+        definitions = await hooks.prepareRound() ? hooks.toolsForRound() : [];
+        return { context: { ...context, tools: agentTools(definitions) } };
       },
       model: { ...model, input: ["text"] },
       convertToLlm: () => [{ role: "user", content: "Continue review.", timestamp: Date.now() }],

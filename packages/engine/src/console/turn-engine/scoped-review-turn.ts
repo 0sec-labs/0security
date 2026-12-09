@@ -71,16 +71,19 @@ export async function runScopedReviewTurn(host: ScopedReviewHost): Promise<Conso
   };
   try {
     await runPiReviewLoop({
+      async prepareRound() {
+        outcome = await host.beforeRequest();
+        return outcome === undefined;
+      },
       toolsForRound: host.toolsForRound,
       allowDraftTools: host.allowDraftTools,
       signal,
       async request(tools) {
+        if (outcome) return;
         if (!isPiReviewCatalog(tools)) {
           outcome = end("error", "The scoped Pi review tool catalog changed outside the review allow-list.");
           return;
         }
-        outcome = await host.beforeRequest();
-        if (outcome) return;
         const result = await host.requestPlanner(tools);
         const recoverableOutputCap = isRecoverableOutputCap(result);
         if (result.cancelled || (signal?.aborted && !recoverableOutputCap)) { outcome = end("cancelled"); return; }
