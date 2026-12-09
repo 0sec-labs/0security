@@ -15,6 +15,8 @@ export interface GrantedProviderTransport {
   readonly identity: string;
   /** Wire selected by the host for this grant. Omit to use the provider default. */
   readonly wireApi?: import("./providers/provider-config.js").WireApi;
+  /** Host-owned output ceiling for a bounded, receipt-accounted transport. */
+  readonly boundedOutputTokens?: number;
   request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
 }
 export type CyberAccessProgram = "standard" | "daybreak_blue" | "daybreak_red";

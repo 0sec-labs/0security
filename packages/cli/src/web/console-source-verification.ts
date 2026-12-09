@@ -30,6 +30,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   const { workspacePath, executionEpoch, runtime, costCeilingUsd, session } = managed;
   const identity = runtime?.connectionIdentity();
   const reasoning = runtime?.reasoningConfiguration()?.effort;
+  const relayId = managed.modelRelayId;
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Pinned verification requires an authorized workspace and model budget.", 403);
   }
@@ -37,16 +38,20 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   const current = () => managed.status === "ready" && managed.runtime === runtime
     && runtime.connectionIdentity() === identity && runtime.reasoningConfiguration()?.effort === reasoning
     && managed.workspacePath === workspacePath && managed.execution.workspacePath === workspacePath
+    && managed.modelRelayId === relayId
     && managed.executionEpoch === executionEpoch && managed.costCeilingUsd === costCeilingUsd && managed.session === session
     && !managed.turn && !managed.configuration && !managed.pendingConfiguration && !signal.aborted;
   if (!current() || realpathSync.native(workspacePath) !== workspacePath || managed.execution.backend !== "local"
     || managed.execution.status !== "ready" || consoleExecutionProfile(options.homeDir) !== "local"
-    || !["review", "audit", "report"].includes(managed.role) || managed.requiresModelRelay || managed.modelRelayId
+    || !["review", "audit", "report"].includes(managed.role) || (managed.requiresModelRelay && !relayId)
     || managed.usage.inputTokens || managed.usage.outputTokens || session?.messages.length !== 0
     || managed.sourceReviewAbort) {
     throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   }
-  const bounded = boundedConsoleSourceRuntime(runtime, undefined, PI_VERIFICATION_OUTPUT_LIMIT);
+  const bounded = relayId
+    ? options.remoteProviderRelays?.boundedRuntime(relayId, managed.id, runtime, PI_VERIFICATION_OUTPUT_LIMIT)
+    : boundedConsoleSourceRuntime(runtime, undefined, PI_VERIFICATION_OUTPUT_LIMIT);
+  if (!bounded) throw new ConsoleGatewayError("The local model relay is unavailable.", 409);
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();

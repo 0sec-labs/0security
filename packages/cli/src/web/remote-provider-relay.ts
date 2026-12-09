@@ -61,6 +61,26 @@ export class RemoteProviderRelayBroker {
     return createNativeApiRuntime({ type: "api", timeout: 120_000, model: selection.model ?? grant.model, provider: grant.provider, singleModel: selection.singleModel, agentModels: selection.agentModels, autoRoute: selection.autoRoute,
       providerTransport: this.transport(id, sessionId) });
   }
+  boundedRuntime(id: string, sessionId: string, captured: ConsoleRuntime, outputCap: number) {
+    const grant = this.bind(id, sessionId);
+    const model = captured.resolvedModel();
+    const cap = Math.min(captured.outputTokenLimit ?? 0, outputCap);
+    const transport = this.transport(id, sessionId);
+    if ((grant.provider !== "openai" && grant.provider !== "azure") || !grant.models.includes(model) || !Number.isSafeInteger(cap) || cap < 16
+      || captured.resolvedProvider() !== grant.provider || captured.connectionIdentity() !== transport.identity) {
+      throw new ProviderRelayError("The local model relay cannot enforce bounded inference.", 409);
+    }
+    const runtime = createNativeApiRuntime({
+      type: "api", provider: grant.provider, model, timeout: 120_000, singleModel: true, autoRoute: false,
+      providerTransport: { ...transport, boundedOutputTokens: cap },
+    });
+    const effort = captured.reasoningConfiguration()?.effort;
+    if (effort !== undefined) runtime.setReasoningEffort(effort);
+    if (runtime.outputTokenLimit !== cap || runtime.reasoningConfiguration()?.effort !== effort) {
+      throw new ProviderRelayError("The local model relay could not preserve bounded inference settings.", 409);
+    }
+    return runtime;
+  }
   request(id: string, sessionId: string, envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response> {
     const state = this.#get(id);
     if (state.sessionId !== sessionId || envelope.provider !== state.grant.provider || !state.grant.models.includes(envelope.model)) throw new ProviderRelayError("Request is outside the local model grant.", 403);

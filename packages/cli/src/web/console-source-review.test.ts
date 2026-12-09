@@ -11,6 +11,7 @@ import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
 import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
+import { RemoteProviderRelayBroker } from "./remote-provider-relay.js";
 import { ConsoleGateway } from "./console-gateway.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
@@ -93,6 +94,61 @@ describe("server-owned bounded source review preflight", () => {
     });
     await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { provider: "openai", cancel: false }, { provider: "azure", cancel: false },
+    { provider: "openai", cancel: true }, { provider: "chatgpt-codex", cancel: false },
+  ] as const)("verifies pinned source through a bounded $provider relay (cancel=$cancel)", async ({ provider, cancel }) => {
+    const { managed, workspacePath, head, fetch } = fixture();
+    const broker = new RemoteProviderRelayBroker({ epoch: "fixture" });
+    const grant = broker.create({ epoch: "fixture", provider, models: ["gpt-6-luna"], model: "gpt-6-luna" });
+    managed.modelRelayId = grant.id;
+    managed.requiresModelRelay = true;
+    managed.runtime = broker.runtime(grant.id, managed.id);
+    managed.runtime.setReasoningEffort("low");
+    const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath, remoteProviderRelays: broker };
+    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
+      category: "privacy", path: "review.ts", startLine: 1 }] };
+    const abort = new AbortController();
+    try {
+      const pending = verifyConsoleSource(managed, input, settings, abort.signal);
+      if (provider === "chatgpt-codex") {
+        await expect(pending).rejects.toMatchObject({ statusCode: 409 });
+        expect(broker.poll(grant.id).requests).toEqual([]);
+        return;
+      }
+      let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      const body = JSON.parse(request!.body);
+      expect(body).toMatchObject({ max_output_tokens: 2048, reasoning: { effort: "low" }, stream: true, store: false });
+      expect(body.tools ?? []).toEqual([]);
+      if (cancel) {
+        broker.events(grant.id, request!.requestId, { epoch: "fixture", sessionId: managed.id, events: [
+          { kind: "headers", status: 200, contentType: "text/event-stream" },
+        ] });
+        abort.abort();
+        await expect(pending).resolves.toMatchObject({ costUnknown: true, error: expect.stringContaining("interrupted") });
+        expect(broker.poll(grant.id)).toMatchObject({ requests: [], cancelled: [request!.requestId] });
+        expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toMatchObject({
+          state: "complete", verification: { costUnknown: true },
+        });
+        expect(fetch).not.toHaveBeenCalled();
+        return;
+      }
+      const response = reviewResponse("A setting is present at review.ts:1.");
+      broker.events(grant.id, request!.requestId, { epoch: "fixture", sessionId: managed.id, events: [
+        { kind: "headers", status: 200, contentType: "text/event-stream" },
+        { kind: "chunk", data: Buffer.from(await response.text()).toString("base64") },
+        { kind: "end" },
+      ] });
+      await expect(pending).resolves.toMatchObject({ tokens: 17, evidence: { head, lines: [["review.ts", 1]] } });
+      expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toMatchObject({ state: "complete" });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      abort.abort();
+      broker.close(grant.id);
+    }
   });
 
   it("rejects a worker binding with a different reasoning effort", async () => {
