@@ -195,7 +195,7 @@ export async function tryAttachedSourceReview(
   }
   const operatorInterrupted = isInterrupted();
   const report = state?.state === "complete" && state.reportId
-    ? await ctx.deps.loadReport(client, state.reportId).catch(() => undefined) : undefined;
+    ? await ctx.deps.loadReport(client, state.reportId, AbortSignal.timeout(5_000)).catch(() => undefined) : undefined;
   const timedOut = Boolean(state?.timedOut || report?.scanStatus === "timed_out" || (cancelled && !operatorInterrupted));
   const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";

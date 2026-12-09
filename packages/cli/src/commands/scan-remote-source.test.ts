@@ -84,6 +84,11 @@ it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing rep
     const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport };
     const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1, { selection });
     expect(result?.failure).toEqual(mode === "verified" ? failure : undefined);
-    if (mode === "unresolved") expect(result?.costUsd).toBeUndefined();
+    if (mode === "unresolved") {
+      expect(result?.costUsd).toBeUndefined();
+      expect(loadReport).not.toHaveBeenCalled();
+    } else {
+      expect(loadReport).toHaveBeenCalledExactlyOnceWith(client, "0548c530-383d-4c4d-9875-000000000001", expect.any(AbortSignal));
+    }
     expect(request).toHaveBeenCalledOnce();
   });
