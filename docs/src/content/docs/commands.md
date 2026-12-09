@@ -451,7 +451,7 @@ Every time a batch finishes, the ledger appends one row per unit to an append-on
 0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
 ```
 
-Standalone Pi reviews reserve budget before inference. If a request returns no usage receipt, the JSON report includes the held amount and scan ID in `sourceReview.reservation`. Resuming that scan never repeats the request. Use `findings export --scan` to read a saved standalone review.
+Standalone Pi reviews reserve budget before inference. If a request returns no usage receipt, the JSON report includes the held amount and scan ID in `sourceReview.reservation`. Resuming that scan never repeats the request. If the receipt is available, `scan --resume` settles it and returns the saved report with zero new model spend. You can also read the report with `findings export --scan`.
 
 The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and SARIF puts the same three fields on each result's `properties`. `findings list --scan` and `findings show` print them for a rescan. The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 

@@ -56,7 +56,7 @@ import { runPiSourceScan } from "./scan-pi-source.js";
 import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
-import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
+import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
@@ -576,7 +576,7 @@ function reportScanFinished(target: string | undefined, options: ScanOptions, du
 }
 
 /** Format the report and write it to --output or standard output. */
-async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">): Promise<void> {
+async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">, useSavedReport = false): Promise<void> {
   scanTelemetry.outcome = outcome;
   scanTelemetry.findings = merged.length;
   // An empty-diff scan (thread "none") writes no line. A tier skip and a pre-pass-only run do: they are runs the operator chose.
@@ -599,7 +599,7 @@ async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof merge
   else {
     const format = options.format === "md" ? "markdown" : options.format;
     if (!isReportExportFormat(format) || format === "defectdojo") throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
-    body = (await exportReport(toScanReport(outcome, stored), format, name, sarifOptions(options.sarifUnlocated))).body;
+    body = (await exportReport(useSavedReport ? stored : toScanReport(outcome, stored), format, name, sarifOptions(options.sarifUnlocated))).body;
   }
   if (options.output) {
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
@@ -926,6 +926,14 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (options.useEngineRules && !remoteWorkspacePath(target, options)) throw new UsageError("--use-engine-rules is for an engine-only checkout.");
     const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
+    const recovered = resumeStandalonePiReview(resolved, options);
+    if (recovered) {
+      const { outcome, merged, report } = recovered;
+      await writeReport(outcome, merged, report, `0-scan-${outcome.threadId}`, options, deps, true);
+      const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
+      if (code !== 0) process.exitCode = code;
+      return;
+    }
     // The operator's tier map decides budget, batches and skill unless a flag was typed, and may skip the scan.
     let tier: ResolvedTier | undefined;
     if (options.coverage === undefined && !options.proposeMatchers) {

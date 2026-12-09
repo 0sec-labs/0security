@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -15,6 +16,8 @@ import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
+import { UsageError } from "./output.js";
+import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
@@ -144,7 +147,7 @@ export async function tryPiSourceReview(input: {
     db.transaction(() => {
       db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
       for (const finding of findings) db.saveFinding(threadId, finding);
-      db.completeScan(threadId, { source: "pi-committed-review", folder, ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [] } });
+      db.completeScan(threadId, { source: "pi-committed-review", folder, ...(settledReceipt ? { receipt: settledReceipt } : {}), customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [], benchmarkMeta: { ...report.benchmarkMeta, model: outcome.usage?.model } } });
     });
   } finally { db.close(); }
   if (held) {
@@ -155,4 +158,44 @@ export async function tryPiSourceReview(input: {
     } finally { ledger.close(); }
   }
   return { review: { outcome, merged, report }, prePass, interruptExitCode };
+}
+
+/** Recover standalone receipts without revisiting source or asking a model to repeat the request. */
+export function resumeStandalonePiReview(resolved: ResolvedTarget, options: ScanOptions): PiSourceReview["review"] {
+  if (options.resume === undefined || options.engineUrl || options.computer) return;
+  const dbPath = resolveOsecDbPath(options.dbPath);
+  if (!existsSync(dbPath)) return;
+  const ledger = new CoverageLedger(dbPath);
+  try {
+    const ref = options.resume.trim();
+    const scan = !ref || ref === "latest" ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
+    if (scan?.attachedSelectionKey !== STANDALONE_PI_REVIEW_KEY) return;
+    if (scan.folder !== resolved.folder) throw new UsageError(`Scan ${scan.id} belongs to a different checkout.`);
+    const leases = ledger.activeLeases(scan.id);
+    if (leases.length) {
+      assertLocalEngineAvailable(dbPath);
+      const coordinator = new LedgerCoordinator(ledger);
+      for (const lease of leases) coordinator.reconcilePinnedSource(lease.leaseId);
+    }
+    if (ledger.activeLeases(scan.id).length) {
+      throw new UsageError(`Scan ${scan.id} still has an unresolved usage receipt. Resume would replay a paid request.`);
+    }
+    const threadId = scan.threadIds[0];
+    if (!threadId) throw new UsageError(`Scan ${scan.id} has no saved Pi review.`);
+    const stored = retainedScanSnapshot(threadId, dbPath);
+    const merged = mergePasses([stored.findings], resolved.roots, { dedupe: options.dedupe !== false });
+    const spentUsd = ledger.getScan(scan.id)?.spentUsd ?? scan.spentUsd;
+    const status = stored.scanStatus;
+    const outcome: ScanOutcome = {
+      target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt: stored.startedAt, completedAt: stored.completedAt,
+      budgetUsd: Number(options.budget), costUsd: 0, tokens: 0, failed: status === "failed",
+      interrupted: status === "interrupted", timedOut: status === "timed_out", budgetExhausted: status === "budget_exhausted",
+      allowPartial: options.allowPartial, sourceReview: stored.sourceReview, fileCoverage: stored.fileCoverage, error: stored.error,
+      summary: `Recovered standalone Pi scan ${scan.id} from its saved receipt.`,
+      usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
+        spentUsd, model: stored.benchmarkMeta?.model ?? options.model ?? "saved provider model",
+        threads: { total: 0, unmeasured: 0 }, batches: { total: 1, reviewed: status === "complete" ? 1 : 0 } },
+    };
+    return { outcome, merged, report: { ...stored, findings: merged } };
+  } finally { ledger.close(); }
 }

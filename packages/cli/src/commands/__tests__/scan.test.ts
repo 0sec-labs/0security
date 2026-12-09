@@ -122,6 +122,29 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it("recovers a standalone receipt after losing its first settlement without dispatching again", async () => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [storedFinding as never], reviewed: ["app.js"], costUsd: 0.02, model: "gpt-6-luna" };
+    });
+    const settle = vi.spyOn(LedgerCoordinator.prototype, "reconcilePinnedSource")
+      .mockImplementationOnce(() => { throw new Error("receipt saved before settlement"); });
+    try { await runScan(dir, options({ dbPath, prepass: "off" }), f.deps); }
+    finally { settle.mockRestore(); }
+    const ledger = new CoverageLedger(dbPath);
+    const scan = ledger.latestScan(dir)!;
+    expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+    ledger.close();
+    await runScan(dir, options({ dbPath, resume: scan.id, batches: "auto" }), f.deps);
+    expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02,
+      threadId: scan.threadIds[0], model: "gpt-6-luna", sourceReview: { runner: "pi", reviewed: 1 }, findings: [{ id: "f1" }] });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("retains an unknown-cost single Pi scan if inference fails after dispatch", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());
