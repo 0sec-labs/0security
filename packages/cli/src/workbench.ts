@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -169,6 +170,33 @@ export function workbenchTriageGrant(args: readonly string[], provider: string, 
   return choice.model;
 }
 
+/** Locate an absolute scan operand using the scan command's real option syntax. */
+export async function workbenchScanTargetIndex(args: readonly string[]): Promise<number | undefined> {
+  if (args[0] !== "scan" || !args[1]?.startsWith("-") || args[1] === "--") return undefined;
+  // A path may occur both as an option value and as the positional target.
+  const candidates = new Map<string, number>();
+  const marker = randomUUID();
+  const operands = args.slice(1).map((arg, index) => {
+    if (!isAbsolute(arg) && !(arg.startsWith("source:") && isAbsolute(arg.slice(7)))) return arg;
+    const key = `${marker}-${index}`;
+    candidates.set(key, index + 1);
+    return key;
+  });
+  if (!candidates.size) return undefined;
+  const [{ Command }, { registerScanCommand }] = await Promise.all([import("commander"), import("./commands/scan.js")]);
+  const parent = new Command();
+  registerScanCommand(parent);
+  // Parse syntax only. The guest evaluates option values and runs the command.
+  const parser = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+  for (const option of parent.commands[0]!.options) parser.option(option.flags);
+  try {
+    const { operands: parsed, unknown } = parser.parseOptions(operands);
+    return unknown.length ? undefined : candidates.get(parsed[0]!);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Leave admitted guest processes and explicitly local invocations in this process. */
 export async function launchConfiguredWorkbench(args: readonly string[]): Promise<number | undefined> {
   const home = process.env.HOME || homedir();
@@ -230,7 +258,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
     result = await runWorkbenchCli({
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
       assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
-      network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
+      network, args: mapWorkbenchCliArguments(args, workspaceRoot, await workbenchScanTargetIndex(args)), signal: controller.signal,
       sourceManifest: command[0] === "scan" || sourceVerification
         ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args, { sourceVerification }) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),

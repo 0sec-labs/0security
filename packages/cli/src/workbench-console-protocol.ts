@@ -168,12 +168,11 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
   return result;
 }
 
-/** Map known path options and the leading scan target. */
-export function mapWorkbenchCliArguments(args: readonly string[], workspace: string): string[] {
+/** Map known path options and the scan target when its operand index is available. */
+export function mapWorkbenchCliArguments(args: readonly string[], workspace: string, scanTarget = args[1] === "--" ? 2 : 1): string[] {
   const targetFlags = new Set(["--target", "-t", "--repo"]);
   const pathFlags = new Set(["--db-path", "--workspace", "--workspace-root", "--cwd", "--output", "-o", "--config", "--inputs"]);
   const result = [...args];
-  const scanTarget = result[1] === "--" ? 2 : 1;
   if (result[0] === "scan" && result[scanTarget] && !result[scanTarget]!.startsWith("-")) {
     result[scanTarget] = mapWorkbenchTarget(result[scanTarget]!, workspace);
   }
