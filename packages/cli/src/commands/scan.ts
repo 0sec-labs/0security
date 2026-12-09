@@ -1022,7 +1022,6 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
     if (!pinnedBatch) await openClient();
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
-    // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     const worktreeSource = pinnedBatch ? worktreeBatch : undefined;
     if (worktreeSource) await assertWorktreeBatchUnchanged(resolved.folder, worktreeSource);
     let prePass = bounded.prePass ? bounded.prePass.result : canReadSettledBatchReceipts || options.prepass === "off" ? undefined : worktreeSource

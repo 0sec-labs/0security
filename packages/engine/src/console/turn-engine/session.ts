@@ -925,6 +925,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound } =
       createPiReviewCatalog({ config, workflowLimitsTurnTools, webSearchEnabled, deferredDefinitions: () => toolCatalog.deferredDefinitions,
         requestTools, isTitleMetadata });
+    const assertLocalMetadata = (name: string) => {
+      if (!isLocalMcpMetadata(name)) throw new Error("MCP metadata access changed.");
+    };
     if (canUsePiReviewTools && isPiReviewCatalog(reviewTools)) {
       const outcome = await runScopedReviewTurn({
         signal, cancelledToolMessage, toolCallContractError, allowDraftTools: allowsWorkflowDraftRead,
@@ -958,9 +961,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           callbacks?.onToolStart?.(call);
           const result = await runDefensiveTool(async () => call.name === "load_skill" && !isScopedReviewTool(call.name, config)
             ? { success: false, output: null, error: "The scoped skill allow-list is unavailable." }
-            : dispatchAuthorized(call, callbacks?.onNotice, signal, call.name.startsWith("mcp__") ? () => {
-              if (!isLocalMcpMetadata(call.name)) throw new Error("MCP metadata access changed.");
-            } : undefined));
+            : dispatchAuthorized(call, callbacks?.onNotice, signal, call.name.startsWith("mcp__") ? () => assertLocalMetadata(call.name) : undefined));
           const settled = withFindingReceipt(call, result, defensiveFindingInstruction);
           settleTool(call, settled, false);
           return settled;
@@ -1177,12 +1178,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           || (call.name === "web_search" && webSearchEnabled)
           || (isPiReviewHistoryTool(call.name) && config.conversationHistory)
           || localMetadata;
-        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal, localMetadata ? () => {
-          if (!isLocalMcpMetadata(call.name)) throw new Error("MCP metadata access changed.");
-        } : undefined);
+        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal, localMetadata ? () => assertLocalMetadata(call.name) : undefined);
         let toolResult: ToolResult;
         const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
-        // The default core catalog retains its existing skill loader for activating packs.
         const coreSkill = call.name === "load_skill" ? toolCatalog.coreSkill : undefined;
         const piDefinition = canUsePiReviewTools && supportedPiCall
           ? advertisedTool

@@ -34,7 +34,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
     this.#impl = wrapped?.impl ?? new PiAiRuntime(config);
     this.#config = config;
     // Opt-in trace (no secrets).
-    if (process.env["ZERO_RUNTIME_TRACE"] === "1") process.stderr.write(`[runtime] implementation=pi-ai provider=${this.#impl.resolvedProvider?.() ?? "?"} model=${this.#impl.resolvedModel?.() ?? "?"}\n`);
+    if (process.env["ZERO_RUNTIME_TRACE"] === "1") process.stderr.write(`[runtime] implementation=pi-ai provider=${this.#impl.resolvedProvider() ?? "?"} model=${this.#impl.resolvedModel() ?? "?"}\n`);
   }
 
   static fromPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding): ApiRuntime {
@@ -49,18 +49,17 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   }
   execute(prompt: string, context?: RuntimeContext): Promise<RuntimeResult> { return this.#impl.execute(prompt, context); }
   isAvailable(): Promise<boolean> { return this.#impl.isAvailable(); }
-  finishInvocation(): Promise<void> { return (this.#impl as { finishInvocation?: () => Promise<void> }).finishInvocation?.() ?? Promise.resolve(); }
+  // Kept for callers of the runtime facade. Pi releases request resources in executeNative.
+  finishInvocation(): Promise<void> { return Promise.resolve(); }
   async forkForSubagent(timeoutMs: number, selection?: SubagentModelSelection): Promise<ApiRuntime> {
-    // Optional on the NativeRuntime contract: an implementation without forks keeps serving as its own child.
-    if (typeof (this.#impl as { forkForSubagent?: unknown }).forkForSubagent !== "function") return this;
     const child = await this.#impl.forkForSubagent(timeoutMs, selection);
     return new ApiRuntime(this.#config, { impl: child });
   }
-  accessibleModels(): string[] { return (this.#impl as Partial<PiAiRuntime>).accessibleModels?.() as string[]; }
-  resolvedModel(): string { return (this.#impl as Partial<PiAiRuntime>).resolvedModel?.() as string; }
-  resolvedProvider(): string { return (this.#impl as Partial<PiAiRuntime>).resolvedProvider?.() as string; }
-  resolvedPricingModel(): string { return (this.#impl as Partial<PiAiRuntime>).resolvedPricingModel?.() as string; }
-  modelSelection(): { agentModels: Record<string, string>; singleModel: boolean; autoRoute: boolean } { return (this.#impl as Partial<PiAiRuntime>).modelSelection?.() as { agentModels: Record<string, string>; singleModel: boolean; autoRoute: boolean }; }
+  accessibleModels(): string[] { return this.#impl.accessibleModels(); }
+  resolvedModel(): string { return this.#impl.resolvedModel(); }
+  resolvedProvider(): string { return this.#impl.resolvedProvider(); }
+  resolvedPricingModel(): string { return this.#impl.resolvedPricingModel(); }
+  modelSelection(): { agentModels: Record<string, string>; singleModel: boolean; autoRoute: boolean } { return this.#impl.modelSelection(); }
 
   /** In-place selection change; the facade object (and its identity) never changes. */
   reconfigure(sel: {
