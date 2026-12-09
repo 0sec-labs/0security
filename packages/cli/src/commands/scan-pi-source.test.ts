@@ -213,7 +213,7 @@ describe("committed policy verdicts", () => {
   it("orders verdicts by policy and makes exactly one severity-pinned finding for each failure", async () => {
     const run = vi.fn(async () => ({ costUsd: 0.02, reply: JSON.stringify(response) }));
     const result = await runPiSourceScan({ ...input, policies: [org, other] }, run);
-    expect(result).toMatchObject({ policyVerdicts: [{ id: "access", verdict: "fail" }, { id: "storage", verdict: "not-applicable" }],
+    expect(result).toMatchObject({ policyVerdicts: [{ id: "access", verdict: "fail", policyDigest: expect.stringMatching(/^[a-f0-9]{64}$/) }, { id: "storage", verdict: "not-applicable", policyDigest: expect.stringMatching(/^[a-f0-9]{64}$/) }],
       findings: [{ templateId: "policy:access", category: "policy-violation", severity: "high", reviewAnnotation: { path: "app.js", startLine: 1 } }] });
     expect(result?.findings).toHaveLength(1);
   });

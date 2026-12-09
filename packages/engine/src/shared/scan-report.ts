@@ -96,7 +96,7 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   pinnedDiff?: { base: string; head: string };
   pinnedWorktree?: { head: string; digest: string };
   prepass?: { tools: readonly string[]; leads: number; batches: number; input?: "worktree" };
-  policyVerdicts?: Array<{ id: string; title: string; source: "org" | "policy"; verdict: CommittedPolicyVerdict["verdict"] | "incomplete"; evidence?: string; path?: string; line?: number; reviewedBatches: number; totalBatches: number }>;
+  policyVerdicts?: Array<{ id: string; title: string; source: "org" | "policy"; verdict: CommittedPolicyVerdict["verdict"] | "incomplete"; policyDigest?: string; evidence?: string; path?: string; line?: number; reviewedBatches: number; totalBatches: number }>;
   /** Current invocation only, including retries. Costs stay null when any attempted thread did not report cost. */
   batchRuns?: Array<{ batch: number; module?: string; owners?: string[]; attempts: number; durationMs: number; costUsd: number | null; threadIds: string[]; reviewedUnits: number; totalUnits: number; /** Helper threads this batch's thread started (spawn_agent). */ children?: number }>;
   /** Totals of the helper threads of every batch, so delegated work is part of the coverage; the list is in the report's `children`. */
@@ -172,6 +172,8 @@ export interface ScanKnownSummary {
 
 export interface CommittedPolicyVerdict {
   id: string;
+  /** SHA-256 of the normalized operator policy entry, excluding its file name. */
+  policyDigest?: string;
   title: string;
   source: "org" | "policy";
   verdict: "pass" | "fail" | "not-applicable";

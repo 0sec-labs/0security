@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { type Finding, type PolicyEntry, type ScanReport } from "@0/engine/shared";
 import { z } from "zod";
 import { globMatch } from "./business-context.js";
@@ -55,7 +55,8 @@ export function evaluatePolicyReceipt(
         remediation: { summary: fixExplanation, steps: [], references: [] }, timestamp: Date.now(),
       });
     }
-    return { id: rule.id, title: rule.title, source: rule.source, verdict: result.verdict, evidence,
+    const policyDigest = createHash("sha256").update(JSON.stringify([rule.id, rule.title, rule.severity, rule.appliesTo, rule.rule, rule.source])).digest("hex");
+    return { id: rule.id, title: rule.title, source: rule.source, policyDigest, verdict: result.verdict, evidence,
       ...(path !== undefined && line !== undefined ? { path, line } : {}) } satisfies PolicyVerdict;
   });
   return { findings, policyVerdicts };
