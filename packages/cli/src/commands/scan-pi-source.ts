@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { retryAfterMs } from "../scan-batches.js";
-import { verifyFindingLocationInSource } from "@0/engine";
+import { checkFindingLocations } from "../scan-finding-locations.js";
 import type { AttachedReviewReservation } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { ATTACK_CATEGORIES, contextBlock, knownBlock, modelProvider, policyBlock, type Finding, type KnownItem, type PolicyEntry, type ScanReport, type SteeringFile } from "@0/engine/shared";
@@ -27,28 +27,6 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
   fileCoverage?: ScanReport["fileCoverage"];
   prepass?: NonNullable<ScanReport["sourceReview"]>["prepass"];
   policyVerdicts?: NonNullable<ScanReport["sourceReview"]>["policyVerdicts"];
-}
-
-function checkFindingLocations(findings: Finding[], files: ReadonlyMap<string, readonly string[]>): Finding[] {
-  const candidates = findings.map(finding => {
-    const annotation = finding.reviewAnnotation;
-    const lines = annotation && files.get(annotation.path);
-    const anchor = lines && annotation ? verifyFindingLocationInSource({
-      sourcePath: annotation.path, sourceStartLine: annotation.startLine,
-      title: finding.title, description: finding.description,
-    }, lines) : undefined;
-    return { finding, annotation, anchor };
-  });
-  return candidates.map(({ finding, annotation, anchor }) => {
-    if (!annotation || !anchor || anchor.grounded || annotation.locationMismatch) return finding;
-    const crossFile = candidates.some(other => other.finding.category === finding.category
-      && other.annotation?.path !== annotation.path && other.anchor?.grounded
-      && other.anchor.citedSymbols.some(symbol => anchor.citedSymbols.includes(symbol)));
-    return anchor.actualMatches.length > 0 || crossFile
-      ? { ...finding, publishability: "needs_verify", triageNote: anchor.warning,
-        reviewAnnotation: { ...annotation, locationMismatch: true } }
-      : finding;
-  });
 }
 
 export async function runPiSourceScan(input: {

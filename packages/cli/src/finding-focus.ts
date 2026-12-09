@@ -86,7 +86,8 @@ export function findingFromRow(
   if (!parsed.success) {
     throw new Error(`Stored finding ${id || "<unknown>"} is invalid: ${formatZodError(parsed.error, "finding")}`);
   }
-  return parsed.data as Finding;
+  const finding = parsed.data as Finding;
+  return finding.reviewAnnotation?.locationMismatch === true ? { ...finding, publishability: "needs_verify" } : finding;
 }
 
 

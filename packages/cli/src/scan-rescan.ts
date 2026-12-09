@@ -6,6 +6,7 @@ import type { Finding, ScanReport } from "@0/engine/shared";
 import type { LedgerScan, LedgerUnit } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
 import { mergePasses, type MergedFinding } from "./scan-report.js";
+import { checkSavedBatchFindingLocations } from "./scan-finding-locations.js";
 import { unitRecord } from "./scan-unit-results.js";
 
 /** A finding of a merged rescan: the scans that found it, out of all the scans in the chain. */
@@ -98,7 +99,7 @@ export async function mergeScanFindings(input: {
       try { loaded.push(await input.load(id)); }
       catch (error) { if (held) { loaded.push(held.stored); continue; } input.err(`could not read the findings of thread ${id} from ${scan.id === current.id ? "an earlier run" : `scan ${scan.id}`}: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    reports.set(scan.id, loaded);
+    reports.set(scan.id, checkSavedBatchFindingLocations(loaded, scan));
   }
   const stored = reports.get(current.id) ?? [];
   // A scan that is not a rescan keeps one pass per thread. Flattening those threads would stop same-titled findings with no location from merging.

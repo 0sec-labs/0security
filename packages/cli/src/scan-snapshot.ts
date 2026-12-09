@@ -10,6 +10,7 @@ import { findingTotals, type FindingTotals } from "@0/engine/shared";
 import { CoverageLedger, type LedgerScan } from "@0/engine/storage";
 import { batchedScanSnapshot, emptyFindingSnapshot, retainedScanSnapshot } from "./web/report-artifacts.js";
 import { mergePasses, type MergedFinding } from "./scan-report.js";
+import { checkSavedBatchFindingLocations } from "./scan-finding-locations.js";
 import { markRescanOrigins } from "./scan-rescan.js";
 import { STANDALONE_PI_REVIEW_KEY } from "./scan-batched.js";
 import { resolveScan, type ResolvedScan } from "./scan-ref.js";
@@ -33,14 +34,15 @@ function chainOf(ledgerPath: string | undefined, scan: LedgerScan): LedgerScan[]
 
 /** Findings of one scan in the chain. Threads already loaded for the resolved scan are reused. A missing thread contributes nothing. */
 function findingsOfScan(scan: LedgerScan, held: ReadonlyMap<string, ScanReport>, threadPaths: ReadonlyMap<string, string> | undefined): Finding[] {
-  return scan.threadIds.flatMap(id => {
+  const snapshots = scan.threadIds.flatMap(id => {
     const snapshot = held.get(id);
-    if (snapshot) return snapshot.findings;
+    if (snapshot) return [snapshot];
     const dbPath = threadPaths?.get(id);
     if (!dbPath) return [];
-    try { return retainedScanSnapshot(id, dbPath).findings; }
+    try { return [retainedScanSnapshot(id, dbPath)]; }
     catch { return []; }
   });
+  return checkSavedBatchFindingLocations(snapshots, scan).flatMap(snapshot => snapshot.findings);
 }
 
 /** Throws `UnknownScanError` for an id that names no scan or thread. */
@@ -58,10 +60,11 @@ function reportOf(resolved: ResolvedScan, ledger: LedgerScan, snapshots: ScanRep
   const roots = [...new Set([ledger.folder, realPath(ledger.folder)])];
   const chain = chainOf(resolved.ledgerPath, ledger);
   const held = new Map(resolved.threads.map((thread, index) => [thread.id, snapshots[index]!]));
+  const checked = checkSavedBatchFindingLocations(snapshots, ledger);
   const merged = chain.length > 1
     ? markRescanOrigins(chain, chain.map(scan => findingsOfScan(scan, held, resolved.threadPaths)), roots, dedupe)
-    : mergePasses(snapshots.map(snapshot => snapshot.findings), roots, { dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding);
-  let report = batchedScanSnapshot(snapshots, merged, ledger.label);
+    : mergePasses(checked.map(snapshot => snapshot.findings), roots, { dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding);
+  let report = batchedScanSnapshot(checked, merged, ledger.label);
   if (ledger.threadIds.length > snapshots.length) report = { ...report, warnings: [...report.warnings, { stage: "report" as const, message: `${ledger.threadIds.length - snapshots.length} of the scan's ${ledger.threadIds.length} batch threads are not in the databases searched; their findings are not in this export.` }] };
   return report;
 }
