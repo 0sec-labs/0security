@@ -13,4 +13,6 @@ Pi supplies the shared native API transport. The runtime facade, provider-specif
 
 A live GPT-6 Luna comparison of finding-only rounds in a broader worker catalog produced one finding in two turns with each scheduler. The baseline took 2.39 seconds and Pi took 2.77 seconds on the same retention fixture. These single runs verify the fixture outcome. Performance and review-quality comparisons require broader repeated trials.
 
+Live GPT-6 Luna rescans passed over an authenticated loopback engine with separate CLI and engine databases. Both the mirrored checkout and the engine-only path reviewed two initial batches, rescanned one selected unit, and resumed it at zero cost. The engine-only fixture hid the checkout from the CLI process while the engine retained access. These runs used a single machine.
+
 An unresolved reservation is evidence of possible spend. Reading or resuming a saved run must never authorize a replacement request while its usage receipt is unresolved. An advisory verification must never grant authority to suppress a finding without a complete pinned source snapshot.
