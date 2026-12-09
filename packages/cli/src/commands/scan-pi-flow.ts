@@ -48,15 +48,15 @@ export async function tryPiSourceReview(input: {
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
-  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff;
-  if (input.allowUnrelatedChanges && !allowUnrelatedChanges) return {};
+  const allowUnrelatedChanges = input.allowUnrelatedChanges === true;
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
   const livePrepass = allowUnrelatedChanges && options.prepass !== "off" && options.repoIgnores === true;
+  if (livePrepass && options.diff) return {};
   const source = (input.eligible && !livePrepass ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope, allowUnrelatedChanges }) : undefined)
     ?? (input.workbenchEligible && !livePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
-    ?? (allowUnrelatedChanges && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
+    ?? (allowUnrelatedChanges && !options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};

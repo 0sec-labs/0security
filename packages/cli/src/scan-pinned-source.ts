@@ -100,6 +100,7 @@ export async function readPinnedCommitText(
 export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[]; allowUnrelatedChanges?: boolean } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
+  const protectedPaths = [...new Set([...paths, ...(options.changedPaths ?? [])])];
   if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_PINNED_SOURCE_FILES || wanted.size !== paths.length
     || paths.some(path => !path || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some(segment => !segment || segment === "." || segment === ".."))) return;
   try {
@@ -111,8 +112,8 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
         if (!entry) return true;
         const path = entry.slice(3);
         if ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(path)) return true;
-        return options.allowUnrelatedChanges === true && diff === undefined && entry[2] === " " && path.length > 0
-          && paths.every(selected => selected !== path && !selected.startsWith(`${path}/`) && !path.startsWith(`${selected}/`));
+        return options.allowUnrelatedChanges === true && entry[2] === " " && path.length > 0
+          && protectedPaths.every(selected => selected !== path && !selected.startsWith(`${path}/`) && !path.startsWith(`${selected}/`));
       });
     };
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;

@@ -123,6 +123,29 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it.each(["draft.js", "app.js"])("pins a committed diff only when the dirty path is outside it (%s)", async dirtyPath => {
+    const { dir, base, head, dbPath } = committed();
+    writeFileSync(join(dir, dirtyPath), "export const retentionDays = 60;\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([dirtyPath === "app.js" ? " M app.js" : "?? draft.js"]);
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 };
+    });
+    await runScan(dir, options({ diff: base, dbPath, prepass: "off" }), f.deps);
+    if (dirtyPath === "app.js") {
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      expect(f.client.request).toHaveBeenCalled();
+    } else {
+      expect(f.client.request).not.toHaveBeenCalled();
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+        source: { head, base, files: [{ path: "app.js", content: "export const authRequired = false;\n" }] },
+      }));
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { runner: "pi", head, base, reviewed: 1 } });
+    }
+  });
+
   it("recovers a standalone receipt after losing its first settlement without dispatching again", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());
@@ -215,7 +238,7 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set([" M app.js"]);
     let snapshotFolder = "";
-    f.deps.prePass = vi.fn(async (folder, scanners, rules, scanOptions) => {
+    f.deps.prePass = vi.fn<ScanDeps["prePass"]>(async (folder, scanners, rules, scanOptions) => {
       snapshotFolder = folder;
       expect(scanners).toEqual(["foxguard"]);
       expect(rules).toEqual([]);
