@@ -608,21 +608,30 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("retains an exact plain diff without turning it into a PR patch review", async () => {
+  it.each(["full", "subset", "dirty omitted file"])("retains an exact plain diff selection (%s)", async caseName => {
     const { managed, head: base, fetch, workspacePath, git } = fixture();
     writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 20;\n");
-    git("add", "review.ts");
+    const omitted = join(workspacePath, "omitted.ts");
+    if (caseName !== "full") writeFileSync(omitted, "export const excluded = true;\n");
+    git("add", ".");
     git("commit", "-m", "change");
     const head = git("rev-parse", "HEAD");
     writeFileSync(join(workspacePath, "draft.ts"), "export const draft = true;\n");
     const host = jobHost();
     const request = { version: 1, head, base, paths: ["review.ts"], committedDiff: true };
+    if (caseName === "dirty omitted file") {
+      writeFileSync(omitted, "export const excluded = false;\n");
+      await expect(startConsoleSourceReview(host, managed, request)).resolves.toMatchObject({ state: "ineligible" });
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
     await managed.turn;
     const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
     expect(JSON.stringify(body.input)).not.toContain("addedLines");
-    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", head, base, opened: 1 });
+    expect(JSON.stringify(body.input)).not.toContain("omitted.ts");
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", head, base, opened: 1, pathsDigest: sourceReviewPathsDigest(["review.ts"]) });
     const { committedDiff, ...prRequest } = request;
     await expect(startConsoleSourceReview(host, managed, prRequest)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
