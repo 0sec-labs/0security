@@ -1224,15 +1224,27 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("retains the server timeout and prevents replay when timed-out inference has unknown usage", async () => {
+  it("rejects an expired client inference deadline before it reserves or dispatches", async () => {
     const { managed, fetch } = fixture();
     const host = jobHost();
-    host.options.sourceReviewTimeoutMs = 200;
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now += 1000);
+    expect(await startConsoleSourceReview(host, managed, { version: 1, timeoutMs: 1000 }))
+      .toMatchObject({ state: "blocked", error: expect.stringContaining("deadline expired") });
+    expect(hasAcceptedConsoleSourceReview(managed, host.options.dbPath)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["server", "client"])("retains the %s timeout and prevents replay when timed-out inference has unknown usage", async source => {
+    const { managed, fetch } = fixture();
+    const host = jobHost();
+    if (source === "server") host.options.sourceReviewTimeoutMs = 200;
+    const request = { version: 1, ...(source === "client" ? { timeoutMs: 500 } : {}) };
     fetch.mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
       const fail = setTimeout(() => reject(new Error("Missing provider abort")), 1_000);
       init?.signal?.addEventListener("abort", () => { clearTimeout(fail); reject(init.signal?.reason); }, { once: true });
     }));
-    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({ state: "running" });
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
     await managed.turn;
     const restored = { ...managed, id: "restored-timeout", savedId: managed.id };
     expect(consoleSourceReviewStatus(host, restored, { version: 1 })).toMatchObject({ state: "unresolved", timedOut: true });

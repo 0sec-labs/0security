@@ -56,7 +56,7 @@ it.each([false, true])("negotiates the prior-finding contract before sending hin
     expect(request).not.toHaveBeenCalled();
   } else {
     const { description: _omitted, ...hint } = known;
-    expect(request.mock.calls[0]?.[2]).toEqual({ version: 1, known: [hint] });
+    expect(request.mock.calls[0]?.[2]).toEqual({ version: 1, timeoutMs: expect.any(Number), known: [hint] });
   }
 });
 

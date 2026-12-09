@@ -109,8 +109,9 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const { timeoutMs } = prepared;
-    const deadline = Date.now() + timeoutMs;
+    const now = Date.now();
+    const deadline = Math.min(now + prepared.timeoutMs, prepared.requestDeadline ?? Infinity);
+    const timeoutMs = Math.max(1, deadline - now);
     const hotspots = prepared.hotspotFollowUp ? prepared.source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
     const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>, targeted = false) => runPiSourceScan({
       ...(paths && !targeted ? { coverageFollowup: true } : {}),
@@ -122,7 +123,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       context: prepared.context, policies: prepared.policies,
       known: paths && prepared.known ? knownIn(prepared.known, paths) : prepared.known,
       budget, timeoutMs: time, signal,
-      beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling >= 0
+      beforeDispatch: ceiling => !signal.aborted && Date.now() < deadline && Number.isFinite(ceiling) && ceiling >= 0
         && (paths !== undefined || ceiling <= prepared.receipt.maximumCostUsd) && admit(ceiling),
     }, prepared.run);
     const budget = claim.budgetShareUsd;
@@ -212,6 +213,9 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   const ineligible = { version: 1 as const, state: "ineligible" as const, sessionId: managed.id };
   if (!prepared.ready() || signal?.aborted) return jobStatus(managed, host.options.dbPath, request) ?? ineligible;
 
+  if (prepared.requestDeadline !== undefined && Date.now() >= prepared.requestDeadline) {
+    return { version: 1, state: "blocked", sessionId: managed.id, error: "The bounded source review deadline expired before reservation." };
+  }
   let claim: PinnedSourceClaim | null;
   try { claim = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
   catch (error) { if (error instanceof NoReviewReservation) return ineligible; throw error; }

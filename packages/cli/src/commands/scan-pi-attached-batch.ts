@@ -7,7 +7,7 @@ import { sourceReviewPathsDigest, verifiedSourceFileCoverage } from "../source-r
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
 import type { runPiSourceScan } from "./scan-pi-source.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, attachedCoverageFollowups, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, SOURCE_REVIEW_DEADLINE_CAPABILITY, attachedCoverageFollowups, tryAttachedSourceReview } from "./scan-remote-source.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
 const preflight = z.object({ preflight: z.object({
@@ -53,7 +53,10 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       let verdict: z.infer<typeof preflight>;
       try {
         await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-        verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(hotspotFollowUp ? { hotspotFollowUp: true, coverageFollowups } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
+        const enforceDeadline = await client.supportsCapability?.(SOURCE_REVIEW_DEADLINE_CAPABILITY);
+        const remaining = Math.floor(deadline - Date.now());
+        if (remaining <= 0 || admissionSignal.aborted) return { ...refused("The batch stopped before remote preflight."), timedOut: remaining <= 0 };
+        verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...(enforceDeadline ? { timeoutMs: Math.min(120_000, remaining) } : {}), ...steering, ...(hotspotFollowUp ? { hotspotFollowUp: true, coverageFollowups } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
       } catch (error) {
         return refused(error instanceof ConsoleRequestError && error.status === 403
           ? error.message : "The selected engine did not verify this batch's pinned source and budget.");

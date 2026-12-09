@@ -51,7 +51,7 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
   if (mode === "cancelled at reservation") {
     expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
@@ -71,8 +71,13 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
     return;
   }
   expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
+  const preflightTimeout = (calls.find(([, path]) => path.endsWith("/preflight"))?.[2] as { timeoutMs: number }).timeoutMs;
+  const startTimeout = (calls.find(([, path]) => path.endsWith("/start"))?.[2] as { timeoutMs: number }).timeoutMs;
+  expect(startTimeout).toBeGreaterThan(0);
+  expect(startTimeout).toBeLessThanOrEqual(preflightTimeout);
+  expect(preflightTimeout).toBeLessThanOrEqual(5000);
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });

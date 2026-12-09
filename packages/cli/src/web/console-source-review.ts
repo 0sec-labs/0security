@@ -51,6 +51,7 @@ const requestSchema = z.object({
   retryOnce: z.literal(true).optional(),
   hotspotFollowUp: z.literal(true).optional(),
   coverageFollowups: z.number().int().min(1).max(MAX_COVERAGE_ROUNDS).optional(),
+  timeoutMs: z.number().int().min(1).max(120_000).optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
   known: boundedKnownSchema.optional(),
@@ -220,6 +221,7 @@ export async function prepareConsoleSourceReview(
   workspacePath: string;
   budget: number;
   timeoutMs: number;
+  requestDeadline?: number;
   provider: string;
   retryOnce?: true;
   coverageFollowups?: number;
@@ -228,6 +230,13 @@ export async function prepareConsoleSourceReview(
   partialPr?: true;
 }> {
   const request = validateSourceReviewInput(input);
+  const requestDeadline = request.timeoutMs === undefined ? undefined : Date.now() + request.timeoutMs;
+  const remainingRequestTime = () => requestDeadline === undefined ? Infinity : requestDeadline - Date.now();
+  const assertRequestTime = () => {
+    if (remainingRequestTime() <= 0) throw new ConsoleGatewayError("The bounded source review deadline expired before reservation.", 403);
+  };
+  const requestSignal = request.timeoutMs === undefined ? options.signal
+    : AbortSignal.any([AbortSignal.timeout(request.timeoutMs), ...(options.signal ? [options.signal] : [])]);
   const { head, base, remoteWorkspace, remoteDiff, remoteFiles, paths: requestedPaths } = request;
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
@@ -313,8 +322,9 @@ export async function prepareConsoleSourceReview(
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
-    budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, 120_000),
+    budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
+  assertRequestTime();
   if (!ready() || options.signal?.aborted) throw notReady();
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
   if (request.repositoryContext) {
@@ -332,7 +342,8 @@ export async function prepareConsoleSourceReview(
     catch { throw new ConsoleGatewayError("Select Semgrep or OpenGrep to use the engine's custom rule pack.", 403); }
   }
   const prepass = request.remotePrepass
-    ? await runPinnedPrepass(source, options.signal, request.remoteScanners, rules).catch(error => {
+    ? await runPinnedPrepass(source, requestSignal, request.remoteScanners, rules).catch(error => {
+      assertRequestTime();
       if (!rulesDigest || options.signal?.aborted) throw error;
       throw new ConsoleGatewayError("The engine could not run its configured custom rule pack.", 403);
     })
@@ -345,18 +356,20 @@ export async function prepareConsoleSourceReview(
   }
   if (!ready() || options.signal?.aborted) throw notReady();
 
+  assertRequestTime();
   let maximumCostUsd: number | undefined;
   const model = runtimeForReview.resolvedModel();
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText({ ...request, reasoning: reasoningEffort }, () => runtimeForReview);
-  const preflightResult = await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: Math.min(timeoutMs, 10_000),
-    signal: options.signal, beforeDispatch(ceiling) {
+  const preflightResult = await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, known, policies: request.policies, budget, timeoutMs: Math.max(1, Math.min(timeoutMs, 10_000, remainingRequestTime())),
+    signal: requestSignal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
     },
   }, run);
   if (!ready() || options.signal?.aborted) throw notReady();
+  assertRequestTime();
   if (maximumCostUsd === undefined) {
     if (preflightResult?.budgetExhausted) {
       throw new ConsoleGatewayError(`The pinned source review does not fit its $${budget} model budget.`, 403);
@@ -368,7 +381,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,
