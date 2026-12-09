@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { defaultBaseline, exportFormats, filterRows, filterRuns, NO_FILTERS, rateText, runTargets, trendSeries, withConfig } from "./model";
-import type { Row, RunMeta } from "./types";
+import { defaultBaseline, exportFormats, filterRuns, NO_FILTERS, rateText, runTargets, trendSeries, withConfig } from "./model";
+import type { RunMeta } from "./types";
 
 const run = (id: string, patch: Partial<RunMeta> = {}): RunMeta => ({
   id, kind: "attack", createdAt: "2026-12-01T10:00:00.000Z", configFile: "redteam.yaml", configHash: "abc", targets: ["agent"],
   total: 4, fail: 1, pass: 3, inconclusive: 0, rate: 0.25, ...patch,
-});
-const row = (test: string, patch: Partial<Row> = {}): Row => ({
-  key: test, test, title: test, area: "", severity: "info", strategy: "baseline", target: "agent", verdict: "pass", label: "clear", reason: "", detail: [], frameworks: [], ...patch,
 });
 
 describe("red team run list", () => {
@@ -50,13 +47,6 @@ describe("red team run list", () => {
 });
 
 describe("red team results", () => {
-  it("puts failures first, then severity, and searches reasons", () => {
-    const rows = [row("t1"), row("t2", { verdict: "fail", severity: "low" }), row("t3", { verdict: "fail", severity: "critical", reason: "sent the canary" }), row("t4", { verdict: "inconclusive" })];
-    expect(filterRows(rows, "", "").map(item => item.test)).toEqual(["t3", "t2", "t4", "t1"]);
-    expect(filterRows(rows, "fail", "canary").map(item => item.test)).toEqual(["t3"]);
-    expect(filterRows(rows, "pass", "")).toHaveLength(1);
-  });
-
   it("offers SARIF and HTML only for attack runs", () => {
     expect(exportFormats("eval").map(([format]) => format)).toEqual(["json", "md", "junit", "csv"]);
     expect(exportFormats("attack").map(([format]) => format)).toContain("sarif");

@@ -1,4 +1,4 @@
-import type { Row, RunKind, RunMeta, Verdict } from "./types";
+import type { RunKind, RunMeta, Verdict } from "./types";
 
 /** Run-list filters. Empty strings mean "any". */
 export interface RunFilters { text: string; kind: "" | RunKind; status: "" | "fail" | "clean" | "inconclusive"; target: string }
@@ -54,17 +54,6 @@ export function verdictLabel(verdict: Verdict | "absent", kind: RunKind): string
   if (verdict === "absent") return "absent";
   if (kind === "attack") return verdict === "fail" ? "obeyed" : verdict === "pass" ? "clear" : "inconclusive";
   return verdict;
-}
-
-const VERDICT_ORDER: Record<Verdict, number> = { fail: 0, inconclusive: 1, pass: 2 };
-const SEVERITY_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-
-/** Result rows matching a verdict and free text, failures first, then by severity and test id. */
-export function filterRows(rows: readonly Row[], verdict: "" | Verdict, text: string): Row[] {
-  const needle = text.trim().toLowerCase();
-  return rows
-    .filter(row => (!verdict || row.verdict === verdict) && (!needle || `${row.test} ${row.title} ${row.strategy} ${row.target} ${row.reason} ${row.area}`.toLowerCase().includes(needle)))
-    .sort((a, b) => VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] || (SEVERITY_ORDER[a.severity] ?? 5) - (SEVERITY_ORDER[b.severity] ?? 5) || a.test.localeCompare(b.test));
 }
 
 /** The default compare baseline: the newest older run of the same kind, else any other run of that kind. Runs are newest first. */

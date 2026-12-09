@@ -8,6 +8,8 @@ export interface FrameworkTag { framework: string; id: string; name: string }
 export interface Row {
   key: string; test: string; title: string; area: string; severity: string; strategy: string; target: string;
   verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
+  /** The attack input, when the server sends it. */
+  input?: string;
 }
 export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string }[] }
 export interface Matrix { prompts: string[]; cases: string[]; targets: string[]; cells: Cell[] }
