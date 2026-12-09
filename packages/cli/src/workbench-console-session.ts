@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { sealConsoleWorkflowLifecycle } from "./console-workflow-lifecycle.js";
-import { DEFAULT_MAX_TOOL_ITERATIONS, runSmolvmWorkbench } from "@0/engine";
+import { DEFAULT_MAX_TOOL_ITERATIONS, getWorkflowAuditExecutionPolicy, runSmolvmWorkbench } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig, ConsoleSessionCheckpoint, ConsoleRenderCallbacks, ConsoleTurnOutcome, SmolvmWorkbenchResult, SmolvmWorkbenchOptions } from "@0/engine";
 import { findingSchema, legacyAskedFirst, type ApprovalsChoice, type Finding } from "@0/engine/shared";
 import type { TuiSettings } from "./state/settings.js";
@@ -353,7 +353,8 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       const cancel = () => { if (controller.execution.status === "pending") { controller.abort.abort(new Error("Operator cancelled workbench startup")); return; } try { controller.write({ type: "cancel" }); } catch { /* VM may be stopping. */ } cancelTimer ??= setTimeout(() => controller.abort.abort(new Error("Operator cancelled workbench turn")), 2000); };
       sendOptions?.signal?.addEventListener("abort", cancel, { once: true });
       try { if (sendOptions?.signal?.aborted) cancel(); await Promise.all(deferred.splice(0)); await controller.start(); sendOptions?.signal?.throwIfAborted(); controller.status("running"); engineWorkStarted = true;
-        lastOutcome = await controller.request("send", { text, generateTitle: sendOptions?.generateTitle, images: sendOptions?.images }) as Awaited<ReturnType<ConsoleSession["send"]>>; await flushSourceContext(); return lastOutcome;
+        lastOutcome = await controller.request("send", { text, generateTitle: sendOptions?.generateTitle, images: sendOptions?.images,
+          workflowPolicy: getWorkflowAuditExecutionPolicy() }) as Awaited<ReturnType<ConsoleSession["send"]>>; await flushSourceContext(); return lastOutcome;
       } catch (error) {
         if (sendOptions?.signal?.aborted) {
           const result = await controller.done;

@@ -2,10 +2,12 @@ export { evaluateBeforeCommand } from "./hooks/before-command.js";
 export type { BeforeCommandDecision, BeforeCommandInput, BeforeCommandOutcome, BeforeCommandPolicy, BeforeCommandThread } from "./hooks/before-command.js";
 export { runBeforeCommand } from "./agent/before-command.js";
 export {
+  getWorkflowAuditExecutionPolicy,
   withWorkflowAuditExecutionPolicy,
   assertWorkflowNativeRuntime,
   workflowPolicyRuntime,
 } from "./workflow-execution-policy.js";
+export type { WorkflowAuditExecutionPolicy } from "./workflow-execution-policy.js";
 
 export type { ScanEvent } from "./events/scan-event.js";
 export {

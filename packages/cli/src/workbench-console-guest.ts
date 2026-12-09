@@ -2,8 +2,8 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createConsoleRuntime, isAdmittedSmolvmWorkbench } from "@0/engine";
-import type { ConsoleSession, ConsoleSessionConfig } from "@0/engine";
+import { createConsoleRuntime, isAdmittedSmolvmWorkbench, withWorkflowAuditExecutionPolicy } from "@0/engine";
+import type { ConsoleSession, ConsoleSessionConfig, WorkflowAuditExecutionPolicy } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
 import { validateWorkbenchSource, WORKBENCH_SOURCE_MANIFEST } from "./workbench-pinned-source.js";
@@ -165,7 +165,18 @@ async function runGuest(cli: boolean): Promise<number> {
           case "send": {
             if (typeof frame.text !== "string") throw new Error("Invalid operator message"); turn = new AbortController();
             const callbacks = Object.fromEntries(EVENTS.map(name => [name, (...args: unknown[]) => emit({ type: "event", name, args })]));
-            const result = session!.send(frame.text as string, callbacks, { signal: turn!.signal, generateTitle: frame.generateTitle === true, images: frame.images as NonNullable<Parameters<ConsoleSession["send"]>[2]>["images"] }); await state(); value = await result; turn = undefined; break;
+            try {
+              const policy = frame.workflowPolicy as WorkflowAuditExecutionPolicy | undefined;
+              const result = withWorkflowAuditExecutionPolicy(policy, () => session!.send(frame.text as string, callbacks, {
+                signal: turn!.signal, generateTitle: frame.generateTitle === true,
+                images: frame.images as NonNullable<Parameters<ConsoleSession["send"]>[2]>["images"],
+              }));
+              await state();
+              value = await result;
+            } finally {
+              turn = undefined;
+            }
+            break;
           }
           case "autonomy": {
             // frame.value is the retired access value: accepted and ignored.

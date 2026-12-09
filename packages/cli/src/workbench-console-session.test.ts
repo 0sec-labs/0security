@@ -180,6 +180,21 @@ describe("host console VM controller", () => {
     expect(session.execution.message).toBeUndefined();
     await session.cleanup();
   });
+  it("forwards the workflow policy only for the active guest turn", async () => {
+    const { withWorkflowAuditExecutionPolicy } = await import("@0/engine");
+    const session = createWorkbenchConsoleSession(await options());
+    try {
+      const policy = { instructions: "Read the saved report.", allowedAgentTools: [], allowedHttpMethods: [] };
+      await withWorkflowAuditExecutionPolicy(policy, () => session.send("Read the report"));
+      await session.send("Summarize");
+      const sends = mock.requests.filter(request => request.op === "send");
+      expect(sends[0]?.workflowPolicy).toEqual(policy);
+      expect(sends[1]).not.toHaveProperty("workflowPolicy");
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("starts lazily once, routes turns to guest, and uses snapshot isolation", async () => {
     const input = await options(); const session = createWorkbenchConsoleSession(input); const delta = vi.fn();
     await session.ready;  expect(mock.launches).toHaveLength(0);

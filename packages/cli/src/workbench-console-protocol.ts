@@ -115,8 +115,16 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
     if (config[key] !== undefined) throw new Error(`Host ${key} cannot execute through the workbench controller`);
   }
   const result: Record<string, unknown> = { workspaceRoot: "/workspace" };
-  for (const key of ["role", "analysisOnly", "tools", "scanId", "maxToolIterations", "webSearchEnabled", "workerPolicy", "systemPrompt", "autonomyMode", "approvals", "refineObjective", "costModel", "contextWindowTokens", "compaction", "initialMessages"] as const) {
+  for (const key of ["role", "analysisOnly", "tools", "scanId", "maxToolIterations", "webSearchEnabled", "workerPolicy", "systemPrompt", "autonomyMode", "approvals", "refineObjective", "costModel", "contextWindowTokens", "compaction", "initialMessages", "operatorInstructions"] as const) {
     if (config[key] !== undefined) result[key] = structuredClone(config[key]);
+  }
+  const configuredDiscovery = config.skillDiscoveryOptions;
+  const discovery = typeof configuredDiscovery === "function" ? configuredDiscovery() : configuredDiscovery;
+  if (discovery?.allowedSkillIds !== undefined || discovery?.homeDir === null) {
+    result.skillDiscoveryOptions = {
+      ...(discovery.allowedSkillIds === undefined ? {} : { allowedSkillIds: [...discovery.allowedSkillIds] }),
+      ...(discovery.homeDir === null ? { homeDir: null } : {}),
+    };
   }
   if (config.workflowLifecycle?.readOnly === true) result.workflowLifecycleReadOnly = true;
   if (config.maxTurnTokens !== undefined && Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;

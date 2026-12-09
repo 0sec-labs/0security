@@ -39,6 +39,20 @@ describe("workbench controller boundary", () => {
     expect(() => mapWorkbenchCliArguments(["automation", "run", "--inputs", "/operator/private/inputs.json"], "/operator/repo")).toThrow("outside");
     expect(() => mapWorkbenchCliArguments(["scan", "--target", "/operator/other"], "/operator/repo")).toThrow("outside");
   });
+  it("preserves operator instructions and a skill allowlist without host discovery paths", () => {
+    const operatorInstructions = { workspace: "Cite the approved source." };
+    expect(serializeWorkbenchConfig({
+      operatorInstructions,
+      skillDiscoveryOptions: () => ({ allowedSkillIds: ["web-server-config"], homeDir: "/operator/private-home" }),
+    }, "/operator/repo")).toEqual({
+      workspaceRoot: "/workspace", operatorInstructions, skillDiscoveryOptions: { allowedSkillIds: ["web-server-config"] },
+    });
+    expect(serializeWorkbenchConfig({
+      skillDiscoveryOptions: { allowedSkillIds: [], homeDir: null },
+    }, "/operator/repo")).toEqual({
+      workspaceRoot: "/workspace", skillDiscoveryOptions: { allowedSkillIds: [], homeDir: null },
+    });
+  });
   it("does not serialize host authentication or executable resources", () => {
     const config = { workspaceRoot: "/operator/repo", autonomyMode: "standard" as const, askOperator: async () => null };
     expect(serializeWorkbenchConfig(config, "/operator/repo")).toEqual({ workspaceRoot: "/workspace", autonomyMode: "standard" });
