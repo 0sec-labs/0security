@@ -73,7 +73,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
     && !options.resume && !options.rescan && !options.hotspotFollowUp
     && !options.force
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
-    && (!localScanner || ctx.sourceHead) && !(customMatchers && options.diff)
+    && (!localScanner || ctx.sourceHead)
     && !options.centralGuard);
 }
 
@@ -112,6 +112,10 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (localScanner || customMatchers) {
     if (localScanner && !prepass && ctx.options.prepass !== "off") return;
     const paths = selectionPaths();
+    if (customMatchers && ctx.options.diff) {
+      const changedPaths = new Set(ctx.scope);
+      if (!pinnedDiff || paths.length !== changedPaths.size || paths.some(path => !changedPaths.has(path))) return;
+    }
     const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies, known, pinnedPrepass,
