@@ -224,12 +224,15 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   process.once("SIGTERM", terminate);
   process.once("SIGHUP", hangup);
   let result: SmolvmWorkbenchResult;
+  const sourceVerification = command[0] === "findings" && command[1] === "verify"
+    && !args.some(arg => arg === "--live" || arg.startsWith("--live="));
   try {
     result = await runWorkbenchCli({
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
       assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
       network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
-      sourceManifest: command[0] === "scan" ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args) : undefined,
+      sourceManifest: command[0] === "scan" || sourceVerification
+        ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),
     });
   } finally {

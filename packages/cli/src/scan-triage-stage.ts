@@ -5,7 +5,7 @@
 import type { PrePassLeads } from "@0/engine/shared";
 import { estimateCost, withCompletionCap } from "@0/engine";
 import { getRates, hasKnownPricing } from "@0/engine/shared";
-import { readWorkbenchTriageSource } from "./workbench-pinned-source.js";
+import { readWorkbenchCommittedText } from "./workbench-pinned-source.js";
 import { readPinnedCommitText, type PinnedScanSource } from "./scan-pinned-source.js";
 import type { BatchedSetup } from "./scan-batched.js";
 import { MAX_PINNED_TRIAGE_BYTES, orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
@@ -151,7 +151,7 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   const head = input.head;
   const workbench = input.workbench;
   const readSource = input.readSource ?? (snapshot ? async () => snapshot
-    : workbench ? async (paths: readonly string[]) => readWorkbenchTriageSource(input.folder, workbench, paths, MAX_PINNED_TRIAGE_BYTES, workbench.ref)
+    : workbench ? async (paths: readonly string[]) => readWorkbenchCommittedText(input.folder, workbench, paths, MAX_PINNED_TRIAGE_BYTES, workbench.ref)
     : head ? (paths: readonly string[]) => readPinnedCommitText(input.folder, head, paths, MAX_PINNED_TRIAGE_BYTES) : undefined);
   const units = setup.batches.flatMap(batch => batch.units);
   let result;

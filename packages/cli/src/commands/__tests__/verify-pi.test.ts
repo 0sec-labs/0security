@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as workbench from "../../workbench-pinned-source.js";
 import { verifyOnPi } from "../verify-pi.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
@@ -256,3 +257,31 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
     rmSync(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+it.each([false, true])("uses workbench manifest evidence for an advisory verdict (source changed: %s)", async changed => {
+  const head = "c".repeat(40);
+  const revision = vi.spyOn(workbench, "workbenchSourceRevision").mockReturnValue({ head, paths: ["review.ts"] });
+  const read = vi.spyOn(workbench, "readWorkbenchCommittedText").mockReturnValue(new Map([["review.ts", "export const enabled = true;\n"]]));
+  const executeNative = vi.fn(async () => {
+    if (changed) read.mockImplementation(() => { throw new Error("source no longer matches manifest"); });
+    return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
+  });
+  const createRuntime = () => ({
+    resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini", resolvedProvider: () => "openai",
+    connectionIdentity: () => "test", outputTokenLimit: 2048, isAvailable: async () => true, executeNative,
+  });
+  try {
+    modelEnabled.mockReturnValue(true);
+    const result = await verifyOnPi({ folder: "/workspace", model: "gpt-4o-mini", budget: 0.3, timeoutMs: 5000, apply: true,
+      findings: [{ id: "one", path: "review.ts", title: "Check setting", description: "Confirm the setting.", category: "privacy", startLine: 1 }],
+    }, createRuntime as never);
+    expect(executeNative).toHaveBeenCalledOnce();
+    if (changed) {
+      expect(result).toMatchObject({ tokens: 110, error: expect.stringContaining("current pinned source") });
+      expect(result?.evidence).toBeUndefined();
+    } else {
+      expect(result?.evidence).toMatchObject({ head, lines: new Map([["review.ts", 1]]) });
+      expect(result?.evidence?.applyCurrent).toBeUndefined();
+    }
+  } finally { read.mockRestore(); revision.mockRestore(); }
+});

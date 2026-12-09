@@ -140,23 +140,23 @@ export function readWorkbenchSource(folder: string, paths: readonly string[], re
   } catch { return; }
 }
 
-/** Triage samples small excerpts across review batches, so apply its own aggregate read limit. */
-export function readWorkbenchTriageSource(
+/** Verify complete files against the admitted host manifest within a caller-supplied read limit. */
+export function readWorkbenchCommittedText(
   folder: string, revision: { head: string; base?: string }, paths: readonly string[], maxTotalBytes: number, ref?: string,
 ): ReadonlyMap<string, string> {
   const manifest = readManifest(folder, ref);
   const entries = manifest && manifestEntries(manifest);
   if (!entries || manifest.head !== revision.head || manifest.diff?.base !== revision.base) {
-    throw new Error("The workbench source manifest changed before triage.");
+    throw new Error("The workbench source manifest changed before the pinned read.");
   }
   const files = new Map<string, string>();
   let bytes = 0;
   for (const path of new Set(paths)) {
     const entry = entries.get(path);
     const content = entry && readManifestFile(folder, entry);
-    if (content === undefined) throw new Error("The workbench could not verify a source file for triage.");
+    if (content === undefined) throw new Error("The workbench could not verify a committed source file.");
     bytes += Buffer.byteLength(content);
-    if (bytes > maxTotalBytes) throw new Error("The workbench source exceeds the triage read limit.");
+    if (bytes > maxTotalBytes) throw new Error("The workbench source exceeds the pinned read limit.");
     files.set(path, content);
   }
   return files;

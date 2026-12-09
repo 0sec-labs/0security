@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { readFolderFile } from "./folder-files.js";
-import { captureWorkbenchSource, readWorkbenchPrDiff, readWorkbenchSource, readWorkbenchTriageSource, workbenchDiffPaths, workbenchSourceRevision } from "./workbench-pinned-source.js";
+import { captureWorkbenchSource, readWorkbenchPrDiff, readWorkbenchSource, readWorkbenchCommittedText, workbenchDiffPaths, workbenchSourceRevision } from "./workbench-pinned-source.js";
 
 vi.mock("@0/engine", async importOriginal => ({
   ...await importOriginal<typeof import("@0/engine")>(),
@@ -72,10 +72,10 @@ it("captures committed files in byte-bounded groups and publishes their verified
     expect(readWorkbenchSource("/workspace", ["a.ts"], undefined, true)?.files).toEqual([{ path: "a.ts", content: a }]);
     const paths = ["a.ts", "b.ts"];
     const revision = { head: manifest!.head };
-    expect(readWorkbenchTriageSource("/workspace", revision, paths, 128 * 1024)).toEqual(sources);
-    expect(() => readWorkbenchTriageSource("/workspace", revision, paths, 64 * 1024)).toThrow(/triage read limit/);
-    expect(() => readWorkbenchTriageSource("/workspace", { head: "f".repeat(40) }, paths, 128 * 1024)).toThrow(/manifest changed/);
+    expect(readWorkbenchCommittedText("/workspace", revision, paths, 128 * 1024)).toEqual(sources);
+    expect(() => readWorkbenchCommittedText("/workspace", revision, paths, 64 * 1024)).toThrow(/pinned read limit/);
+    expect(() => readWorkbenchCommittedText("/workspace", { head: "f".repeat(40) }, paths, 128 * 1024)).toThrow(/manifest changed/);
     sources.set("a.ts", "changed source");
-    expect(() => readWorkbenchTriageSource("/workspace", revision, paths, 128 * 1024)).toThrow(/could not verify/);
+    expect(() => readWorkbenchCommittedText("/workspace", revision, paths, 128 * 1024)).toThrow(/could not verify/);
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });

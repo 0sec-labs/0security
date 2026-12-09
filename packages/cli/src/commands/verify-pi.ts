@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { createNativeApiRuntime, isGitHubWorkflowPath, isIaCYamlPath, isReviewableGitHubWorkflow, isReviewableIaCYaml } from "@0/engine";
 import { blockJson, verifyPrompt, type VerifyPromptFinding } from "@0/engine/shared";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
+import { readWorkbenchCommittedText, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
 import { isContainerOrProxyConfig, isJavaBuildFile } from "./review-config-paths.js";
 
@@ -79,13 +80,30 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     blobs.set(path!, { oid: oid!, bytes });
   }
   if (paths.some(path => !blobs.has(path)) || (apply && blobs.size > MAX_APPLY_FILES)) return undefined;
-  const lines = new Map<string, number>();
-  const source = [];
-  const excerpts = new Map<string, SourceRange[]>();
+  const files = new Map<string, string>();
   for (const [path, blob] of blobs) {
     const bytes = await git(["cat-file", "blob", blob.oid]);
     if (bytes.length !== blob.bytes || bytes.includes(0)) return undefined;
-    const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
+    files.set(path, new TextDecoder("utf8", { fatal: true }).decode(bytes));
+  }
+  const evidence = encodeVerificationSource(files, claims, apply);
+  if (!evidence || !await clean() || await headBefore() !== head) return undefined;
+  const applyCurrent = apply ? () => {
+    if (signal.aborted) return false;
+    try {
+      const sync = (args: string[]) => execFileSync("git", gitArgs(args), { env, timeout: 2_000, maxBuffer: MAX_APPLY_SOURCE_BYTES + 1 });
+      return !sync(statusArgs).length && unchangedIndex(sync(indexArgs))
+        && sync(["rev-parse", "--verify", "HEAD^{commit}"]).toString("ascii").trim() === head;
+    } catch { return false; }
+  } : undefined;
+  return { head, ...evidence, applyCurrent, async isCurrent() { return await clean() && await headBefore() === head; } };
+}
+
+function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: readonly VerifyPromptFinding[], apply: boolean) {
+  const lines = new Map<string, number>();
+  const source = [];
+  const excerpts = new Map<string, SourceRange[]>();
+  for (const [path, text] of files) {
     if (isIaCYamlPath(path)) {
       const reviewable = isGitHubWorkflowPath(path) ? isReviewableGitHubWorkflow(text) : isReviewableIaCYaml(text);
       if (!reviewable) return undefined;
@@ -93,7 +111,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     const file = text ? text.replace(/\n$/u, "").split("\n") : [];
     lines.set(path, file.length);
     const full = file.map((line, index) => `${index + 1}: ${line}`).join("\n");
-    if (apply || Buffer.byteLength(full) <= SOURCE_LIMIT / blobs.size) {
+    if (apply || Buffer.byteLength(full) <= SOURCE_LIMIT / files.size) {
       source.push({ path, source: full });
       continue;
     }
@@ -113,16 +131,27 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     source.push({ path, source: [...visible].sort((a, b) => a - b).map(line => `${line}: ${file[line - 1]}`).join("\n") });
   }
   const encoded = blockJson(source);
-  if (Buffer.byteLength(encoded) > (apply ? MAX_APPLY_SOURCE_BYTES : SOURCE_LIMIT) || !await clean() || await headBefore() !== head) return undefined;
-  const applyCurrent = apply ? () => {
-    if (signal.aborted) return false;
-    try {
-      const sync = (args: string[]) => execFileSync("git", gitArgs(args), { env, timeout: 2_000, maxBuffer: MAX_APPLY_SOURCE_BYTES + 1 });
-      return !sync(statusArgs).length && unchangedIndex(sync(indexArgs))
-        && sync(["rev-parse", "--verify", "HEAD^{commit}"]).toString("ascii").trim() === head;
-    } catch { return false; }
-  } : undefined;
-  return { head, lines, excerpts, encoded, applyCurrent, async isCurrent() { return await clean() && await headBefore() === head; } };
+  if (Buffer.byteLength(encoded) > (apply ? MAX_APPLY_SOURCE_BYTES : SOURCE_LIMIT)) return undefined;
+  return { lines, excerpts, encoded };
+}
+type VerificationSnapshot = NonNullable<Awaited<ReturnType<typeof createSourceSnapshot>>>;
+
+function createWorkbenchVerificationSnapshot(
+  folder: string, claims: readonly VerifyPromptFinding[], revision: { head: string; base?: string }, signal: AbortSignal,
+): VerificationSnapshot | undefined {
+  if (signal.aborted) return;
+  const paths = [...new Set(claims.map(claim => claim.path!))];
+  const read = () => readWorkbenchCommittedText(folder, revision, paths, ADVISORY_BLOB_LIMIT);
+  try {
+    const files = read();
+    const evidence = encodeVerificationSource(files, claims, false);
+    if (!evidence) return;
+    return { head: revision.head, ...evidence, applyCurrent: undefined, async isCurrent() {
+      if (signal.aborted) return false;
+      const current = read();
+      return [...files].every(([path, text]) => current.get(path) === text);
+    } };
+  } catch { return; }
 }
 
 export async function verifyOnPi(input: {
@@ -134,7 +163,7 @@ export async function verifyOnPi(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, "source-and-config") }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
-  async function assess(snapshot: NonNullable<Awaited<ReturnType<typeof createSourceSnapshot>>>): Promise<PiVerificationOutcome | undefined> {
+  async function assess(snapshot: VerificationSnapshot): Promise<PiVerificationOutcome | undefined> {
     const claims = findings.map(finding => {
       const { path, startLine, endLine, ...claim } = finding;
       const lineCount = snapshot.lines.get(path!) ?? 0;
@@ -160,6 +189,11 @@ export async function verifyOnPi(input: {
     return { ...outcome, evidence: { head: snapshot.head, lines: snapshot.lines, ...(snapshot.excerpts.size ? { excerpts: snapshot.excerpts } : {}), ...(snapshot.applyCurrent ? { applyCurrent: snapshot.applyCurrent } : {}) } };
   }
 
+  const workbench = workbenchSourceRevision(input.folder);
+  if (workbench) {
+    const snapshot = createWorkbenchVerificationSnapshot(input.folder, findings, workbench, signal);
+    return snapshot ? assess(snapshot) : undefined;
+  }
   if (input.apply) {
     const full = await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined);
     if (full) {
