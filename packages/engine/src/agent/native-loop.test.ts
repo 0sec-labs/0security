@@ -1668,7 +1668,7 @@ it.each(["scoped catalog", "broader catalog", "mixed round"])("records validated
         scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!, ...(mode !== "scoped catalog" ? [systemToolDefinitions.bash!] : [])] },
       runtime, db, onFindingSaved,
     });
-    expect(hostLoop).toHaveBeenCalledTimes(mixedRound ? 0 : 1);
+    expect(hostLoop).toHaveBeenCalledOnce();
     expect(hostTool).toHaveBeenCalledTimes(mixedRound ? 2 : 0);
     expect(onFindingSaved).toHaveBeenCalledOnce();
     expect(state.findings).toEqual([expect.objectContaining({ title: claim.title })]);

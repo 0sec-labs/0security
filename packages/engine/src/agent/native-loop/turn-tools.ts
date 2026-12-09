@@ -1,4 +1,3 @@
-import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import { runPiHostTool } from "../../runtime/pi/host-tool.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
@@ -33,7 +32,7 @@ export interface TurnToolsHost {
   publishSavedFinding: ReturnType<typeof createFindingIngest>["publishSavedFinding"];
 }
 
-export function isPiDefensiveWorkerTool(name: string): boolean {
+function isPiDefensiveWorkerTool(name: string): boolean {
   return name === "finding" || name === "load_skill" || piCodeIndexReadSchemas.has(name);
 }
 
@@ -281,19 +280,7 @@ export function createTurnTools(host: TurnToolsHost) {
         for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected(block));
       },
     };
-    return {
-      piRound,
-      async execute() {
-        await runPiHostLoop({
-          prepareRound: async () => !executionSignal.aborted,
-          toolsForRound: () => piRound.tools,
-          request: async () => piRound.blocks,
-          finishRound: () => ({ action: "end" }),
-          signal: executionSignal, parameters: piRound.parameters, rejection: piRound.rejection, dispatch: piRound.dispatch,
-        });
-        await piRound.finish();
-      },
-    };
+    return { piRound };
   }
 
   return { prepareToolRound };

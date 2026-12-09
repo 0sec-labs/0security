@@ -26,7 +26,7 @@ import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
 import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
-import { createTurnTools, isPiDefensiveWorkerTool } from "./turn-tools.js";
+import { createTurnTools } from "./turn-tools.js";
 import { createTurnCompaction } from "./turn-compaction.js";
 import { createFindingIngest } from "./finding-ingest.js";
 import { persistSession } from "./run-support.js";
@@ -930,7 +930,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   refreshPackTools();
   const rounds = workerTurns();
-  if (defensiveReview && nativeTools.every(tool => isPiDefensiveWorkerTool(tool.name))) {
+  if (defensiveReview) {
     let active: ReturnType<typeof prepareToolRound>["piRound"];
     try {
       // The worker owns cancellation so it can persist results for skipped calls.
@@ -944,7 +944,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
               active = round.value.piRound;
               return true;
             }
-            await round.value.execute();
+            await round.value.execute?.();
           }
         },
         toolsForRound: () => active?.tools ?? [],
@@ -963,7 +963,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       await rounds.return(undefined);
     }
   } else {
-    for await (const round of rounds) await round.execute();
+    for await (const round of rounds) await round.execute?.();
   }
 
   // Sync final state
