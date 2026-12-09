@@ -1,4 +1,4 @@
-import { isPiConsoleWorkspaceCall } from "../../agent/tools/workspace-arguments.js";
+import { isPiConsoleWorkspaceCall, violatesWorkspaceToolSelection } from "../../agent/tools/workspace-arguments.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
 import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad } from "./pi-review-history.js";
@@ -1191,6 +1191,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal));
         } else if (canUsePiReviewTools && !advertisedTool && !coreSkill) {
           toolResult = { success: false, output: null, error: `Tool "${call.name}" is unavailable in this round.` };
+        } else if (canUsePiReviewTools && violatesWorkspaceToolSelection(call, advertisedTool)) {
+          toolResult = { success: false, output: null, error: "The workspace command or path is outside the offered allow-list." };
         } else {
           toolResult = canUsePiReviewTools ? await runDefensiveTool(() => dispatch(call)) : await dispatch(call);
         }

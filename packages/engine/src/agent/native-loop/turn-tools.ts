@@ -1,4 +1,4 @@
-import { hasListedPiWorkspaceReads, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { hasListedPiWorkspaceReads, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
@@ -82,7 +82,7 @@ export function createTurnTools(host: TurnToolsHost) {
     textContent: string,
     turnTelemetry: TurnTelemetry,
   ) {
-    const offeredNames = new Set(offeredTools.map(tool => tool.name));
+    const offeredByName = new Map(offeredTools.map(tool => [tool.name, tool]));
     const executeBlock = async (block: (typeof toolUseBlocks)[number], denied?: string) => {
       const call: ToolCall = { name: block.name, arguments: block.input };
       toolCalls.push(call);
@@ -122,7 +122,10 @@ export function createTurnTools(host: TurnToolsHost) {
       let dispatchError = denied;
       if (!dispatchError && defensiveReview) {
         if (executionSignal.aborted) dispatchError = "Tool call cancelled before dispatch.";
-        else if (!offeredNames.has(block.name)) dispatchError = "The tool is unavailable in this round.";
+        else if (!offeredByName.has(block.name)) dispatchError = "The tool is unavailable in this round.";
+        else if (violatesWorkspaceToolSelection(call, offeredByName.get(block.name))) {
+          dispatchError = "The workspace command or path is outside the offered allow-list.";
+        }
       }
       const toolResult: ToolResult = dispatchError
         ? { success: false, output: null, error: dispatchError }

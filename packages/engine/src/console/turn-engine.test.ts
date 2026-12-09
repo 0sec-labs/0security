@@ -1704,6 +1704,7 @@ describe("operator-approved workspace configuration", () => {
 
   it.each([
     { approved: true, mixed: false }, { approved: false, mixed: false },
+    { approved: true, mixed: true, mixedCommands: true },
     { approved: true, mixed: true }, { approved: false, mixed: true },
     { approved: true, mixed: false, quoted: true }, { approved: false, mixed: false, quoted: true },
     { approved: true, mixed: false, quoted: true, search: true },
@@ -1714,7 +1715,7 @@ describe("operator-approved workspace configuration", () => {
     { approved: false, mixed: true, quoted: true, stagedDiff: true },
     { approved: true, mixed: false, treeSize: true },
     { approved: false, mixed: false, treeSize: true },
-  ])("enforces a finite workspace read allow-list (approved=$approved, mixed catalog=$mixed, quoted=$quoted, search=$search, byte limit=$byteLimited, staged diff=$stagedDiff, tree size=$treeSize)", async ({ approved, mixed, quoted, search, byteLimited, stagedDiff, treeSize }) => {
+  ])("enforces a finite workspace read allow-list (approved=$approved, mixed catalog=$mixed, mixed commands=$mixedCommands, quoted=$quoted, search=$search, byte limit=$byteLimited, staged diff=$stagedDiff, tree size=$treeSize)", async ({ approved, mixed, mixedCommands, quoted, search, byteLimited, stagedDiff, treeSize }) => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-read-")));
     const path = quoted ? "rétention [EU] (draft).ts" : "retention.ts";
     writeFileSync(join(directory, path), "export const retentionDays = 30;\n");
@@ -1749,7 +1750,7 @@ describe("operator-approved workspace configuration", () => {
     const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
       refineObjective: false, approveTool, tools: [{
         name: "bash", description: "Read the retention configuration.",
-        parameters: { command: { type: "string", description: "Allowed read", enum: [command] },
+        parameters: { command: { type: "string", description: "Allowed read", enum: mixedCommands ? [command, "printf allowed"] : [command] },
           ...(search ? { timeout: { type: "number" as const, description: "Timeout" } } : {}) }, required: ["command"],
       }, ...(mixed ? [{ name: "load_skill", description: "Load a skill.",
         parameters: { skill_id: { type: "string" as const, description: "Skill ID" } } }] : [])] });
@@ -1757,7 +1758,7 @@ describe("operator-approved workspace configuration", () => {
       const outcome = await session.send("Read the retention configuration.");
       expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
       expect(dispatch.mock.calls.map(([call]) => call.id)).toEqual(mixed
-        ? ["allowed-read", "excluded-read", ...(search ? ["coerced-timeout", "unadvertised-argument"] : []), "compound-read"]
+        ? ["allowed-read", "excluded-read", ...(search ? ["coerced-timeout", "unadvertised-argument"] : []), ...(mixedCommands ? [] : ["compound-read"])]
         : []);
       expect(approveTool).toHaveBeenCalledOnce();
       expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 },

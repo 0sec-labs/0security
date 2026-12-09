@@ -54,6 +54,14 @@ export function hasListedPiWorkspaceEdits(schema: unknown): boolean {
   return !!paths?.length && paths.every(isListedWorkspaceEditPath);
 }
 
+/** The advertised command or path enum also binds calls handled by the host. */
+export function violatesWorkspaceToolSelection(call: ToolCall, definition: NativeToolDef | undefined): boolean {
+  const argument = call.name === "bash" ? "command" : call.name === "str_replace" ? "path" : undefined;
+  if (!argument) return false;
+  const allowed = listedValues(definition?.input_schema.properties[argument]);
+  return allowed !== undefined && !allowed.includes(call.arguments[argument]);
+}
+
 export function isPiConsoleWorkspaceCall(call: ToolCall, definition: NativeToolDef | undefined): boolean {
   const properties = definition?.input_schema.properties;
   if (call.name === "bash") return hasListedPiWorkspaceReads(properties?.command) || isPiWorkspaceRead(call);
