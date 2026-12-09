@@ -500,6 +500,7 @@ describe("bounded committed-source scan", () => {
         if (mode === "blocked") return { sourceReview: { version: 1, sessionId: "t1", state: "blocked", error: policyError } } as never;
         const state = path.endsWith("/start") ? (mode === "ineligible" ? "ineligible" : "running") : mode === "unresolved" ? "unresolved" : "complete";
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
+          ...(committedDiff ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
       f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },

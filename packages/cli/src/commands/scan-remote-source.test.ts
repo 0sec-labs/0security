@@ -80,6 +80,29 @@ it("reports a rejected provider identity without converting unknown usage to zer
   expect(deps.loadReport).not.toHaveBeenCalled();
 });
 
+it.each(["matching", "wrong base", "missing paths", "wrong paths"] as const)(
+  "settles plain diff receipts only when the revision and path selection match (%s)", async mode => {
+    const head = "a".repeat(40);
+    const base = "b".repeat(40);
+    const selection = { head, base, paths: ["retention.ts"], committedDiff: true as const };
+    const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: {
+      version: 1, state: "complete", sessionId: "session", head, base: mode === "wrong base" ? head : base, files: 1,
+      ...(mode === "missing paths" ? {} : { pathsDigest: sourceReviewPathsDigest(mode === "wrong paths" ? ["other.ts"] : selection.paths) }),
+      opened: 1, reportId: "0548c530-383d-4c4d-9875-000000000001",
+      usage: { costUsd: 0.01, inputTokens: 12, outputTokens: 3 },
+    } }));
+    const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+    const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn().mockResolvedValue({
+      scanStatus: "complete", sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+    }) };
+    const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1, { selection });
+    expect(result?.done.failed).toBe(mode !== "matching");
+    expect(result?.costUsd).toBe(mode === "matching" ? 0.01 : undefined);
+    expect(deps.loadReport).toHaveBeenCalledTimes(mode === "matching" ? 1 : 0);
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
 it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing report"])(
   "only exposes retryable failure for a verified attached receipt (%s)", async mode => {
     const selection = { head: "a".repeat(40), paths: ["retention.ts"] };
@@ -97,7 +120,7 @@ it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing rep
     const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport };
     const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1, { selection });
     expect(result?.failure).toEqual(mode === "verified" ? failure : undefined);
-    if (mode === "unresolved") {
+    if (mode === "unresolved" || mode === "wrong paths") {
       expect(result?.costUsd).toBeUndefined();
       expect(loadReport).not.toHaveBeenCalled();
     } else {

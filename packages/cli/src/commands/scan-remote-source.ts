@@ -204,13 +204,16 @@ export async function tryAttachedSourceReview(
     if (state?.state === "ineligible") break;
   }
   const operatorInterrupted = isInterrupted();
-  const report = state?.state === "complete" && state.reportId
+  const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
+    && (state.base === undefined ? !selection.committedDiff : state.base === selection.base)
+    && (state.pathsDigest === undefined ? !selection.committedDiff : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
+  const report = matchesSelection && state?.state === "complete" && state.reportId
     ? await ctx.deps.loadReport(client, state.reportId, AbortSignal.timeout(5_000)).catch(() => undefined) : undefined;
   const timedOut = Boolean(state?.timedOut || report?.scanStatus === "timed_out" || (cancelled && !operatorInterrupted));
   const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";
   const receipt = report?.sourceReview;
-  const measured = state?.state === "complete" ? state.usage : undefined;
+  const measured = matchesSelection && state?.state === "complete" ? state.usage : undefined;
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
@@ -225,7 +228,7 @@ export async function tryAttachedSourceReview(
       && JSON.stringify(receipt.prepass.tools) === JSON.stringify(scannerLeads.tools)))
     && (!(remoteWorkspace?.prepass || remoteBatchPrepass || pinnedPrepass) || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
-    && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))
+    && (!selection || (matchesSelection && receipt.base === selection.base))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
