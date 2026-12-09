@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { z } from "zod";
 import { readFolderFile } from "./folder-files.js";
-import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
+import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
 import { isContainerOrProxyConfig, isJavaBuildFile } from "./commands/review-source-paths.js";
@@ -55,16 +55,7 @@ export async function captureWorkbenchSource(
   }
   const head = diff?.head ?? await cleanPinnedHead(folder);
   if (!head) return;
-  if (options.sourceVerification) {
-    const candidates = await pinnedCommitFileSizes(folder, head).catch(() => undefined);
-    const selected = new Set(paths);
-    for (const [path, size] of candidates ?? []) {
-      if (size <= MAX_PINNED_SINGLE_FILE_BYTES && (isContainerOrProxyConfig(path) || isJavaBuildFile(path)) && !selected.has(path)) {
-        paths.push(path);
-      }
-    }
-  }
-  if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
+  if ((!paths.length && !options.sourceVerification) || paths.length > MAX_MANIFEST_FILES) return;
   const sizes = await pinnedCommitFileSizes(folder, head, new Set(paths)).catch(() => undefined);
   if (sizes?.size !== paths.length) return;
   const groups: string[][] = [];
@@ -97,8 +88,24 @@ export async function captureWorkbenchSource(
       if (patchBytes > MAX_MANIFEST_BYTES) return;
     }
   }
-  const candidate = manifestSchema.safeParse({ head, files,
-    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}) } } : {}) });
+  const manifest = { head, files,
+    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}) } } : {}) };
+  if (options.sourceVerification && !diff) {
+    const candidates = await pinnedCommitFileSizes(folder, head).catch(() => undefined);
+    const selected = new Set(paths);
+    const configs: WorkbenchSourceManifest["files"] = [];
+    for (const [path, size] of candidates ?? []) {
+      if (files.length + configs.length >= MAX_MANIFEST_FILES) break;
+      if (selected.has(path) || size > MAX_PINNED_SINGLE_FILE_BYTES
+        || (!isContainerOrProxyConfig(path) && !isJavaBuildFile(path))) continue;
+      const text = (await readPinnedCommitText(folder, head, [path], size).catch(() => undefined))?.get(path);
+      if (text !== undefined) configs.push({ path, digest: digest(text), bytes: size });
+    }
+    if (await cleanPinnedHead(folder) !== head) return;
+    const expanded = manifestSchema.safeParse({ ...manifest, files: [...files, ...configs] });
+    if (expanded.success && Buffer.byteLength(JSON.stringify(expanded.data)) <= MAX_MANIFEST_BYTES) return expanded.data;
+  }
+  const candidate = manifestSchema.safeParse(manifest);
   if (candidate.success && Buffer.byteLength(JSON.stringify(candidate.data)) <= MAX_MANIFEST_BYTES) return candidate.data;
 }
 

@@ -128,6 +128,7 @@ it("pins named proxy and build configuration for advisory verification", async (
     writeFileSync(join(folder, "httpd.conf"), apache);
     writeFileSync(join(folder, "pom.xml"), "<project/>\n");
     writeFileSync(join(folder, "unrelated.conf"), "sample = true\n");
+    writeFileSync(join(folder, "apache2.conf"), Buffer.from([0, 1, 2]));
     git("add", ".");
     git("commit", "-qm", "configuration");
     expect(await captureWorkbenchSource(folder)).toBeUndefined();
