@@ -95,6 +95,23 @@ const awsEnvSubset = (env: Readonly<NodeJS.ProcessEnv>): Record<string, string> 
 const resolveFallbacks = (env: Readonly<NodeJS.ProcessEnv>): Array<FallbackEntry & { credentials?: ApiProviderConnection }> =>
   getFallbackChain(env).map((entry) => ({ ...entry, credentials: resolveFailoverProvider(entry.provider, entry.model, env) }));
 
+const STALE_PREVIOUS_RESPONSE_RE =
+  /previous_response_not_found|invalid[^a-z0-9]*previous_response_id|previous_response_id[^a-z0-9]*(?:invalid|not found|expired|unknown)/i;
+
+/** True when a Responses/Codex error reports a rejected, missing, or expired `previous_response_id`. */
+export function isStalePreviousResponseError(message: string): boolean {
+  return STALE_PREVIOUS_RESPONSE_RE.test(message);
+}
+
+const OUTPUT_EVENT_TYPES = new Set<RoderServeEvent["type"]>([
+  "text_delta",
+  "reasoning_delta",
+  "reasoning_end",
+  "tool_call_start",
+  "tool_call_delta",
+  "tool_call_done",
+]);
+
 const errorResult = (start: number, error: string, extra?: Partial<NativeRuntimeResult>): NativeRuntimeResult => ({
   content: [{ type: "text", text: "" }], stopReason: "error", durationMs: Date.now() - start, error, ...extra,
 });
@@ -110,7 +127,7 @@ export class RoderRuntime implements Runtime, NativeRuntime {
   private codexAuthState?: ChatGptCodexAuthState;
   private fallbackChain: Array<FallbackEntry & { credentials?: ApiProviderConnection }> = [];
   private fallbackIndex = 0;
-  private readonly conversationId = randomUUID();
+  private conversationId = randomUUID();
   private reasoningEffort?: string;
   private readonly wasmCoreOverride?: RoderWasmCore;
   private readonly httpClientOverride?: RoderWasmHttpClient;
@@ -467,10 +484,18 @@ export class RoderRuntime implements Runtime, NativeRuntime {
   async executeNative(
     system: string, messages: NativeMessage[], tools: NativeToolDef[], callbacks?: NativeStreamCallbacks, signal?: AbortSignal,
   ): Promise<NativeRuntimeResult> {
+    let retriedStaleContinuation = false;
     const p = withRetryListener(callbacks?.onRetry, async () => {
       for (;;) {
-        const outcome = await this.executeAttempt(system, messages, tools, callbacks, signal);
-        if (outcome !== "failover") return outcome;
+        const outcome = await this.executeAttempt(system, messages, tools, callbacks, signal, !retriedStaleContinuation);
+        if (outcome === "failover") continue;
+        if (outcome === "retry_stale_continuation") {
+          retriedStaleContinuation = true;
+          this.conversationId = randomUUID();
+          callbacks?.onRetry?.({ reason: "provider_error", status: 400, delayMs: 0, attempt: 1, maxAttempts: 1 });
+          continue;
+        }
+        return outcome;
       }
     });
     this.inflightRequests.add(p);
@@ -509,7 +534,8 @@ export class RoderRuntime implements Runtime, NativeRuntime {
 
   private async executeAttempt(
     system: string, messages: NativeMessage[], tools: NativeToolDef[], callbacks?: NativeStreamCallbacks, signal?: AbortSignal,
-  ): Promise<NativeRuntimeResult | "failover"> {
+    allowStaleContinuationRetry = false,
+  ): Promise<NativeRuntimeResult | "failover" | "retry_stale_continuation"> {
     const start = Date.now();
     const timeoutMs = this.config.timeout || 120_000;
     if (this.fauxQueue) return this.executeFaux(start, timeoutMs, callbacks, signal);
@@ -586,8 +612,10 @@ export class RoderRuntime implements Runtime, NativeRuntime {
         aws_env: awsEnv, ...(codexAuth ? { codex_auth: codexAuth } : {}),
       };
 
+      let emittedOutput = false;
       const onEvent = (ev: RoderServeEvent): void => {
         armSafetyTimer(safetyDeadlineMs);
+        if (OUTPUT_EVENT_TYPES.has(ev.type)) emittedOutput = true;
         if (ev.type === "text_delta" && ev.text) callbacks?.onDelta?.("assistant_response", ev.text);
         else if (ev.type === "reasoning_delta" && ev.text) callbacks?.onDelta?.("reasoning", ev.text);
         else if (ev.type === "reasoning_end" && ev.text.trim()) callbacks?.onThinking?.(ev.text.trim());
@@ -602,7 +630,22 @@ export class RoderRuntime implements Runtime, NativeRuntime {
         if (!call.operatorAborted() && !signal?.aborted && !safetyTimedOut && this.tryFailover(terminal.reason)) return "failover";
         return errorResult(start, `${label} ${terminal.reason}`);
       }
-      if (terminal.type === "error") return this.mapErrorEvent(start, label, terminal, call.operatorAborted(), safetyTimedOut, redact);
+      if (terminal.type === "error") {
+        if (
+          allowStaleContinuationRetry &&
+          !emittedOutput &&
+          !call.operatorAborted() &&
+          !signal?.aborted &&
+          !safetyTimedOut &&
+          !terminal.cancelled &&
+          !terminal.timed_out &&
+          env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] !== "1" &&
+          isStalePreviousResponseError(terminal.message)
+        ) {
+          return "retry_stale_continuation";
+        }
+        return this.mapErrorEvent(start, label, terminal, call.operatorAborted(), safetyTimedOut, redact);
+      }
       if (call.operatorAborted()) return errorResult(start, `${label} request cancelled by operator`, { cancelled: true });
 
       const converted = fromRoderResult(terminal, target);

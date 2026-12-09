@@ -642,4 +642,161 @@ describe("RoderRuntime routes, guardrails, and review regression fixes", () => {
     expect(bedrockErr.error).not.toContain(awsSecret);
     expect(bedrockErr.error).not.toContain(awsSession);
   });
+
+  it("rotates conversationId and retries once on pre-output stale previous_response_id errors", async () => {
+    const validJwt =
+      "hdr." +
+      Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct_ws_retry" } })).toString(
+        "base64url",
+      ) +
+      ".sig";
+    const baseCfg = {
+      type: "api" as const,
+      timeout: 5_000,
+      provider: "chatgpt-codex" as const,
+      model: "gpt-6-luna",
+      env: {
+        ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+        ZERO_CHATGPT_ACCESS_TOKEN: validJwt,
+        ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "",
+      },
+    };
+
+    // 1. Pre-output Invalid `previous_response_id`. rotates session_id / prompt_cache_key and succeeds.
+    const seenSessionIds: Array<string | undefined> = [];
+    const retryNotices: unknown[] = [];
+    let attempt = 0;
+    const rtOk = new RoderRuntime(baseCfg, {
+      client: {
+        infer: vi.fn(async (req: RoderInferRequest) => {
+          seenSessionIds.push(req.session_id);
+          attempt++;
+          if (attempt === 1) {
+            return {
+              id: req.id,
+              type: "error" as const,
+              kind: "stream_error",
+              message: "Responses stream error (error): Invalid `previous_response_id`.",
+              retryable: false,
+              cancelled: false,
+              timed_out: false,
+            };
+          }
+          return {
+            id: req.id,
+            type: "done" as const,
+            content: [{ type: "text" as const, text: "recovered" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 3, cached_input_tokens: 0, cache_write_tokens: 0 },
+            duration_ms: 12,
+          };
+        }),
+      } as unknown as RoderClient,
+    });
+    const okRes = await rtOk.executeNative("sys", [userMsg("hi")], [], {
+      onRetry: (n) => retryNotices.push(n),
+    });
+    expect(okRes.stopReason).toBe("end_turn");
+    expect(okRes.content).toEqual([{ type: "text", text: "recovered" }]);
+    expect(seenSessionIds).toHaveLength(2);
+    expect(seenSessionIds[0]).toBeTruthy();
+    expect(seenSessionIds[1]).toBeTruthy();
+    expect(seenSessionIds[1]).not.toBe(seenSessionIds[0]);
+    expect(retryNotices).toHaveLength(1);
+
+    // 2. Does NOT retry once output has already streamed before the error.
+    let partialCalls = 0;
+    const rtPartial = new RoderRuntime(baseCfg, {
+      client: {
+        infer: vi.fn(async (req: RoderInferRequest, opts?: { onEvent?: (ev: unknown) => void }) => {
+          partialCalls++;
+          opts?.onEvent?.({ id: req.id, type: "text_delta", text: "partial" });
+          return {
+            id: req.id,
+            type: "error" as const,
+            kind: "stream_error",
+            message: "Responses stream error (error): Invalid `previous_response_id`.",
+            retryable: false,
+            cancelled: false,
+            timed_out: false,
+          };
+        }),
+      } as unknown as RoderClient,
+    });
+    const partialRes = await rtPartial.executeNative("sys", [userMsg("hi")], []);
+    expect(partialRes.stopReason).toBe("error");
+    expect(partialCalls).toBe(1);
+
+    // 3. Bounded to 1 retry (two consecutive stale errors fail cleanly).
+    let boundedCalls = 0;
+    const rtBounded = new RoderRuntime(baseCfg, {
+      client: {
+        infer: vi.fn(async (req: RoderInferRequest) => {
+          boundedCalls++;
+          return {
+            id: req.id,
+            type: "error" as const,
+            kind: "stream_error",
+            message: "previous_response_not_found",
+            retryable: false,
+            cancelled: false,
+            timed_out: false,
+          };
+        }),
+      } as unknown as RoderClient,
+    });
+    const boundedRes = await rtBounded.executeNative("sys", [userMsg("hi")], []);
+    expect(boundedRes.stopReason).toBe("error");
+    expect(boundedCalls).toBe(2);
+
+    // 4. Respects ZERO_REQUIRE_RETRY_SAFE_RECEIPT=1 (no automatic retry).
+    let receiptCalls = 0;
+    const rtReceipt = new RoderRuntime(
+      {
+        ...baseCfg,
+        env: { ...baseCfg.env, ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" },
+      },
+      {
+        client: {
+          infer: vi.fn(async (req: RoderInferRequest) => {
+            receiptCalls++;
+            return {
+              id: req.id,
+              type: "error" as const,
+              kind: "stream_error",
+              message: "Responses stream error (error): Invalid `previous_response_id`.",
+              retryable: false,
+              cancelled: false,
+              timed_out: false,
+            };
+          }),
+        } as unknown as RoderClient,
+      },
+    );
+    const receiptRes = await rtReceipt.executeNative("sys", [userMsg("hi")], []);
+    expect(receiptRes.stopReason).toBe("error");
+    expect(receiptCalls).toBe(1);
+
+    // 5. Does NOT retry safety refusals or unrelated errors.
+    let refusalCalls = 0;
+    const rtRefusal = new RoderRuntime(baseCfg, {
+      client: {
+        infer: vi.fn(async (req: RoderInferRequest) => {
+          refusalCalls++;
+          return {
+            id: req.id,
+            type: "error" as const,
+            kind: "api_error",
+            message: "This content was flagged for possible cybersecurity risk.",
+            retryable: false,
+            cancelled: false,
+            timed_out: false,
+          };
+        }),
+      } as unknown as RoderClient,
+    });
+    const refusalRes = await rtRefusal.executeNative("sys", [userMsg("hi")], []);
+    expect(refusalRes.stopReason).toBe("error");
+    expect(refusalCalls).toBe(1);
+  });
 });
