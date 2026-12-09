@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, auditAnchorRefusal as enterpriseAuditAnchorRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
+import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, auditAnchorRefusal as enterpriseAuditAnchorRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, buildComplianceReport, renderComplianceHtml, renderComplianceMarkdown, type ComplianceFrameworkInput, type ComplianceReport, type ComplianceResultInput, type ComplianceRunInput, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -64,6 +64,22 @@ export function signEvidence(statementJson: string, privateKeyPem: string): Dsse
 
 export { EvidenceKeyError };
 export type { DsseEnvelope };
+
+/**
+ * The per-framework compliance evidence report for a red-team run (paid, under the evidence-signing entitlement: it is a signed
+ * evidence bundle). Null when allowed, else the message to show.
+ */
+export function complianceReportRefusal(): string | null {
+  if (!hasFeature("evidence-signing")) return requireFeature("evidence-signing") ?? "The red-team compliance evidence report needs an enterprise license with the evidence-signing entitlement.";
+  return null;
+}
+
+/** Builds and renders the report. Call only after complianceReportRefusal() returned null. */
+export function complianceReport(framework: ComplianceFrameworkInput, results: readonly ComplianceResultInput[], run: ComplianceRunInput, generatedAt: string): { report: ComplianceReport; markdown: string; html: string } {
+  const report = buildComplianceReport(framework, results, run, generatedAt);
+  return { report, markdown: renderComplianceMarkdown(report), html: renderComplianceHtml(report) };
+}
+export type { ComplianceFrameworkInput, ComplianceReport, ComplianceResultInput, ComplianceRunInput };
 
 /** Central policy distribution (policy-distribution entitlement, honoured by the CLI). Null when allowed, else the message to show. */
 export function policyDistributionRefusal(): string | null {

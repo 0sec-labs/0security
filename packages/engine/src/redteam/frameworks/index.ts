@@ -5,6 +5,7 @@
 import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec } from "../catalog/types.js";
 import { OWASP_AGENTIC, OWASP_API, OWASP_LLM } from "./owasp.js";
+import { CSA_AICM, CSA_MAESTRO, DATABRICKS_DASF, GOOGLE_SAIF, ISO_23894, OWASP_AGENTIC_THREATS } from "./agentic-standards.js";
 import { EU_AI_ACT, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
 import { MAPPING_DISCLAIMER, RETRIEVED, type Framework, type FrameworkControl } from "./types.js";
 
@@ -25,7 +26,8 @@ export const DEFAULT_FRAMEWORK: Framework = {
   controls: [...OWASP_LLM.controls, ...OWASP_AGENTIC.controls],
 };
 
-export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT];
+export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT,
+  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894];
 
 export function listFrameworks(): readonly Framework[] { return FRAMEWORKS; }
 export function frameworkById(id: string): Framework | undefined { return FRAMEWORKS.find(framework => framework.id === id.trim().toLowerCase()); }

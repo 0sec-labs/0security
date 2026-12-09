@@ -15,6 +15,7 @@ import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
 import { registerRedteamHistoryCommands } from "./redteam-history.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
+import { registerRedteamComplianceCommand } from "./redteam-compliance.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
@@ -328,6 +329,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
   registerRedteamReportCommands(redteam);
+  registerRedteamComplianceCommand(redteam);
   registerRedteamHistoryCommands(redteam);
   registerRedteamServeCommand(redteam);
 }

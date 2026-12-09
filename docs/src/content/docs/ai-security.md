@@ -243,6 +243,21 @@ Beside OWASP and ATLAS, each test is mapped to controls of three standards, each
 
 `redteam list frameworks --framework eu:ai-act` shows the controls and gaps, and the same ids work in `frameworks:` of the config and in `redteam generate --framework`.
 
+### Agentic threat models and control catalogues
+
+These presets select and report coverage the same way; they are not added to the per-test report mapping above.
+
+| `--framework` / `frameworks` | Controls used | Level |
+| --- | --- | --- |
+| `owasp:agentic-threats` | T1 to T17 | OWASP Agentic AI Threats and Mitigations 1.1 (December 2025). A different list from the Agentic Top 10 (`owasp:agentic`). |
+| `csa:maestro` | L1 to L7 | The seven MAESTRO layers. |
+| `csa:aicm` | 18 domains, such as AIS, IAM, MDS, STA | CSA AI Controls Matrix v1.1 at domain level; the control spreadsheet was not read, so no control id such as MDS-01 is used. |
+| `google:saif` | The 15 SAIF risks, by title | SAIF gives no ids, so `google:saif:PromptInjection` matches by title. |
+| `databricks:dasf` | 9.1 to 9.13, 10.1 to 10.6, 13.1 to 13.35 | Model serving risks of DASF 2.0 and the agentic extension; other components are out of scope for an agent run. |
+| `iso:23894` | Clauses 4, 5 and 6.2 to 6.7 | Paywalled; clause titles from the publisher sample. Only risk identification (6.4.2) has tests mapped. |
+
+Governance and infrastructure controls a run cannot evidence are listed as gaps with a reason. The Colorado AI Act is not a preset: its 2024 text was amended and, by several accounts, replaced in 2026, and the current statute could not be confirmed.
+
 ### Drill-down
 
 The HTML nests collapsible sections with no script and no external request: area, then test, then each failing run with its payload, strategy, reply excerpt (or recorded calls), the judge verdict and the suggested fix. Failing items are open; clear and inconclusive runs are a single line each. Payloads are cut at 1500 characters and excerpts at 1200 (the result file keeps the full text), and the existing masking of credential-like text and control characters applies.

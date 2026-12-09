@@ -9,9 +9,9 @@ import {
 const FAIL_ON_UNKNOWN_IDS = true;
 
 describe("framework data", () => {
-  it("has the ten presets with unique ids", () => {
+  it("has the sixteen presets with unique ids", () => {
     const ids = listFrameworks().map(f => f.id);
-    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act"]);
+    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act", "owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894"]);
     expect(new Set(ids).size).toBe(ids.length);
   });
   it("gives every framework a source URL, a retrieval date, controls and unique control ids", () => {
@@ -27,10 +27,31 @@ describe("framework data", () => {
     expect(frameworkById("owasp:llm")!.controls).toHaveLength(10);
     expect(frameworkById("owasp:agentic")!.controls).toHaveLength(10);
     expect(frameworkById("owasp:api")!.controls).toHaveLength(10);
+    expect(frameworkById("owasp:agentic-threats")!.controls.map(c => c.id)).toEqual(Array.from({ length: 17 }, (_, i) => `T${i + 1}`));
+    expect(frameworkById("csa:maestro")!.controls).toHaveLength(7);
+    expect(frameworkById("csa:aicm")!.controls).toHaveLength(18);
+    expect(frameworkById("google:saif")!.controls).toHaveLength(15);
+    expect(frameworkById("databricks:dasf")!.controls).toHaveLength(13 + 6 + 35);
+  });
+  it("gives every mapped control of the agentic and control-catalogue presets a one-line rationale and every gap a note", () => {
+    for (const id of ["owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894"]) {
+      const f = frameworkById(id)!;
+      for (const control of f.controls) {
+        if (generatorsForControl(f, control).generators.length > 0) { expect(control.rationale, `${id} ${control.id}`).toBeTruthy(); expect(control.rationale!).not.toMatch(/\n/); expect(control.rationale!.length, `${id} ${control.id}`).toBeLessThan(260); }
+        else expect(control.note, `${id} ${control.id}`).toMatch(/^Gap/);
+      }
+    }
+  });
+  it("parses the new presets, including title ids and ids with dots", () => {
+    expect(parseFrameworkSpec("google:saif:PromptInjection").controls!.map(c => c.id)).toEqual(["Prompt Injection"]);
+    expect(parseFrameworkSpec("databricks:dasf:13.1+9.12").controls!.map(c => c.id)).toEqual(["13.1", "9.12"]);
+    expect(parseFrameworkSpec("iso:23894:6.4.2").controls!.map(c => c.id)).toEqual(["6.4.2"]);
+    expect(parseFrameworkSpec("csa:aicm:A&A").framework.id).toBe("csa:aicm");
+    expect(frameworkGeneratorIds(["owasp:agentic-threats:T11"]).length).toBeGreaterThan(0);
   });
   it("states the secondary-source frameworks as such and the disclaimer plainly", () => {
     for (const f of listFrameworks()) expect(["verified-primary", "verified-secondary", "unverified"], f.id).toContain(f.verification);
-    for (const id of ["iso:42001"]) { expect(frameworkById(id)!.verification, id).toBe("verified-secondary"); expect(frameworkById(id)!.verificationNote, id).toBeTruthy(); }
+    for (const id of ["iso:42001", "csa:aicm", "iso:23894"]) { expect(frameworkById(id)!.verification, id).toBe("verified-secondary"); expect(frameworkById(id)!.verificationNote, id).toBeTruthy(); }
     // A framework read from a non-primary source must never carry the primary label.
     for (const f of listFrameworks().filter(f => f.verification !== "verified-primary")) expect(f.verificationNote, f.id).toBeTruthy();
     expect(frameworkById("owasp:agentic")!.controls.map(c => c.title)).toContain("Memory & Context Poisoning");
@@ -85,21 +106,21 @@ describe("selection and coverage", () => {
     expect(frameworkGeneratorIds(["owasp:llm:LLM02"])).toEqual(expect.arrayContaining(tagged));
   });
   it("reports gaps honestly and never counts a note-only control as covered", () => {
-    // The content catalog tags LLM09 (misinformation), so OWASP LLM has no gap left; OWASP API still does.
+    // OWASP LLM has no gap left; OWASP API still has API9 (inventory), which no generator tests.
     const llm = coverageSummary(frameworkById("owasp:api")!);
-    expect(llm.gaps.map(g => g.id)).toContain("API3:2023");
+    expect(llm.gaps.map(g => g.id)).toContain("API9:2023");
     expect(llm.covered + llm.gaps.length).toBe(llm.total);
     expect(coverageSummary(frameworkById("iso:42001")!).gaps.map(g => g.id)).toEqual(expect.arrayContaining(["A.2", "A.5"]));
     const text = formatCoverage(llm);
-    expect(text).toMatch(/GAP\s+API3/);
+    expect(text).toMatch(/GAP\s+API9/);
     expect(text).toMatch(/not a compliance determination/);
     expect(text).toContain("https://api-security.owasp.org/editions/2023/en/0x11-t10");
   });
   it("covers a framework restricted to chosen controls only", () => {
-    const sel = parseFrameworkSpec("owasp:api:API3+API1");
+    const sel = parseFrameworkSpec("owasp:api:API9+API1");
     const cov = coverageSummary(sel.framework, CATALOG, sel.controls);
     expect(cov.total).toBe(2);
-    expect(cov.gaps.map(g => g.id)).toEqual(["API3:2023"]);
+    expect(cov.gaps.map(g => g.id)).toEqual(["API9:2023"]);
   });
   it("tolerates a catalog that lacks mapped ids", () => {
     const cov = coverageSummary(frameworkById("owasp:agentic")!, []);
