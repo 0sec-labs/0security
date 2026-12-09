@@ -62,11 +62,15 @@ export function violatesWorkspaceToolSelection(call: ToolCall, definition: Nativ
   return allowed !== undefined && !allowed.includes(call.arguments[argument]);
 }
 
+export function hasPiConsoleWorkspaceEditSchema(schema: unknown): boolean {
+  return hasListedPiWorkspaceEdits(schema) || (listedValues(schema) === undefined
+    && !!schema && typeof schema === "object" && "type" in schema && schema.type === "string");
+}
+
 export function isPiConsoleWorkspaceCall(call: ToolCall, definition: NativeToolDef | undefined): boolean {
   const properties = definition?.input_schema.properties;
   if (call.name === "bash") return hasListedPiWorkspaceReads(properties?.command) || isPiWorkspaceRead(call);
-  return call.name === "str_replace" && (hasListedPiWorkspaceEdits(properties?.path)
-    || (listedValues(properties?.path) === undefined && isListedWorkspaceEditPath(call.arguments.path)));
+  return call.name === "str_replace" && hasPiConsoleWorkspaceEditSchema(properties?.path);
 }
 
 export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDef): boolean {
@@ -87,7 +91,8 @@ export function validPiWorkspaceEdit(block: NativeCall, definition: NativeToolDe
   const { path, old_string, new_string, replace_all } = block.input;
   const properties = definition.input_schema.properties;
   const paths = workspaceEditPaths(definition);
-  return isListedWorkspaceEditPath(path) && (paths === undefined || paths.includes(path))
+  return typeof path === "string" && path.trim().length > 0
+    && (paths === undefined || (isListedWorkspaceEditPath(path) && paths.includes(path)))
     && typeof old_string === "string" && typeof new_string === "string"
     && (replace_all === undefined || typeof replace_all === "boolean")
     && Object.keys(block.input).every(key => Object.hasOwn(properties, key)

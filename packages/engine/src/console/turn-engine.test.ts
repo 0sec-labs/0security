@@ -1790,8 +1790,12 @@ describe("operator-approved workspace configuration", () => {
     { approved: true, mixed: false }, { approved: false, mixed: false },
     { approved: true, mixed: true }, { approved: false, mixed: true },
     { approved: true, mixed: true, unlisted: true }, { approved: false, mixed: true, unlisted: true },
+    { approved: true, mixed: false, unlisted: true }, { approved: false, mixed: false, unlisted: true },
   ])("checks defensive edits through Pi (approved=$approved, mixed catalog=$mixed, unlisted=$unlisted)", async ({ approved, mixed, unlisted }) => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-edit-")));
+    const fixture = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-edit-")));
+    const directory = join(fixture, "workspace");
+    mkdirSync(directory);
+    const outsidePath = join(fixture, "outside.ts");
     const listedPath = "rétention [EU] (draft).ts";
     const allowedPath = join(directory, listedPath);
     const excludedPath = join(directory, "other.ts");
@@ -1799,13 +1803,15 @@ describe("operator-approved workspace configuration", () => {
     const newText = "export const retentionDays = 30;";
     writeFileSync(allowedPath, oldText);
     writeFileSync(excludedPath, oldText);
+    writeFileSync(outsidePath, oldText);
     const edit = (id: string, path: string) => ({
       type: "tool_use" as const, id, name: "str_replace", input: { path, old_string: oldText, new_string: newText },
     });
-    const bulkEdit = edit("unadvertised-bulk-edit", listedPath);
+    const editPath = unlisted ? allowedPath : listedPath;
+    const bulkEdit = edit("unadvertised-bulk-edit", editPath);
     const runtime = new ScriptedRuntime([
       { content: [{ ...bulkEdit, input: { ...bulkEdit.input, replace_all: true } },
-        edit("allowed-edit", listedPath), ...(unlisted ? [] : [edit("excluded-edit", "other.ts")])],
+        edit("allowed-edit", editPath), edit("excluded-edit", unlisted ? outsidePath : "other.ts")],
         stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
       endTurn("Done."),
     ]);
@@ -1825,26 +1831,27 @@ describe("operator-approved workspace configuration", () => {
     try {
       const outcome = await session.send("Reduce the configured retention period.");
       expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
-      expect(dispatch).toHaveBeenCalledTimes(mixed ? (unlisted ? 2 : 3) : 0);
-      expect(approveTool).toHaveBeenCalledOnce();
+      expect(dispatch).toHaveBeenCalledTimes(mixed ? 3 : 0);
+      expect(approveTool).toHaveBeenCalledTimes(unlisted ? 2 : 1);
       expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 } });
       expect(outcome.toolCalls).toMatchObject([
-        { call: { arguments: { path: listedPath, replace_all: true } }, result: { success: false } },
-        { call: { arguments: { path: listedPath } }, result: { success: approved } },
-        ...(unlisted ? [] : [{ call: { arguments: { path: "other.ts" } }, result: { success: false } }]),
+        { call: { arguments: { path: editPath, replace_all: true } }, result: { success: false } },
+        { call: { arguments: { path: editPath } }, result: { success: approved } },
+        { call: { arguments: { path: unlisted ? outsidePath : "other.ts" } }, result: { success: false } },
       ]);
       expect(readFileSync(allowedPath, "utf8")).toBe(approved ? newText : oldText);
       expect(readFileSync(excludedPath, "utf8")).toBe(oldText);
+      expect(readFileSync(outsidePath, "utf8")).toBe(oldText);
       expect(session.exportCheckpoint().messages.at(-2)?.content).toMatchObject([
         { type: "tool_result", tool_use_id: "unadvertised-bulk-edit", is_error: true },
         { type: "tool_result", tool_use_id: "allowed-edit" },
-        ...(unlisted ? [] : [{ type: "tool_result", tool_use_id: "excluded-edit", is_error: true }]),
+        { type: "tool_result", tool_use_id: "excluded-edit", is_error: true },
       ]);
     } finally {
       scheduler.mockRestore();
       dispatch.mockRestore();
       await session.cleanup();
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(fixture, { recursive: true, force: true });
     }
   });
 
