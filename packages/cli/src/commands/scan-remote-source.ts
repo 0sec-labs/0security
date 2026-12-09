@@ -1,7 +1,7 @@
 import type { PolicyEntry, PrePassLeads, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
-import { ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
@@ -118,14 +118,25 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 export async function tryAttachedSourceReview(
   client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { signal: dispatchSignal, retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
-  if (engineRules && !await client.supportsCapability?.(ENGINE_RULES_CAPABILITY)) return;
-  if (remoteScanners && !await client.supportsCapability?.(REMOTE_SCANNERS_CAPABILITY)) return;
-  if (scannerLeads && !await client.supportsCapability?.(SCANNER_LEADS_CAPABILITY)) return;
-  if (pinnedPrepass && !await client.supportsCapability?.(PINNED_PREPASS_CAPABILITY)) return;
-  if (context?.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) return;
-  if (policies?.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) return;
-  if (remoteWorkspace?.repositoryContext && !await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)) return;
+  const requiredCapabilities = [
+    remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY,
+    ...(remoteBatch && selection?.base ? [REMOTE_BATCH_DIFF_CAPABILITY] : []),
+    ...(engineRules ? [ENGINE_RULES_CAPABILITY] : []),
+    ...(remoteScanners ? [REMOTE_SCANNERS_CAPABILITY] : []),
+    ...(scannerLeads ? [SCANNER_LEADS_CAPABILITY] : []),
+    ...(remoteBatchPrepass ? [REMOTE_PREPASS_CAPABILITY] : []),
+    ...(pinnedPrepass ? [PINNED_PREPASS_CAPABILITY] : []),
+    ...(context?.length ? [SOURCE_CONTEXT_CAPABILITY] : []),
+    ...(policies?.length ? [SOURCE_POLICY_CAPABILITY] : []),
+    ...(remoteWorkspace?.repositoryContext ? [REPOSITORY_CONTEXT_CAPABILITY] : []),
+    ...(inferenceCapUsd !== undefined ? [ATTACHED_BATCH_CAP_CAPABILITY] : []),
+  ];
+  for (const capability of requiredCapabilities) {
+    if (!await client.supportsCapability?.(capability)) {
+      onDefinitiveIneligible?.();
+      return;
+    }
+  }
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const isInterrupted = () => dispatchSignal?.aborted === true || ctx.interrupt?.requested() === true;

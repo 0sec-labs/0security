@@ -3,7 +3,7 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-pr", "cancelled at reservation"] as const)(
+it.each(["engine-only", "mirrored-pr", "cancelled at reservation", "lost inference cap"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
@@ -17,7 +17,12 @@ it.each(["engine-only", "mirrored-pr", "cancelled at reservation"] as const)(
       head, ...diff, files: 1, opened: 1, reportId, usage: { inputTokens: 10, outputTokens: 2, costUsd: 0.02 } } };
     throw new Error(`Unexpected request ${path}`);
   });
-  const client = { request, supportsCapability: async () => true, attachedEngineId: async () => "fixture-engine", dispose() {} };
+  let capChecks = 0;
+  const client = { request,
+    supportsCapability: async (capability: string) =>
+      mode !== "lost inference cap" || capability !== "source-review-batch-cap-v1" || ++capChecks === 1,
+    attachedEngineId: async () => "fixture-engine", dispose() {},
+  };
   const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
     openClient: async () => client, remoteOnly: !base, options: { prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
@@ -42,6 +47,11 @@ it.each(["engine-only", "mirrored-pr", "cancelled at reservation"] as const)(
   if (mode === "cancelled at reservation") {
     expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
     expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], timedOut: false, error: "The batch stopped before remote dispatch." });
+    return;
+  }
+  if (mode === "lost inference cap") {
+    expect(calls.some(([, path]) => path.endsWith("/start"))).toBe(false);
+    expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], error: "The engine declined the pinned batch before inference." });
     return;
   }
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
