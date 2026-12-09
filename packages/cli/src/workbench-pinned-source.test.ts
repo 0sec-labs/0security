@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { readFolderFile } from "./folder-files.js";
-import { captureWorkbenchSource, readWorkbenchPrDiff, readWorkbenchSource, readWorkbenchCommittedText, workbenchDiffPaths, workbenchSourceRevision } from "./workbench-pinned-source.js";
+import { captureWorkbenchSource, readWorkbenchPrDiff, readWorkbenchSource, readWorkbenchCommittedText, workbenchDiffPaths, workbenchEmptyPrRevision, workbenchSourceRevision } from "./workbench-pinned-source.js";
 
 vi.mock("@0/engine", async importOriginal => ({
   ...await importOriginal<typeof import("@0/engine")>(),
@@ -103,6 +103,16 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
     expect(readWorkbenchPrDiff("/workspace", source!, base)).toMatchObject({
       head, base, files: [{ path: "app.ts", patch: expect.stringContaining("-export const removed = true;"), addedLines: [[2, 2]] }],
     });
+
+    git("rm", "app.ts");
+    git("commit", "-qm", "remove source");
+    const deletionHead = git("rev-parse", "HEAD");
+    const deleted = await captureWorkbenchSource(folder, ["--skill", "pr-diff-review", "--diff", head]);
+    expect(deleted).toEqual({ head: deletionHead, diff: { ref: head, base: head, partialPr: true }, files: [] });
+    vi.mocked(readFolderFile).mockReturnValue(JSON.stringify(deleted));
+    expect(workbenchDiffPaths("/workspace", head)).toEqual([]);
+    expect(workbenchEmptyPrRevision("/workspace", head)).toEqual({ head: deletionHead, base: head, partialPr: true });
+    expect(workbenchEmptyPrRevision("/workspace", base)).toBeUndefined();
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

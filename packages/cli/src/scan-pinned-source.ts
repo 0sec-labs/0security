@@ -68,7 +68,7 @@ export async function cleanPinnedHead(folder: string): Promise<string | undefine
 }
 
 /** Resolve the engine's ref and changed source paths before capturing either commit. */
-export async function resolvePinnedSourceDiff(folder: string, ref: string, options: { allChanges?: boolean; allowUnrelatedChanges?: boolean } = {}): Promise<{ head: string; base: string; paths: string[] } | undefined> {
+export async function resolvePinnedSourceDiff(folder: string, ref: string, options: { allChanges?: boolean; onlyDeletions?: boolean; allowUnrelatedChanges?: boolean } = {}): Promise<{ head: string; base: string; paths: string[] } | undefined> {
   try {
     const { run, resolve } = pinnedGit(folder);
     if (decode(await run("rev-parse", "--show-prefix")).trim()) return;
@@ -77,8 +77,9 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string, optio
     const head = await resolve("HEAD");
     const base = await resolve(ref);
     if (!SHA.test(head) || !SHA.test(base)) return;
-    const paths = options.allChanges
-      ? decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", base, head, "--")).split("\0").filter(Boolean)
+    const paths = options.allChanges || options.onlyDeletions
+      ? decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only",
+        ...(options.onlyDeletions ? ["--diff-filter=D"] : []), "-z", base, head, "--")).split("\0").filter(Boolean)
       : await changedSources(run, base, head);
     const statusMatches = (status: string) => status.split("\0").every(entry =>
       !entry || (options.allowUnrelatedChanges && unrelatedStatusEntry(entry, paths)));

@@ -14,11 +14,13 @@ const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const manifestSchema = z.object({
   head: sha,
   diff: z.object({ ref: z.string().min(1).max(256), base: sha,
+    partialPr: z.literal(true).optional(),
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
       addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_MANIFEST_FILES).optional(),
   }).strict().optional(),
   files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative().max(MAX_PINNED_SINGLE_FILE_BYTES).optional() }).strict()).max(MAX_MANIFEST_FILES),
-}).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined);
+}).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined)
+  .refine(manifest => !manifest.diff?.partialPr || (manifest.files.length === 0 && manifest.diff.prFiles === undefined));
 export const validateWorkbenchSource = (value: unknown) => manifestSchema.parse(value);
 export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
 
@@ -39,7 +41,15 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
   if (ref && !diff) return;
   if (diff && ref && !diff.paths.length) return { head: diff.head, diff: { ref, base: diff.base }, files: [] };
   const paths = reviewScopeFiles(folder, diff?.paths);
-  if (diff && paths.length !== diff.paths.length) return;
+  if (diff && paths.length !== diff.paths.length) {
+    if (pr && ref && !paths.length) {
+      const deleted = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true });
+      if (deleted?.head === diff.head && deleted.base === diff.base && deleted.paths.length === diff.paths.length) {
+        return { head: diff.head, diff: { ref, base: diff.base, partialPr: true }, files: [] };
+      }
+    }
+    return;
+  }
   if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
   const head = diff?.head ?? await cleanPinnedHead(folder);
   if (!head) return;
@@ -95,6 +105,12 @@ export function workbenchSourceRevision(folder: string, ref?: string) {
   const sizes = new Map(manifest.files.flatMap(file => file.bytes === undefined ? [] : [[file.path, file.bytes] as const]));
   return { head: manifest.head, base: manifest.diff?.base, paths: manifest.files.map(file => file.path),
     ...(sizes.size === manifest.files.length ? { sizes } : {}) };
+}
+
+export function workbenchEmptyPrRevision(folder: string, ref: string) {
+  const manifest = readManifest(folder, ref);
+  if (!manifest?.diff || manifest.files.length) return;
+  return { head: manifest.head, base: manifest.diff.base, partialPr: manifest.diff.partialPr };
 }
 
 export function workbenchDiffPaths(folder: string, ref: string): string[] | undefined {

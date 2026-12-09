@@ -968,8 +968,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       if (!scope.length && options.resume === undefined) {
         // Preserve the empty report even when Git's head-side filter omitted a deletion.
         const pr = options.skill === "pr-diff-review";
-        const pinned = pr ? await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
-        const missingHeadSelection = pr && (!pinned || pinned.paths.length > 0);
+        const pinned = pr && resolved.folder === "/workspace"
+          ? (await import("../workbench-pinned-source.js")).workbenchEmptyPrRevision(resolved.folder, options.diff)
+          : undefined;
+        const local = pr && !pinned ? await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
+        const revision = pinned ?? (local && { head: local.head, base: local.base, partialPr: local.paths.length > 0 });
+        const missingHeadSelection = pr && (!revision || revision.partialPr);
         const summary = missingHeadSelection
           ? `No head-side files were selected from ${options.diff}, so nothing was scanned.`
           : `No files differ from ${options.diff}, so nothing was scanned.`;
@@ -978,8 +982,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
         const outcome: ScanOutcome = {
           target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
           budgetUsd: budget, budgetExhausted: false, failed: false, summary,
-          ...(pinned ? { costUsd: 0, sourceReview: { runner: "pi", head: pinned.head, base: pinned.base,
-            files: 0, reviewed: 0, ...(pinned.paths.length ? { partialPr: true } : {}) } } : {}),
+          ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
+            files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
         };
         await writeReport(outcome, [], empty, "0-scan-empty", options, deps);
         return;
