@@ -1,4 +1,6 @@
-import type { NativeContentBlock } from "../../runtime/types.js";
+import { piCodeIndexReadSchemas } from "../tools/code-index.js";
+import { runPiHostTool } from "../../runtime/pi/host-tool.js";
+import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
 import type { ToolExecutor } from "../tools.js";
 import { features } from "../../config/features.js";
@@ -20,6 +22,7 @@ type TurnTelemetry = Parameters<NonNullable<NativeAgentLoopOptions["onTurn"]>>[4
  */
 export interface TurnToolsHost {
   state: NativeAgentState;
+  defensiveReview: boolean;
   onToolUpdate: NativeAgentLoopOptions["onToolUpdate"];
   executor: ToolExecutor;
   executionSignal: AbortSignal;
@@ -31,13 +34,14 @@ export interface TurnToolsHost {
 
 export function createTurnTools(host: TurnToolsHost) {
   const {
-    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
+    state, defensiveReview, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   } = host;
 
   /** One turn's tool calls, run serially in model order; results are appended to the passed collections. */
   async function executeToolCalls(
     toolUseBlocks: Extract<NativeContentBlock, { type: "tool_use" }>[],
+    offeredTools: readonly NativeToolDef[],
     toolCalls: ToolCall[],
     toolResults: ToolResult[],
     toolResultBlocks: NativeContentBlock[],
@@ -84,8 +88,17 @@ export function createTurnTools(host: TurnToolsHost) {
           callId: block.id,
         });
 
-        const execution = executor.execute(call, { correlationId, signal: executionSignal })
-          .then((toolResult) => ({ toolResult, toolEndedAt: Date.now() }));
+        const dispatch = () => executor.execute(call, { correlationId, signal: executionSignal });
+        const execute = async (): Promise<ToolResult> => {
+          const schema = defensiveReview ? piCodeIndexReadSchemas.get(block.name) : undefined;
+          if (!schema) return dispatch();
+          const offered = offeredTools.find(tool => tool.name === block.name);
+          if (!offered) return { success: false, output: null, error: "The code index tool is unavailable in this round." };
+          const rejected = "Pi rejected the code index lookup arguments.";
+          if (!schema.safeParse(block.input).success) return { success: false, output: null, error: rejected };
+          return runPiHostTool(block, offered, offered.input_schema, dispatch, { rejected, failed: "Code index lookup dispatch failed." }, executionSignal);
+        };
+        const execution = execute().then(toolResult => ({ toolResult, toolEndedAt: Date.now() }));
         return { block, call, correlationId, toolStartedAt, execution };
       });
       // Drain every started call even if one throws, before crossing a stateful

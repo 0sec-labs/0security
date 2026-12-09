@@ -39,6 +39,12 @@ export const routesSchema = z.object({
   limit: z.number().int().min(1).max(200).default(60),
 }).strip();
 
+/** Canonical argument checks for passive code-index lookups scheduled by Pi. */
+export const piCodeIndexReadSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
+  ["callers_of", callersOfSchema.strict()],
+  ["routes", routesSchema.strict()],
+]);
+
 export const traceToSinkSchema = z.object({
   from: z.string().trim().min(1).max(250).regex(/^[\w$.<>#:/\- {}*]+$/, "use a symbol name or a route such as \"GET /notes/:id\""),
   sink: z.enum(SINK_CATEGORIES).optional(),

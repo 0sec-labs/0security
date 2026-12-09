@@ -1,8 +1,9 @@
+import { runPiHostTool } from "../../runtime/pi/host-tool.js";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentTool, AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
-import { callersOfSchema, routesSchema } from "../../agent/tools/code-index.js";
+import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { features } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
@@ -13,13 +14,8 @@ import { getWorkflowLifecycleTool, LIST_CONVERSATIONS_NAME, READ_CONVERSATION_NA
 
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
 
-const passiveCodeIndexSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
-  ["callers_of", callersOfSchema.strict()],
-  ["routes", routesSchema.strict()],
-]);
-
 export function isPiCodeIndexRead(name: string): boolean {
-  return passiveCodeIndexSchemas.has(name);
+  return piCodeIndexReadSchemas.has(name);
 }
 
 /** The existing host supplies the authorized saved conversation view. */
@@ -162,7 +158,7 @@ export function piReviewArgumentError(name: string): string {
 
 // The SDK can coerce input types. Check the original provider values before dispatch.
 function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowDraftTools: boolean): boolean {
-  const codeIndexSchema = passiveCodeIndexSchemas.get(block.name);
+  const codeIndexSchema = piCodeIndexReadSchemas.get(block.name);
   if (codeIndexSchema) return codeIndexSchema.safeParse(block.input).success;
   if (block.name === "finding") {
     const input = block.input;
@@ -277,38 +273,9 @@ export async function dispatchPiReviewTool(
   if (!validPiReviewInput(block, toolDefinition, true)) {
     return { success: false, output: null, error: piReviewArgumentError(block.name) };
   }
-  const { runToolCall } = await import("@earendil-works/pi-agent-core");
-  let result: ToolResult | undefined;
-  let dispatched = false;
-  const tool: AgentTool = {
-    name: definition.name,
-    label: definition.name,
-    description: definition.description,
-    parameters: piReviewToolParameters(toolDefinition),
-    execute: async () => {
-      dispatched = true;
-      // The host checks the original values even if SDK validation admits a coercion.
-      result = await dispatchAuthorized({ name: block.name, arguments: block.input });
-      return {
-        content: [{ type: "text", text: result.success ? "Completed." : "Request rejected." }],
-        details: undefined,
-        isError: !result.success,
-      };
-    },
-  };
-  const call: PiToolCall = { type: "toolCall", id: block.id, name: block.name, arguments: structuredClone(block.input) as PiToolCall["arguments"] };
-  // SDK tool validation is local. The console remains the authority for the call and its result.
-  const assistantMessage: AssistantMessage = {
-    role: "assistant", api: "openai-responses", provider: "openai", model: "local-review-history",
-    content: [call], stopReason: "toolUse", timestamp: Date.now(),
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-  };
-  await runToolCall(call, { assistantMessage, tools: [tool], context: { tools: [tool], messages: [assistantMessage] }, signal });
-  if (result) return result;
-  const error = dispatched ? "Review tool dispatch failed."
-    : signal?.aborted ? "Tool call cancelled before dispatch."
-      : piReviewArgumentError(block.name);
-  return { success: false, output: null, error };
+  return runPiHostTool(block, toolDefinition, piReviewToolParameters(toolDefinition),
+    () => dispatchAuthorized({ name: block.name, arguments: block.input }),
+    { rejected: piReviewArgumentError(block.name), failed: "Review tool dispatch failed." }, signal);
 }
 
 interface PiReviewLoopHooks {

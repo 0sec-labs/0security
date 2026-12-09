@@ -349,7 +349,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
   const { executeToolCalls } = createTurnTools({
-    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
+    state, defensiveReview: config.role === "review" || config.role === "report" || config.role === "audit",
+    onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   });
   const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
@@ -790,7 +791,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    await executeToolCalls(toolUseBlocks, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
+    await executeToolCalls(toolUseBlocks, nativeTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
 
     // Inline-validation notes (#554): append as text blocks to the SAME
     // tool-results user message so the verdict reaches the agent next turn

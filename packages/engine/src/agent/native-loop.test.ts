@@ -1637,6 +1637,45 @@ describe("toolFailureText", () => {
   });
 });
 
+it("dispatches native defensive worker lookups through Pi without widening the offered tools", async () => {
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const dispatch = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-index-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "bad", name: "callers_of", input: { symbol: "getRetention", depth: "2" } },
+      { type: "tool_use", id: "blocked", name: "routes", input: {} },
+      { type: "tool_use", id: "lookup", name: "callers_of", input: { symbol: "getRetention" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await withWorkflowAuditExecutionPolicy({
+      instructions: "Inspect retention callers.", allowedAgentTools: ["callers_of"],
+    }, () => runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review this fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
+      runtime, db: null,
+    }));
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(state.summary).toBe("Reviewed the retention setting.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+    expect(state.messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "bad", is_error: true }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "blocked", is_error: true }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "lookup", is_error: false,
+        content: expect.stringContaining("configuredRetention") }),
+    ]));
+  } finally {
+    dispatch.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 describe("recursive subagents", () => {
   it("returns a grandchild's finding once, charges shared usage, and keeps the tool list bounded", async () => {
     const home = mkdtempSync(join(tmpdir(), "0-recursive-review-"));
