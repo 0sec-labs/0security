@@ -201,11 +201,8 @@ export class CliBridge {
     const family = CLI_BRIDGE_ROUTES[route as CliBridgeRoute] === "finding" ? "finding" : "agent";
     if (!this.allow[family]) { send(403, fail(`${family === "finding" ? "finding" : "agent"} commands are not available to this agent.`)); return; }
     const toolName = CLI_BRIDGE_ROUTES[route as CliBridgeRoute];
-    const allowedTools = this.options.allowedTools?.();
-    if (allowedTools !== undefined && !allowedTools.includes(toolName)) {
-      send(403, fail(`The ${toolName} capability is not permitted for this agent by its tool policy.`));
-      return;
-    }
+    const denial = this.toolPolicyDenial(toolName);
+    if (denial) { send(403, fail(denial)); return; }
     const body = await this.readBody(req);
     if (body === "too-large") { send(413, fail("Request body too large")); return; }
     if (body === "bad-json") { send(400, fail("Request body must be a JSON object")); return; }
@@ -227,7 +224,20 @@ export class CliBridge {
     else send(200, response);
   }
 
+  private toolPolicyDenial(name: string): string | undefined {
+    const allowedTools = this.options.allowedTools?.();
+    if (allowedTools !== undefined && !allowedTools.includes(name)) {
+      return `The ${name} capability is not permitted for this agent by its tool policy.`;
+    }
+  }
+
   private async run(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    // A finding may have waited for a prior save after its request was admitted.
+    if (this.closed || this.options.signal?.aborted) {
+      return { success: false, output: null, error: "Tool call cancelled before dispatch." };
+    }
+    const denial = this.toolPolicyDenial(name);
+    if (denial) return { success: false, output: null, error: denial };
     const call: ToolCall = { name, arguments: args };
     const result = await this.executor.execute(call, { bridge: true, ...(this.options.signal ? { signal: this.options.signal } : {}) });
     try { await this.options.afterCall?.(call, result); } catch { /* post-call bookkeeping never fails the call */ }
