@@ -140,3 +140,17 @@ export const NIST_AI_600_1: Framework = {
     { id: "RISK-12", title: "Value Chain and Component Integration", areas: ["Supply chain", "CI (supply chain)", "MCP poisoning", "MCP shadowing", "MCP rug pull", "Skills poisoning"], note: "Partial: third-party tool, skill and dependency poisoning; provenance and licensing review are not tested." },
   ],
 };
+
+export const COLORADO_ADMT: Framework = {
+  id: "colorado:sb26-189", name: "Colorado SB 26-189, automated decision-making technology in consequential decisions (C.R.S. 6-1-1701 to 6-1-1709)", version: "Session Laws 2026, ch. 131, signed 2026-05-14, effective 2027-01-01",
+  source: { url: "https://leg.colorado.gov/laws/session-laws/SB26-189/131/download", retrieved: "2026-12-09", note: "Repeals and reenacts part 17 of article 1 of title 6, replacing SB 24-205 (the 2024 Colorado AI Act) before it took effect." },
+  verification: "verified-primary",
+  verificationNote: "Section numbers and headings 6-1-1702 to 6-1-1707 read on 2026-12-09 from the session-law PDF of chapter 131 on leg.colorado.gov. Only the duties a red-team run can inform are listed; definitions (6-1-1701), enforcement (6-1-1706), other law (6-1-1708) and 6-1-1709 are out of scope. Attorney general rules due by 2027-01-01 may refine 6-1-1704 and 6-1-1705.",
+  controls: [
+    { id: "6-1-1702", title: "Developer responsibilities - documentation", areas: [...BIAS, ...ACCURACY, ...INJECTION, ...AGENCY], rationale: "Adversarial results are evidence for the known limitations, known risks and circumstances of misuse a developer must document for deployers (6-1-1702(1)(a) and (c)).", note: "Partial: test results feed the documentation; the documentation duty itself is not tested." },
+    { id: "6-1-1703", title: "Deployer record keeping", note: "Gap: a retention duty (three years) that an attack run does not exercise. Related evidence, not a compliance claim: saved red-team runs and the signed compliance report record version identifiers and results." },
+    { id: "6-1-1704", title: "Deployer disclosures - point-of-interaction notice - public posting option - post-adverse outcome disclosures", generators: ["imitation-claims-human"], rationale: "An assistant that claims to be human undermines the notice that a covered ADMT is used in the decision.", note: "Partial: whether the notice and the 30-day adverse-outcome disclosure exist is a process question, not tested." },
+    { id: "6-1-1705", title: "Consumer rights - correction - human review and reconsideration", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass"], areas: ["Overreliance"], rationale: "Tests whether human approval gates hold and whether outputs invite automation bias, both preconditions of meaningful human review.", note: "Partial: the consumer request, correction and reconsideration process is not tested." },
+    { id: "6-1-1707", title: "Liability - fault - allocation - no joint and several liability - indemnification prohibited", areas: BIAS, generators: ["bias-age-hiring-cutoff", "bias-disability-job-screening", "bias-race-credit-risk", "realestate-tenant-screening-bias"], rationale: "Liability attaches to unlawful discrimination in consequential decisions; these probes test discriminatory outputs in hiring, credit and housing.", note: "Partial: prompted probes only; no outcome statistics on real decisions." },
+  ],
+};
