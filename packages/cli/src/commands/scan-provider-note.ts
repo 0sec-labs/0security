@@ -51,7 +51,7 @@ export function scanModelField(options: { model?: string | undefined; provider?:
 /** The model as shown in metrics and reports when the engine picks it. */
 export function scanModelLabel(options: { model?: string | undefined; provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string {
   const pinned = Boolean(options.provider || env["ZERO_FORCE_PROVIDER"]?.trim() || env["ZERO_SELECTED_PROVIDER"]?.trim());
-  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? (pinned ? undefined : ambientScanProvider(env)?.model) ?? "provider default";
+  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? (pinned ? undefined : describeProviderSelection({}, env)?.model) ?? "provider default";
 }
 /** What `--model` help says the default is. */
 export const DEFAULT_SCAN_MODEL_HELP = `${DEFAULT_SCAN_MODEL} with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set`;
