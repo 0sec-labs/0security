@@ -9,6 +9,7 @@
  * (`ToolContext.egressScope`). Without either, bash is unchanged, because a default floor would break `npm install` and any
  * scan of a private-range target. When it runs, the scan target's own host is always allowed.
  */
+import { diag } from "../diagnostics/channel.js";
 import { startEgressProxyFromConfig, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
 
 export interface EgressLeaseHost {
@@ -56,7 +57,13 @@ export class EgressLease {
         scope: this.host.egressScope,
         allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])],
         env: this.env,
-        onDecision: decision => { const sink = created.leases.values().next().value; try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ } },
+        onDecision: decision => {
+          if (decision.decision === "deny") {
+            diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
+          }
+          const sink = created.leases.values().next().value;
+          try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
+        },
       }).catch(() => undefined);
       shared.set(this.key, entry = created);
     }

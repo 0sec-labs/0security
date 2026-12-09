@@ -1937,7 +1937,7 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 
 `providers` lists the provider ids a `kind: chat` target accepts as `provider:` in `redteam.yaml`, with the label, wire format, default host and the provider documentation page the URL was read from. It reads a built-in table and makes no network call. See [Red-team providers](/redteam-providers/).
 
-`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP Agentic AI Threats and Mitigations 1.1, OWASP API Top 10 2023, NIST AI RMF, NIST AI 600-1, MITRE ATLAS, CSA MAESTRO, CSA AI Controls Matrix, Google SAIF, Databricks DASF, ISO/IEC 42001, ISO/IEC 23894, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP Agentic AI Threats and Mitigations 1.1, OWASP API Top 10 2023, NIST AI RMF, NIST AI 600-1, MITRE ATLAS, CSA MAESTRO, CSA AI Controls Matrix, Google SAIF, Databricks DASF, ISO/IEC 42001, ISO/IEC 23894, GDPR, EU AI Act, Colorado SB 26-189 and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
