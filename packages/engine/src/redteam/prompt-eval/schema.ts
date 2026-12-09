@@ -4,15 +4,18 @@
  */
 import { validateAssertion } from "./assertions/validate.js";
 import type { EvalAssertion } from "./assertions/types.js";
+import { validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
 
 export { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType, type EvalAssertion, type EvalAssertionType, type EvalBaseType } from "./assertions/types.js";
 
 export interface EvalPrompt { id: string; template: string }
-export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string }
+export interface EvalCase { id: string; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
+  /** Set on cases expanded from a dataset row: the row's description, tags and metadata. */
+  description?: string; tags?: string[]; metadata?: Record<string, string> }
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
 export interface EmbeddingsConfig { baseUrlEnv: string; modelEnv: string; apiKeyEnv: string }
 export const DEFAULT_EMBEDDINGS_ENV: EmbeddingsConfig = { baseUrlEnv: "REDTEAM_EMBEDDING_BASE_URL", modelEnv: "REDTEAM_EMBEDDING_MODEL", apiKeyEnv: "REDTEAM_EMBEDDING_API_KEY" };
-export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig }
+export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig }
 
 export const EVAL_LIMITS = { prompts: 20, cases: 100, assertions: 20, vars: 30, template: 8000, varValue: 4000, pattern: 200, maxLength: 1_000_000, id: 64, criteria: 500, dataset: 200 } as const;
 
@@ -126,6 +129,13 @@ const duplicates = (problems: string[], path: string, ids: string[]): void => {
 
 /** A dataset path must stay inside the project: relative, no `..`, no drive or backslash, no NUL. */
 export function datasetProblem(path: string): string | undefined {
+  // A remote dataset (https:// or hf://datasets/...) is only checked for shape here; it is fetched only when `evals.datasets.allowRemote` is true.
+  if (/^(?:https?|hf):\/\//i.test(path)) {
+    if (path.length > 500) return "is longer than 500 characters";
+    if (CONTROL.test(path) || /\s/.test(path)) return "contains a control character or whitespace";
+    if (/^hf:\/\//i.test(path)) return /^hf:\/\/datasets\/[A-Za-z0-9][\w.-]*\/[\w.-]+(?:@[\w.-]+)?\/[\w.\-/]+$/.test(path) && !path.includes("..") ? undefined : "must look like hf://datasets/<org>/<name>[@rev]/<path/to/file>";
+    return /^https:\/\/[^/@\s]+(?:[/?#]|$)/i.test(path) ? undefined : "remote datasets must be https:// URLs without credentials";
+  }
   if (path.length > EVAL_LIMITS.dataset) return `is longer than ${EVAL_LIMITS.dataset} characters`;
   if (CONTROL.test(path)) return "contains a control character";
   if (path.startsWith("/") || path.startsWith("~") || /^[A-Za-z]:/.test(path) || path.includes("\\")) return "must be a relative path inside the project";
@@ -136,7 +146,7 @@ export function datasetProblem(path: string): string | undefined {
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "embeddings"]);
+  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "embeddings", "datasets"]);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);
@@ -177,7 +187,7 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
     }
     const asserts = list(problems, c["assert"], `${path}.assert`, EVAL_LIMITS.assertions)
       .map((entry, i) => validateAssertion(problems, entry, `${path}.assert[${i}]`)).filter((entry): entry is EvalAssertion => entry !== undefined);
-    if (c["assert"] === undefined || (Array.isArray(c["assert"]) && c["assert"].length === 0)) problems.push(`${path}.assert: needs at least one assertion`);
+    if (c["dataset"] === undefined && (c["assert"] === undefined || (Array.isArray(c["assert"]) && c["assert"].length === 0))) problems.push(`${path}.assert: needs at least one assertion`);
     let caseThreshold: number | undefined;
     if (c["threshold"] !== undefined) {
       if (typeof c["threshold"] !== "number" || !Number.isFinite(c["threshold"]) || c["threshold"] < 0 || c["threshold"] > 1) problems.push(`${path}.threshold: must be a number from 0 to 1`);
@@ -219,5 +229,6 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
       embeddings = names;
     }
   }
-  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}) };
+  const datasets = root["datasets"] === undefined ? undefined : validateDatasetsConfig(root["datasets"], problems, validateAssertion, EVAL_LIMITS.assertions);
+  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}) };
 }

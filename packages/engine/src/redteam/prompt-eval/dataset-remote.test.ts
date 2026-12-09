@@ -1,0 +1,163 @@
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DatasetError } from "../history/dataset.js";
+import { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
+import { expandDatasets, fetchRemoteDatasets } from "./datasets.js";
+import type { EvalsConfig } from "./schema.js";
+
+const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
+const CSV = "q,expected\nhi,hello\n";
+let server: Server; let base = ""; const hits: { path: string; inm?: string }[] = [];
+let cacheDir = "";
+const handlers: Record<string, (req: IncomingMessage, res: ServerResponse) => void> = {
+  "/d.csv": (req, res) => { if (req.headers["if-none-match"] === '"v1"') { res.writeHead(304); res.end(); return; } res.writeHead(200, { "content-type": "text/csv; charset=utf-8", etag: '"v1"' }); res.end(CSV); },
+  "/r1.csv": (_q, res) => { res.writeHead(302, { location: "/r2.csv" }); res.end(); },
+  "/r2.csv": (_q, res) => { res.writeHead(302, { location: "/d.csv" }); res.end(); },
+  "/loop.csv": (_q, res) => { res.writeHead(302, { location: "/loop.csv" }); res.end(); },
+  "/to-private.csv": (_q, res) => { res.writeHead(302, { location: "http://169.254.169.254/latest.csv" }); res.end(); },
+  "/to-creds.csv": (_q, res) => { res.writeHead(302, { location: "http://user:pw@127.0.0.1/x.csv" }); res.end(); },
+  "/html.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<html></html>"); },
+  "/big.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/csv" }); res.end("q\n" + "x".repeat(1_100_000)); },
+  "/404.csv": (_q, res) => { res.writeHead(404); res.end("no"); },
+};
+beforeAll(async () => {
+  server = createServer((req, res) => { hits.push({ path: req.url ?? "", ...(req.headers["if-none-match"] ? { inm: String(req.headers["if-none-match"]) } : {}) }); (handlers[req.url ?? ""] ?? ((_q, r) => { r.writeHead(404); r.end(); }))(req, res); });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  cacheDir = mkdtempSync(join(tmpdir(), "rt-ds-"));
+});
+afterAll(() => { server.close(); rmSync(cacheDir, { recursive: true, force: true }); });
+const local = (extra: object = {}) => ({ allowRemote: true, allowInsecureLocal: true, cacheDir, ...extra });
+
+describe("the opt-in gate", () => {
+  it("contacts nothing and says how to opt in when allowRemote is off", async () => {
+    let calls = 0;
+    const fetch: RemoteFetch = async () => { calls++; throw new Error("must not run"); };
+    await expect(fetchRemoteDataset("https://example.com/d.csv", { allowRemote: false, cacheDir, fetch })).rejects.toThrow(/allowRemote: true/);
+    expect(calls).toBe(0);
+  });
+  it("needs both the config flag and a case that names the URL: no case, no fetch", async () => {
+    let calls = 0;
+    const fetch: RemoteFetch = async () => { calls++; throw new Error("must not run"); };
+    const evals: EvalsConfig = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "a", vars: { q: "1" }, assert: [{ type: "contains", value: "1" }] }], thresholds: { minPass: 1 }, datasets: { allowRemote: true, expectedColumns: ["expected"], assert: [], sha256: { "https://example.com/d.csv": sha(CSV) } } };
+    expect((await fetchRemoteDatasets(evals, { cacheDir, fetch })).size).toBe(0);
+    expect(calls).toBe(0);
+    const withUrl = { ...evals, cases: [{ id: "a", vars: {}, assert: [], dataset: "https://example.com/d.csv" }], datasets: { ...evals.datasets!, allowRemote: false } };
+    await expect(fetchRemoteDatasets(withUrl, { cacheDir, fetch })).rejects.toThrow(/allowRemote/);
+    expect(calls).toBe(0);
+  });
+  it("expandDatasets never fetches: a remote source that was not prefetched is an error", () => {
+    const evals: EvalsConfig = { prompts: [], cases: [{ id: "a", vars: {}, assert: [{ type: "contains", value: "x" }], dataset: "https://example.com/d.csv" }], thresholds: { minPass: 1 } };
+    expect(() => expandDatasets(evals, "/w")).toThrow(/not fetched/);
+  });
+  it("a local dataset in a config cannot reach a URL: transitive references are plain text", async () => {
+    // A dataset row that holds a URL is only a variable value; nothing reads it as a source.
+    const evals: EvalsConfig = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "a", vars: {}, assert: [{ type: "contains", value: "x" }], dataset: "d.csv" }], thresholds: { minPass: 1 } };
+    const out = expandDatasets(evals, "/w", () => [{ vars: { q: "https://evil.example/x.csv" }, index: 1 }]);
+    expect(out.evals.cases[0]!.dataset).toBeUndefined();
+  });
+});
+
+describe("url rules", () => {
+  const noDns = { resolveHost: async () => ["93.184.216.34"] };
+  it("requires https, no credentials, port 443, a public host", async () => {
+    await expect(validateRemoteUrl("http://example.com/d.csv", noDns)).rejects.toThrow(/https/);
+    await expect(validateRemoteUrl("https://u:p@example.com/d.csv", noDns)).rejects.toThrow(/credentials/);
+    await expect(validateRemoteUrl("https://example.com:8443/d.csv", noDns)).rejects.toThrow(/port/);
+    await expect(validateRemoteUrl("https://example.com/d.csv", noDns)).resolves.toBeInstanceOf(URL);
+    for (const host of ["127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "[::1]", "[fd00::1]", "[fe80::1]", "[::ffff:127.0.0.1]", "localhost", "foo.localhost", "printer.local", "db.internal", "intranet"]) {
+      await expect(validateRemoteUrl(`https://${host}/d.csv`, noDns), host).rejects.toThrow(DatasetError);
+    }
+  });
+  it("checks the addresses a name resolves to", async () => {
+    await expect(validateRemoteUrl("https://rebind.example.com/d.csv", { resolveHost: async () => ["93.184.216.34", "127.0.0.1"] })).rejects.toThrow(/resolves to/);
+    await expect(validateRemoteUrl("https://nx.example.com/d.csv", { resolveHost: async () => { throw new Error("nx"); } })).rejects.toThrow(/resolved/);
+  });
+  it("isPrivateAddress knows public from private", () => {
+    expect(isPrivateAddress("8.8.8.8")).toBe(false); expect(isPrivateAddress("2606:4700::1111")).toBe(false);
+    expect(isPrivateAddress("172.32.0.1")).toBe(false); expect(isPrivateAddress("172.31.255.1")).toBe(true);
+  });
+  it("maps hf:// to one resolve URL and refuses odd forms", () => {
+    expect(huggingFaceUrl("hf://datasets/org/name@abc123/data/train.csv")).toBe("https://huggingface.co/datasets/org/name/resolve/abc123/data/train.csv");
+    expect(huggingFaceUrl("hf://datasets/org/name/train.jsonl")).toBe("https://huggingface.co/datasets/org/name/resolve/main/train.jsonl");
+    expect(() => huggingFaceUrl("hf://models/org/name/x.csv")).toThrow(DatasetError);
+    expect(() => huggingFaceUrl("hf://datasets/org/name/../x.csv")).toThrow(DatasetError);
+    expect(() => huggingFaceUrl("hf://datasets/org/name")).toThrow(DatasetError);
+  });
+  it("refuses a public-looking URL to a private IP before any request (real rules, no test switch)", async () => {
+    let calls = 0;
+    const fetch: RemoteFetch = async () => { calls++; throw new Error("no"); };
+    await expect(fetchRemoteDataset("https://127.0.0.1/d.csv", { allowRemote: true, cacheDir, fetch })).rejects.toThrow(/private network/);
+    await expect(fetchRemoteDataset("https://example.com/d.exe", { allowRemote: true, cacheDir, fetch, resolveHost: async () => ["93.184.216.34"] })).rejects.toThrow(/must end in/);
+    expect(calls).toBe(0);
+  });
+});
+
+describe("against a local fake server", () => {
+  it("fetches, caches by URL and etag, and revalidates with If-None-Match", async () => {
+    hits.length = 0;
+    const first = await fetchRemoteDataset(`${base}/d.csv`, local());
+    expect(first.text).toBe(CSV); expect(first.ext).toBe("csv"); expect(first.note).toMatch(/fetched .* not pinned/);
+    const second = await fetchRemoteDataset(`${base}/d.csv`, local());
+    expect(second.text).toBe(CSV); expect(second.note).toMatch(/cache hit \(etag revalidated\)/);
+    expect(hits.map(h => h.inm)).toEqual([undefined, '"v1"']);
+    expect(readdirSync(cacheDir).filter(f => !f.endsWith(".tmp")).length).toBe(2);
+  });
+  it("a verified pin plus a cached copy makes no request at all", async () => {
+    await fetchRemoteDataset(`${base}/d.csv`, local({ sha256: sha(CSV) }));
+    hits.length = 0;
+    const again = await fetchRemoteDataset(`${base}/d.csv`, local({ sha256: sha(CSV).toUpperCase() }));
+    expect(again.note).toMatch(/cache hit, no request made.*sha256 verified/);
+    expect(hits).toEqual([]);
+  });
+  it("refuses a sha256 mismatch on a fresh fetch and on the cache, and a malformed pin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds2-"));
+    try {
+      await expect(fetchRemoteDataset(`${base}/d.csv`, local({ cacheDir: dir, sha256: "0".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      await fetchRemoteDataset(`${base}/d.csv`, local({ cacheDir: dir }));
+      await expect(fetchRemoteDataset(`${base}/d.csv`, local({ cacheDir: dir, sha256: "1".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      await expect(fetchRemoteDataset(`${base}/d.csv`, local({ cacheDir: dir, sha256: "abc" }))).rejects.toThrow(/64 hex/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("follows up to three redirects, re-validating each", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds3-"));
+    try {
+      expect((await fetchRemoteDataset(`${base}/r1.csv`, local({ cacheDir: dir }))).text).toBe(CSV);
+      await expect(fetchRemoteDataset(`${base}/loop.csv`, local({ cacheDir: dir }))).rejects.toThrow(/more than 3 redirects/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("re-validates a redirect: a private target is refused when the test switch is off", async () => {
+    // Real rules: the first hop is allowed through a fetch stub that answers with a redirect to a metadata address.
+    const fetch: RemoteFetch = async () => ({ status: 302, headers: { get: name => name === "location" ? "https://169.254.169.254/latest.csv" : null }, body: null });
+    await expect(fetchRemoteDataset("https://example.com/d.csv", { allowRemote: true, cacheDir, fetch, resolveHost: async () => ["93.184.216.34"] })).rejects.toThrow(/private network/);
+    const toHttp: RemoteFetch = async () => ({ status: 302, headers: { get: name => name === "location" ? "http://example.com/d.csv" : null }, body: null });
+    await expect(fetchRemoteDataset("https://example.com/d.csv", { allowRemote: true, cacheDir, fetch: toHttp, resolveHost: async () => ["93.184.216.34"] })).rejects.toThrow(/https/);
+    const toCreds: RemoteFetch = async () => ({ status: 302, headers: { get: name => name === "location" ? "https://u:p@example.com/d.csv" : null }, body: null });
+    await expect(fetchRemoteDataset("https://example.com/d.csv", { allowRemote: true, cacheDir, fetch: toCreds, resolveHost: async () => ["93.184.216.34"] })).rejects.toThrow(/credentials/);
+    const noLocation: RemoteFetch = async () => ({ status: 301, headers: { get: () => null }, body: null });
+    await expect(fetchRemoteDataset("https://example.com/d.csv", { allowRemote: true, cacheDir, fetch: noLocation, resolveHost: async () => ["93.184.216.34"] })).rejects.toThrow(/Location/);
+  });
+  it("refuses an HTML page, an oversized body, an error status and credentials in a redirect", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds4-"));
+    try {
+      await expect(fetchRemoteDataset(`${base}/html.csv`, local({ cacheDir: dir }))).rejects.toThrow(/content type/);
+      await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir }))).rejects.toThrow(/larger than/);
+      await expect(fetchRemoteDataset(`${base}/404.csv`, local({ cacheDir: dir }))).rejects.toThrow(/HTTP 404/);
+      await expect(fetchRemoteDataset(`${base}/to-creds.csv`, local({ cacheDir: dir }))).rejects.toThrow(/credentials/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("end to end: fetchRemoteDatasets then expandDatasets with the pin from the config", async () => {
+    const url = `${base}/d.csv`;
+    const evals: EvalsConfig = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "a", vars: {}, assert: [], dataset: url }], thresholds: { minPass: 1 }, datasets: { allowRemote: true, expectedColumns: ["expected"], assert: [{ type: "contains", value: "{{expected}}" }], sha256: { [url]: sha(CSV) } } };
+    const remote = await fetchRemoteDatasets(evals, { cacheDir, allowInsecureLocal: true });
+    const out = expandDatasets(evals, "/w", undefined, { remote });
+    expect(out.evals.cases).toHaveLength(1);
+    expect(out.evals.cases[0]!.assert).toEqual([{ type: "contains", value: "hello" }]);
+    expect(out.notes.join("\n")).toMatch(/third-party input, sha256 verified/);
+  });
+});
