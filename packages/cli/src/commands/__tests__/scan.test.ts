@@ -579,7 +579,7 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head: originalHead, commit, dbPath } = committed();
@@ -621,6 +621,7 @@ describe("bounded committed-source scan", () => {
         || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") || (mode === "known SARIF" && id === "source-review-known-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
+      const incomplete = mode === "metered incomplete";
       const policyError = "The requested scan budget is above this engine's $0.25 review limit.";
       f.client.request.mockImplementation(async (method, path, body) => {
         if (!path.includes("/source-review/")) return reply(method, path, body);
@@ -628,11 +629,12 @@ describe("bounded committed-source scan", () => {
         if (path.endsWith("/start") && (mode === "lost response" || mode === "unresolved")) throw new Error("Connection reset");
         if (mode === "blocked") return { sourceReview: { version: 1, sessionId: "t1", state: "blocked", error: policyError } } as never;
         const state = path.endsWith("/start") ? (mode === "ineligible" ? "ineligible" : "running") : mode === "unresolved" ? "unresolved" : "complete";
-        return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
+        return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: incomplete ? 0 : 1,
+          ...(incomplete ? { error: "Invalid review response from Bearer fixture-sensitive-token." } : {}),
           ...(committedDiff ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
       await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
@@ -656,6 +658,12 @@ describe("bounded committed-source scan", () => {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}) }, fileCoverage: { opened: 1 } });
+      } else if (incomplete) {
+        expect(JSON.parse(String(f.out[0]))).toMatchObject({
+          status: "failed", costUsd: 0.02, tokens: 15,
+          error: expect.stringContaining("Invalid review response from Bearer [redacted]"),
+        });
+        expect(String(f.out[0])).not.toContain("fixture-sensitive-token");
       } else if (mode === "wrong revision" || mode === "wrong PR base") {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed" });
         expect(JSON.parse(String(f.out[0]))).not.toHaveProperty("sourceReview");

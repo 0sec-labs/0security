@@ -259,7 +259,9 @@ export async function tryAttachedSourceReview(
   const error = state?.state === "blocked" && state.error ? state.error
     : state?.state === "unresolved" && state.authenticationRejected
       ? "The selected provider rejected authentication. The request has no settled usage receipt."
-      : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
+      : failed && verifiedReport && state?.error
+        ? `The attached source review did not finish: ${scrubFailureText(state.error)} No replacement request was sent.`
+        : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
   const trustedCost = costUsd !== undefined && costUsd <= budget ? costUsd : undefined;
   const retryFailure = verifiedReport && failed && receipt?.reviewed === 0 && !interrupted && !timedOut && !budgetExhausted
     && selection && state?.pathsDigest === sourceReviewPathsDigest(selection.paths)
