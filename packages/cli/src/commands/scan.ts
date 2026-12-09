@@ -25,7 +25,7 @@ import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
-import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
+import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
@@ -79,8 +79,7 @@ const DEFAULT_BUDGET_USD = 5;
 /** The longest one batch may run. A batch that passes it is cancelled and stays pending; the scan goes on with the next one. */
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
-/** Follow-up rounds that ask a thread to open the source files it skipped (`--coverage-rounds`). */
-export const DEFAULT_COVERAGE_ROUNDS = 1;
+export { coverageRounds, DEFAULT_COVERAGE_ROUNDS } from "../scan-batches.js";
 const MAX_COVERAGE_ROUNDS = 5;
 /** A follow-up round starts only with this much of the thread's budget left (a share of it, and never less than the floor). */
 const ROUND_BUDGET_SHARE = 0.15;
@@ -364,7 +363,6 @@ function measuredTokens(results: readonly PassResult[]): number | undefined {
 export interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
 
 const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES); const retryInput = (options: ScanOptions): { retries?: number } => options.retries === undefined ? {} : { retries: Number(options.retries) }; // runBatches applies the default itself
-export const coverageRounds = (options: Pick<ScanOptions, "coverageRounds">): number => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
 
 const RESUME_TEXT = "The connection to the model failed part way. Continue the scan from where you stopped. Do not record findings again that you already recorded.";
 

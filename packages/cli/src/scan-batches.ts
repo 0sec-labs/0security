@@ -21,6 +21,9 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 
 /** Retries of a failed batch when `--retries` is not given. */
 export const DEFAULT_RETRIES = 2;
+/** Follow-up rounds that ask a review to inspect the source files it skipped. */
+export const DEFAULT_COVERAGE_ROUNDS = 1;
+export const coverageRounds = (options: { coverageRounds?: string }) => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
 /** Extra retries for transient `provider_connection` socket resets when retries are enabled. */
 export const CONNECTION_EXTRA_RETRIES = 2;
 /** The longest wait between two attempts of a batch. */

@@ -20,6 +20,7 @@ const PR_SYSTEM = " This is a pull request diff review. Use the head source as c
 export interface PiSourceScanResult extends BoundedPiTextOutcome {
   findings: Finding[];
   reviewed: string[];
+  coverageIncomplete?: true;
   prepass?: NonNullable<ScanReport["sourceReview"]>["prepass"];
   policyVerdicts?: NonNullable<ScanReport["sourceReview"]>["policyVerdicts"];
 }
@@ -80,10 +81,49 @@ export async function runPiSourceScan(input: {
       };
     });
     return { ...result, reply: undefined, reviewed: [...reviewed], findings,
-      ...(reviewed.size !== files.size ? { error: "Pi did not attest to reviewing all supplied source files." } : {}) };
+      ...(reviewed.size !== files.size ? { coverageIncomplete: true as const, error: "Pi did not attest to reviewing all supplied source files." } : {}) };
   } catch {
     return { ...empty, reply: undefined, error: "Pi returned an invalid committed-source finding or coverage receipt." };
   }
+}
+
+function combineUsage(first: PiSourceScanResult, next: PiSourceScanResult, costUsd: number) {
+  const add = (a?: number, b?: number) => a !== undefined && b !== undefined ? a + b : undefined;
+  return { costUsd, tokens: add(first.tokens, next.tokens), inputTokens: add(first.inputTokens, next.inputTokens),
+    outputTokens: add(first.outputTokens, next.outputTokens) };
+}
+
+export async function continuePiSourceCoverage(input: {
+  first: PiSourceScanResult; source: PinnedScanSource; budget: number; deadline: number; limit: number; signal?: AbortSignal;
+  run: (paths: ReadonlySet<string>, remaining: number, beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
+}): Promise<{ result: PiSourceScanResult; rounds: number }> {
+  const { source, budget, deadline, limit, signal, run } = input;
+  let result = input.first;
+  let rounds = 0;
+  while (rounds < limit && result.coverageIncomplete && !result.costUnknown && !signal?.aborted && Date.now() < deadline) {
+    const cost = result.costUsd;
+    if (cost === undefined || !Number.isFinite(cost) || cost < 0 || cost >= budget) break;
+    const remaining = budget - cost;
+    const covered = new Set(result.reviewed);
+    const paths = new Set(source.files.map(file => file.path).filter(path => !covered.has(path)));
+    if (!paths.size) break;
+    let dispatched = false;
+    const next = await run(paths, remaining, ceiling => {
+      if (dispatched || signal?.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
+      dispatched = true;
+      return true;
+    }).catch(() => undefined);
+    if (!dispatched) break;
+    rounds++;
+    if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
+      result = { findings: result.findings, reviewed: result.reviewed, costUnknown: true, timedOut: next?.timedOut,
+        error: "Pi coverage follow-up did not return a valid usage receipt." };
+      break;
+    }
+    result = { ...next, ...combineUsage(result, next, cost + next.costUsd),
+      reviewed: [...new Set([...result.reviewed, ...next.reviewed])], findings: [...result.findings, ...next.findings] };
+  }
+  return { result, rounds };
 }
 
 /** Continue once within the same reservation after the first attempt returns measured spend. */
@@ -111,7 +151,5 @@ export async function retryPiSourceScan(input: {
   if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
     return { findings: [], reviewed: [], costUnknown: true, timedOut: next?.timedOut, error: "Pi source review retry did not return a valid usage receipt." };
   }
-  const add = (a?: number, b?: number) => a !== undefined && b !== undefined ? a + b : undefined;
-  return { ...next, costUsd: cost + next.costUsd, tokens: add(first.tokens, next.tokens),
-    inputTokens: add(first.inputTokens, next.inputTokens), outputTokens: add(first.outputTokens, next.outputTokens) };
+  return { ...next, ...combineUsage(first, next, cost + next.costUsd) };
 }

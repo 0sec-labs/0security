@@ -19,8 +19,8 @@ import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
-import { DEFAULT_RETRIES } from "../scan-batches.js";
-import { retryPiSourceScan } from "./scan-pi-source.js";
+import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
+import { continuePiSourceCoverage, retryPiSourceScan } from "./scan-pi-source.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -45,7 +45,7 @@ export async function tryPiSourceReview(input: {
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
-    || Number(options.coverageRounds ?? 0) !== 0
+    || (policies && Number(options.coverageRounds ?? 0) > 0)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -66,15 +66,19 @@ export async function tryPiSourceReview(input: {
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   let dispatched = false;
   let retried = false;
+  let coverageUsed = 0;
+  const coverageAllowed = policies ? 0 : coverageRounds(options);
   const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
   const unitIds = source.files.map(file => file.path);
   const folder = resolved.roots.at(-1) ?? resolved.folder;
   let interruptExitCode: number | undefined;
   const deadline = Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
-  const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }) => deps.runPiSourceScan!({
-    source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
-    ...(context.length ? { context } : {}), policies, ...(leads ? { leads } : {}), ...selection, budget: remaining, beforeDispatch,
-    signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
+  const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
+    source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
+    ...(options.reasoning ? { reasoning: options.reasoning } : {}),
+    ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
+    ...(context.length ? { context } : {}), policies, ...(leads ? { leads: paths ? leads.filter(lead => paths.has(lead.path)) : leads } : {}),
+    ...selection, budget: remaining, beforeDispatch, signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
   });
   try {
     result = await run(budget, ceiling => {
@@ -109,6 +113,16 @@ export async function tryPiSourceReview(input: {
         retried = true;
         result = next;
       }
+    }
+    const initialCoverage = result;
+    if (dispatched && initialCoverage?.coverageIncomplete && coverageAllowed > 0) {
+      const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline,
+        signal: controller.signal, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+        run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
+          { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths),
+      });
+      result = continued.result;
+      coverageUsed = continued.rounds;
     }
   } catch (error) {
     if (!dispatched) throw error;
@@ -156,7 +170,7 @@ export async function tryPiSourceReview(input: {
     ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
     ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
     summary: retried ? `${summary} Retried once after a metered provider failure.` : summary,
-    fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: 0, used: 0 } },
+    fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
   };
   const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
   const db = new osecDB(options.dbPath);

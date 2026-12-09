@@ -146,6 +146,53 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each(["recovered", "unmetered", "disabled"])("runs pinned PR coverage follow-ups only for the missed files (%s)", async mode => {
+    const { dir, head, base, dbPath } = committed(1);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js", "route-0.js"];
+    const ledger = new CoverageLedger(dbPath);
+    const inference = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>()
+      .mockImplementationOnce(async ({ beforeDispatch }) => {
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        return { findings: [], reviewed: ["app.js"], coverageIncomplete: true, costUsd: 0.02,
+          error: "Pi did not attest to reviewing all supplied source files." };
+      })
+      .mockImplementationOnce(async ({ beforeDispatch, source, prDiff, budget }) => {
+        expect(source).toMatchObject({ head, base, files: [expect.objectContaining({ path: "route-0.js" })] });
+        expect(prDiff).toMatchObject({ head, base, files: [expect.objectContaining({ path: "route-0.js" })] });
+        expect(prDiff?.files).toHaveLength(1);
+        expect(budget).toBeCloseTo(0.08);
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        expect(ledger.activeLeases(ledger.latestScan(dir)!.id)).toHaveLength(1);
+        return mode === "unmetered"
+          ? { findings: [], reviewed: [], costUnknown: true }
+          : { findings: [], reviewed: ["route-0.js"], costUsd: 0.01 };
+      });
+    f.deps.runPiSourceScan = inference;
+    const allowed = mode === "disabled" ? 0 : 2;
+    try {
+      await runScan(dir, options({ dbPath, budget: "0.1", batches: "off", prepass: "off",
+        skill: "pr-diff-review", diff: base, coverageRounds: String(allowed) }), f.deps);
+      expect(f.client.request).not.toHaveBeenCalled();
+      const report = JSON.parse(String(f.out[0]));
+      const scan = ledger.latestScan(dir)!;
+      expect(inference).toHaveBeenCalledTimes(mode === "disabled" ? 1 : 2);
+      expect(report.fileCoverage.rounds).toEqual({ allowed, used: mode === "disabled" ? 0 : 1 });
+      if (mode === "recovered") {
+        expect(report).toMatchObject({ costUsd: 0.03, status: "complete", sourceReview: { head, base, reviewed: 2 } });
+        expect(scan.spentUsd).toBeCloseTo(0.03);
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+      } else if (mode === "unmetered") {
+        expect(report).toMatchObject({ costUsd: null, sourceReview: { reviewed: 1 } });
+        expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+      } else {
+        expect(report).toMatchObject({ costUsd: 0.02, sourceReview: { reviewed: 1 } });
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+      }
+    } finally { ledger.close(); }
+  });
+
   it.each(["recovered", "unmetered retry", "retries disabled"])("keeps standalone Pi retry accounting in one reservation (%s)", async mode => {
     const { dir, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
