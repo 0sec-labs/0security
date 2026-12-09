@@ -10,7 +10,7 @@ import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
 import { unitFromLedger } from "./scan-batches.js";
-import { fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, type PinnedScanSource } from "./scan-pinned-source.js";
+import { fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, pinnedSourceByteLimit, type PinnedScanSource } from "./scan-pinned-source.js";
 import { selectRescanUnits } from "./scan-rescan.js";
 
 export const DEFAULT_BATCH_SIZE = 8;
@@ -117,7 +117,7 @@ export function committedBatchFits(sizes: ReadonlyMap<string, number>): (units: 
   return units => {
     const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
     return paths.size <= MAX_PINNED_SOURCE_FILES
-      && [...paths].reduce((sum, path) => sum + (sizes.get(path) ?? Infinity), 0) <= MAX_PINNED_SOURCE_BYTES;
+      && [...paths].reduce((sum, path) => sum + (sizes.get(path) ?? Infinity), 0) <= pinnedSourceByteLimit(paths.size);
   };
 }
 
@@ -129,7 +129,7 @@ async function batchFits(input: PlanInput, head: string | undefined, units: read
   if (!paths.size) return;
   const sizes = await pinnedCommitFileSizes(input.folder, head, paths).catch(() => undefined);
   // Preserve the existing admission path when the commit cannot supply individually bounded files.
-  if (!sizes || sizes.size !== paths.size || [...sizes.values()].some(size => size > MAX_PINNED_SOURCE_BYTES)) return;
+  if (!sizes || sizes.size !== paths.size || [...sizes.values()].some(size => size > MAX_PINNED_SINGLE_FILE_BYTES)) return;
   return committedBatchFits(sizes);
 }
 
@@ -231,7 +231,18 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       if (fits && !batches.every(batch => fits(batch.units))) {
         throw new UsageError("A saved worktree batch exceeds the Pi request limits. Start a new scan to replan it.");
       }
-      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText, resumed: true, batches };
+      let resumeSummary = summaryText;
+      if (scan.executionMode === "pinned-source") {
+        const saved = ledger.units(scan.id);
+        const byKind: Inventory["summary"]["byKind"] = {};
+        for (const row of saved) {
+          const { kind } = unitFromLedger(row);
+          byKind[kind] = (byKind[kind] ?? 0) + 1;
+        }
+        const otherUnits = byKind.other ?? 0;
+        resumeSummary = inventorySummaryText({ ...inventory.summary, byKind, otherUnits, entryPoints: saved.length - otherUnits });
+      }
+      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText: resumeSummary, resumed: true, batches };
     } catch (error) { ledger.close(); throw error; }
   }
 

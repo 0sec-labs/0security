@@ -1229,6 +1229,7 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
     expect(calls).toHaveLength(2);
+    expect(f.err).toContainEqual(expect.stringMatching(/resuming scan.*\(2 other\)/));
     expect(f.client.request).not.toHaveBeenCalled();
   });
 

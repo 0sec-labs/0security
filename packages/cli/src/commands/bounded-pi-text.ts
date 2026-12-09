@@ -2,6 +2,7 @@ import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
+import { resolveContextLimit } from "../state/context-window.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
@@ -28,7 +29,7 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
 
 export async function runBoundedPiText(input: {
   model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
-  system: string; prompt: string; label: string; maxOutputTokens: number;
+  system: string; prompt: string; label: string; maxOutputTokens: number; requireContextFit?: boolean;
   beforeDispatch?: (ceilingUsd: number) => boolean;
   admitProvider?: (provider: string, model: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
@@ -67,11 +68,17 @@ export async function runBoundedPiText(input: {
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens) return undefined;
+  const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
+  if (input.requireContextFit) {
+    const context = resolveContextLimit({ modelId: model, providerId: provider });
+    if (!context || context.tokens < inputCeiling + output) {
+      return { costUsd: 0, tokens: 0, error: `${input.label} exceeds the verified context window for ${model}.` };
+    }
+  }
   const available = await runtime.isAvailable();
   if (signal.aborted) return cancelledBeforeDispatch();
   if (!available || !selectionMatches()) return undefined;
   const rates = getRates(pricing);
-  const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
   const costCeiling = (inputCeiling * Math.max(rates.input, rates.cachedInput ?? rates.input, rates.cacheWrite ?? rates.input * 1.25)
     + output * rates.output) / 1_000_000;
   if (costCeiling > input.budget) return { budgetExhausted: true, tokens: 0, costUsd: 0, error: `${input.label} request does not fit its budget.` };

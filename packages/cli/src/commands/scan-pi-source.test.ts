@@ -13,6 +13,15 @@ describe("bounded source receipt", () => {
     expect(result).toMatchObject({ reviewed: ["app.js"], costUsd: 0.001, findings: [{ status: "discovered", reviewAnnotation: { path: "app.js", startLine: 1 } }] });
   });
 
+  it("checks the model context and preserves a finding line beyond the ordinary byte limit", async () => {
+    const content = "// " + "x".repeat(80 * 1024) + "\n" + source.files[0]!.content;
+    const oversized = { ...source, files: [{ path: "app.js", content }] };
+    const inference = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 2 }] }) }));
+    const result = await runPiSourceScan({ ...input, source: oversized }, inference);
+    expect(inference).toHaveBeenCalledWith(expect.objectContaining({ requireContextFit: true, prompt: JSON.stringify(oversized) }));
+    expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "app.js", startLine: 2 } }] });
+  });
+
   it("places prior scanner findings in bounded advisory data", async () => {
     const inference = vi.fn(async (_request: { prompt: string; system: string }) => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [] }) }));
     await runPiSourceScan({ ...input, known: [{ tool: "fixture", ruleId: "retention", category: "other",

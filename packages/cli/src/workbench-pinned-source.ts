@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { z } from "zod";
 import { readFolderFile } from "./folder-files.js";
-import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
+import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
 
@@ -17,7 +17,7 @@ const manifestSchema = z.object({
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
       addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_MANIFEST_FILES).optional(),
   }).strict().optional(),
-  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative().max(MAX_PINNED_SOURCE_BYTES).optional() }).strict()).max(MAX_MANIFEST_FILES),
+  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative().max(MAX_PINNED_SINGLE_FILE_BYTES).optional() }).strict()).max(MAX_MANIFEST_FILES),
 }).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined);
 export const validateWorkbenchSource = (value: unknown) => manifestSchema.parse(value);
 export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
@@ -50,8 +50,8 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
   let bytes = 0;
   for (const path of paths) {
     const size = sizes.get(path)!;
-    if (size > MAX_PINNED_SOURCE_BYTES) return;
-    if (group.length === MAX_PINNED_SOURCE_FILES || bytes + size > MAX_PINNED_SOURCE_BYTES) {
+    if (size > MAX_PINNED_SINGLE_FILE_BYTES) return;
+    if (group.length && (group.length === MAX_PINNED_SOURCE_FILES || bytes + size > MAX_PINNED_SOURCE_BYTES)) {
       groups.push(group);
       group = [];
       bytes = 0;
@@ -116,7 +116,7 @@ function manifestEntries(manifest: WorkbenchSourceManifest) {
 function readManifestFile(folder: string, entry: WorkbenchSourceManifest["files"][number]): string | undefined {
   const { path } = entry;
   if (path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;
-  const content = readFolderFile(folder, path, { maxBytes: MAX_PINNED_SOURCE_BYTES });
+  const content = readFolderFile(folder, path, { maxBytes: MAX_PINNED_SINGLE_FILE_BYTES });
   if (content === undefined || digest(content) !== entry.digest
     || (entry.bytes !== undefined && Buffer.byteLength(content) !== entry.bytes)) return;
   return content;

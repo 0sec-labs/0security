@@ -4,10 +4,17 @@ import { join } from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { DEFAULT_INVENTORY_LIMITS, untrustedGitConfig } from "@0/engine";
+import { MAX_REVIEW_FILE_BYTES } from "./scan-review.js";
 
 const exec = promisify(execFile);
 export const MAX_PINNED_SOURCE_FILES = 40;
 export const MAX_PINNED_SOURCE_BYTES = 64 * 1024;
+/** Only an isolated file can exceed the ordinary aggregate limit, and inference still checks model context. */
+export const MAX_PINNED_SINGLE_FILE_BYTES = MAX_REVIEW_FILE_BYTES;
+
+export function pinnedSourceByteLimit(fileCount: number): number {
+  return fileCount === 1 ? MAX_PINNED_SINGLE_FILE_BYTES : MAX_PINNED_SOURCE_BYTES;
+}
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 export interface PinnedScanSource {
@@ -170,7 +177,7 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
       if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !object || !SHA.test(object) || !size || !/^\d+$/.test(size)) return;
       inventory.set(path, { object, size: Number(size) });
     }
-    if (inventory.size !== wanted.size || [...inventory.values()].reduce((sum, file) => sum + file.size, 0) > MAX_PINNED_SOURCE_BYTES) return;
+    if (inventory.size !== wanted.size || [...inventory.values()].reduce((sum, file) => sum + file.size, 0) > pinnedSourceByteLimit(wanted.size)) return;
     const files = [];
     for (const path of [...wanted].sort()) {
       const { object, size } = inventory.get(path)!;
@@ -187,7 +194,7 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
 
 export function fitsPinnedInferenceSource(files: PinnedScanSource["files"]): boolean {
   return files.length > 0 && files.length <= MAX_PINNED_SOURCE_FILES
-    && files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) <= MAX_PINNED_SOURCE_BYTES;
+    && files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) <= pinnedSourceByteLimit(files.length);
 }
 
 /** Capture selected worktree bytes without writing to Git or reading through symlinks. */
@@ -204,7 +211,7 @@ export async function worktreeSnapshotMatches(folder: string, source: PinnedScan
 async function captureWorktreeSource(
   folder: string, paths: readonly string[], mode: "single" | "batch", expected?: Pick<PinnedScanSource, "head" | "worktreeDigest">,
 ): Promise<PinnedScanSource | undefined> {
-  const limits = mode === "batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_PINNED_SOURCE_BYTES };
+  const limits = mode === "batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: pinnedSourceByteLimit(paths.length) };
   if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
@@ -226,7 +233,7 @@ async function captureWorktreeSource(
         const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const before = fstatSync(fd, { bigint: true });
-          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_PINNED_SOURCE_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
+          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_PINNED_SINGLE_FILE_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
           const bytes = Buffer.alloc(Number(before.size) + 1);
           let length = 0;
           while (length < bytes.length) {

@@ -56,6 +56,20 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("admits a larger file alone when the captured model can fit the whole source", async () => {
+    const { managed, workspacePath, fetch, git } = fixture();
+    const source = "export const padding = \"" + "a".repeat(90 * 1024) + "\";\n";
+    writeFileSync(join(workspacePath, "large.ts"), source);
+    git("add", ".");
+    git("commit", "-m", "large source fixture");
+    const head = git("rev-parse", "HEAD");
+    await expect(preflightConsoleSourceReview(managed, { version: 1, head, paths: ["large.ts"] }))
+      .resolves.toMatchObject({ files: 1, head, model: "gpt-6-luna", maximumCostUsd: expect.any(Number) });
+    await expect(preflightConsoleSourceReview(managed, { version: 1, head, paths: ["large.ts", "review.ts"] }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("rejects a worker binding with a different reasoning effort", async () => {
     const { managed, request, fetch } = fixture();
     const runtime = managed.runtime!;

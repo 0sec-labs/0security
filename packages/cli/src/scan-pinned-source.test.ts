@@ -74,7 +74,7 @@ describe("pinScanSource", () => {
 
   it("rejects symlinks, oversized source, and paths outside the declared root", async () => {
     const { folder, write, commit } = repo();
-    write("large.ts", "x".repeat(65537));
+    write("large.ts", "x".repeat(200 * 1024 + 1));
     symlinkSync("large.ts", join(folder, "link.ts"));
     commit();
     expect(await pinScanSource(folder, ["link.ts"])).toBeUndefined();
@@ -117,4 +117,18 @@ it("captures inventory-sized worktrees while preserving the existing resume dige
   expect(await worktreeSnapshotMatches(folder, snapshot!)).toBe(true);
   write(paths[0]!, "export const changed = true;");
   expect(await worktreeSnapshotMatches(folder, snapshot!)).toBe(false);
+});
+
+it("admits an oversized reviewable file alone without increasing the multi-file cap", async () => {
+  const { folder, write, commit } = repo();
+  const content = `export const value = "${"x".repeat(90 * 1024)}";\n`;
+  write("large.ts", content);
+  write("small.ts", "export const small = true;");
+  const head = commit();
+  expect(await pinScanSource(folder, ["large.ts"])).toEqual({ head, files: [{ path: "large.ts", content }] });
+  expect(await pinScanSource(folder, ["large.ts", "small.ts"])).toBeUndefined();
+  write("large.ts", content + "// edited");
+  expect((await pinWorktreeSource(folder, ["large.ts"]))?.files[0]?.content).toBe(content + "// edited");
+  expect(await pinWorktreeSource(folder, ["large.ts", "small.ts"])).toBeUndefined();
+  expect((await pinWorktreeSource(folder, ["large.ts", "small.ts"], "batch"))?.files).toHaveLength(2);
 });
