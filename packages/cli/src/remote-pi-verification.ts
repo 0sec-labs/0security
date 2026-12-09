@@ -1,5 +1,8 @@
-import { MAX_VERIFY_FINDINGS_PER_PROMPT } from "@0/engine/shared";
+import { createHash } from "node:crypto";
+import { MAX_VERIFY_FINDINGS_PER_PROMPT, type VerifyPromptFinding } from "@0/engine/shared";
 import { z } from "zod";
+
+export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export const REMOTE_PI_VERIFICATION_CAPABILITY = "source-review-verify-advisory-v1";
 
@@ -15,6 +18,11 @@ const claim = z.object({
   endLine: line.optional(),
   impact: z.string().max(4096).optional(),
 }).strict();
+
+export function verificationClaimsDigest(findings: readonly VerifyPromptFinding[]): string {
+  const normalized = findings.map(finding => claim.parse(finding)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
+}
 
 export const remotePiVerificationInput = z.object({
   findings: z.array(claim).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT),

@@ -29,8 +29,8 @@ import { loadGlobalSettings } from "../state/settings.js";
 import { resolveTriageModel, triageProviderNotice } from "../triage-model.js";
 import { classifyVerifyClarity } from "../verify-clarity.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { REMOTE_PI_VERIFICATION_CAPABILITY } from "../remote-pi-verification.js";
-import { verifyOnAttachedPi } from "./verify-remote-pi.js";
+import { REMOTE_PI_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
+import { recoverAttachedVerification, verifyOnAttachedPi } from "./verify-remote-pi.js";
 import { verifyOnPi, type PiVerificationOutcome } from "./verify-pi.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
@@ -88,7 +88,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; provider?: string; reasoning?: string;
   /** Small/triage model for a first pass; unclear cases escalate to `--model`. Flag wins over ZERO_TRIAGE_MODEL and the triageModel setting. */
-  triageModel?: string; format?: string; signal?: AbortSignal;
+  triageModel?: string; format?: string; signal?: AbortSignal; engineReceipt?: string;
 }
 
 export interface VerifyItem {
@@ -432,6 +432,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   if (attached && (!options.folder || !/^(?:\/|[A-Za-z]:[\\/])/.test(options.folder))) {
     throw new UsageError("Engine verification requires an absolute --folder on the engine.");
   }
+  if (options.engineReceipt !== undefined && (!attached || !ids.length || ids.length > MAX_VERIFY_FINDINGS_PER_PROMPT
+    || !REMOTE_PI_VERIFICATION_SESSION.safeParse(options.engineReceipt).success)) {
+    throw new UsageError("Engine receipt recovery requires a valid session ID, an attached engine, and the original finding IDs.");
+  }
   if (attached && options.apply) throw new UsageError("Engine verification supports advisory verdicts. Apply requires a local checkout.");
   const folder = attached ? options.folder! : resolve(options.folder ?? process.cwd());
   if (!attached && !deps.exists(folder, ".")) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
@@ -445,7 +449,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     if (queue.length >= limit) { items.set(c.id, { ...base(c), result: "skipped", reason: "beyond --limit; the next run continues here" }); continue; }
     queue.push(c);
   }
-  const groups = groupFindings(queue, batch);
+  const groups = options.engineReceipt && queue.length ? [queue] : groupFindings(queue, batch);
 
   let connection: ReturnType<typeof connect> | undefined;
   let stop: (() => void) | undefined;
@@ -465,6 +469,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       if (!await client.supportsCapability?.(REMOTE_PI_VERIFICATION_CAPABILITY)) {
         return { tokens: 0, costUsd: 0, error: "The selected engine lacks bounded source verification support." };
       }
+      if (options.engineReceipt) return recoverAttachedVerification({ client, sessionId: options.engineReceipt, folder,
+        findings: verificationClaims(group), signal: options.signal });
       return verifyOnAttachedPi({ client, folder, findings: verificationClaims(group), budget: allowance,
         timeoutMs: Number(options.timeout) * 1000, signal: options.signal,
         ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning });
@@ -487,7 +493,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const triageResolved = resolveTriageModel({ flag: options.triageModel, setting: triageSetting, env: deps.env ?? process.env });
   const fullLabel = scanModelLabel(options);
   const smallModel = triageResolved.kind === "chosen" ? triageResolved.model : undefined;
-  const smallFirst = smallModel !== undefined && smallModel !== fullLabel;
+  const smallFirst = !options.engineReceipt && smallModel !== undefined && smallModel !== fullLabel;
   const smallOptions = smallFirst ? { ...options, model: smallModel } : options;
   const smallLabel = smallModel ?? fullLabel;
   if (smallFirst && !options.dryRun && groups.length) {
@@ -555,8 +561,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       if (options.signal?.aborted) { stoppedReason = "verification interrupted"; return; }
       const group = groups[next];
       if (!group || stoppedReason) return;
-      const allowance = Math.min(perFinding * group.length, total - spent - reserved);
-      if (allowance < 0.01) {
+      const allowance = options.engineReceipt ? 0 : Math.min(perFinding * group.length, total - spent - reserved);
+      if (!options.engineReceipt && allowance < 0.01) {
         if (reserved === 0) { stoppedReason ??= BUDGET_SPENT; return; }
         await new Promise<void>(resolveWait => waiting.push(resolveWait));
         continue;
@@ -701,6 +707,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--scan <id>", "Only findings of this scan (id prefix)")
     .option("--limit <n>", "Check at most this many findings in this run; the next run continues with the rest")
     .option("--force", "Check findings again that already have a verdict")
+    .option("--engine-receipt <session>", "Recover an attached verification for the original findings without a new model request")
     .option("--apply", "Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status)")
     .option("--batch <n>", `Findings in one file that share a thread (1 to ${MAX_VERIFY_FINDINGS_PER_PROMPT})`, "1")
     .option("--concurrency <n>", `Threads at the same time (1 to ${MAX_VERIFY_CONCURRENCY})`, "1")
@@ -723,12 +730,13 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--recipe <file>", "With --live and one finding: attach this JSON replay recipe to the finding first")
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --engine-url or --computer, pass an absolute --folder on the engine. Attached verification reads pinned cited files and records an advisory verdict in the client database. Each engine request has a maximum of 25 seconds. Variant review requires a local checkout. With --apply, eligible clean committed source is verified by Pi. Suppression requires a false-positive verdict with high confidence, a claim that matches the code, and a control cited in that pinned source. The note appears in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. Mutating methods (POST, PUT, PATCH, DELETE) are off by default and need --allow-mutating with the typed host on a preview or local target only. On a non-local host they also need a configured, valid ownership proof, which --skip-ownership-proof does not waive. A recipe has no request body, so they send an empty body. Each mutating request is recorded in the live record (time, method, host, path without query, status; never body or headers). A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --engine-url or --computer, pass an absolute --folder on the engine. Attached verification reads pinned cited files and records an advisory verdict in the client database. With --engine-receipt, pass the original finding IDs and engine folder to retrieve a retained result without another model call. Each engine request has a maximum of 25 seconds. Variant review requires a local checkout. With --apply, eligible clean committed source is verified by Pi. Suppression requires a false-positive verdict with high confidence, a claim that matches the code, and a control cited in that pinned source. The note appears in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. Mutating methods (POST, PUT, PATCH, DELETE) are off by default and need --allow-mutating with the typed host on a preview or local target only. On a non-local host they also need a configured, valid ownership proof, which --skip-ownership-proof does not waive. A recipe has no request body, so they send an empty body. Each mutating request is recorded in the live record (time, method, host, path without query, status; never body or headers). A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);
       try {
         if (options.live !== undefined) {
+          if (options.engineReceipt !== undefined) throw new UsageError("Engine receipt recovery uses a saved source verification.");
           const live = await runVerifyLive(findings ?? [], applyWorkflowDefaults("verify", options, command), deps);
           deps.out(json ? JSON.stringify(live, null, 2) : renderLiveReport(live));
           process.exitCode = live.counts.blocked > 0 ? 1 : 0;

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
+import { verificationClaimsDigest } from "../../remote-pi-verification.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
 
@@ -110,6 +111,39 @@ describe("bounded Pi verification", () => {
       expect(h.saved.get("a")).toMatchObject({ sourceHead: "a".repeat(40), sourceScope: "finding-files", verdict: "uncertain" });
     } else {
       expect(report).toMatchObject({ verified: 0, failed: 1, items: [{ reason: expect.stringContaining("receipt unavailable") }] });
+      expect(h.saved.size).toBe(0);
+    }
+  });
+
+  it.each([true, false])("recovers only a receipt bound to the original findings (matches: %s)", async matches => {
+    const finding = cand("a");
+    const h = harness([finding], () => undefined, { setting: "small-model" });
+    const head = "a".repeat(40);
+    const client = {
+      dispose: vi.fn(),
+      supportsCapability: async () => true,
+      request: vi.fn(async (method: string, path: string) => {
+        expect(method).toBe("GET");
+        expect(path).toBe("/api/console/saved/fixture/source-review/verify-status");
+        return { state: "complete", workspace: "/engine/source",
+          claimsDigest: verificationClaimsDigest([{ id: finding.id, title: finding.title, category: finding.category,
+            description: matches ? finding.description : "a different claim", path: finding.path, startLine: finding.startLine }]),
+          verification: { costUsd: 0.002, tokens: 15, model: "gpt-6-luna", evidence: { head, lines: [["src/a.ts", 3]] },
+            reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }) },
+        };
+      }),
+    };
+    h.deps.open = async () => client;
+    const report = await runVerify(["a"], options({
+      folder: "/engine/source", engineUrl: "http://engine.example", engineReceipt: "fixture",
+    }), h.deps);
+    expect(client.request).toHaveBeenCalledOnce();
+    expect(client.dispose).toHaveBeenCalledOnce();
+    if (matches) {
+      expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
+      expect(h.saved.get("a")).toMatchObject({ sourceHead: head, sourceScope: "finding-files", threadId: "fixture" });
+    } else {
+      expect(report).toMatchObject({ verified: 0, failed: 1, items: [{ reason: expect.stringContaining("does not match") }] });
       expect(h.saved.size).toBe(0);
     }
   });

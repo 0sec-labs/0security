@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
 import type { ConsoleClient } from "../console-client.js";
-import { remotePiVerificationInput, remotePiVerificationResult } from "../remote-pi-verification.js";
+import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
 
-const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
+const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSION }) });
 const response = z.object({ verification: remotePiVerificationResult });
 
 function verifiedOutcome(verification: z.infer<typeof remotePiVerificationResult>, budget: number): PiVerificationOutcome {
@@ -18,10 +18,30 @@ function verifiedOutcome(verification: z.infer<typeof remotePiVerificationResult
     lines: new Map(evidence.lines), ...(evidence.excerpts ? { excerpts: new Map(evidence.excerpts) } : {}) } } : {}) };
 }
 
+async function loadAttachedReceipt(client: ConsoleClient, sessionId: string, signal?: AbortSignal) {
+  const status = z.object({ state: z.literal("complete"), verification: remotePiVerificationResult,
+    claimsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(), workspace: z.string().optional() });
+  return status.parse(await client.request("GET", `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(sessionId)}/source-review/verify-status`, undefined, signal));
+}
+
+export async function recoverAttachedVerification(input: {
+  client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; signal?: AbortSignal;
+}): Promise<PiVerificationOutcome & { id?: string }> {
+  try {
+    const receipt = await loadAttachedReceipt(input.client, input.sessionId, input.signal);
+    if (receipt.workspace !== input.folder || receipt.claimsDigest !== verificationClaimsDigest(input.findings)) {
+      return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings and engine workspace." };
+    }
+    return { ...verifiedOutcome(receipt.verification, Infinity), id: input.sessionId };
+  } catch {
+    return { costUnknown: true, error: `Engine verification receipt unavailable for session ${input.sessionId}.` };
+  }
+}
+
 export async function verifyOnAttachedPi(input: {
   client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[];
   model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
-}): Promise<PiVerificationOutcome> {
+}): Promise<PiVerificationOutcome & { id?: string }> {
   const { client, folder, findings, model, provider, reasoning, budget, signal } = input;
   const payload = remotePiVerificationInput.safeParse({ findings, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
   if (!payload.success) return { tokens: 0, costUsd: 0, error: "Engine verification requires bounded findings with cited source paths." };
@@ -40,14 +60,12 @@ export async function verifyOnAttachedPi(input: {
     const { verification } = response.parse(await client.request(
       "POST", `${route}/source-review/verify`, payload.data, signal,
     ));
-    return verifiedOutcome(verification, budget);
+    return { ...verifiedOutcome(verification, budget), id: sessionId };
   } catch (error) {
     if (dispatched && sessionId && !signal?.aborted) {
       try {
-        const status = z.object({ state: z.literal("complete"), verification: remotePiVerificationResult }).parse(await client.request(
-          "GET", `/api/console/saved/${sessionId}/source-review/verify-status`, undefined, AbortSignal.timeout(2000),
-        ));
-        return verifiedOutcome(status.verification, budget);
+        const status = await loadAttachedReceipt(client, sessionId, AbortSignal.timeout(2000));
+        return { ...verifiedOutcome(status.verification, budget), id: sessionId };
       } catch { /* A missing or unsettled receipt never authorizes another inference request. */ }
     }
     return { ...(dispatched ? { costUnknown: true as const } : { costUsd: 0, tokens: 0 }),
