@@ -359,3 +359,5 @@ export { DEFAULT_INVENTORY_LIMITS, buildInventory, planBatches, unitPriority, ja
 export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";
 
 export { realpathLoose } from "./hooks/real-path.js";
+
+export { verifyFindingLocationInSource } from "./agent/finding-location-verifier.js";

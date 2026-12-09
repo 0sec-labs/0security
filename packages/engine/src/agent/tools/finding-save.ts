@@ -15,7 +15,8 @@ import { isRepoRelativePath, isSuggestionAcceptable, parseFixExplanation, probeF
 import { extractPocStepsFromProse } from "../poc-steps-from-prose.js";
 import { computeFindingConfidence } from "../finding-confidence.js";
 import { validateFindingCategory, validateFindingDraft, type FindingDraft } from "../finding-validator.js";
-import { findMatchingFindingCandidate } from "../tools-helpers.js";
+import { findMatchingFindingCandidate, sourceLocationOf, type FindingSimilarityCandidate } from "../tools-helpers.js";
+import { extractCitedCodeSymbols, verifyFindingLocationAnchors, type LocationAnchorResult } from "../finding-location-verifier.js";
 import type { ToolContext, ToolResult } from "../types.js";
 import { inlineImpactAssessmentSchema } from "./agent-args.js";
 import { parseVerificationSpecArg, autoVerificationSpec, evaluateSourceVerification, parsePocStepsArg, parseEvidencePathsArg, buildValidationFailureResult } from "./verification.js";
@@ -394,6 +395,59 @@ export function attachFindingMetadata(args: Record<string, unknown>, finding: Fi
   return null;
 }
 
+const findingAnchorCache = new WeakMap<Finding, LocationAnchorResult>();
+
+function resolveLocationAnchor(finding: Finding, ctx: ToolContext): LocationAnchorResult | undefined {
+  const cached = findingAnchorCache.get(finding);
+  if (cached) return cached;
+  const verificationRoot = ctx.scopePath
+    ?? (ctx.target.startsWith("/") ? ctx.target : undefined);
+  if (
+    !verificationRoot ||
+    !finding.reviewAnnotation?.path ||
+    typeof finding.reviewAnnotation.startLine !== "number"
+  ) {
+    return undefined;
+  }
+  const anchor = verifyFindingLocationAnchors({
+    workspaceRoot: verificationRoot,
+    sourcePath: finding.reviewAnnotation.path,
+    sourceStartLine: finding.reviewAnnotation.startLine,
+    sourceEndLine: finding.reviewAnnotation.endLine,
+    title: finding.title,
+    description: finding.description,
+    evidence: finding.evidence,
+  });
+  findingAnchorCache.set(finding, anchor);
+  return anchor;
+}
+
+function candidateCombinedText(candidate: FindingSimilarityCandidate): string {
+  const req = candidate.evidenceRequest ?? candidate.evidence?.request;
+  const res = candidate.evidenceResponse ?? candidate.evidence?.response;
+  const analysis = candidate.evidenceAnalysis ?? candidate.evidence?.analysis;
+  return [candidate.title, candidate.description, req, res, analysis].filter(Boolean).join("\n");
+}
+
+function hasCrossFileSymbolMatch(
+  finding: Finding,
+  citedSymbols: readonly string[],
+  candidates: readonly FindingSimilarityCandidate[],
+): boolean {
+  const incomingPath = finding.reviewAnnotation?.path;
+  if (!incomingPath || citedSymbols.length === 0) return false;
+  const cited = new Set(citedSymbols);
+  for (const other of candidates) {
+    if (!other.category || other.category !== finding.category) continue;
+    const otherLoc = sourceLocationOf(other);
+    if (!otherLoc || otherLoc.path === incomingPath) continue;
+    for (const sym of extractCitedCodeSymbols(candidateCombinedText(other))) {
+      if (cited.has(sym)) return true;
+    }
+  }
+  return false;
+}
+
 export function dedupeFinding(finding: Finding, ctx: ToolContext, db: osecDB | null): ToolResult | null {
   // 0#281 — dedup against in-memory ctx.findings before append.
   // Surfaced by the 2026-05-07 control-flow audit (§H3 "prompt doing what
@@ -413,6 +467,16 @@ export function dedupeFinding(finding: Finding, ctx: ToolContext, db: osecDB | n
   // evidence/severity/confidence on a merge. The first record stays
   // authoritative. Re-running with stronger evidence requires
   // `finding` (an explicit, separate code path).
+  const anchor = resolveLocationAnchor(finding, ctx);
+  if (
+    anchor &&
+    !anchor.grounded &&
+    finding.reviewAnnotation &&
+    finding.reviewAnnotation.locationMismatch === undefined &&
+    (anchor.actualMatches.length > 0 || hasCrossFileSymbolMatch(finding, anchor.citedSymbols, ctx.findings))
+  ) {
+    finding.reviewAnnotation.locationMismatch = true;
+  }
   const byLocation = ctx.dedupeScope === "scan";
   const existing = findMatchingFindingCandidate(ctx.findings, finding, { byLocation });
   // Cross-session dedupe (operator directive): sibling lane agents save into
@@ -435,10 +499,22 @@ export function dedupeFinding(finding: Finding, ctx: ToolContext, db: osecDB | n
         id: string;
         scanId?: string;
         title: string;
+        description?: string;
         category: string;
         evidenceRequest: string;
+        evidenceResponse?: string;
+        evidenceAnalysis?: string | null;
         reviewAnnotation?: unknown;
       }>).filter(row => !scanOnly || row.scanId === ctx.scanId);
+      if (
+        anchor &&
+        !anchor.grounded &&
+        finding.reviewAnnotation &&
+        finding.reviewAnnotation.locationMismatch === undefined &&
+        hasCrossFileSymbolMatch(finding, anchor.citedSymbols, persisted)
+      ) {
+        finding.reviewAnnotation.locationMismatch = true;
+      }
       const dbDupe = findMatchingFindingCandidate(persisted, finding, { byLocation });
       if (dbDupe) {
         return {
@@ -491,6 +567,23 @@ export async function verifyFindingSource(
   // reviews bind the snapshot as the target).
   const verificationRoot = ctx.scopePath
     ?? (ctx.target.startsWith("/") ? ctx.target : undefined);
+  const anchor = resolveLocationAnchor(finding, ctx);
+  if (
+    anchor &&
+    !anchor.grounded &&
+    finding.reviewAnnotation &&
+    (anchor.actualMatches.length > 0 ||
+      finding.reviewAnnotation.locationMismatch === true ||
+      hasCrossFileSymbolMatch(finding, anchor.citedSymbols, ctx.findings))
+  ) {
+    finding.publishability = "needs_verify";
+    finding.reviewAnnotation.locationMismatch = true;
+    if (anchor.warning && (!finding.triageNote || !finding.triageNote.includes(anchor.warning))) {
+      finding.triageNote = finding.triageNote
+        ? `${finding.triageNote}\n${anchor.warning}`
+        : anchor.warning;
+    }
+  }
   if (!finding.sourceVerification && verificationRoot) {
     const autoSpec = autoVerificationSpec(finding);
     if (autoSpec) {

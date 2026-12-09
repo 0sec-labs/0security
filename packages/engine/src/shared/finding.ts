@@ -341,6 +341,8 @@ export interface Finding {
      * automatic disclosure promotion; this never drops the finding.
      */
     knownMarker?: boolean;
+    /** True when cited code symbols were absent from the cited line window and found elsewhere (in the file, or in another finding's file). The finding gets `publishability = needs_verify`. */
+    locationMismatch?: boolean;
   };
   /**
    * Ordered proof-of-concept step graph (0#170). Optional and additive —

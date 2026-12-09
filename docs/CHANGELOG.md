@@ -12,6 +12,18 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
+- `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
+- `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
+
+### Changed
+
+- Findings are merged by semantic root cause (similar title or shared code symbols) only when they are in the same file and the same category (#1129). Similar findings in different files stay separate. The existing title-based merge is unchanged.
+- The glob handling that decides which files a thread opened is hardened (#1129): `[...]` is literal text, not a character class, a glob over 512 characters or with more than 12 wildcards matches nothing, repeated `**` collapse, and a malformed pattern can no longer crash the end of a scan.
+- A finding whose cited symbols are not at the cited lines now gets `locationMismatch` and `publishability = needs_verify` with a triage note naming where the symbol is (#1129). It is kept for review, not dropped.
+
 ### Removed
 
 - `ZERO_RUNTIME` is gone. It already did nothing since 0.49.0 (pi-ai serves every route); the one-time `ZERO_RUNTIME=legacy` warning is removed too. Unset it if you still set it; nothing else changes. (`ZERO_RUNTIME_TRACE` stays.)

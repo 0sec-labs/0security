@@ -13,6 +13,18 @@ describe("bounded source receipt", () => {
     expect(result).toMatchObject({ reviewed: ["app.js"], costUsd: 0.001, findings: [{ status: "discovered", reviewAnnotation: { path: "app.js", startLine: 1 } }] });
   });
 
+  it("marks a finding for verification when its named symbol appears away from the cited line", async () => {
+    const content = source.files[0]!.content + "// fixture padding\n".repeat(40) + "function persistSettings() {}\n";
+    const scan = { ...input, source: { ...source, files: [{ path: "app.js", content }] } };
+    const result = await runPiSourceScan(scan, async () => ({ costUsd: 0.001, tokens: 20,
+      reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, description: "Check `persistSettings` for authorization." }] }),
+    }));
+    expect(result?.findings).toMatchObject([{
+      publishability: "needs_verify", reviewAnnotation: { path: "app.js", startLine: 1, locationMismatch: true },
+      triageNote: expect.stringContaining("persistSettings:42"),
+    }]);
+  });
+
   it("checks the model context and preserves a finding line beyond the ordinary byte limit", async () => {
     const content = "// " + "x".repeat(80 * 1024) + "\n" + source.files[0]!.content;
     const oversized = { ...source, files: [{ path: "app.js", content }] };

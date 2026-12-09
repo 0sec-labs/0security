@@ -141,6 +141,10 @@ A skill can declare the check. This runs zizmor with the repository's configurat
 
 A planted unpinned action must be flagged first, so a configuration that turns the detector off reads as Not verified.
 
+### A finding cited at the wrong lines
+
+When the Agent saves a finding it cites a file and lines. 0 checks that the code symbols the finding names (functions, methods and similar, in backticks) are at those lines. A finding whose cited symbols are not at the cited lines, but are found elsewhere in the file or in another finding's file, is marked `locationMismatch` in its review annotation, gets `publishability = needs_verify`, and carries a triage note with the lines where the symbol actually is. It is kept and sent to human review, never dropped. Findings that are the same root cause are merged only when they are in the same file and the same category.
+
 ## Proof by reproduction
 
 A finding can carry proof of two kinds that are never mixed up.
@@ -269,7 +273,7 @@ Rules checked on load:
 
 - `--only-files <list>`: review only the files named in your own list (one path per line) and what they connect to, like `--diff` without git. Not with `--diff` or `--resume`.
 - `--rules <file-or-folder>`: your Semgrep or OpenGrep rules for the pre-pass; needs `--scanner semgrep|opengrep`. `--prepass-timeout <seconds>` limits each pattern scanner (default 120).
-- `--reasoning <effort>`: reasoning effort for a model that supports it. `--batch-size <n>` (1 to 50, default 8) sets the entry points per batch, and `--coverage-rounds <n>` (0 to 5, default 1) sends a follow-up naming the source files a thread never opened.
+- `--reasoning <effort>`: reasoning effort for a model that supports it. `--batch-size <n>` (1 to 50, default 8) sets the entry points per batch, and `--coverage-rounds <n>` (0 to 5, default 1) sends a follow-up naming the source files a thread never opened. `--hotspot-follow-up` (off by default) adds one targeted follow-up for risky functions the thread only skimmed in bulk, at the cost of one more model message and its latency; `--coverage-rounds` alone does not enable it.
 - `--rescan <scan>` queues the units of an earlier batched scan again as a new linked scan (`--rescan-units <ids|glob>` picks some); the report merges both. `--force` continues even if git HEAD changed.
 - `--known sonar.sarif --only-new` leaves findings that match a known item out of the report.
 - `--triage [model]`: a cheap model scores each unit 0 to 3 first and units are scanned highest score first. Nothing is skipped unless you also pass `--triage-min <n>`, which skips units scoring below n. `--triage-budget <usd>` caps that step (default 5% of `--budget`); `--triage-skip-high-risk` also allows skipping units with a pre-pass lead or a high-risk kind. Batched scans only.

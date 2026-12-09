@@ -1,5 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { retryAfterMs } from "../scan-batches.js";
+import { verifyFindingLocationInSource } from "@0/engine";
 import type { AttachedReviewReservation } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { ATTACK_CATEGORIES, contextBlock, knownBlock, modelProvider, policyBlock, type Finding, type KnownItem, type PolicyEntry, type ScanReport, type SteeringFile } from "@0/engine/shared";
@@ -81,9 +82,12 @@ export async function runPiSourceScan(input: {
         || typeof fixExplanation !== "string" || !fixExplanation.trim() || fixExplanation.length > 600)) {
         throw new Error("Finding lacks added-line evidence or defensive remediation");
       }
+      const anchor = verifyFindingLocationInSource({ sourcePath: path, sourceStartLine: line, title, description }, files.get(path)!);
+      const locationMismatch = !anchor.grounded && anchor.actualMatches.length > 0;
       return { id: randomUUID(), templateId: "committed-source-review", status: "discovered",
+        ...(locationMismatch ? { publishability: "needs_verify" as const, triageNote: anchor.warning } : {}),
         title, description, category: category as Finding["category"], severity: severity as Finding["severity"],
-        evidence: { request: "", response: "", analysis: description }, reviewAnnotation: { path, startLine: line, ...(prDiff && typeof fixExplanation === "string" ? { fixExplanation } : {}) }, timestamp: Date.now(),
+        evidence: { request: "", response: "", analysis: description }, reviewAnnotation: { path, startLine: line, ...(locationMismatch ? { locationMismatch: true } : {}), ...(prDiff && typeof fixExplanation === "string" ? { fixExplanation } : {}) }, timestamp: Date.now(),
         ...(prDiff && typeof confidence === "number" && typeof fixExplanation === "string"
           ? { confidence, remediation: { summary: fixExplanation, steps: [], references: [] } } : {}),
       };

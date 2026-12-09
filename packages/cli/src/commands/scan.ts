@@ -24,7 +24,7 @@ import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } f
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
-import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
+import { followUpText, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS, runHotspotFollowUp, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
 import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, MAX_COVERAGE_ROUNDS, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
@@ -82,11 +82,6 @@ const DEFAULT_BUDGET_USD = 5;
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
 export { coverageRounds, DEFAULT_COVERAGE_ROUNDS } from "../scan-batches.js";
-/** A follow-up round starts only with this much of the thread's budget left (a share of it, and never less than the floor). */
-const ROUND_BUDGET_SHARE = 0.15;
-const ROUND_BUDGET_FLOOR_USD = 0.03;
-/** ...and with this much time left before the thread's limit. */
-const ROUND_MIN_SECONDS = 20;
 /** Passes (`--passes`) that run at the same time: each pass reads all of the code, so more only repeats the load. Batches have their own limit, see `maxBatchConcurrency`. */
 const MAX_PARALLEL_PASSES = 3;
 const MAX_PASSES = 5;
@@ -95,7 +90,6 @@ const POLICY_SKILL = "policy-check";
 const BATCH_MODES = ["auto", "on", "off"];
 const MAX_BATCH_SIZE = 50;
 const GIT_TARGET =/^(git@|git:\/\/|ssh:\/\/git@)|\.git$|^https:\/\/(github|gitlab)\.com\//;
-
 
 export { headlessConsoleArgs, withoutCredentials, type ScopeLabelRow };
 
@@ -217,7 +211,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
   tiers?: string; failOnSkip?: boolean; known?: string[]; onlyNew?: boolean;
-  retries?: string; batchCeiling?: string; batchTimeout?: string; coverageRounds?: string; centralGuard?: (options: ScanOptions) => ScanOptions;
+  retries?: string; batchCeiling?: string; batchTimeout?: string; coverageRounds?: string; hotspotFollowUp?: boolean; centralGuard?: (options: ScanOptions) => ScanOptions;
   /** The option names the person typed (budget, batches, skill). Tier settings never override these. When unset, an option that differs from its default counts as typed. */
   explicit?: string[];
 }
@@ -444,7 +438,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     if (left < Math.max(ROUND_BUDGET_FLOOR_USD, budget * ROUND_BUDGET_SHARE, lastRoundCost * 1.5)) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little of the $${Number(budget.toFixed(4))} budget is left`); break; }
     if (Date.now() + ROUND_MIN_SECONDS * 1000 > limit) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little time is left`); break; }
     deps.err(`thread ${id}: opened ${expected.length - unopened.length} of ${expected.length} source files; asking it to open the other ${unopened.length} (follow-up round ${rounds + 1} of ${allowed})`);
-    try { await client.request("POST", `${path}/messages`, { text: followUpText(unopened) }); }
+    try { await client.request("POST", `${path}/messages`, { text: followUpText(unopened, 40, options.hotspotFollowUp ? riskyFunctionsByFile(resolved.folder, unopened.slice(0, 40)) : undefined) }); }
     catch (error) { deps.err(`could not send the follow-up to thread ${id}: ${error instanceof Error ? error.message : String(error)}`); break; }
     waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
     rounds++;
@@ -461,6 +455,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     // A model that opens nothing twice in a row is not going to; stop asking.
     if (stalled >= 2) break;
   }
+  ({ waited, rounds, calls } = await runHotspotFollowUp({ enabled: options.hotspotFollowUp === true, threadId: id, folder: resolved.folder, expected, unopenedCount: unopened.length, rounds, allowed, budget, limit, calls, waited, finished: finishedThread, send: text => client.request("POST", `${path}/messages`, { text }), wait: () => waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true), transcript, err: deps.err }));
   const { snapshot, timedOut } = waited;
   const done = finishedThread(snapshot);
   const stored = await deps.loadReport(client, id);
@@ -902,7 +897,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const pocImage = applyPocImage(options.pocImage, loadSettings().executedPocImage);
     if (pocImage) deps.err("Executed PoC is on: high and critical findings get their proof of concept run in a container with the network off.");
     if (options.useEngineRules && !remoteWorkspacePath(target, options)) throw new UsageError("--use-engine-rules is for an engine-only checkout.");
-    const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
+    const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace && options.hotspotFollowUp) throw new UsageError("--hotspot-follow-up requires a local checkout."); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
     const recovered = resumeStandalonePiReview(resolved, options);
     if (recovered) {
@@ -1172,6 +1167,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--batch-size <n>", `Entry points one batch reviews (1 to ${MAX_BATCH_SIZE}); a folder with more than this many is split under --batches auto`, String(DEFAULT_BATCH_SIZE))
     .option("--retries <n>", `Run a batch again when it fails for a reason that may pass: a dropped connection, a provider timeout, rate limit or server error (0 to ${MAX_RETRIES}; 0 turns it off). A thread that is not a batch is asked once to continue. The cost of every attempt counts against --budget`, String(DEFAULT_RETRIES))
     .option("--coverage-rounds <n>", `After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to ${MAX_COVERAGE_ROUNDS}; 0 turns it off). Each round counts against --budget`, String(DEFAULT_COVERAGE_ROUNDS))
+    .option("--hotspot-follow-up", "Opt in: when every source file was opened but only skimmed in bulk, send the thread one more targeted follow-up naming the risky functions it never read closely, and add (hotspots: fn:line) hints to the open-the-files follow-up. Costs one extra model message and its latency; counts against --budget. Needs --coverage-rounds above 0, which alone does not enable it")
     .option("--batch-ceiling <usd>", "The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency)")
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
     .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). Default: ${AUTO_BATCH_CONCURRENCY} for a scan of more than ${AUTO_CONCURRENCY_MIN_BATCHES} batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5)`)

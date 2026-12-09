@@ -43,7 +43,7 @@ export async function tryPiSourceReview(input: {
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
   if (!deps.runPiSourceScan || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
-    || options.resume || options.rescan || options.force || options.serveLedger
+    || options.resume || options.rescan || options.force || options.serveLedger || options.hotspotFollowUp
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || (options.known?.length && policies) || (steering.policies.length && !policies)
     || consoleExecutionProfile() !== "local") return {};
