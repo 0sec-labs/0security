@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { estimateCost } from "../../shared/index.js";
 import { PiAiRuntime } from "./runtime.js";
+import { runtimeFromPrivateWorkerBinding } from "../native-api.js";
 import { installStreamFetch, responsesSse, responsesText, chatSse, type ResponsesItem } from "./stream-fixtures.js";
 import type { NativeMessage, NativeRuntimeResult, RuntimeConfig } from "../types.js";
 
@@ -132,6 +133,23 @@ describe("Responses reasoning echo-back", () => {
     installStreamFetch([responsesText("ok")]);
     expect((await runtime().executeNative("sys", go, [])).usage).toEqual({ inputTokens: 10, outputTokens: 5 });
   });
+});
+
+it.each(["legacy", undefined] as const)("streams through a restored worker binding with runtime kind %s", async runtimeKind => {
+  const { inference } = installStreamFetch([responsesText("restored review")]);
+  const binding = runtime().exportPrivateWorkerBinding();
+  if (runtimeKind === undefined) delete binding.runtimeKind;
+  else binding.runtimeKind = runtimeKind;
+  const worker = runtimeFromPrivateWorkerBinding(JSON.parse(JSON.stringify(binding)));
+  const result = await worker.executeNative("Review the supplied source.", go, []);
+  expect(result).toMatchObject({
+    stopReason: "end_turn", content: [{ type: "text", text: "restored review" }],
+    usage: { inputTokens: 10, outputTokens: 5 },
+  });
+  expect(inference()).toHaveLength(1);
+  expect(inference()[0]).toMatchObject({ url: "https://receipt.fixture/v1/responses", body: { model: "gpt-5.5" } });
+  expect(inference()[0]?.headers.get("authorization")).toBe("Bearer synthetic-only");
+  expect(worker.exportPrivateWorkerBinding().runtimeKind).toBe("pi-ai");
 });
 
 describe("server-side compaction (opt-in)", () => {
