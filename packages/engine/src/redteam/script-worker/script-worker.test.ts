@@ -21,6 +21,13 @@ const hasNode = await available("node");
 if (!hasPython) console.warn("python tests skipped: no Python 3 interpreter on this machine");
 if (!hasNode) console.warn("node tests skipped: node is not on PATH");
 
+// CI legs that must really exercise both runtimes (the Windows job) set this, so a missing interpreter is a failure and not a silent skip.
+if (process.env["ZERO_REQUIRE_SCRIPT_RUNTIMES"]) {
+  describe("required script runtimes", () => {
+    it("Python 3 and Node are both available", () => { expect({ python: hasPython, node: hasNode }).toEqual({ python: true, node: true }); });
+  });
+}
+
 const PY = {
   echo: "def echo(*args):\n    return list(args)\n",
   state: "n = 0\ndef count(*a):\n    global n\n    n += 1\n    return n\n",

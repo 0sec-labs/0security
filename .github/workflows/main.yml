@@ -713,6 +713,14 @@ jobs:
           DEEPSEEK_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
+        with:
+          python-version: "3.12"
+      - name: Run the script worker tests (Python and Node, interpreter lookup, path confinement, process kill)
+        # The tests skip a runtime that is missing, which would let this leg pass without testing anything; ZERO_REQUIRE_SCRIPT_RUNTIMES makes a missing one a failure.
+        run: pnpm --filter @0/engine exec vitest run src/redteam/script-worker
+        env:
+          ZERO_REQUIRE_SCRIPT_RUNTIMES: "1"
       - name: Run the portable sandbox unit tests
         run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/sandbox.test.ts
         env:
