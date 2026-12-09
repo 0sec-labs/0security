@@ -827,14 +827,15 @@ describe("bounded committed-source scan", () => {
           }))),
         } } as never;
       }
+      const selectedHead = plan.head;
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
-      expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
+      expect(selection).toMatchObject({ head: selectedHead, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
       if (knownPath) expect(body).toMatchObject({ known: selection.paths.includes("a.ts") ? [expect.objectContaining({ path: "a.ts" })] : [] });
-      if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
+      if (path.endsWith("/preflight")) return { preflight: { version: 1, head: selectedHead, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
         const reportId = `0548c530-383d-4c4d-9875-${id.slice(7).padStart(12, "0")}`;
         reports.set(reportId, selection.paths[0]!);
-        return { sourceReview: { version: 1, state: "complete", sessionId: id, head, files: 1, opened: 1, reportId,
+        return { sourceReview: { version: 1, state: "complete", sessionId: id, head: selectedHead, files: 1, opened: 1, reportId,
           usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.01 } } } as never;
       }
       throw new Error(`Unexpected request ${method} ${path}`);
@@ -890,7 +891,7 @@ describe("bounded committed-source scan", () => {
       expect(f.err).toContainEqual(expect.stringContaining("Pass --force to review the current revision"));
       await runScan(target, options({ ...changed, force: true }), f.deps);
       const updated = JSON.parse(String(f.out[4]));
-      expect(updated).toMatchObject({ status: "complete", costUsd: 0.01 });
+      expect(updated, JSON.stringify({ failure: updated.failure, warnings: updated.warnings, stderr: f.err })).toMatchObject({ status: "complete", costUsd: 0.01 });
       const updatedLedger = new CoverageLedger(dbPath);
       try {
         expect(updatedLedger.getScan(updated.coverage.scanId)).toMatchObject({ gitHead: plan.head, executionMode: "pinned-source" });
