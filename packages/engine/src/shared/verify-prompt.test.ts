@@ -55,6 +55,9 @@ describe("firstCitation", () => {
   it("finds path:line", () => {
     expect(firstCitation("src/auth/guard.ts:42")).toEqual({ path: "src/auth/guard.ts", line: 42 });
     expect(firstCitation("see (app.py:7) here")).toEqual({ path: "app.py", line: 7 });
+    expect(firstCitation("see (Dockerfile:7) here")).toEqual({ path: "Dockerfile", line: 7 });
+    expect(firstCitation("deploy/Containerfile.production-build:2")).toEqual({ path: "deploy/Containerfile.production-build", line: 2 });
+    expect(firstCitation("Caddyfile:4")).toEqual({ path: "Caddyfile", line: 4 });
     expect(firstCitation("no citation")).toBeUndefined();
     expect(firstCitation(undefined)).toBeUndefined();
   });
