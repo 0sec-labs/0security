@@ -395,12 +395,14 @@ function validateRequest(request: WorkbenchProviderRequest, grant: WorkbenchProv
   validateBody(body, request, wire);
 }
 
-async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
+async function abortable<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(new Error("Provider request cancelled or timed out"));
     signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return operation();
+    }).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
     if (signal.aborted) abort();
   });
 }
@@ -516,11 +518,11 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         // Judge the destination before any credential is resolved.
         const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
         let pinned: string | undefined;
-        if (options.provider !== "chatgpt-codex" && resolveHost) pinned = await abortable(assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
-        const credentials = await abortable(options.resolveCredentials(), signal);
+        if (options.provider !== "chatgpt-codex" && resolveHost) pinned = await abortable(() => assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
+        const credentials = await abortable(() => options.resolveCredentials(), signal);
         assertCredentialShape(credentials);
         signal.throwIfAborted();
-        const upstream = await abortable((options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {
+        const upstream = await abortable(() => (options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {
           method: "POST", redirect: "error", signal, body: request.body,
           headers: buildUpstreamHeaders(options.provider, credentials, request.model, wire),
         }), signal);
@@ -546,7 +548,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
               // another pull until this demand is satisfied or externally pushed.
               for (;;) {
                 signal.throwIfAborted();
-                const chunk = await abortable(reader.read(), signal);
+                const chunk = await abortable(() => reader.read(), signal);
                 signal.throwIfAborted();
                 if (chunk.done) {
                   const tail = redactor.push(decoder.decode(), true);
