@@ -3,7 +3,7 @@ title: Red-team run history
 description: Every redteam run --config is saved as a local JSON file, so you can list runs, compare two of them and fail a pipeline on regressions. Local files only, no database, no network.
 ---
 
-`0security redteam run --config redteam.yaml` saves each run after it writes its results file. The history is plain files next to your config. There is no server, no account and no network call.
+`0security redteam run --config redteam.yaml` and `0security redteam evals --config redteam.yaml` save each run after they write their results file (`--no-history` skips it). The history is plain files next to your config. There is no server, no account and no network call.
 
 ## Store layout
 

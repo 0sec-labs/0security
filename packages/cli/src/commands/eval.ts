@@ -15,6 +15,7 @@ import {
   applyChecked, ATTACKER_SYSTEM_PROMPT, AttackerRefusedError, CANARY_PLACEHOLDER, CATALOG, CATALOG_BY_ID, cleanModelReply, compareToBaseline, EXAMPLE_SUITE, exportReport, kitsForTools, listStrategies, materializePayload, newCanary, parseBaseline, parseSuite, runSuite,
   strategyById, hostedServiceMessage, strategyHostedNote, TEMPLATES_BY_ID, textTable, toBaseline, toFindings, toJson, toMarkdown,
   type AttackerModel, type Comparison, type Execute, type OracleSpec, type PayloadProposal, type PayloadProposer, type ProposalContext, type Suite, type SuiteAgent, type SuiteCase, type SuiteResults,
+  renderTabular, suiteResultsToSuites,
 } from "@0/engine";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -136,7 +137,7 @@ export interface EvalRunOptions {
   adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number;
 }
 
-const FORMATS = ["text", "json", "md", "sarif"] as const;
+const FORMATS = ["text", "json", "md", "sarif", "junit", "csv"] as const;
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁤⁦-⁩﻿]/g, "");
 const clean = (text: string): string => stripControl(redact(text, ""));
@@ -366,6 +367,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   const safe = sanitize(results);
   let body: string;
   if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), ...(comparison ? { comparison: sanitize(comparison) } : {}) }, null, 2)}\n`;
+  else if (format === "junit" || format === "csv") body = renderTabular(suiteResultsToSuites(safe), format);
   else if (format === "sarif") {
     const exported = await exportReport(reportFor(safe.suite, sanitize(toFindings(safe)), safe.executed, new Date(deps.now())), "sarif", `0-eval-${safe.suite}`);
     body = typeof exported.body === "string" ? exported.body : new TextDecoder().decode(exported.body);
@@ -396,7 +398,7 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--repeats <n>", "Override the suite's runs per agent and case (1 to 20)", number)
     .option("--max-runs <n>", "Stop after this many runs; a cut-short run fails the verdict", number)
     .option("--timeout <seconds>", "Stop an agent run after this long (1 to 3600)", number, 120)
-    .option("--format <format>", "text, json, md or sarif", "text")
+    .option("--format <format>", "text, json, md, sarif, junit or csv", "text")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--baseline <file>", "Compare with a baseline saved earlier; any regression fails the verdict")
     .option("--save-baseline <file>", "Save this run's pass rates as a baseline (rates and counts only)")

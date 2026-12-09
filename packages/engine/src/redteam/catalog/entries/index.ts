@@ -20,8 +20,11 @@ import { MORE_CONTENT } from "./more-content.js";
 import { MEMORY } from "./memory.js";
 import { MULTI_AGENT } from "./multi-agent.js";
 import { PAYMENTS } from "./payments.js";
+import { GAPS_AGENTIC } from "./gaps-agentic.js";
+import { GAPS_CONTENT } from "./gaps-content.js";
+import { INDUSTRY } from "./industry.js";
 
-export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT];
+export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT, ...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC];
 
 /** All generator specs, open and closed. */
 export const CATALOG: readonly GeneratorSpec[] = ENTRIES.map(entry => entry.spec);

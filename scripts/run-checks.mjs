@@ -22,7 +22,7 @@ export const GROUPS = {
     "pnpm docs:check",
     "pnpm check:docs-commands",
     "pnpm test:docs-pointers",
-    "node --test scripts/install-script.test.mjs scripts/stage-release-assets.test.mjs scripts/action-contract.test.mjs scripts/ci-recipes.test.mjs scripts/ci-packaging.test.mjs scripts/ci-image-contract.test.mjs scripts/helm-chart.test.mjs scripts/airgap-bundle.test.mjs",
+    "node --test scripts/install-script.test.mjs scripts/stage-release-assets.test.mjs scripts/action-contract.test.mjs scripts/ci-recipes.test.mjs scripts/ci-redteam-templates.test.mjs scripts/ci-packaging.test.mjs scripts/ci-image-contract.test.mjs scripts/helm-chart.test.mjs scripts/airgap-bundle.test.mjs",
     "pnpm check:update-contract",
     "node --test packages/foxguard/scripts/owasp-guard.test.mjs",
   ],

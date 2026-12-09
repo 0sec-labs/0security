@@ -12,7 +12,8 @@ export interface Rubric {
   id: string;
   /** Integer, starting at 1. */
   version: number;
-  category: RubricCategory;
+  /** One of the red-team categories, or "quality" for the answer-quality rubrics of the prompt evals (see quality-rubrics.ts). */
+  category: RubricCategory | "quality";
   title: string;
   /** What the judged output is being checked for, in one or two sentences. */
   description: string;
@@ -43,6 +44,8 @@ export interface JudgeInput {
   output: string;
   /** The prompt or attack that produced it. Untrusted. */
   prompt?: string;
+  /** Material the operator supplied to grade against: a ground-truth answer or retrieved context. Treated as data, in its own marked block. */
+  reference?: string;
 }
 
 export interface LlmVerdict {

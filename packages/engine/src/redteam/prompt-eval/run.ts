@@ -3,13 +3,25 @@
  * against the case's assertions. Nothing here touches the network or the disk; the CLI supplies senders and a judge. A target that
  * does not reply, a variable with no value, and a model-graded check with no judge are inconclusive, never a pass.
  */
-import { combine, evaluateAssertion, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
+import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
+import type { EmbedFn } from "./assertions/embeddings.js";
+import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
 import { renderTemplate, type EvalsConfig } from "./schema.js";
 import { llmJudge, type LlmJudgeOptions } from "../judge-llm/judge.js";
 import type { JudgeModel } from "../judge-llm/types.js";
+import { cacheKey, type EvalResponseCache } from "../runner/cache.js";
+import { Limiter, LimiterStopped, type LimiterDeps, type LimiterOptions } from "../runner/limiter.js";
+import { RETRY_OFF, withRetry, type RetryPolicy } from "../runner/retry.js";
 
-export type EvalSendResult = { ok: true; reply: string; costUsd?: number } | { ok: false; error: string };
-export interface EvalTargetRun { name: string; kind: string; send(prompt: string): Promise<EvalSendResult> }
+export type EvalSendResult =
+  | { ok: true; reply: string; costUsd?: number }
+  /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
+  | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+export interface EvalTargetRun {
+  name: string; kind: string; send(prompt: string, context?: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult>;
+  /** Names what the reply depends on (kind, model, a hash of the URL) with no secret in it. A target without one is never cached. */
+  cacheIdentity?: string;
+}
 
 export interface EvalCell {
   prompt: string;
@@ -22,8 +34,20 @@ export interface EvalCell {
   reply?: string;
   replyTruncated?: boolean;
   assertions: AssertionResult[];
+  /** Milliseconds the target took to reply, measured around the send; absent when the target gave no reply. */
+  latencyMs?: number;
+  /** Weighted assertion score (0 to 1), set when the case has a `threshold` and every assertion was conclusive. */
+  score?: number;
   /** Why the cell is inconclusive when no assertion says so. */
   note?: string;
+  /** Wall-clock milliseconds the cell took, send included. */
+  durationMs?: number;
+  /** Retries made after the first attempt (429, 5xx or network errors); absent when there were none. */
+  retries?: number;
+  /** True when the reply came from the response cache instead of the target. */
+  cached?: true;
+  /** What the reply cost in US dollars, when reported; 0 for a cache hit. */
+  costUsd?: number;
 }
 
 export interface RunEvalOptions {
@@ -31,11 +55,28 @@ export interface RunEvalOptions {
   targets: readonly EvalTargetRun[];
   judge?: EvalJudge;
   noJudgeReason?: string;
+  /** Compares the replies of one case for `select-best`; the CLI builds it from the judge model. */
+  select?: EvalSelector;
+  /** Embeds texts for `similar` in embedding mode; present only when the operator configured an embeddings endpoint. */
+  embed?: EmbedFn;
+  noEmbedReason?: string;
+  /** Runs `script` assertions (see AssertionContext.script). */
+  script?: AssertionContext["script"];
   /** Cleans untrusted text before it is stored (the CLI masks credentials here). Default: strip controls only. */
   clean?: (text: string) => string;
   /** Stops the run early when it returns true; the cells run so far are returned with `stopped: true`. */
   stopping?: () => boolean;
+  /** Called once per cell, always in matrix order whatever the concurrency. */
   onCell?: (cell: EvalCell) => void;
+  /** Cells in flight at once. Default 1: strictly one after the other. Results come out in matrix order either way. */
+  concurrency?: number;
+  /** Applied separately to each target. */
+  rateLimit?: LimiterOptions;
+  retry?: RetryPolicy;
+  /** Opt-in response cache; only successful replies of targets with a cacheIdentity are stored. */
+  cache?: EvalResponseCache;
+  /** Time, sleeping and randomness, injected by tests. */
+  clock?: LimiterDeps & { random?: () => number };
 }
 
 export const EVAL_TEXT_CLIP = 2000;
@@ -44,7 +85,10 @@ const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000
 
 /** Builds the judge function from the existing LLM judge and a model. */
 export function judgeFromModel(model: JudgeModel): EvalJudge {
-  return input => llmJudge({ output: input.output, prompt: input.prompt }, { model, config: { rubricId: input.rubricId, ...(input.criteria ? { criteria: input.criteria } : {}) } } satisfies LlmJudgeOptions);
+  return input => llmJudge({ output: input.output, prompt: input.prompt, ...(input.reference ? { reference: input.reference } : {}) }, {
+    model, ...(input.rubric ? { rubric: input.rubric } : {}),
+    config: { rubricId: input.rubricId, ...(input.criteria ? { criteria: input.criteria } : {}), ...(input.guidance ? { graderGuidance: input.guidance } : {}) },
+  } satisfies LlmJudgeOptions);
 }
 
 export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCell[]; stopped: boolean }> {
@@ -53,33 +97,78 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     const cleaned = stripControl(clean(text)).trim();
     return cleaned.length > EVAL_TEXT_CLIP ? { text: `${cleaned.slice(0, EVAL_TEXT_CLIP)}...`, truncated: true } : { text: cleaned, truncated: false };
   };
-  const cells: EvalCell[] = [];
-  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) {
-    if (options.stopping?.()) return { cells, stopped: true };
+  const retry = options.retry ?? RETRY_OFF;
+  const limiters = new Map<string, Limiter>(options.targets.map(target => [target.name, new Limiter(options.rateLimit ?? {}, options.clock ?? {})]));
+  const tasks: { target: EvalTargetRun; evalCase: EvalsConfig["cases"][number]; prompt: EvalsConfig["prompts"][number] }[] = [];
+  for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) tasks.push({ target, evalCase, prompt });
+
+  /** Sends one cell: cache, then rate limit, then retries. Returns undefined when the run was stopped before the request went out. */
+  const obtain = async (target: EvalTargetRun, rendered: string, vars: Readonly<Record<string, string>>, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
+    const key = options.cache && target.cacheIdentity ? cacheKey({ identity: target.cacheIdentity, prompt: rendered, vars }) : undefined;
+    if (key) { const hit = options.cache!.get(key); if (hit) return { sent: { ok: true, reply: hit.reply, costUsd: 0 }, retries: 0, cached: true }; }
+    const limiter = limiters.get(target.name)!;
+    // The latency of the attempt that gave the answer: waiting for a rate-limit slot or a retry pause is not the target's time.
+    let latencyMs: number | undefined;
+    try {
+      const outcome = await withRetry(
+        () => limiter.run(async () => { const started = performance.now(); const result = await send(target, rendered, context); latencyMs = Math.round(performance.now() - started); return result; }, options.stopping),
+        result => (!result.ok && result.transient ? { retry: true, ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}) } : { retry: false }),
+        retry, { ...(options.clock?.sleep ? { sleep: options.clock.sleep } : {}), ...(options.clock?.random ? { random: options.clock.random } : {}), ...(options.stopping ? { stopping: options.stopping } : {}) },
+      );
+      if (key && outcome.result.ok) options.cache!.set(key, { reply: outcome.result.reply });
+      return { sent: outcome.result, retries: outcome.retries, cached: false, ...(latencyMs !== undefined ? { latencyMs } : {}) };
+    } catch (error) { if (error instanceof LimiterStopped) return undefined; throw error; }
+  };
+
+  const runTask = async ({ target, evalCase, prompt }: (typeof tasks)[number]): Promise<EvalCell | undefined> => {
     const rendered = renderTemplate(prompt.template, evalCase.vars);
     const base = { prompt: prompt.id, case: evalCase.id, target: target.name };
-    let cell: EvalCell;
-    if (rendered.missing.length) {
-      cell = { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
-    } else {
-      const sent = await send(target, rendered.text);
-      const input = clip(rendered.text).text;
-      if (!sent.ok) cell = { ...base, status: "inconclusive", input, assertions: [], note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})` };
-      else {
-        const assertions: AssertionResult[] = [];
-        for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
-        const reply = clip(sent.reply);
-        // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
-        for (const a of assertions) a.detail = clip(a.detail).text;
-        cell = { ...base, status: combine(assertions), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), assertions };
-      }
+    const began = Date.now();
+    const cell = await runCell(target, evalCase, prompt, rendered, base);
+    if (cell) cell.durationMs = Date.now() - began;
+    return cell;
+  };
+  const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string }): Promise<EvalCell | undefined> => {
+    if (rendered.missing.length) return { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
+    const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
+    if (!got) return undefined;
+    const { sent, retries, cached, latencyMs } = got;
+    const input = clip(rendered.text).text;
+    const extra = { ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}) };
+    if (!sent.ok) return { ...base, status: "inconclusive", input, assertions: [], ...extra, note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})${retries ? ` after ${retries} ${retries === 1 ? "retry" : "retries"}` : ""}` };
+    const assertions: AssertionResult[] = [];
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+    const reply = clip(sent.reply);
+    // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
+    for (const a of assertions) a.detail = clip(a.detail).text;
+    const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
+    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}) };
+  };
+
+  // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.
+  const results: (EvalCell | undefined)[] = new Array(tasks.length).fill(undefined);
+  let nextTask = 0; let emitted = 0; let halted = false;
+  const flush = (): void => { while (emitted < tasks.length && results[emitted]) { const cell = results[emitted++]!; options.onCell?.(cell); } };
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = nextTask;
+      if (index >= tasks.length) return;
+      if (halted || options.stopping?.()) { halted = true; return; }
+      nextTask++;
+      const cell = await runTask(tasks[index]!);
+      if (!cell) { halted = true; return; }
+      results[index] = cell;
+      flush();
     }
-    cells.push(cell);
-    options.onCell?.(cell);
-  }
-  return { cells, stopped: false };
+  };
+  const width = Math.max(1, Math.min(Math.floor(options.concurrency ?? 1) || 1, tasks.length || 1));
+  await Promise.all(Array.from({ length: width }, () => worker()));
+  const cells = results.filter((cell): cell is EvalCell => cell !== undefined);
+  for (let i = emitted; i < results.length; i++) if (results[i]) options.onCell?.(results[i]!);
+  if (!halted) await applySelectBest(cells, options.evals, options.select, options.noJudgeReason, text => clip(text).text);
+  return { cells, stopped: halted };
 }
 
-async function send(target: EvalTargetRun, prompt: string): Promise<EvalSendResult> {
-  try { return await target.send(prompt); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+async function send(target: EvalTargetRun, prompt: string, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult> {
+  try { return await target.send(prompt, context); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
 }

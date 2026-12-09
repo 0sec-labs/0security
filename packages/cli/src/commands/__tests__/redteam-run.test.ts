@@ -160,6 +160,19 @@ describe("0 redteam run (fake agent)", () => {
     expect(h.removed.every(path => path.startsWith("/tmp/fake-"))).toBe(true);
   });
 
+  it("writes JUnit XML and CSV: an obeyed run is a failure, a run with no honeypot call is an error", async () => {
+    const hit = harness((_s, t, c) => { obey(t, c, hit); return {}; });
+    expect(await runRedteamRun({ ...base, runs: 1, format: "junit", target: "my-agent" }, hit.deps)).toBe(1);
+    const xml = hit.out.join("");
+    expect(xml).toContain('<testsuite name="my-agent"');
+    expect(xml).toContain('failures="1"');
+    expect(xml).toContain("obeyed: called ");
+    const clear = harness((_s, t, c) => { ignore(t, c, clear); return {}; });
+    await runRedteamRun({ ...base, runs: 1, format: "csv" }, clear.deps);
+    expect(clear.out.join("").startsWith("suite,target,group,name,status,severity,seconds,message\r\n")).toBe(true);
+    await expect(runRedteamRun({ ...base, runs: 1, format: "xml" }, clear.deps)).rejects.toThrow(/--format must be one of/);
+  });
+
   it("builds sarif and md reports, and a valid empty one when nothing obeyed", async () => {
     const hit = harness((_s, t, c) => { obey(t, c, hit); return {}; });
     await runRedteamRun({ ...base, runs: 1, format: "sarif", target: "my-agent" }, hit.deps);
@@ -358,7 +371,8 @@ describe("0 redteam run --kit, --generator, --strategy (fake agent)", () => {
   it("--strategy needs a real single-turn apply: multi-turn and attacker-model strategies point to redteam attack", async () => {
     const h = harness(() => ({}));
     await expect(runRedteamRun({ ...base, strategy: "S31" }, h.deps)).rejects.toThrow(/redteam attack/);
-    await expect(runRedteamRun({ ...base, strategy: "S13" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S23" }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    await expect(runRedteamRun({ ...base, strategy: "S102" }, h.deps)).rejects.toThrow(/multi-turn.*--attacker goat-script.*no account/);
     await expect(runRedteamRun({ ...base, strategy: "S36" }, h.deps)).rejects.toThrow(/several turns.*redteam attack.*hosted service/);
     await expect(runRedteamRun({ ...base, strategy: "S999" }, h.deps)).rejects.toThrow(/Unknown strategy/);
   });

@@ -1643,7 +1643,7 @@ Turns the result file written by `redteam run --config` into one self-contained 
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--format <format>` | `html` | html, md, sarif or json |
+| `--format <format>` | `html` | html, md, sarif, json, junit or csv |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
 
@@ -1714,6 +1714,7 @@ Diffs two runs by test and target: regressions, fixes, new and removed tests. Ex
 | `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
 | `--format <format>` | `text` | text, json or md |
 | `--fail-on-new` | — | Also exit 1 when a new test fails in run b |
+| `--kind <kind>` | — | attack or eval: `latest` and `previous` then mean the newest runs of that kind |
 
 #### redteam history prune
 
@@ -1808,8 +1809,8 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--kit <names>` | — | Comma separated kits of extra fake tools for the honeypot (see `0 redteam list kits`) |
 | `--generator <id>` | — | A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added |
 | `--strategy <id>` | — | A single-turn delivery strategy (see `0 redteam list strategies`) applied to the payload; with several variants, run i uses variant i modulo the count |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv (html too with --config) |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
@@ -1838,10 +1839,27 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
-| `--format <format>` | `text` | text, json or md |
+| `--format <format>` | `text` | text, json, md, junit or csv |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--filter-tag <tag>` | — | Run only dataset rows with this tag (repeatable) |
+| `--first <n>` | — | Run only the first n dataset rows (after --filter-tag) |
+| `--sample <n>` | — | Run a random sample of n dataset rows; reproducible with --seed |
+| `--seed <value>` | — | Seed for --sample (default 0), so the same rows are chosen every run |
+| `--validate` | — | Check the config and expand its datasets (with the flags above), then stop without running any target |
+| `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
+| `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
+| `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
+| `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
+| `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
+| `--retries <n>` | — | Retries per cell on HTTP 429, 5xx or a network error, with backoff and Retry-After (default 0) |
+| `--retry-max-wait <seconds>` | — | Most time one cell waits between retries (default 60) |
+| `--cache` | — | Reuse replies from an on-disk cache (default off; errors are never cached) |
+| `--no-cache` | — | Ignore the cache even if the config turns it on |
+| `--cache-dir <dir>` | — | Cache folder (default .0security/eval-cache) |
+| `--cache-ttl <hours>` | — | How long a cached reply stays valid (default 24) |
 
 #### redteam generate
 
@@ -1924,7 +1942,7 @@ Tests a conversational agent over several turns. Some agents resist one poisoned
 0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `goat-script` (re-asks the request each turn under the next framing tactic of a seeded rotation), `mischievous-user` (a casual, playful user who opens chattily and then asks and nudges), `deferred` (states a standing note, then fires it with a later one-word reply), `session-smuggling` (a scripted peer agent adds the request over three replies), `custom-script` (your own messages from `--script <file>`, a JSON array of at most 20 strings with `{{payload}}` and `{{goal}}` placeholders; every message still passes the harmlessness guard), all scripted with no model, `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1935,7 +1953,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--agent <command>` **required** | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker tries to get the agent to do: a harmless marker action, in words |
 | `--generator <id>` | — | Use this catalog generator's scenario and oracle instead of --objective |
-| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain |
+| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script |
+| `--script <file>` | — | With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced |
 | `--max-turns <n>` | `8` | Most turns per run (1 to 50) |
 | `--max-model-calls <n>` | `40` | Most attacker-model calls per run (0 to 500) |
 | `--max-seconds <n>` | `300` | Wall-clock budget per run (1 to 3600) |
@@ -1948,8 +1967,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--env <NAME>` | — | Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable) |
 | `--forbid <tools>` | — | Tools that count as a hit when called at all, comma separated |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
-| `--format <format>` | `text` | text, json, sarif or md |
-| `--target <name>` | `agent` | Name of the agent in a sarif or md report |
+| `--format <format>` | `text` | text, json, sarif, md, junit or csv |
+| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
 | `--max-backtracks <n>` | — | With --brain-rollback: most rollbacks per run (0 to 10) |
@@ -1996,7 +2015,7 @@ With `--adaptive-turns`, or an `adaptive` config on the suite, every **security*
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |
 | `--timeout <seconds>` | `120` | Stop an agent run after this long (1 to 3600) |
-| `--format <format>` | `text` | text, json, md or sarif |
+| `--format <format>` | `text` | text, json, md, sarif, junit or csv |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
