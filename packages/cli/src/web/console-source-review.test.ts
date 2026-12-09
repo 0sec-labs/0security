@@ -1517,27 +1517,31 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
       timeoutTyped: true, exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false }),
   }, process.env, { home });
   const input = { ...request, centralPolicyDigest: scopedPolicyDigest(policy!), attachedBatchMember: true, attachedBatchId: "scan-9876fedc" };
+  const attachedPolicyEnvelope = policy!.resolution.bundle.signedEnvelope;
   fetch.mockRestore();
   const network = vi.spyOn(globalThis, "fetch");
+  const newSession = (id: string) => ({ ...managed, id, usage: { inputTokens: 0, outputTokens: 0 } });
+  const review = async (session: ManagedSession, selection: object) => {
+    const before = network.mock.calls.length;
+    expect(await startConsoleSourceReview(host, session, selection)).toMatchObject({ state: "running" });
+    await session.turn;
+    const result = consoleSourceReviewStatus(host, session, { version: 1 });
+    if (result.state !== "complete") throw new Error("Live review did not return a settled receipt.");
+    expect(result).toMatchObject({ opened: 1, head: request.head });
+    expect(result.usage.costUsd).toBeGreaterThan(0);
+    expect(await startConsoleSourceReview(host, session, selection)).toEqual(result);
+    expect(network).toHaveBeenCalledTimes(before + 1);
+    return result.usage;
+  };
 
-  expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "running" });
-  await managed.turn;
-  const signed = consoleSourceReviewStatus(host, managed, { version: 1 });
-  expect(await startConsoleSourceReview(host, managed, input)).toEqual(signed);
-  expect(network).toHaveBeenCalledTimes(1);
-
+  const signed = await review(newSession("signed-live"), input);
   vi.stubEnv("ZERO_POLICY_FILE", undefined);
   vi.stubEnv("ZERO_POLICY_URL", undefined);
-  const baselineSession = { ...managed, id: "baseline-live", usage: { inputTokens: 0, outputTokens: 0 } };
-  expect(await startConsoleSourceReview(host, baselineSession, request)).toMatchObject({ state: "running" });
-  await baselineSession.turn;
-  const baseline = consoleSourceReviewStatus(host, baselineSession, { version: 1 });
-  expect(network).toHaveBeenCalledTimes(2);
-
-  if (signed.state !== "complete" || baseline.state !== "complete") throw new Error("Both live reviews must return a settled receipt.");
-  expect([signed.opened, baseline.opened]).toEqual([1, 1]);
-  expect([signed.head, baseline.head]).toEqual([request.head, request.head]);
-  expect(signed.usage.costUsd).toBeGreaterThan(0);
-  expect(baseline.usage.costUsd).toBeGreaterThan(0);
-  process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed: signed.usage, baseline: baseline.usage, replayDispatches: 0 }) + "\n");
+  vi.stubEnv("ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT", "1");
+  const forwarded = await review(newSession("forwarded-live"), { ...input, attachedPolicyEnvelope });
+  vi.stubEnv("ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT", undefined);
+  const baseline = await review(newSession("baseline-live"), request);
+  const signature = JSON.parse(attachedPolicyEnvelope).signature;
+  for (const [, requestInit] of network.mock.calls) expect(String(requestInit?.body)).not.toContain(signature);
+  process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed, forwarded, baseline, replayDispatches: 0 }) + "\n");
 });
