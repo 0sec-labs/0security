@@ -10,6 +10,7 @@ import { scopeRules } from "../central-policy/scope.js";
 import { policyDistributionRefusal } from "../enterprise-bridge.js";
 import { repoIdentifier } from "../scan-tiers.js";
 import { usesEnvironmentApiKey } from "../commands/bounded-pi-text.js";
+import type { EngineReportPolicy } from "../remote-batch-plan.js";
 import { ConsoleGatewayError } from "./console-gateway-types.js";
 
 async function workspaceRepository(workspacePath: string): Promise<string | undefined> {
@@ -18,7 +19,7 @@ async function workspaceRepository(workspacePath: string): Promise<string | unde
 }
 
 /** Read the verified engine scope for a batch plan that has no model session. */
-export async function resolveEngineBatchPolicyDigest(workspacePath: string, home?: string): Promise<string | undefined> {
+export async function resolveEngineBatchPolicy(workspacePath: string, home?: string): Promise<{ digest: string; report: EngineReportPolicy } | undefined> {
   if (!centralPolicyRequested(process.env)) return undefined;
   try {
     if (policyDistributionRefusal()) throw new Error("Central policy distribution is unavailable.");
@@ -27,15 +28,22 @@ export async function resolveEngineBatchPolicyDigest(workspacePath: string, home
     const repo = config.repo ?? ciRepository(process.env) ?? await workspaceRepository(workspacePath).catch(() => undefined);
     if (!repo && resolution.bundle.document.unknownRepository === "deny") throw new Error("The central policy denies unknown repositories.");
     const scoped = scopeRules(resolution.bundle.document, { repo, businessUnit: config.businessUnit });
-    return scopedPolicyDigest({ resolution, scoped });
+    return { digest: scopedPolicyDigest({ resolution, scoped }), report: reportPolicy(scoped.rules) };
   } catch {
     throw new ConsoleGatewayError("The engine could not verify its central policy for batch planning.", 403);
   }
 }
 
+function reportPolicy(rules: Enforced["scoped"]["rules"]): EngineReportPolicy {
+  return {
+    ...(rules.severity?.failOn ? { failOn: rules.severity.failOn } : {}),
+    ...(rules.suppression?.allowScopeSuppress === false ? { labelScope: true } : {}),
+  };
+}
+
 export async function applyEngineSourcePolicy(input: {
   workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
-  command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string; enginePolicyDigest?: string; attachedPolicyEnvelope?: string;
+  command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: EngineReportPolicy; enforceBatchReporting?: boolean; attachedPolicyEnvelope?: string;
   budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
 }): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number }> {
   const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
@@ -79,7 +87,12 @@ export async function applyEngineSourcePolicy(input: {
     }
     // The matched CLI applies the verified threshold to its final report after aggregation and scope filtering.
     // Engine responses retain raw findings and never mark out-of-scope results suppressed.
-    if (effective?.failOn !== undefined && !expectedPolicyDigest) {
+    const reporting = enforced && reportPolicy(enforced.scoped.rules);
+    const acknowledgment = input.engineReportPolicy;
+    if (acknowledgment && (!enginePolicyDigest || !reporting || acknowledgment.failOn !== reporting.failOn || acknowledgment.labelScope !== reporting.labelScope)) {
+      throw new Error("The CLI acknowledgment does not match the engine report policy.");
+    }
+    if ((effective?.failOn !== undefined || (input.enforceBatchReporting && reporting?.labelScope)) && !expectedPolicyDigest && !acknowledgment) {
       throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
     }
     return { fixPolicy: enforced?.fixPolicy, scanCapUsd: enforced?.scoped.rules.budgets?.maxScanUsd, budget: Math.min(budget, effective?.budgetUsd ?? budget),

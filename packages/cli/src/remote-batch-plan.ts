@@ -2,6 +2,7 @@ import { MAX_CENTRAL_BUNDLE_BYTES } from "./central-policy/bundle.js";
 import type { ConsoleClient } from "./console-client.js";
 import { UNIT_KINDS } from "@0/engine";
 import { SCANNERS } from "@0/engine/shared";
+import { SEVERITIES } from "./central-policy/schema.js";
 import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
@@ -15,6 +16,9 @@ export async function attachedPolicyEnvelopeFor(client: ConsoleClient, envelope?
 
 export const ATTACHED_POLICY_MATCH_CAPABILITY = "source-review-central-policy-match-v1";
 export const ENGINE_BATCH_POLICY_CAPABILITY = "source-review-engine-batch-policy-v1";
+export const ENGINE_BATCH_REPORT_POLICY_CAPABILITY = "source-review-engine-batch-report-policy-v1";
+export const engineReportPolicy = z.object({ failOn: z.enum(SEVERITIES).optional(), labelScope: z.literal(true).optional() }).strict();
+export type EngineReportPolicy = z.infer<typeof engineReportPolicy>;
 export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
@@ -32,6 +36,7 @@ export const remoteBatchPlanInput = z.object({
   engineRules: z.literal(true).optional(),
   sharedBatchBudget: z.literal(true).optional(),
   bindEnginePolicy: z.literal(true).optional(),
+  acceptEngineReportPolicy: z.literal(true).optional(),
   files: z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x1f\x7f]/.test(path) && !/^[A-Za-z]:/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== ".."))).min(1).max(5000)
     .refine(files => new Set(files).size === files.length).optional(),
@@ -57,6 +62,7 @@ export const remoteBatchPlan = z.discriminatedUnion("mode", [
   z.object({
     mode: z.literal("batched"), head: revision, base: revision.optional(), engineRulesDigest: engineRulesDigest.optional(),
     enginePolicyDigest: engineRulesDigest.optional(),
+    engineReportPolicy: engineReportPolicy.optional(),
     summary: z.string().max(4096), batches: z.array(batch).min(1).max(500),
   }).strict(),
 ]);
@@ -66,6 +72,7 @@ export const remoteBatchTriageInput = z.object({
   attachedBatchId: attachedBatchId.optional(),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enginePolicyDigest: engineRulesDigest.optional(),
+  engineReportPolicy: engineReportPolicy.optional(),
   attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   head: revision,
   base: revision.optional(),

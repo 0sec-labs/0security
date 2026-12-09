@@ -190,10 +190,10 @@ describe("server-owned bounded source review preflight", () => {
     const host = jobHost();
     host.options.homeDir = dirname(host.options.dbPath!);
     host.options.sourceReviewWorkspace = workspacePath;
-    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 } });
-    const planning = { ...managed, runtime: undefined };
+    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 }, severity: { failOn: "medium" }, suppression: { allowScopeSuppress: false } });
+    const planning = { ...managed, runtime: null };
     const plan = await planConsoleSourceBatches(planning, {
-      version: 1, mode: "on", batchSize: 1, files: ["review.ts"], sharedBatchBudget: true, bindEnginePolicy: true,
+      version: 1, mode: "on", batchSize: 1, files: ["review.ts"], sharedBatchBudget: true, bindEnginePolicy: true, acceptEngineReportPolicy: true,
     }, host.options);
     if (plan.mode !== "batched") throw new Error("Expected a batch plan");
     expect(plan.enginePolicyDigest).toMatch(/^[a-f0-9]{64}$/);
@@ -201,9 +201,15 @@ describe("server-owned bounded source review preflight", () => {
     const selection = { ...request, remoteBatch: true, attachedBatchId: "scan-1234abcd" };
     expect(await startConsoleSourceReview(host, managed, { ...selection, enginePolicyDigest: "f".repeat(64) }))
       .toMatchObject({ state: "blocked" });
+    expect(plan.engineReportPolicy).toEqual({ failOn: "medium", labelScope: true });
+    for (const acknowledgment of [undefined, { failOn: "high", labelScope: true }, { failOn: "medium" }]) {
+      await expect(preflightConsoleSourceReview(managed, {
+        ...selection, enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: acknowledgment,
+      }, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    }
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
-    expect(await startConsoleSourceReview(host, managed, { ...selection, enginePolicyDigest: plan.enginePolicyDigest }))
+    expect(await startConsoleSourceReview(host, managed, { ...selection, enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: plan.engineReportPolicy }))
       .toMatchObject({ state: "running" });
     await managed.turn;
     expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete" });
@@ -1572,7 +1578,7 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
 
 it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Luna attached reviews with and without signed policy", async () => {
   const key = process.env.OPENAI_API_KEY;
-  expect(key).toBeTruthy();
+  if (!key) throw new Error("OPENAI_API_KEY is required for the live test.");
   const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 40_000,
     env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_LLM_FALLBACK: "" } });
   const { managed, request, fetch, workspacePath } = fixture({ runtime, costCeilingUsd: 0.1 });
@@ -1619,7 +1625,7 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
 
 it.skipIf(process.env.ZERO_TEST_LIVE_OPENAI_CHAT_PI !== "1")("qualifies live bounded OpenAI Chat Completions", async () => {
   const key = process.env.OPENAI_API_KEY;
-  expect(key).toBeTruthy();
+  if (!key) throw new Error("OPENAI_API_KEY is required for the live test.");
   const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 20_000,
     env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } });
   const { managed, request, fetch } = fixture({ runtime, costCeilingUsd: 0.1 });

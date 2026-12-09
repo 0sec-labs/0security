@@ -9,7 +9,7 @@ import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { analyticsPipeline } from "@0/engine";
 import * as engine from "@0/engine";
-import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
+import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps, type ScanOptions } from "../scan.js";
 import { UsageError } from "../output.js";
 import { ConsoleGateway } from "../../web/console-gateway.js";
 import { loadSession } from "../../state/session-store.js";
@@ -41,7 +41,7 @@ function fakes(snapshot: unknown, findings: unknown[] = [storedFinding]) {
   return { deps, client, requests, out, err };
 }
 // These tests run on arbitrary folders such as /tmp; batching has its own tests in scan-batched.test.ts.
-const options = (extra: Record<string, unknown> = {}) => ({ budget: "5", format: "json", timeout: "60", skill: "scan", passes: "1", batches: "off", ...extra }) as never;
+const options = (extra: Partial<ScanOptions> & Record<string, unknown> = {}): ScanOptions => ({ budget: "5", format: "json", timeout: "60", skill: "scan", passes: "1", batches: "off", ...extra });
 
 describe("scan run metrics", () => {
   it("records one row with counts and finding ids, and no finding text", async () => {
@@ -970,7 +970,7 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { policyVerdicts: [{ id: "auth", verdict: "pass" }] } });
   });
 
-  it.each([[false, false, false, false], [true, false, false, false], [false, true, false, false], [true, false, true, false], [false, false, false, true]] as const)("batches an engine-only checkout and retains the plan on resume (file list: %s, scanner: %s, prior findings: %s, signed: %s)", async (scoped, explicitScanner, withKnown, signed) => {
+  it.each([[false, false, false, false, false], [true, false, false, false, false], [false, true, false, false, false], [true, false, true, false, false], [false, false, false, true, false], [false, false, false, false, true]] as const)("batches an engine-only checkout and retains the plan on resume (file list: %s, scanner: %s, prior findings: %s, signed: %s, engine report policy: %s)", async (scoped, explicitScanner, withKnown, signed, engineReports) => {
     const target = join(folder(), "engine-only");
     const { head, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
@@ -985,10 +985,11 @@ describe("bounded committed-source scan", () => {
     const original = sarif("Existing retention concern");
     if (knownPath) writeFileSync(knownPath, original);
     const centralPolicyDigest = "a".repeat(64);
-    let enginePolicyDigest = signed ? "e".repeat(64) : undefined;
+    const engineReportPolicy = engineReports ? { failOn: "medium", labelScope: true } : undefined;
+    let enginePolicyDigest = signed || engineReports ? "e".repeat(64) : undefined;
     let engineId = "remote-plan-engine";
     Object.assign(f.client, { attachedEngineId: async () => engineId,
-      supportsCapability: async (id: string) => (signed && ["source-review-central-policy-match-v1", "source-review-engine-batch-policy-v1"].includes(id)) || ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-model-free-planning-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
+      supportsCapability: async (id: string) => ((signed || engineReports) && ["source-review-central-policy-match-v1", "source-review-engine-batch-policy-v1"].includes(id)) || (engineReports && id === "source-review-engine-batch-report-policy-v1") || ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-model-free-planning-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
     const rulesDigest = "a".repeat(64);
     const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
@@ -1004,7 +1005,8 @@ describe("bounded committed-source scan", () => {
         if (explicitScanner) expect(body).toMatchObject({ engineRules: true });
         if (scoped) expect(body).toMatchObject({ files: ["a.ts", "b.ts"] });
         if (signed) expect(body).toMatchObject({ bindEnginePolicy: true });
-        return { plan: { ...plan, ...(enginePolicyDigest ? { enginePolicyDigest } : {}) } } as never;
+        if (engineReports) expect(body).toMatchObject({ bindEnginePolicy: true, acceptEngineReportPolicy: true });
+        return { plan: { ...plan, ...(engineReportPolicy ? { engineReportPolicy } : {}), ...(enginePolicyDigest ? { enginePolicyDigest } : {}) } } as never;
       }
       if (path.endsWith("/batch-triage")) {
         expect(id).toBe("remote-2");
@@ -1022,6 +1024,7 @@ describe("bounded committed-source scan", () => {
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
       expect(selection).toMatchObject({ head: selectedHead, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
       if (signed) expect(body).toMatchObject({ centralPolicyDigest, enginePolicyDigest });
+      if (engineReports) expect(body).toMatchObject({ engineReportPolicy, enginePolicyDigest });
       if (knownPath) expect(body).toMatchObject({ known: selection.paths.includes("a.ts") ? [expect.objectContaining({ path: "a.ts" })] : [] });
       if (path.endsWith("/preflight")) return { preflight: { version: 1, head: selectedHead, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
@@ -1034,13 +1037,13 @@ describe("bounded committed-source scan", () => {
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
       expect(reports.has(id)).toBe(true);
-      return { ...storedReport([]), sourceReview: { runner: "pi", head: plan.head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["semgrep"], leads: 0 } } : {}) } } as never;
+      return { ...storedReport(engineReports ? [{ ...storedFinding, severity: "medium", reviewAnnotation: { path: reports.get(id)!, startLine: 1 } }] : []), sourceReview: { runner: "pi", head: plan.head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["semgrep"], leads: 0 } } : {}) } } as never;
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
     const scope = scoped ? join(folder(), "scope.md") : undefined;
     if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
-    const config = { computer: "attached", dbPath, ...(signed ? { centralPolicyDigest, centralGuard: (next: ScanOptions) => next } : {}), ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, localModel: true, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
+    const config = { computer: "attached", dbPath, ...(signed ? { centralPolicyDigest, centralGuard: (next: ScanOptions) => next } : {}), ...(engineReports ? { failOn: "high" } : {}), ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, localModel: true, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
     const createPlanningSession = vi.fn((title: string) => f.client.request("POST", "/api/console/sessions", { title }));
     const createTriageSession = vi.fn((body: unknown, _model: string) => f.client.request("POST", "/api/console/sessions", body));
     Object.assign(f.client, { createPlanningSession, createTriageSession });
@@ -1050,6 +1053,7 @@ describe("bounded committed-source scan", () => {
     if (scoped) expect(createTriageSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtime: expect.any(Object) }), "gpt-6-luna");
     else expect(createTriageSession).not.toHaveBeenCalled();
     const report = JSON.parse(String(f.out[0]));
+    if (engineReports) expect(process.exitCode).toBe(1);
     if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });
     if (scoped || explicitScanner) expect(report.triage).toEqual({
@@ -1058,9 +1062,11 @@ describe("bounded committed-source scan", () => {
     else expect(report).not.toHaveProperty("triage");
     expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
     createPlanningSession.mockClear();
+    process.exitCode = undefined;
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
     expect(createPlanningSession).toHaveBeenCalledExactlyOnceWith(`Scan ${target}`);
     const resumedReport = JSON.parse(String(f.out[1]));
+    if (engineReports) expect(process.exitCode).toBe(1);
     expect(resumedReport).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
     expect(resumedReport).not.toHaveProperty("triage");
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
@@ -1080,7 +1086,7 @@ describe("bounded committed-source scan", () => {
       expect(f.err.slice(before).filter(line => line.includes("original engine, workspace, pinned commit, and review settings"))).toHaveLength(2);
       expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
     }
-    if (!scoped && !explicitScanner && !signed) {
+    if (!scoped && !explicitScanner && !signed && !engineReports) {
       await runScan(target, options({ ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" }), f.deps);
       expect(f.out[2], f.err.join("\n")).toBeDefined();
       const rescan = JSON.parse(String(f.out[2]));

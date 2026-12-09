@@ -2,7 +2,7 @@ import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-sourc
 import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
-import { attachedBatchId, attachedPolicyEnvelopeSchema, engineRulesDigest } from "../remote-batch-plan.js";
+import { attachedBatchId, attachedPolicyEnvelopeSchema, engineReportPolicy, engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
@@ -56,6 +56,7 @@ const requestSchema = z.object({
   timeoutMs: z.number().int().min(1).max(120_000).optional(),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enginePolicyDigest: engineRulesDigest.optional(),
+  engineReportPolicy: engineReportPolicy.optional(),
   attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
@@ -73,6 +74,7 @@ const requestSchema = z.object({
   .refine(input => !input.committedDiff || (input.base && !input.remoteBatch), "A committed diff needs an exact standalone selection")
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
+  .refine(input => !input.engineReportPolicy || (input.remoteBatch && input.enginePolicyDigest), "Engine report policy requires a bound remote batch")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
   .refine(input => !input.attachedBatchMember || (input.head && !input.remoteWorkspace), "Attached batch member requires an exact source selection")
   .refine(input => !input.attachedBatchId || input.remoteBatch || input.attachedBatchMember, "A batch ID requires a pinned batch member")
@@ -344,7 +346,7 @@ export async function prepareConsoleSourceReview(
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs, scanCapUsd } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
-    expectedPolicyDigest: request.centralPolicyDigest, enginePolicyDigest: request.enginePolicyDigest, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
+    expectedPolicyDigest: request.centralPolicyDigest, enginePolicyDigest: request.enginePolicyDigest, engineReportPolicy: request.engineReportPolicy, enforceBatchReporting: request.remoteBatch, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
   const batchBudget = request.attachedBatchId ? {
     key: attachedSourceBatchKey(workspacePath, source.head, source.base, request.attachedBatchId),

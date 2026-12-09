@@ -10,7 +10,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -18,6 +18,7 @@ import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
 import { rescanPlan, selectRescanUnits } from "../scan-rescan.js";
+import { SEVERITIES, type Severity } from "../central-policy/schema.js";
 import { UsageError } from "./output.js";
 
 export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
@@ -45,10 +46,22 @@ export async function runRemoteWorkspaceBatches(input: {
     version: 1, batchSize, mode: forced ? "on" : "auto",
     ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_POLICY_CAPABILITY) ? { bindEnginePolicy: true } : {}), ...(paths ? { files: paths } : {}),
+    ...(await client.supportsCapability?.(ENGINE_BATCH_REPORT_POLICY_CAPABILITY) ? { acceptEngineReportPolicy: true } : {}),
     ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
   };
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));
   if (plan.mode === "single") return false;
+  if (plan.engineReportPolicy && (!selection.acceptEngineReportPolicy || !plan.enginePolicyDigest)) {
+    throw new UsageError("The engine returned a report policy outside the negotiated batch plan.");
+  }
+  if (selection.acceptEngineReportPolicy && plan.enginePolicyDigest && !plan.engineReportPolicy) {
+    throw new UsageError("The engine omitted its signed batch report policy.");
+  }
+  const { failOn, labelScope } = plan.engineReportPolicy ?? {};
+  const reportOptions = { ...options,
+    ...(failOn && SEVERITIES.indexOf(failOn) > SEVERITIES.indexOf(options.failOn as Severity) ? { failOn } : {}),
+    ...(labelScope ? { scopeSarif: "label" } : {}),
+  };
   if (Boolean(plan.engineRulesDigest) !== Boolean(options.useEngineRules)) throw new UsageError("The engine batch plan did not bind the requested custom rule pack.");
   if (Boolean(plan.base) !== Boolean(diff)) throw new UsageError("The engine batch plan did not pin the requested diff.");
   if (options.prepass !== "off" && (!await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)
@@ -167,9 +180,9 @@ export async function runRemoteWorkspaceBatches(input: {
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
-      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, enginePolicyDigest: plan.enginePolicyDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined },
+      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: plan.engineReportPolicy, pinnedBatch: true, resolved, options: reportOptions, deps: { ...deps, scopeHint: undefined },
       ...(known ? { known: known.items } : {}),
-      extras: { ...input.reportPolicy, ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}) },
+      extras: { ...input.reportPolicy, ...(labelScope ? { scopeSarifSuppress: false } : {}), ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}) },
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
       deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
       scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],
@@ -207,7 +220,7 @@ export async function runRemoteWorkspaceBatches(input: {
             "POST", `${triageRoute}/source-review/batch-triage`,
             { selection, head: plan.head, base: plan.base, ...(options.centralPolicyDigest ? { centralPolicyDigest: options.centralPolicyDigest } : {}),
               ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}),
-              ...(plan.enginePolicyDigest ? { enginePolicyDigest: plan.enginePolicyDigest } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+              ...(plan.enginePolicyDigest ? { enginePolicyDigest: plan.enginePolicyDigest } : {}), ...(plan.engineReportPolicy ? { engineReportPolicy: plan.engineReportPolicy } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },
