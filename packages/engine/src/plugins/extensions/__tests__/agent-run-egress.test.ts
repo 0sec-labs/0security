@@ -186,13 +186,61 @@ describe("blocked egress attempt log", () => {
       if (plan.kind === "sandboxed") {
         expect(plan.readBlockedAttempts?.()).toEqual([{ dest: "198.51.100.42:443" }]);
         plan.cleanup();
+        plan.cleanup();
       }
       expect(observed).toEqual([{ dest: "198.51.100.42:443" }]);
+      expect(warnSpy.mock.calls.filter(c => c[0] === "egress_blocked")).toHaveLength(1);
       expect(warnSpy).toHaveBeenCalledWith(
         "egress_blocked",
         expect.stringContaining("198.51.100.42:443"),
         expect.objectContaining({ label: "script run.js of ext" }),
       );
+    } finally {
+      warnSpy.mockRestore();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("planSandbox cleanup stays silent when the kernel log has no line with this namespace prefix", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-egr-log-"));
+    const warnSpy = vi.spyOn(diag, "warn");
+    try {
+      const ext = path.join(tmp, "ext");
+      fs.mkdirSync(ext);
+      fs.writeFileSync(path.join(ext, "run.js"), "console.log('ok');\n");
+      let logPrefix = "";
+      const observed: Array<{ dest: string }> = [];
+      const plan = planSandbox(
+        { decl: { readPaths: [], writePaths: [], programs: [], network: true }, extensionDir: ext, workspace: null, argv: [process.execPath, path.join(ext, "run.js")], interpreters: [], env: { PATH: path.dirname(process.execPath) }, cwd: ext, label: "script run.js of ext" },
+        {
+          status: linuxOk,
+          env: { OPENAI_BASE_URL: "https://api.openai.com/v1" },
+          agentRun: { gatewayUrl: "https://api.openai.com/v1" },
+          onBlockedEgress: (b) => observed.push(...b),
+          netnsDeps: {
+            probe: { ok: true, runner: "ip", detail: "ok" },
+            bins: { ip: "/sbin/ip", iptables: "/sbin/iptables", ip6tables: "/sbin/ip6tables", sysctl: "/sbin/sysctl", sudo: "/usr/bin/sudo", setpriv: "/usr/bin/setpriv" },
+            ids: { uid: 1000, gid: 1000 },
+            sweep: false,
+            resolve: () => ["203.0.113.5"],
+            exec: (_file, args) => {
+              const idx = args.indexOf("--log-prefix");
+              if (idx >= 0 && args[idx + 1]) logPrefix = args[idx + 1]!;
+              return { ok: true, status: 0, stdout: args.includes("-n") ? "0" : "", stderr: "" };
+            },
+            kernelLog: () => "[  12.0] unrelated kernel noise DST=198.51.100.42 DPT=443\n[  13.0] otherprefix: DST=198.51.100.43 DPT=80\n",
+          },
+        },
+      );
+      if (plan.kind === "refused") throw new Error(plan.error);
+      expect(plan).toMatchObject({ kind: "sandboxed" });
+      if (plan.kind === "sandboxed") {
+        expect(plan.readBlockedAttempts?.()).toEqual([]);
+        plan.cleanup();
+        plan.cleanup();
+      }
+      expect(observed).toEqual([]);
+      expect(warnSpy).not.toHaveBeenCalledWith("egress_blocked", expect.anything(), expect.anything());
     } finally {
       warnSpy.mockRestore();
       fs.rmSync(tmp, { recursive: true, force: true });
