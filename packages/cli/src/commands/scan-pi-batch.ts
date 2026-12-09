@@ -69,7 +69,8 @@ export async function localPinnedBatchDiff(folder: string, options: ScanOptions,
 }
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string): string | undefined {
-  const scannerSettings = options.scanner?.length || worktreeDigest ? {
+  const scannerSettings = options.scanner?.length || options.rules?.length || options.repoIgnores
+    || options.prepassTimeout !== undefined || worktreeDigest ? {
     scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;

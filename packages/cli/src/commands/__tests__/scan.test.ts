@@ -837,6 +837,31 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("binds explicit prepass overrides when pinned batches use the default scanner", async () => {
+    const { dir, base, head, dbPath } = committed(1);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.diffFiles = async () => ["app.js", "route-0.js"];
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.02 };
+    });
+    const config = { diff: base, dbPath, batches: "on", batchSize: "1" };
+    await runScan(dir, options(config), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", coverage: { pinnedDiff: { base, head } } });
+    const dispatches = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    for (const changed of [{ repoIgnores: true }, { prepassTimeout: "3" }]) {
+      await runScan(dir, options({ ...config, ...changed, resume: report.coverage.scanId }), f.deps);
+      expect(f.err.at(-1)).toContain("original committed-source review settings");
+    }
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(dispatches);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("stops local diff batches when selected source changes during the prepass", async () => {
     const { dir, base, head, dbPath } = committed(2);
     writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
