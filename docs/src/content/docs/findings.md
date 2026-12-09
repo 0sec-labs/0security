@@ -288,6 +288,24 @@ Each batch can start helpers, so the provider sees more requests than the number
 
 On a rate limit, every request of the scan waits as long as the provider asked. A batch that runs out of retries stays pending; `--resume` runs it again. A running thread can pass its allowance by one turn, so the total can pass `--budget` slightly. Set a spending limit at the provider for a hard cap.
 
+### Several workers: one budget, one provider quota
+
+With `--workers <n>` the coordinator owns the budget. A worker is handed a share of what is left of this command's `--budget`, after the shares of the batches already running. It cannot start a batch when the money spent so far plus the shares in flight would pass `--budget`. So `n` workers do not each get the full budget, and a `--resume` command gets its own `--budget`, as without workers.
+
+As with `--concurrency`, a running thread can pass its share by one turn, because the limit is checked on receipts. With workers the total can pass `--budget` by about that excess for each batch running when the money runs out. Set a spending limit at the provider for a hard cap. When the pool is dry, the batches not started stay pending and the scan says it stopped on the budget; `--resume` runs them.
+
+A batch that ends on its cost ceiling, a time limit, or with units it never opened is not run again in the same command. It stays pending for `--resume`. A transient failure (dropped connection, rate limit, server error) is still retried, up to `--retries`.
+
+Workers speed up a scan only until the provider's quota is reached. Workers on one account share its quota, and a 429 pauses every worker. The quota belongs to your provider account, so check its page:
+
+- [Anthropic](https://platform.claude.com/docs/en/api/rate-limits): limits are set at the organization level.
+- [OpenAI](https://developers.openai.com/api/docs/guides/rate-limits): limits are defined at the organization and project level, and vary by model.
+- [Azure OpenAI](https://learn.microsoft.com/en-us/azure/foundry/openai/quotas-limits): quota is managed at the subscription level, see the page for the limits of your deployment type.
+- [GMI Cloud](https://docs.gmicloud.ai/inference-engine/api-reference/rate-limit): tokens per minute for language models, enforced per organization, by usage tier.
+- Amazon Bedrock ([quotas](https://docs.aws.amazon.com/bedrock/latest/userguide/quotas.html)), Together AI ([rate limits](https://docs.together.ai/docs/serverless/rate-limits)), OpenRouter ([limits](https://openrouter.ai/docs/api_reference/limits)) and xAI ([rate limits](https://docs.grok.com/developers/rate-limits)): see the provider docs.
+
+Figures change and depend on your tier, so this page gives none. Raise `--workers` only while no batch fails on a rate limit.
+
 The console and workers a scan starts belong to it, in their own process groups. On SIGINT, SIGTERM or SIGHUP, or on exit, the scan sends SIGTERM, then SIGKILL after 3 seconds, and waits up to 10 seconds for the groups to empty. A batched scan cancels its threads, writes the partial report as `interrupted` and prints the `--resume` command. A second signal sends SIGKILL at once. A console you started yourself is not touched.
 
 One scan runs in one process. To split an audit across machines, scan one folder per machine, each with its own `HOME` (so no two processes share a findings database), and read the reports separately; each states its own coverage and no report covers the whole codebase. Never run two processes with `--resume` on one scan. A shared ledger across machines is not built; see the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
