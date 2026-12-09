@@ -155,3 +155,10 @@ export const inlineImpactAssessmentSchema = ImpactAssessmentSchema.extend({
   blast_radius: z.string().trim().min(1).max(1000),
   rationale: z.string().trim().min(1).max(1000),
 });
+
+/** Validate the provider's raw values before Pi can coerce them. */
+export function validPiOperatorQuestion(input: Record<string, unknown>): boolean {
+  return !!input && typeof input === "object" && !Array.isArray(input)
+    && Object.keys(input).every(key => key === "questions")
+    && buildOperatorQuestionRequest(input, () => "").ok;
+}

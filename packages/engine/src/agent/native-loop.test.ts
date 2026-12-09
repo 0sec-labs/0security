@@ -1806,6 +1806,37 @@ it("records cancellation before dispatch in a defensive round with only host cal
   }
 });
 
+it.each([false, true])("schedules defensive operator questions without granting a worker a prompt channel (mixed=%s)", async mixed => {
+  const { askOperatorToolDefinitions } = await import("./tools/ask-operator.js");
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const pi = await import("../runtime/pi/host-loop.js");
+  const hostLoop = vi.spyOn(pi, "runPiHostLoop");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "invalid", name: "ask_operator", input: { questions: [{ header: 42, question: "Which report?" }] } },
+      { type: "tool_use", id: "valid", name: "ask_operator", input: { questions: [{ header: "Report", question: "Which report?", allow_custom: true }] } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the available evidence." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available evidence.", target: "question-fixture",
+        scanId: "pi-native-question", maxTurns: 2,
+        tools: [askOperatorToolDefinitions.ask_operator!, ...(mixed ? [systemToolDefinitions.bash!] : [])] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected the operator question") }),
+      expect.objectContaining({ tool_use_id: "valid", is_error: true, content: expect.stringContaining("operator questions are not available") }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
 it("schedules defensive skill lookup through the Pi worker loop", async () => {
   const { skillsToolDefinitions } = await import("./tools/skills.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");

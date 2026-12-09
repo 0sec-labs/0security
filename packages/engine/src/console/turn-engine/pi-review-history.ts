@@ -8,7 +8,7 @@ import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { hasPiWorkspaceEditSchema, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { validPiFindingInput } from "../../agent/tools/findings.js";
 import { validPiWebSearch } from "../../agent/tools/recon.js";
-import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
+import { validPiOperatorQuestion } from "../../agent/tools/agent-args.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
 import type { ConsoleSessionConfig } from "./types.js";
 import type { AgentRole, ToolDefinition, ToolCall, ToolResult } from "../../agent/types.js";
@@ -117,12 +117,7 @@ function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowD
   const codeIndexSchema = piCodeIndexReadSchemas.get(block.name);
   if (codeIndexSchema) return codeIndexSchema.safeParse(block.input).success;
   if (block.name === "finding") return validPiFindingInput(block.input);
-  if (block.name === "ask_operator") {
-    const input = block.input;
-    return !!input && typeof input === "object" && !Array.isArray(input)
-      && Object.keys(input).every(key => key === "questions")
-      && buildOperatorQuestionRequest(input, () => "").ok;
-  }
+  if (block.name === "ask_operator") return validPiOperatorQuestion(block.input);
   if (block.name === "web_search") return validPiWebSearch(block.input);
   if (block.name === "bash") return validPiWorkspaceRead(block, definition);
   if (block.name === "str_replace") return validPiWorkspaceEdit(block, definition);
