@@ -105,6 +105,9 @@ it.each([
   { path: ".github/workflows/check.yml", source: "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n", admitted: true },
   { path: "infra/pod.yaml", source: "apiVersion: v1\nkind: Pod\nmetadata: {name: fixture}\n", admitted: true, incomplete: true },
   { path: "docker/Dockerfile.worker", source: "FROM scratch\nUSER 1000\n", admitted: true },
+  { path: "apache/httpd.conf", source: "<Directory /srv/www>\n  Options -Indexes\n</Directory>\n", admitted: true },
+  { path: "apache/apache2.conf", source: "ServerTokens Prod\nServerSignature Off\n", admitted: true },
+  { path: "apache/unrelated.conf", source: "sample = 14\n", admitted: false },
   { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true },
   { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true },
   { path: "modules/pom.xml", source: "<project/>\n", admitted: true },
@@ -171,8 +174,10 @@ it.each([
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
-  "persists a source-pinned verdict through the packaged CLI (excerpt=%s)", async excerpt => {
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache"])(
+  "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
+  const excerpt = kind === "excerpt";
+  const apache = kind === "apache";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const repo = join(root, "repo");
   mkdirSync(repo);
@@ -180,11 +185,12 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test",
       "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
     git("init", "-q");
-    const path = excerpt ? "déploy config.ts" : "settings.ts";
+    const path = excerpt ? "déploy config.ts" : apache ? "httpd.conf" : "settings.ts";
     const line = excerpt ? 4001 : 1;
-    const citation = excerpt ? "`" + path + ":" + line + "`" : "settings.ts:1";
+    const citation = excerpt ? "`" + path + ":" + line + "`" : path + ":1";
     const padding = excerpt ? "// OMITTED_FIXTURE_PADDING\n" + "// fixture padding\n".repeat(3999) : "";
-    writeFileSync(join(repo, path), padding + "export const retentionDays = 20;\n");
+    const setting = apache ? "Options -Indexes" : "export const retentionDays = 20;";
+    writeFileSync(join(repo, path), padding + setting + "\n");
     git("add", path);
     git("commit", "-qm", "Settings");
     const sourceHead = git("rev-parse", "HEAD");
@@ -194,7 +200,8 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
     try {
       db.createScan({ target: repo, depth: "default", format: "json" }, "fixture-scan");
       db.saveFinding("fixture-scan", {
-        id: "fixture-finding", templateId: "review", title: "Retention is unbounded", description: "Review the configured retention.",
+        id: "fixture-finding", templateId: "review", title: apache ? "Directory listing is enabled" : "Retention is unbounded",
+        description: apache ? "Review Apache directory listing settings." : "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
         reviewAnnotation: { path, startLine: line }, evidence: { request: "", response: "" },
       });
@@ -204,7 +211,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
     const model = "gpt-4o-mini";
     const reply = "\x60\x60\x60json\n" + JSON.stringify({
       finding: "fixture-finding", verdict: "false-positive", confidence: "high", claim_matches_code: true,
-      control: citation, reasoning: citation + " sets a 20-day limit.",
+      control: citation, reasoning: citation + (apache ? " disables directory indexing." : " sets a 20-day limit."),
     }) + "\n\x60\x60\x60";
     const requests: string[] = [];
     let onInference: (() => void) | undefined;
@@ -243,7 +250,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
       expect(requests).toHaveLength(1);
-      expect(requests[0]).toContain(`${line}: export const retentionDays = 20;`);
+      expect(requests[0]).toContain(`${line}: ${setting}`);
       expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
       // Node terminates the Windows child directly when sent SIGINT.

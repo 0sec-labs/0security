@@ -10,5 +10,5 @@ export function isJavaBuildFile(path: string): boolean {
 }
 
 export function isContainerOrProxyConfig(path: string): boolean {
-  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|nginx\.conf|Caddyfile)$/.test(basename(path));
+  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile)$/.test(basename(path));
 }
