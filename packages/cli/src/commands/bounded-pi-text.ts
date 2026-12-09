@@ -120,7 +120,8 @@ export async function runBoundedPiText(input: {
     const failure = response?.error && !response.cancelled && !signal.aborted ? classifyFailure(response.error) : undefined;
     return { ...measured, timedOut, ...(failure ? { failure } : {}), error: `${input.label} did not complete.` };
   }
-  return { ...measured, reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };
+  const reply = response.content.map(block => block.type === "text" ? block.text : "").join("\n");
+  return reply.trim() ? { ...measured, reply } : { ...measured, error: `${input.label} returned no text.` };
 }
 
 export function encodeNumberedSources(sources: ReadonlyArray<{ path: string; lines: string[] }>) {

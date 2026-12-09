@@ -72,3 +72,22 @@ it.each(["chatgpt-codex", "chatgpt-plan"])("does not admit bounded inference on 
   expect(createRuntime).not.toHaveBeenCalled();
   expect(beforeDispatch).not.toHaveBeenCalled();
 });
+
+it.each(["", " \n "])("reports a metered empty bounded response as incomplete (%j)", async text => {
+  const executeNative = vi.fn(async () => ({ stopReason: "end_turn", content: [{ type: "text", text }],
+    usage: { inputTokens: 10, outputTokens: 0 } }));
+  const factory = () => ({
+    resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+    resolvedProvider: () => "openai", connectionIdentity: () => "fixture",
+    outputTokenLimit: 512, isAvailable: async () => true, executeNative,
+  });
+  const result = await runBoundedPiText({
+    provider: "openai", system: "Review supplied configuration.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 512,
+  }, factory as never);
+  expect(result).toMatchObject({ error: "Fixture review returned no text.", tokens: 10,
+    inputTokens: 10, outputTokens: 0, costUsd: expect.any(Number) });
+  expect(result).not.toHaveProperty("reply");
+  expect(result?.costUsd).toBeGreaterThan(0);
+  expect(executeNative).toHaveBeenCalledOnce();
+});
