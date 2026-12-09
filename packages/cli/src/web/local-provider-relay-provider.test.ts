@@ -30,7 +30,7 @@ it("refuses disconnected local accounts and pre-cancelled grants without creatin
 it("selects local Codex when no provider is pinned and refuses explicit unsupported providers before resolution", async () => {
   await createLocalRelayProvider();
   expect(fixture.createRuntime).toHaveBeenCalledWith({ providerId: "chatgpt-codex" });
-  await expect(createLocalRelayProvider({ providerId: "anthropic" })).rejects.toThrow(/Choose a local/);
+  await expect(createLocalRelayProvider({ providerId: "deepseek" })).rejects.toThrow(/Choose a local/);
   expect(fixture.createRuntime).toHaveBeenCalledTimes(1);
   expect(fixture.credentials).not.toHaveBeenCalled();
 });
@@ -94,4 +94,20 @@ it("grants a streamed OpenAI Chat wire for GPT-4o mini without exposing the cred
   await expect(createLocalRelayProvider(selection, undefined, "other")).rejects.toThrow(/qualified Chat Completions/);
   binding.baseUrl = route.baseUrl = "https://custom.example/v1";
   await expect(createLocalRelayProvider(selection)).rejects.toThrow(/qualified Chat Completions/);
+});
+
+it("relays the local Anthropic Messages account only through the canonical endpoint", async () => {
+  const captured = await fixture.createRuntime();
+  const route = { baseUrl: "https://api.anthropic.com", wireApi: "anthropic_messages" };
+  captured.runtime.resolvedProvider = () => "anthropic";
+  captured.runtime.workbenchBrokerRoute = () => route;
+  const relay = await createLocalRelayProvider({ providerId: "anthropic" });
+  expect(relay).toMatchObject({ wireApi: "anthropic_messages", grant: { provider: "anthropic", models: ["selected", "worker-model"] } });
+  expect(fixture.createBroker).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...route, resolveCredentials: fixture.credentials }));
+  expect(fixture.credentials).not.toHaveBeenCalled();
+  expect(JSON.stringify(relay)).not.toContain("local-private-token");
+  route.baseUrl = "https://custom.example";
+  captured.runtime.modelSelection = () => ({ agentModels: {} });
+  captured.runtime.exportPrivateWorkerBinding = () => ({ ...route, provider: "anthropic" });
+  await expect(createLocalRelayProvider({ providerId: "anthropic" })).rejects.toThrow(/canonical Responses endpoint/);
 });

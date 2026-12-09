@@ -162,6 +162,56 @@ describe("remote execution / local provider relay", () => {
     } finally { host.close(); }
   });
 
+  it.each([false, true])("enforces the Anthropic Messages relay cap and terminal receipt (cancel=%s)", async cancelled => {
+    const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" });
+    brokers.push(broker);
+    const model = "claude-sonnet-4-6";
+    expect(() => broker.create({ epoch: "epoch-1", provider: "anthropic", model, models: [model] })).toThrow(/requires Messages/);
+    const grant = broker.create({ epoch: "epoch-1", provider: "anthropic", wireApi: "anthropic_messages", model, models: [model] });
+    const sessionId = "anthropic-review";
+    const runtime = broker.boundedRuntime(grant.id, sessionId, broker.runtime(grant.id, sessionId), 24);
+    const abort = new AbortController();
+    const pending = runtime.executeNative("Review this configuration.", [{ role: "user", content: [{ type: "text", text: "Summarize retention." }] }], [], undefined, abort.signal);
+    let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+    await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+    const body = JSON.parse(request!.body);
+    expect(body).toMatchObject({ model, stream: true, max_tokens: 24, messages: expect.any(Array) });
+    for (const cap of [{ max_tokens: 25 }, { max_completion_tokens: 7 }, { max_output_tokens: 7 }]) {
+      expect(() => broker.request(grant.id, sessionId, { provider: "anthropic", model, body: JSON.stringify({ ...body, ...cap }) }, undefined, 24)).toThrow(/bounded output allowance/);
+    }
+    if (cancelled) {
+      abort.abort();
+      expect(await pending).toMatchObject({ cancelled: true });
+      expect(broker.poll(grant.id).cancelled).toContain(request!.requestId);
+      return;
+    }
+    const receipt = [
+      { type: "message_start", message: { id: "message-relay", type: "message", role: "assistant", model, content: [],
+        stop_reason: null, stop_sequence: null, usage: { input_tokens: 39, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Retention setting reviewed." } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "max_tokens", stop_sequence: null }, usage: { output_tokens: 24 } },
+      { type: "message_stop" },
+    ];
+    const payload = receipt.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(payload, { headers: { "content-type": "text/event-stream" } }));
+    const host = createWorkbenchProviderBroker({ provider: "anthropic", models: [model], wireApi: "anthropic_messages",
+      baseUrl: "https://api.anthropic.com", resolveCredentials: async () => ({ accessToken: "host-only-key" }), fetchImpl });
+    try {
+      const response = await host.request({ provider: "anthropic", model, body: request!.body });
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("https://api.anthropic.com/v1/messages",
+        expect.objectContaining({ headers: expect.objectContaining({ "x-api-key": "host-only-key", "anthropic-version": "2023-06-01" }) }));
+      expect(request!.body).not.toContain("host-only-key");
+      broker.events(grant.id, request!.requestId, { epoch: "epoch-1", sessionId, events: [
+        { kind: "headers", status: response.status, contentType: response.headers.get("content-type") },
+        { kind: "chunk", data: Buffer.from(await response.arrayBuffer()).toString("base64") },
+        { kind: "end" },
+      ] });
+      expect(await pending).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 39, outputTokens: 24 } });
+    } finally { host.close(); }
+  });
+
   it("keeps operator cancellation terminal through the model runtime", async () => {
     const { broker, grant } = fixture(); const abort = new AbortController();
     const runtime = broker.runtime(grant.id, "session-1");

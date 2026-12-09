@@ -190,6 +190,13 @@ describe("provider semantic SSE completion", () => {
     for (let offset = 0; offset < terminal.length - 1; offset++) expect(completed(terminal.subarray(offset, offset + 1))).toBe(false);
     expect(completed(terminal.subarray(terminal.length - 1))).toBe(true);
   });
+  it("waits for Anthropic message_stop after the metered delta", () => {
+    const completed = providerSseCompletion();
+    const encode = (text: string) => new TextEncoder().encode(text);
+    expect(completed(encode('event: message_delta\ndata: {"type":"message_delta","usage":{"output_tokens":24}}\n\n'))).toBe(false);
+    expect(completed(encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'))).toBe(true);
+  });
+
   it.each(["response.failed", "response.incomplete", "error"])("recognizes terminal failure %s without synthesizing successful model output", type => {
     expect(providerSseCompletion()(new TextEncoder().encode(`data: ${JSON.stringify({ type })}\n\n`))).toBe(true);
   });

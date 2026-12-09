@@ -603,7 +603,7 @@ export class WebOperatorServices {
       return !pendingItem && !fallback ? true : false;
     });
     const models = rows.map(row => {
-      if (row.provider !== "openai" && row.provider !== "azure") return row;
+      if (row.provider !== "openai" && row.provider !== "azure" && row.provider !== "anthropic") return row;
       try {
         const runtime = connectionProbeRuntime(row.provider, env, row.id);
         if (runtime.getConfigurationDiagnostics().valid && (supportsLocalRelayRoute(row.provider, runtime.workbenchBrokerRoute())

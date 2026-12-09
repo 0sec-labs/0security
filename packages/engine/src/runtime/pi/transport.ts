@@ -157,6 +157,20 @@ export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRouteP
       },
     };
   }
+  if (route.api === "anthropic-messages" && route.zeroProvider === "anthropic" && !auth.proxy
+    && auth.transport.wireApi === "anthropic_messages") {
+    return {
+      baseFetch: relay, transformsBody: true, retainsReasoning: true,
+      options: {
+        cacheRetention: "none",
+        onPayload: async (body, model) => {
+          const payload = (await ctx.innerOnPayload?.(body, model)) ?? body;
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid relayed Anthropic Messages request.");
+          return { ...payload, max_tokens: ctx.maxTokens };
+        },
+      },
+    };
+  }
   if (route.api !== "openai-responses") return planJsonWire(route, { ...ctx, baseFetch: relay, admit: async () => {} });
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",

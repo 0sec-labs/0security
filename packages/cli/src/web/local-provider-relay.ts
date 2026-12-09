@@ -6,13 +6,14 @@ import type { WorkbenchProviderTransport } from "../workbench-console-session.js
 
 export interface LocalRelayProvider {
   info: ConsoleRuntimeSnapshot;
-  wireApi?: "chat_completions";
+  wireApi?: "chat_completions" | "anthropic_messages";
   grant: WorkbenchProviderGrant;
   transport: WorkbenchProviderTransport;
 }
 
 /** The picker and grant issuer use the same canonical Responses endpoint rules. */
 export function supportsLocalRelayRoute(provider: string, route: { baseUrl: string; wireApi: string }): boolean {
+  if (provider === "anthropic") return route.wireApi === "anthropic_messages" && route.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com";
   return provider === "chatgpt-codex" ? route.wireApi === "responses" : isCanonicalResponsesRoute(provider, route);
 }
 
@@ -23,8 +24,8 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   ]);
   signal?.throwIfAborted();
   const providerId = selection.providerId ?? "chatgpt-codex";
-  if (providerId !== "chatgpt-codex" && providerId !== "openai" && providerId !== "azure") {
-    throw new Error("Choose a local ChatGPT Codex, OpenAI Responses, or supported Azure connection.");
+  if (providerId !== "chatgpt-codex" && providerId !== "openai" && providerId !== "azure" && providerId !== "anthropic") {
+    throw new Error("Choose a local ChatGPT Codex, OpenAI, Azure, or Anthropic connection.");
   }
   const { runtime, info } = await createWebConsoleRuntime({ ...selection, providerId }).catch((error: unknown) => {
     if (providerId === "chatgpt-codex" && error instanceof Error && /no configured credentials/.test(error.message)) throw new Error("Threads on another computer use the ChatGPT sign-in on this computer, and this computer is not signed in to ChatGPT yet. Connect ChatGPT in Settings, then start the thread again.", { cause: error });
@@ -41,7 +42,7 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   const routing = runtime.modelSelection();
   const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto"), ...(additionalModel ? [additionalModel] : [])])];
   const route = runtime.workbenchBrokerRoute();
-  let wireApi: "chat_completions" | undefined;
+  let wireApi: LocalRelayProvider["wireApi"] = provider === "anthropic" ? "anthropic_messages" : undefined;
   if (!supportsLocalRelayRoute(provider, route)) {
     const binding = route.wireApi === "chat_completions" && models.length === 1 ? runtime.exportPrivateWorkerBinding() : undefined;
     if (!binding || !(isQualifiedAzureChatRoute(binding) || isQualifiedOpenAiChatRoute(binding))) {
@@ -57,7 +58,7 @@ export interface RelayRegistry {
   handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string } }>;
   request(id: string, path: string, options: { method: string; body?: unknown; signal: AbortSignal }): Promise<Response>;
 }
-interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: "chat_completions"; models: string[]; model: string; expiresAt: string }
+interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: LocalRelayProvider["wireApi"]; models: string[]; model: string; expiresAt: string }
 interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string }
 export interface LocalProviderRelayStatus {
   phase: "registered" | "polling" | "reconnecting" | "requesting" | "streaming" | "failed" | "closed";
@@ -179,7 +180,7 @@ export function providerSseCompletion(maximumBytes = 8 * 1024 * 1024) {
       if (data === "[DONE]") { completed = true; break; }
       try {
         const event = JSON.parse(data) as { type?: unknown } | null;
-        if (event && ["response.completed", "response.done", "response.failed", "response.incomplete", "error"].includes(String(event.type))) { completed = true; break; }
+        if (event && ["response.completed", "response.done", "response.failed", "response.incomplete", "message_stop", "error"].includes(String(event.type))) { completed = true; break; }
       } catch { /* Non-JSON/comment events cannot terminate a response. */ }
     }
     if (Buffer.byteLength(buffer) > maximumBytes) throw new Error("Provider SSE event exceeds response limit.");
