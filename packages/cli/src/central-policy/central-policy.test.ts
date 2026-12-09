@@ -10,7 +10,7 @@ import { readCentralConfig, type CentralConfig } from "./config.js";
 import { enforceCentralPolicy, type EnforceInput } from "./enforce.js";
 import { mergeFixPolicy } from "./fix-policy.js";
 import { applyPrecedence, type RunRequest } from "./precedence.js";
-import { resolveCentralPolicy, type HttpGet, type HttpReply } from "./resolve.js";
+import { resolveAttachedCentralPolicy, resolveCentralPolicy, type HttpGet, type HttpReply } from "./resolve.js";
 import { scopeRules } from "./scope.js";
 import { parsePolicyDocument, type PolicyDocument } from "./schema.js";
 import { policyStatus, readLastRun, statusLines } from "./status.js";
@@ -82,6 +82,15 @@ describe("resolveCentralPolicy", () => {
     return { get, calls };
   };
   const run = (cfg: CentralConfig, get: HttpGet, now = NOW) => resolveCentralPolicy(cfg, { get, now: () => now, home });
+
+  it("pins and remembers forwarded bundle versions under the same rollback floor", () => {
+    const deps = { home, now: () => NOW };
+    const first = bundle(a.privateKey, { version: 4 });
+    expect(resolveAttachedCentralPolicy(config({ pinVersion: 4 }), first, deps)).toMatchObject({ source: "attached-client", bundle: { version: 4 } });
+    expect(() => resolveAttachedCentralPolicy(config(), bundle(a.privateKey, { version: 3 }), deps)).toThrow(/replay/);
+    expect(() => resolveAttachedCentralPolicy(config({ pinVersion: 4 }), bundle(a.privateKey, { version: 5 }), deps)).toThrow(/PIN_VERSION/);
+    expect(() => resolveAttachedCentralPolicy(config(), bundle(a.privateKey, { version: 5, expiresAt: iso(-0.5) }), deps)).toThrow(/expired/);
+  });
 
   it("fetches, caches with the ETag, and revalidates with If-None-Match", async () => {
     const s = server([reply({ status: 200, etag: '"v1"', text: bundle(a.privateKey, { version: 1 }) }), reply({ status: 304 })]);

@@ -53,7 +53,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, PI_VERIFICATION_OUTPUT_LIMIT);
   const { budget, timeoutMs: capMs } = await applyEngineSourcePolicy({
-    workspacePath, runtime: bounded, skill: "verify", expectedPolicyDigest: request.data.centralPolicyDigest, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
+    workspacePath, runtime: bounded, skill: "verify", expectedPolicyDigest: request.data.centralPolicyDigest, attachedPolicyEnvelope: request.data.attachedPolicyEnvelope, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
   });
   if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   const deadline = started + capMs;

@@ -10,12 +10,23 @@ import { ConsoleGatewayError } from "./console-gateway-types.js";
 
 export async function applyEngineSourcePolicy(input: {
   workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
-  command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string;
+  command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string; attachedPolicyEnvelope?: string;
   budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
 }): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number }> {
   const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
   const { expectedPolicyDigest } = input;
-  if (!centralPolicyRequested(process.env)) {
+  const fromClient = process.env.ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT === "1";
+  const configured = centralPolicyRequested(process.env);
+  if (fromClient && configured) {
+    throw new ConsoleGatewayError("Choose either an engine policy source or client-supplied policy bundles.", 403);
+  }
+  if (fromClient && (!input.attachedPolicyEnvelope || !expectedPolicyDigest)) {
+    throw new ConsoleGatewayError("The engine requires a signed client policy bundle and its scoped fingerprint.", 403);
+  }
+  if (!fromClient && input.attachedPolicyEnvelope !== undefined) {
+    throw new ConsoleGatewayError("The engine does not accept client-supplied policy bundles.", 403);
+  }
+  if (!configured && !fromClient) {
     if (expectedPolicyDigest) throw new ConsoleGatewayError("The engine has no signed central policy to match the client's policy.", 403);
     return { budget, timeoutMs };
   }
@@ -23,7 +34,7 @@ export async function applyEngineSourcePolicy(input: {
     const model = runtime.resolvedModel();
     const provider = runtime.resolvedProvider();
     const enforced = await enforceCentralPolicy({
-      command, scanRoots: [workspacePath], dbPath: options.dbPath, expectedScopedDigest: expectedPolicyDigest,
+      command, scanRoots: [workspacePath], dbPath: options.dbPath, expectedScopedDigest: expectedPolicyDigest, attachedPolicyEnvelope: input.attachedPolicyEnvelope,
       detectRepo: async () => repoIdentifier((await promisify(execFile)("git",
         ["-C", workspacePath, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"], { timeout: 5000 })).stdout),
       request: () => ({

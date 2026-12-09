@@ -3,14 +3,16 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused", "mismatched receipt model"] as const)(
+it.each(["engine-only", "forwarded signed policy", "mirrored-source", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused", "mismatched receipt model"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {
   const head = "a".repeat(40);
-  const centralPolicyDigest = mode === "mirrored-source" ? "c".repeat(64) : undefined;
+  const centralPolicyDigest = mode === "mirrored-source" || mode === "forwarded signed policy" ? "c".repeat(64) : undefined;
   const policyFields = centralPolicyDigest ? { centralPolicyDigest } : {};
+  const attachedPolicyEnvelope = centralPolicyDigest ? "fixture-signed-envelope" : undefined;
+  const forwardedFields = mode === "forwarded signed policy" ? { attachedPolicyEnvelope } : {};
   const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
   const diff = base ? { base } : {};
-  const mirroredSource = mode === "mirrored-source";
+  const mirroredSource = mode === "mirrored-source" || mode === "forwarded signed policy";
   const batchFields = mirroredSource ? { attachedBatchMember: true } : {
     remoteBatch: true, remotePrepass: true, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   };
@@ -28,13 +30,14 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
   const releaseLocalModel = vi.fn(async () => {});
   const client = { request, releaseLocalModel,
     supportsCapability: async (capability: string) =>
-      mode !== "lost inference cap" || capability !== "source-review-batch-cap-v1" || ++capChecks === 1,
+      capability === "source-review-central-policy-bundle-v1" ? mode === "forwarded signed policy"
+        : mode !== "lost inference cap" || capability !== "source-review-batch-cap-v1" || ++capChecks === 1,
     attachedEngineId: async () => "fixture-engine", dispose() {},
   };
   const known = mode === "mirrored-known" ? [{ tool: "fixture", ruleId: "retention", title: "Prior hint", category: "other", path: "app.ts" }] : undefined;
   const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
-    openClient: async () => client, remoteOnly: !base && !mirroredSource, options: { ...policyFields, prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
+    openClient: async () => client, remoteOnly: !base && !mirroredSource, options: { ...policyFields, attachedPolicyEnvelope, prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
     resolved: { folder: "/remote/repo", label: "repo" },
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
       sourceReview: { runner: "pi", ...(mode === "mismatched receipt model" ? { model: "different-model" } : {}), head, ...diff, files: 1, reviewed: 1, ...(base || mirroredSource ? {} : { repositoryContext: "threat-model" }), contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
@@ -57,7 +60,7 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, ...policyFields, context, ...(known ? { known } : {}),
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, ...policyFields, ...forwardedFields, context, ...(known ? { known } : {}),
   });
   if (mode === "cancelled at reservation") {
     expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
@@ -83,7 +86,7 @@ it.each(["engine-only", "mirrored-source", "mirrored-pr", "mirrored-known", "can
   expect(startTimeout).toBeLessThanOrEqual(preflightTimeout);
   expect(preflightTimeout).toBeLessThanOrEqual(5000);
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, ...policyFields, context, ...(known ? { known } : {}), inferenceCapUsd: 0.05, coverageFollowups: 1,
+    version: 1, head, ...diff, paths: ["app.ts"], timeoutMs: expect.any(Number), attachedBatchId: "scan-1234abcd", ...batchFields, ...policyFields, ...forwardedFields, context, ...(known ? { known } : {}), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });

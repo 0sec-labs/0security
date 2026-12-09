@@ -317,7 +317,7 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 }
 
 export interface FixOptions extends ConsoleTransportOptions {
-  host?: string; bitbucketUrl?: string; centralPolicyDigest?: string;
+  host?: string; bitbucketUrl?: string; centralPolicyDigest?: string; attachedPolicyEnvelope?: string;
   retryPublication?: boolean; pi?: boolean; engineWorkspace?: string; engineReceipt?: string; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
@@ -622,7 +622,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       };
       if (workbenchFix?.kind === "proposal") piInput.requestProposal = workbenchFix.requestProposal;
       if (attached) piInput.requestProposal = (head, digest, signal, request) => proposeFixOnAttachedPi(
-        () => deps.open(options), options.engineWorkspace ?? repo, { ...piInput, timeoutMs: request.timeoutMs, centralPolicyDigest: options.centralPolicyDigest }, head, digest, signal, options.engineReceipt,
+        () => deps.open(options), options.engineWorkspace ?? repo, { ...piInput, timeoutMs: request.timeoutMs, centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope }, head, digest, signal, options.engineReceipt,
       );
       proposal = await (deps.proposePiFix ?? proposePiFix)(piInput);
       thread = proposal;

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { MAX_VERIFY_FINDINGS_PER_PROMPT, type VerifyPromptFinding } from "@0/engine/shared";
+import { attachedPolicyEnvelopeSchema } from "./remote-batch-plan.js";
 import { z } from "zod";
 
 export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
@@ -44,6 +45,7 @@ export const remotePiVerificationInput = z.object({
   policies: z.array(policy).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT).optional(),
   findings: z.array(claim).min(1).max(MAX_VERIFY_FINDINGS_PER_PROMPT),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   timeoutMs: z.number().int().positive().max(25_000),
 }).strict().refine(({ findings, policies }) => !policies || (
   policies.length === findings.length && new Set(policies.map(entry => entry.finding)).size === policies.length

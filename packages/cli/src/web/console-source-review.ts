@@ -2,7 +2,7 @@ import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-sourc
 import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
-import { attachedBatchId, engineRulesDigest } from "../remote-batch-plan.js";
+import { attachedBatchId, attachedPolicyEnvelopeSchema, engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
@@ -10,7 +10,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
 import { homeStateDir } from "@0/engine/shared";
-import { centralPolicyRequested } from "../central-policy/config.js";
+import { engineCentralPolicyRequested } from "../central-policy/config.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedContextSchema, boundedSteeringContext } from "../scan-bounded-context.js";
@@ -55,6 +55,7 @@ const requestSchema = z.object({
   coverageFollowups: z.number().int().min(1).max(MAX_COVERAGE_ROUNDS).optional(),
   timeoutMs: z.number().int().min(1).max(120_000).optional(),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
   known: boundedKnownSchema.optional(),
@@ -276,7 +277,7 @@ export async function prepareConsoleSourceReview(
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
   const requestedBudget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
-  if ((request.remoteBatch || request.attachedBatchMember) && centralPolicyRequested(process.env) && !request.attachedBatchId) {
+  if ((request.remoteBatch || request.attachedBatchMember) && engineCentralPolicyRequested(process.env) && !request.attachedBatchId) {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
   if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options);
@@ -337,7 +338,7 @@ export async function prepareConsoleSourceReview(
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs, scanCapUsd } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
-    expectedPolicyDigest: request.centralPolicyDigest, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
+    expectedPolicyDigest: request.centralPolicyDigest, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
   const batchBudget = request.attachedBatchId ? {
     key: attachedSourceBatchKey(workspacePath, source.head, source.base, request.attachedBatchId),

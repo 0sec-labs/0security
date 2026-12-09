@@ -1,3 +1,4 @@
+import { attachedPolicyEnvelopeSchema } from "./remote-batch-plan.js";
 import { z } from "zod";
 
 export const REMOTE_PI_FIX_CAPABILITY = "source-review-fix-proposal-v1";
@@ -6,7 +7,7 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const path = z.string().min(1).max(300);
 
 export const remotePiFixInput = z.object({
-  head, payloadDigest: digest, centralPolicyDigest: digest.optional(), timeoutMs: z.number().int().positive().max(25_000),
+  head, payloadDigest: digest, centralPolicyDigest: digest.optional(), attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(), timeoutMs: z.number().int().positive().max(25_000),
   finding: z.object({
     id: z.string().min(1).max(256), title: z.string().max(300), description: z.string().max(2500),
     severity: z.string().max(40), category: z.string().max(256), path,

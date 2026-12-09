@@ -53,7 +53,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs: capMs, fixPolicy } = await applyEngineSourcePolicy({
-    workspacePath, runtime: bounded, command: "fix", skill: "fix", expectedPolicyDigest: request.data.centralPolicyDigest, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
+    workspacePath, runtime: bounded, command: "fix", skill: "fix", expectedPolicyDigest: request.data.centralPolicyDigest, attachedPolicyEnvelope: request.data.attachedPolicyEnvelope, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
   });
   if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
   const policy = request.data.policy as FixPolicy | undefined;

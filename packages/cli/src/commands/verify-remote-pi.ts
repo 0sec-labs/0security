@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
-import { ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
 import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
@@ -51,7 +51,7 @@ export async function recoverAttachedVerification(input: {
 
 export async function verifyOnAttachedPi(input: {
   client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[];
-  centralPolicyDigest?: string; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  centralPolicyDigest?: string; attachedPolicyEnvelope?: string; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   const { client, folder, findings, model, provider, reasoning, budget } = input;
   const duration = Math.max(1, Math.min(2 ** 31 - 1, Math.floor(input.timeoutMs)));
@@ -75,6 +75,7 @@ export async function verifyOnAttachedPi(input: {
     if (input.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       return { costUsd: 0, tokens: 0, error: "The selected engine cannot confirm the CLI's signed central policy." };
     }
+    const forwardedPolicy = await attachedPolicyEnvelopeFor(client, input.attachedPolicyEnvelope);
     const runtime = { model, providerId: provider, reasoningEffort: reasoning };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions",
       { title: "Pinned source verification", runtime, costCeilingUsd: budget }, signal));
@@ -85,7 +86,7 @@ export async function verifyOnAttachedPi(input: {
     if (signal.aborted || remaining <= 0) return { tokens: 0, costUsd: 0, ...stopped() };
     dispatched = true;
     const { verification } = response.parse(await client.request(
-      "POST", `${route}/source-review/verify`, { ...payload.data, timeoutMs: Math.min(payload.data.timeoutMs, remaining) }, signal,
+      "POST", `${route}/source-review/verify`, { ...payload.data, ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), timeoutMs: Math.min(payload.data.timeoutMs, remaining) }, signal,
     ));
     return settle(verification);
   } catch (error) {

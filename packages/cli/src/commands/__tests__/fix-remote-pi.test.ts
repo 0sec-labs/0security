@@ -19,6 +19,7 @@ const proposal = {
 it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved", "wrong workspace", "wrong head", "wrong payload", "wrong central policy", "matched central policy"])("recovers an attached fix without replaying inference (%s)", async mode => {
   const cancellation = new AbortController();
   const centralPolicyDigest = mode.endsWith("central policy") ? "e".repeat(64) : undefined;
+  const attachedPolicyEnvelope = mode === "matched central policy" ? "fixture-signed-envelope" : undefined;
   const wrongReceipt = mode === "wrong workspace" || mode === "wrong head" || mode === "wrong payload" || mode === "wrong central policy";
   const dispatched = mode === "automatic" || mode === "cancelled" || wrongReceipt || mode === "matched central policy";
   const request = vi.fn(async (method: string, path: string, _body?: unknown) => {
@@ -35,7 +36,7 @@ it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved", "wrong wo
   });
   const dispose = vi.fn();
   const result = await proposeFixOnAttachedPi(async () => ({ request, dispose, supportsCapability: async () => true }),
-    workspace, { ...input, centralPolicyDigest }, head, digest, cancellation.signal, dispatched ? undefined : "receipt");
+    workspace, { ...input, centralPolicyDigest, attachedPolicyEnvelope }, head, digest, cancellation.signal, dispatched ? undefined : "receipt");
   if (mode === "mismatch") expect(result).toMatchObject({ failed: true, costUsd: 0 });
   else if (wrongReceipt) {
     expect(result).toMatchObject({ failed: true, costUnknown: true, error: expect.stringContaining("does not match") });
@@ -49,7 +50,7 @@ it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved", "wrong wo
   expect(request.mock.calls.filter(([method, path]) => method === "POST" && path.endsWith("/fix-proposal")))
     .toHaveLength(dispatched ? 1 : 0);
   if (centralPolicyDigest) {
-    expect(request.mock.calls.find(([, path]) => path.endsWith("/fix-proposal"))?.[2]).toMatchObject({ centralPolicyDigest });
+    expect(request.mock.calls.find(([, path]) => path.endsWith("/fix-proposal"))?.[2]).toMatchObject({ centralPolicyDigest, ...(attachedPolicyEnvelope ? { attachedPolicyEnvelope } : {}) });
   }
   expect(dispose).toHaveBeenCalledOnce();
 });

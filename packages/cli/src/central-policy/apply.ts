@@ -76,6 +76,7 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
     return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
   };
   return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
     ...(rules.keySources?.storedCredentials === false ? { centralEnvironmentCredentialsOnly: true } : {}),
   };
 }
@@ -96,7 +97,13 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
   if (!enforced) return options;
   const { effective } = enforced.outcome;
   const cap = enforced.scoped.rules.budgets?.maxFixUsd;
-  const next: FixOptions = { ...options, centralPolicyDigest: scopedPolicyDigest(enforced), ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}), ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}) };
+  const next: FixOptions = {
+    ...options, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
+    ...(effective.model !== undefined ? { model: effective.model } : {}),
+    ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}),
+    ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}),
+  };
   // A variant thread has its own cap; it may not exceed the fix cap either.
   if (cap !== undefined && options.variantBudget !== undefined && Number(options.variantBudget) > cap) next.variantBudget = String(cap);
   const central = enforced.fixPolicy;
@@ -137,6 +144,7 @@ export async function applyCentralPolicyToAttachedVerification(
   const effective = enforced.outcome.effective;
   return {
     ...options, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
     ...(effective.model !== undefined ? { model: effective.model } : {}),
     ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}),
     ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}),

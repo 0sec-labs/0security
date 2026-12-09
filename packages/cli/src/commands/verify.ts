@@ -84,7 +84,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 }
 
 export interface VerifyOptions extends ConsoleTransportOptions {
-  centralPolicyDigest?: string; folder?: string; policy?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
+  centralPolicyDigest?: string; attachedPolicyEnvelope?: string; folder?: string; policy?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; provider?: string; reasoning?: string;
@@ -484,7 +484,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
       if (options.engineReceipt) return recoverAttachedVerification({ client, sessionId: options.engineReceipt, folder,
         findings: verificationClaims(group), policies: policyInput, centralPolicyDigest: options.centralPolicyDigest, signal: options.signal });
-      return verifyOnAttachedPi({ client, folder, findings: verificationClaims(group), policies: policyInput, centralPolicyDigest: options.centralPolicyDigest, budget: allowance,
+      return verifyOnAttachedPi({ client, folder, findings: verificationClaims(group), policies: policyInput, centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, budget: allowance,
         timeoutMs: Number(options.timeout) * 1000, signal: options.signal,
         ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning });
     }

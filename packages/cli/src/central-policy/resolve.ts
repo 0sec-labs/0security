@@ -13,7 +13,7 @@ import { CentralPolicyError, MAX_CENTRAL_BUNDLE_BYTES, verifyCentralBundle, type
 import { readCache, sanitizeEtag, touchCache, writeCache, type Cached } from "./cache.js";
 import { FLOOR_KEY, type CentralConfig } from "./config.js";
 
-export type PolicySource = "server" | "server-not-modified" | "cache" | "file";
+export type PolicySource = "server" | "server-not-modified" | "cache" | "file" | "attached-client";
 export interface Resolution {
   source: PolicySource;
   bundle: VerifiedCentralBundle;
@@ -57,6 +57,14 @@ function checkUsable(bundle: VerifiedCentralBundle, config: CentralConfig): void
   if (config.minVersion !== undefined && bundle.version < config.minVersion) throw new CentralPolicyError("rollback", `Central policy version ${bundle.version} is below ZERO_POLICY_MIN_VERSION=${config.minVersion}.`);
   if (bundle.expired) throw new CentralPolicyError("expired", `The central policy (version ${bundle.version}) expired on ${bundle.expiresAt}. The policy server must issue a new one.`);
   if (config.pinVersion !== undefined && bundle.version !== config.pinVersion) throw new CentralPolicyError("pin", `Central policy version ${bundle.version} does not match ZERO_POLICY_PIN_VERSION=${config.pinVersion}.`);
+}
+
+export function resolveAttachedCentralPolicy(config: CentralConfig, envelope: string, deps: ResolveDeps = {}): Resolution {
+  const now = (deps.now ?? (() => new Date()))();
+  const bundle = verifyCentralBundle(envelope, config.keys, now);
+  checkUsable(bundle, config);
+  const floorMissing = accept(bundle, readLastRun(deps.home)?.version !== undefined, deps.home);
+  return { source: "attached-client", bundle, origin: "attached client", checkedAt: now.toISOString(), ...(floorMissing ? { floorMissing } : {}) };
 }
 
 function resolveFile(config: CentralConfig, now: Date, home?: string): Resolution {

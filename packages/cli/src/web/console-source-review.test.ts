@@ -152,6 +152,39 @@ describe("server-owned bounded source review preflight", () => {
     expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete" });
   });
 
+  it("accepts a forwarded bundle only under engine-owned signer and version constraints", async () => {
+    const { managed, request, fetch, workspacePath } = fixture({ costCeilingUsd: 0.1 });
+    const host = jobHost();
+    const home = dirname(host.options.dbPath!);
+    host.options.homeDir = home;
+    stubSignedPolicy(home, { budgets: { maxScanUsd: 0.1 } });
+    const { applyCentralPolicyToAttachedVerification } = await import("../central-policy/apply.js");
+    const applied = await applyCentralPolicyToAttachedVerification({
+      engineUrl: "http://engine.fixture", model: "gpt-6-luna", provider: "openai", dbPath: host.options.dbPath,
+      budget: "0.1", perFinding: "0.1", concurrency: "1", batch: "1", maxConsecutiveFailures: "1", timeout: "5",
+    }, () => {}, { ...process.env, ZERO_POLICY_FORWARD_BUNDLE: "1" }, { home });
+    const { centralPolicyDigest, attachedPolicyEnvelope } = applied;
+    expect(attachedPolicyEnvelope).toBeTruthy();
+    const supplied = { ...request, centralPolicyDigest, attachedPolicyEnvelope };
+    await expect(preflightConsoleSourceReview(managed, supplied, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    vi.stubEnv("ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT", "1");
+    vi.stubEnv("ZERO_POLICY_FILE", undefined);
+    await expect(preflightConsoleSourceReview(managed, request, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    vi.stubEnv("ZERO_POLICY_MIN_VERSION", "2");
+    await expect(preflightConsoleSourceReview(managed, supplied, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    vi.stubEnv("ZERO_POLICY_MIN_VERSION", undefined);
+    const altered = JSON.parse(attachedPolicyEnvelope!);
+    altered.signature = Buffer.alloc(64).toString("base64");
+    await expect(preflightConsoleSourceReview(managed, { ...supplied, attachedPolicyEnvelope: JSON.stringify(altered) }, host.options))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, supplied)).toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("shares one signed policy cap across sessions and releases only metered reservations", async () => {
     const { managed, request, fetch } = fixture({ costCeilingUsd: 0.1 });
     const host = jobHost();

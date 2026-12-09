@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
 import { REMOTE_PI_FIX_CAPABILITY, remotePiFixInput, remotePiFixReceipt, remotePiFixResult } from "../remote-pi-fix.js";
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
@@ -9,7 +9,7 @@ const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSIO
 const response = z.object({ proposal: remotePiFixResult });
 
 export async function proposeFixOnAttachedPi(
-  open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput & { centralPolicyDigest?: string },
+  open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput & { centralPolicyDigest?: string; attachedPolicyEnvelope?: string },
   head: string, payloadDigest: string, signal: AbortSignal, receiptId?: string,
 ): Promise<PiFixOutcome> {
   const deadline = Date.now() + input.timeoutMs;
@@ -53,6 +53,7 @@ export async function proposeFixOnAttachedPi(
     if (centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       return { ...unspent, error: "The selected engine cannot confirm the CLI's signed central policy." };
     }
+    const forwardedPolicy = await attachedPolicyEnvelopeFor(client, input.attachedPolicyEnvelope);
     const created = await client.request("POST", "/api/console/sessions", {
       title: "Pinned source remediation", runtime: { model, providerId: provider, reasoningEffort: reasoning }, costCeilingUsd: budget,
     }, signal);
@@ -64,7 +65,7 @@ export async function proposeFixOnAttachedPi(
     if (remaining <= 0) return { ...unspent, timedOut: true, error: "The remediation deadline expired before dispatch." };
     dispatched = true;
     return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, {
-      ...payload.data, timeoutMs: Math.min(payload.data.timeoutMs, remaining),
+      ...payload.data, ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), timeoutMs: Math.min(payload.data.timeoutMs, remaining),
     }, signal)).proposal;
   } catch (error) {
     if (dispatched && id && client) {

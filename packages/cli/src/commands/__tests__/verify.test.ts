@@ -112,6 +112,7 @@ describe("bounded Pi verification", () => {
     const finding = cand("a");
     const h = harness([finding], () => undefined);
     const centralPolicyDigest = mode === "matched central policy" ? "e".repeat(64) : undefined;
+    const attachedPolicyEnvelope = centralPolicyDigest ? "fixture-signed-envelope" : undefined;
     const post = vi.fn(async (_body: unknown) => { throw new Error("response lost"); });
     const get = vi.fn(async () => mode !== "unresolved" ? { state: "complete",
       ...(mode === "unbound" ? {} : {
@@ -133,10 +134,10 @@ describe("bounded Pi verification", () => {
         return {};
       },
     });
-    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna", centralPolicyDigest }), h.deps);
+    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna", centralPolicyDigest, attachedPolicyEnvelope }), h.deps);
     expect(post).toHaveBeenCalledOnce();
     expect(get).toHaveBeenCalledOnce();
-    if (centralPolicyDigest) expect(post).toHaveBeenCalledWith(expect.objectContaining({ centralPolicyDigest }));
+    if (centralPolicyDigest) expect(post).toHaveBeenCalledWith(expect.objectContaining({ centralPolicyDigest, attachedPolicyEnvelope }));
     if (mode === "matched" || mode === "matched central policy") {
       expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
       expect(h.saved.get("a")).toMatchObject({ sourceHead: "a".repeat(40), sourceScope: "finding-files", verdict: "uncertain" });

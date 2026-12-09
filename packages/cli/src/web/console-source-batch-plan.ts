@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
 import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-source-central-policy.js";
-import { centralPolicyRequested } from "../central-policy/config.js";
+import { engineCentralPolicyRequested } from "../central-policy/config.js";
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
 import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
@@ -28,7 +28,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (!workspacePath || !ready() || consoleExecutionProfile(options.homeDir) !== "local") {
     throw new ConsoleGatewayError("The engine workspace is not ready for a remote batch plan.", 409);
   }
-  const standalonePolicy = centralPolicyRequested(process.env) && !parsed.data.sharedBatchBudget;
+  const standalonePolicy = engineCentralPolicyRequested(process.env) && !parsed.data.sharedBatchBudget;
   if (standalonePolicy && parsed.data.mode !== "auto") {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
@@ -93,7 +93,7 @@ export async function scoreConsoleSourceBatches(
   const startTime = Date.now();
   const request = remoteBatchTriageInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
-  if (centralPolicyRequested(process.env) && !request.data.attachedBatchId) {
+  if (engineCentralPolicyRequested(process.env) && !request.data.attachedBatchId) {
     throw new ConsoleGatewayError("Remote triage requires the engine's central policy batch budget.", 403);
   }
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
@@ -140,7 +140,7 @@ export async function scoreConsoleSourceBatches(
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, undefined, selectedModel);
   const admitted = await applyEngineSourcePolicy({ workspacePath, runtime: bounded, options, budget: budgetUsd,
-    expectedPolicyDigest: request.data.centralPolicyDigest, timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
+    expectedPolicyDigest: request.data.centralPolicyDigest, attachedPolicyEnvelope: request.data.attachedPolicyEnvelope, timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
   if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
   const deadline = startTime + admitted.timeoutMs;
   if (deadline <= Date.now()) throw new ConsoleGatewayError("The triage deadline expired before reservation.", 403);

@@ -140,7 +140,7 @@ export async function scanRemoteWorkspace(
     if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
     const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
-      centralPolicyDigest: options.centralPolicyDigest, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
+      centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
       ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
       ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
     });

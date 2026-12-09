@@ -10,7 +10,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -199,9 +199,11 @@ export async function runRemoteWorkspaceBatches(input: {
           accounting.status = "unconfirmed";
           accounting.reportedSpendUsd = null;
           accounting.reportedCalls = null;
+          const forwardedPolicy = await attachedPolicyEnvelopeFor(client, options.attachedPolicyEnvelope);
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${triageRoute}/source-review/batch-triage`,
-            { selection, head: plan.head, base: plan.base, ...(options.centralPolicyDigest ? { centralPolicyDigest: options.centralPolicyDigest } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+            { selection, head: plan.head, base: plan.base, ...(options.centralPolicyDigest ? { centralPolicyDigest: options.centralPolicyDigest } : {}),
+              ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },

@@ -1,9 +1,18 @@
+import { MAX_CENTRAL_BUNDLE_BYTES } from "./central-policy/bundle.js";
+import type { ConsoleClient } from "./console-client.js";
 import { UNIT_KINDS } from "@0/engine";
 import { SCANNERS } from "@0/engine/shared";
 import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
 export const engineRulesDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const ATTACHED_POLICY_BUNDLE_CAPABILITY = "source-review-central-policy-bundle-v1";
+export const attachedPolicyEnvelopeSchema = z.string().min(1).max(MAX_CENTRAL_BUNDLE_BYTES);
+
+export async function attachedPolicyEnvelopeFor(client: ConsoleClient, envelope?: string): Promise<string | undefined> {
+  return envelope && await client.supportsCapability?.(ATTACHED_POLICY_BUNDLE_CAPABILITY) ? envelope : undefined;
+}
+
 export const ATTACHED_POLICY_MATCH_CAPABILITY = "source-review-central-policy-match-v1";
 export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
@@ -53,6 +62,7 @@ export const remoteBatchTriageInput = z.object({
   selection: remoteBatchPlanInput,
   attachedBatchId: attachedBatchId.optional(),
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   head: revision,
   base: revision.optional(),
   model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/).optional(),

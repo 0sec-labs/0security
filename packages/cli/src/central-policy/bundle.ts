@@ -22,6 +22,7 @@ export class CentralPolicyError extends Error {
 }
 
 export interface VerifiedCentralBundle {
+  signedEnvelope: string;
   version: number; issuedAt: string; expiresAt: string; keyId: string; digest: string; document: PolicyDocument;
   /** True when `expiresAt` has passed on this machine's clock. The signature is still valid; the caller decides what that means. */
   expired: boolean;
@@ -61,5 +62,6 @@ export function verifyCentralBundle(content: string, keys: readonly TrustedKey[]
   try { text = new TextDecoder("utf-8", { fatal: true }).decode(policy); } catch { throw integrity("The policy is not valid UTF-8."); }
   let document: PolicyDocument;
   try { document = parsePolicyDocument(text); } catch (error) { throw integrity(error instanceof PolicyDocumentError ? error.message : "The policy document could not be read."); }
-  return { version: b.version, issuedAt, expiresAt, keyId: match.id, digest: createHash("sha256").update(policy).digest("hex"), document, expired: Date.parse(expiresAt) <= now.getTime() };
+  return { signedEnvelope: JSON.stringify({ format: CENTRAL_BUNDLE_FORMAT, version: b.version, issuedAt, expiresAt, policy: b.policy, signature: b.signature }),
+    version: b.version, issuedAt, expiresAt, keyId: match.id, digest: createHash("sha256").update(policy).digest("hex"), document, expired: Date.parse(expiresAt) <= now.getTime() };
 }
