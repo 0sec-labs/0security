@@ -113,6 +113,16 @@ describe("provider selection (PiAiRuntime)", () => {
     expect(result.error).toMatch(/conflicts/);
   });
 
+  it.each([false, true])("rejects a Gemini API key route that conflicts with the forced provider (explicit=%s)", async explicit => {
+    const rt = make({
+      ...(explicit ? { provider: "google" as const } : {}),
+      env: { ZERO_SELECTED_PROVIDER: "google", ZERO_FORCE_PROVIDER: "openai", GEMINI_API_KEY: "fixture-key" },
+    });
+    const result = await rt.executeNative("s", [user("x")], []);
+    expect(result.stopReason).toBe("error");
+    expect(result.error).toContain("conflicts with ZERO_FORCE_PROVIDER");
+  });
+
   it("does not replace an explicitly selected provider when its credential is absent", async () => {
     process.env.DEEPSEEK_API_KEY = "unrelated-fixture-key";
     const rt = make({ provider: "openai", model: "test-model" });

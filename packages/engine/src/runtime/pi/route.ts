@@ -100,6 +100,10 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
   // A SAVED selection (ZERO_SELECTED_PROVIDER=google from the removed Gemini Code Assist sign-in) with no Google key falls
   // through to the configured provider, as the removed client did; an explicit `provider: "google"` still demands a key.
   if (requestedProvider === "google" && (config.provider === "google" || googleKey)) {
+    const forcedProvider = envString(env, "ZERO_FORCE_PROVIDER");
+    if (forcedProvider && forcedProvider !== "google") {
+      throw new PiRouteError(`${config.provider ? "RuntimeConfig.provider" : "ZERO_SELECTED_PROVIDER"} conflicts with ZERO_FORCE_PROVIDER`);
+    }
     // pi's `google` provider is the Gemini API (API key); Gemini Code Assist OAuth is no longer supported.
     const apiKey = googleKey;
     if (!apiKey) throw new PiRouteError("Google (pi-ai) requires GEMINI_API_KEY or GOOGLE_API_KEY, or RuntimeConfig.apiKey");
