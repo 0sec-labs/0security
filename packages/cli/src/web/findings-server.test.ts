@@ -125,6 +125,22 @@ describe("ingest", () => {
     expect(list.findings[0]).toMatchObject({ repo: "acme/api", source: "nightly" });
     expect(((await (await get("/api/v1/findings?repo=acme/other", read)).json()) as { findings: unknown[] }).findings).toHaveLength(0);
   });
+  it.each(["json", "sarif"])("retains partial PR coverage for an empty %s upload", async format => {
+    const coverage = { schema: 1, scope: { kind: "partial-pr" } };
+    const body = JSON.stringify(format === "json" ? { findings: [], coverage }
+      : { ...JSON.parse(sarif()), properties: { zeroCoverage: coverage } });
+    const reply = await send("/api/v1/findings/ingest?repo=acme/api", writeKey(), body);
+    expect(reply.status).toBe(201);
+    const { scanId } = await reply.json() as { scanId: string };
+    const db = new osecDB(dbPath);
+    try {
+      expect(JSON.parse(db.getScan(scanId)!.summary!)).toMatchObject({
+        totalFindings: 0, ciImport: { trust: "unverified", coverageScope: "partial-pr" },
+      });
+    } finally {
+      db.close();
+    }
+  });
   it("defaults the source to the key name and accepts findings JSON", async () => {
     const write = writeKey();
     const body = JSON.stringify({ findings: [{ title: "Hardcoded key", severity: "high", templateId: "secrets", evidence: { request: "a.ts:4", response: "key=..." } }] });

@@ -108,12 +108,21 @@ export async function handleFindingsIngest(req: Pick<IncomingMessage, "headers" 
   let findings: Finding[];
   try { findings = parsed.format === "sarif" ? fromSarif(body, labels.repo, now) : fromFindingsJson(parsed.document, labels.repo, now); }
   catch (error) { if (error instanceof IngestError) throw new WebRequestError(error.message, error.statusCode); throw error; }
+  const document = parsed.document;
+  const properties = document.properties as { zeroCoverage?: unknown } | undefined;
+  const coverage = (parsed.format === "sarif" ? properties?.zeroCoverage : document.coverage) as {
+    schema?: unknown;
+    scope?: { kind?: unknown };
+  } | undefined;
+  const declaredScope = coverage?.schema === 1 ? coverage.scope?.kind : undefined;
+  const coverageScope = typeof declaredScope === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,99}$/.test(declaredScope)
+    ? declaredScope : undefined;
   const digest = ingestDigest(labels.repo, labels.source, body);
   const service = findingsServiceFor(dbPath);
   const shared = service.sources().sources[0]!;
   const result = await shared.withDatabase("write", db => db.ingestFindings({
     scanId: `fx-${digest}`, digest, repo: labels.repo, source: labels.source, ...(labels.ref ? { ref: labels.ref } : {}), ...(labels.commit ? { commit: labels.commit } : {}),
-    actor: `key:${credential.name}`, format: parsed.format, findings,
+    actor: `key:${credential.name}`, format: parsed.format, findings, coverageScope,
   }));
   return { status: result.alreadyImported ? 200 : 201, data: { ...result, repo: labels.repo, source: labels.source, format: parsed.format } };
 }

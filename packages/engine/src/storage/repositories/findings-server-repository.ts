@@ -45,6 +45,7 @@ export interface IngestFindingsInput {
   commit?: string;
   actor: string;
   format: string;
+  coverageScope?: string;
   /** Findings with a stable fingerprint already set. */
   findings: Finding[];
 }
@@ -118,7 +119,7 @@ export class FindingsServerRepository extends Repository {
         durationMs: 0,
         summary: JSON.stringify({
           totalFindings: input.findings.length,
-          ciImport: { digest: input.digest, source: "findings-server", trust: "unverified", repo: input.repo, sourceLabel: input.source, ref: input.ref ?? null, commit: input.commit ?? null, format: input.format, importedAt: now.toISOString() },
+          ciImport: { digest: input.digest, source: "findings-server", trust: "unverified", repo: input.repo, sourceLabel: input.source, ref: input.ref ?? null, commit: input.commit ?? null, format: input.format, ...(input.coverageScope ? { coverageScope: input.coverageScope } : {}), importedAt: now.toISOString() },
         }),
       }).run();
       let created = 0;
