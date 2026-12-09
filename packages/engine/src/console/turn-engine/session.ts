@@ -1200,7 +1200,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         if (stopped) return stopped;
       }
     }
-    return await runMixedConsoleRounds(mixedRounds(), canUsePiReviewTools);
+    return await runMixedConsoleRounds(mixedRounds(), defensiveReview);
     } finally {
       {
       turnActive = false;

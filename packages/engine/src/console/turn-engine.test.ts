@@ -39,9 +39,8 @@ import { MemoryObserved, MemoryPins, allow, stdioExtension } from "../plugins/ex
  * REAL tool registry through to the runtime.
  */
 class ScriptedRuntime implements NativeRuntime {
-  readonly type = "api" as const;
   calls: Array<{ system: string; messages: NativeMessage[]; tools: NativeToolDef[] }> = [];
-  constructor(private readonly script: NativeRuntimeResult[]) {}
+  constructor(private readonly script: NativeRuntimeResult[], readonly type: NativeRuntime["type"] = "api") {}
   async isAvailable(): Promise<boolean> {
     return true;
   }
@@ -61,6 +60,41 @@ class ScriptedRuntime implements NativeRuntime {
 function endTurn(text: string): NativeRuntimeResult {
   return { content: [{ type: "text", text }], stopReason: "end_turn", durationMs: 1 };
 }
+
+it.each([
+  ["claude", false], ["claude", true], ["codex", false], ["codex", true],
+] as const)("advances defensive %s console turns through Pi (cancelled=%s)", async (type, cancelled) => {
+  const runtime = new ScriptedRuntime([
+    { content: [
+      { type: "tool_use", id: "catalog", name: "list_tools", input: {} },
+      { type: "tool_use", id: "catalog-followup", name: "list_tools", input: {} },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    endTurn("Reviewed the tool inventory."),
+  ], type);
+  const loop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false });
+  const controller = new AbortController();
+  try {
+    const result = await session.send("Inspect the available review tools.",
+      cancelled ? { onToolResult: () => controller.abort() } : undefined, { signal: controller.signal });
+    expect(loop).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ stopReason: cancelled ? "cancelled" : "end_turn",
+      usage: { inputTokens: 10, outputTokens: 5 } });
+    expect(runtime.calls).toHaveLength(cancelled ? 1 : 2);
+    expect(result.toolCalls.map(tool => tool.result.success)).toEqual([true, !cancelled]);
+    if (cancelled) {
+      expect(await session.send("Continue reviewing the tool inventory.")).toMatchObject({ stopReason: "end_turn" });
+    }
+    expect(runtime.calls[1]?.messages.flatMap(message => message.content)
+      .filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "catalog" }),
+      expect.objectContaining({ tool_use_id: "catalog-followup", is_error: cancelled }),
+    ]);
+  } finally {
+    loop.mockRestore();
+    await session.cleanup();
+  }
+});
 
 describe("Console bookkeeping progress", () => {
   const plan = (index: number): NativeRuntimeResult => ({
