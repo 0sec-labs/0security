@@ -513,6 +513,7 @@ describe("bounded committed-source scan", () => {
 
   it.each([
     { name: "triage flags", flags: { triage: true, triageBudget: "0.01" } },
+    { name: "disabled hotspot rounds", flags: { hotspotFollowUp: true, coverageRounds: "0" } },
     { name: "refused batch reruns", flags: { rerunRefused: true } },
     { name: "refused batch fallback model", flags: { fallbackModel: "openai:gpt-4o-mini" } },
   ])("keeps an unbatched review on Pi with $name", async ({ flags }) => {
