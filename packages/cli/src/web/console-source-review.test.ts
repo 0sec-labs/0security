@@ -226,7 +226,7 @@ describe("server-owned bounded source review preflight", () => {
   it("rejects caller overrides, Git drift, unsafe paths, an incompatible route, or insufficient budget", async () => {
     const { managed, request, fetch, workspacePath } = fixture();
     await expect(preflightConsoleSourceReview(managed, { ...request, workspacePath })).rejects.toMatchObject({ statusCode: 400 });
-    await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["../review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["../review.ts"] })).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("supplied file list") });
     await expect(preflightConsoleSourceReview(managed, { ...request, head: "f".repeat(40) })).rejects.toMatchObject({ statusCode: 403 });
     await expect(preflightConsoleSourceReview({ ...managed, costCeilingUsd: 0.000001 }, request)).rejects.toMatchObject({
       statusCode: 403, message: expect.stringContaining("model budget"),
@@ -614,7 +614,7 @@ describe("durable server-owned bounded source review", () => {
     expect(plan).toMatchObject({ mode: "batched", base, head, batches: [{ index: 0 }, { index: 1 }] });
     const request = { version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: ["route-a.ts"] };
     await expect(preflightConsoleSourceReview(managed, request, options)).resolves.toMatchObject({ head, base, files: 1 });
-    await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["review.ts"] }, options)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["review.ts"] }, options)).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("supplied file list") });
     writeFileSync(join(workspacePath, "route-b.ts"), "app.get('/b', () => 'edited');\n");
     await expect(planConsoleSourceBatches(managed, { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } }, options))
       .rejects.toMatchObject({ statusCode: 409 });
@@ -828,14 +828,14 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("accepts only scanner hints within the pinned source", async () => {
+  it.each([{ path: "outside.ts", line: 1 }, { path: "review.ts", line: 100 }])("blocks scanner hints outside the pinned source (%j)", async invalid => {
     const { managed, head, request, fetch } = fixture();
     const host = jobHost();
     const lead = { path: "review.ts", line: 1, rule: "operator-rule" };
     const scannerLeads = { tools: ["semgrep"], leads: [lead] };
     await expect(startConsoleSourceReview(host, managed, { ...request, scannerLeads: {
-      ...scannerLeads, leads: [{ ...lead, path: "outside.ts" }],
-    } })).resolves.toMatchObject({ state: "ineligible" });
+      ...scannerLeads, leads: [{ ...lead, ...invalid }],
+    } })).resolves.toMatchObject({ state: "blocked", error: expect.stringContaining("falls outside the pinned review source") });
     expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
     const input = { ...request, scannerLeads };

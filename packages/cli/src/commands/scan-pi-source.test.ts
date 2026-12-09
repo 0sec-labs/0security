@@ -366,6 +366,13 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       expect(await mismatched.json()).toMatchObject({
         sourceReview: { state: "blocked", sessionId: id, error: expect.stringContaining("requested pinned diff") },
       });
+      const missingFile = await request(`${route}/source-review/start`, "POST", {
+        version: 1, head, base, paths: ["missing.js"],
+      });
+      expect(missingFile.ok).toBe(true);
+      expect(await missingFile.json()).toMatchObject({
+        sourceReview: { state: "blocked", sessionId: id, error: expect.stringContaining("supplied file list") },
+      });
       expect(requests).toHaveLength(0);
       return;
     }

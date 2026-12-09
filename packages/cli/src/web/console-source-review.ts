@@ -269,12 +269,14 @@ export async function prepareConsoleSourceReview(
   const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;
   if (paths.some(path => !inventory.includes(path))) {
-    if (remoteFiles) throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
-    throw notReady();
+    throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
   }
   const explicitDiff = base ? await resolvePinnedSourceDiff(workspacePath, base, { allowUnrelatedChanges: true }) : undefined;
   if (base && (!explicitDiff || explicitDiff.base !== base || explicitDiff.head !== head)) {
     throw new ConsoleGatewayError("The engine checkout does not match the requested pinned diff.", 403);
+  }
+  if (selectedPaths && explicitDiff && selectedPaths.some(path => !explicitDiff.paths.includes(path))) {
+    throw new ConsoleGatewayError("The requested pinned diff does not cover the supplied file list.", 403);
   }
   const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, {
     changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
@@ -289,17 +291,18 @@ export async function prepareConsoleSourceReview(
   const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
+  const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
+  const known = request.known ? knownIn(request.known, new Set(lines.keys())) : undefined;
+  if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) {
+    throw new ConsoleGatewayError("A supplied scanner lead falls outside the pinned review source.", 403);
+  }
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
-
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];
   if (request.repositoryContext) {
     try { repositoryFiles = await readPinnedRepoContext(workspacePath, source.head, request.repositoryContext); }
     catch { throw new ConsoleGatewayError("The engine could not read committed repository context.", 403); }
   }
   const context = boundedSteeringContext([...(request.context ?? []), ...repositoryFiles]);
-  const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
-  const known = request.known ? knownIn(request.known, new Set(lines.keys())) : undefined;
-  if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) throw notReady();
   const rules = request.engineRules ? [...(options.sourceReviewRules ?? [])] : [];
   const rulesDigest = request.engineRules ? configuredEngineRulesDigest(rules) : undefined;
   if (rulesDigest) {
