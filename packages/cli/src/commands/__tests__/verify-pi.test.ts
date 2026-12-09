@@ -237,7 +237,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,
-        env: { PATH: process.env.PATH, HOME: root, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
+        env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
@@ -246,15 +246,18 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
       expect(requests[0]).toContain(`${line}: export const retentionDays = 20;`);
       expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
-      const cancelled = await new Promise<{ code: unknown; stdout: string }>(done => {
-        const child = execFile(process.env.ZERO_VERIFY_RELEASE_CLI!, [...args, "--force"], childOptions,
-          (error, stdout) => done({ code: error?.code, stdout }));
-        onInference = () => { child.kill("SIGINT"); };
-      });
-      expect(cancelled.code).toBe(130);
-      expect(JSON.parse(cancelled.stdout)).toMatchObject({ costUsd: null, stoppedReason: "verification interrupted",
-        items: [{ result: "failed", reason: "Verification cancelled." }] });
-      expect(requests).toHaveLength(2);
+      // Node terminates the Windows child directly when sent SIGINT.
+      if (process.platform !== "win32") {
+        const cancelled = await new Promise<{ code: unknown; stdout: string }>(done => {
+          const child = execFile(process.env.ZERO_VERIFY_RELEASE_CLI!, [...args, "--force"], childOptions,
+            (error, stdout) => done({ code: error?.code, stdout }));
+          onInference = () => { child.kill("SIGINT"); };
+        });
+        expect(cancelled.code).toBe(130);
+        expect(JSON.parse(cancelled.stdout)).toMatchObject({ costUsd: null, stoppedReason: "verification interrupted",
+          items: [{ result: "failed", reason: "Verification cancelled." }] });
+        expect(requests).toHaveLength(2);
+      }
       const stored = new osecDB(dbPath);
       try {
         expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
