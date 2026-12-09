@@ -29,6 +29,10 @@ export const POLICY_REVIEW_SYSTEM = " For the supplied policies, return an empty
 
 type PolicyVerdict = NonNullable<NonNullable<ScanReport["sourceReview"]>["policyVerdicts"]>[number];
 
+export function normalizedPolicyDigest(rule: PolicyEntry): string {
+  return createHash("sha256").update(JSON.stringify([rule.id, rule.title, rule.severity, rule.appliesTo, rule.rule, rule.source])).digest("hex");
+}
+
 export function evaluatePolicyReceipt(
   policies: readonly PolicyEntry[], raw: unknown, files: ReadonlyMap<string, readonly string[]>,
 ): { findings: Finding[]; policyVerdicts: PolicyVerdict[] } {
@@ -55,7 +59,7 @@ export function evaluatePolicyReceipt(
         remediation: { summary: fixExplanation, steps: [], references: [] }, timestamp: Date.now(),
       });
     }
-    const policyDigest = createHash("sha256").update(JSON.stringify([rule.id, rule.title, rule.severity, rule.appliesTo, rule.rule, rule.source])).digest("hex");
+    const policyDigest = normalizedPolicyDigest(rule);
     return { id: rule.id, title: rule.title, source: rule.source, policyDigest, verdict: result.verdict, evidence,
       ...(path !== undefined && line !== undefined ? { path, line } : {}) } satisfies PolicyVerdict;
   });

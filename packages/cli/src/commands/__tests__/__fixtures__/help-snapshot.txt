@@ -1127,6 +1127,9 @@ Options:
                                     (or BITBUCKET_URL)
   --repo <dir>                      Git repository the finding is in (default: the current
                                     directory)
+  --engine-receipt <id>             Recover a pinned remediation proposal from an attached engine
+                                    without requesting inference
+  --engine-workspace <path>         Absolute path to the pinned checkout on the attached engine
   --base <branch>                   Branch to start from and open the pull request against (default:
                                     the remote's default branch)
   --test <command>                  Check to run after the change; repeat for several. A failing
@@ -1629,6 +1632,8 @@ Usage: 0security findings verify [options] [finding...]
 Experimental: re-check findings with a fresh thread each and record a verdict next to them
 
 Options:
+  --policy <file>                 Original policy file matching retained Pi evidence (local advisory
+                                  check)
   --folder <dir>                  The folder that was scanned; the threads read the code there
                                   (default: the current directory)
   --severity <levels>             Only these severities (critical, high, medium, low, info;
@@ -1639,6 +1644,8 @@ Options:
   --limit <n>                     Check at most this many findings in this run; the next run
                                   continues with the rest
   --force                         Check findings again that already have a verdict
+  --engine-receipt <session>      Recover an attached verification for the original findings without
+                                  a new model request
   --apply                         Suppress findings called false-positive with high confidence, a
                                   matching claim and a control at path:line (default: never change a
                                   status)
@@ -2536,8 +2543,9 @@ Options:
                                origin/main), and what they connect to; an empty diff scans nothing
   --only-files <list>          Review only the files named in this list (one path per line, relative
                                to the folder) and what they connect to, like --diff but without git.
-                               Read from your own file, never from the scanned folder; cannot be
-                               combined with --diff or --resume
+                               Read from your own file, never from the scanned folder; repeat the
+                               same list when resuming a pinned batch, and do not combine it with
+                               --diff
   --prepass-timeout <seconds>  Longest each pattern scanner may run before it is stopped and skipped
                                (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS
                                sets it too). --timeout limits the whole scan

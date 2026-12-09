@@ -32,6 +32,7 @@ import { consoleExecutionProfile } from "../console-execution.js";
 import { REMOTE_PI_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { recoverAttachedVerification, verifyOnAttachedPi } from "./verify-remote-pi.js";
 import { verifyOnPi, type PiVerificationOutcome } from "./verify-pi.js";
+import { retainedVerificationPolicy } from "./verify-policy.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -83,7 +84,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 }
 
 export interface VerifyOptions extends ConsoleTransportOptions {
-  folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
+  folder?: string; policy?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; provider?: string; reasoning?: string;
@@ -449,6 +450,12 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     if (queue.length >= limit) { items.set(c.id, { ...base(c), result: "skipped", reason: "beyond --limit; the next run continues here" }); continue; }
     queue.push(c);
   }
+  const policyFile = options.policy;
+  if (policyFile !== undefined) {
+    if (attached || preset || options.apply) throw new UsageError("--policy requires local advisory verification.");
+    options = { ...options, variants: false };
+  }
+  const policies = new Map(policyFile === undefined ? [] : queue.map(candidate => [candidate.id, retainedVerificationPolicy(policyFile, candidate)]));
   const groups = options.engineReceipt && queue.length ? [queue] : groupFindings(queue, batch);
 
   let connection: ReturnType<typeof connect> | undefined;
@@ -460,7 +467,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     return connected.client;
   };
   const localPi = !preset && !attached ? deps.piVerify : undefined;
-  const requirePi = !preset && Boolean(options.provider || options.reasoning);
+  const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy);
   if (!options.dryRun && !options.signal?.aborted && groups.length && !localPi && !requirePi && !attached) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
@@ -476,6 +483,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning });
     }
     const pi = await localPi?.({
+      ...(policies.size ? { policies: group.map(candidate => policies.get(candidate.id)!) } : {}),
       folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
     });
     if (pi) return pi;
@@ -700,6 +708,7 @@ export function renderVerifyReport(report: VerifyReport): string {
 export function registerVerifyCommand(program: Command, deps: VerifyDeps = defaultVerifyDeps): void {
   consoleTransportOptions(program.command("verify [finding...]")
     .description("Experimental: re-check findings with a fresh thread each and record a verdict next to them")
+    .option("--policy <file>", "Original policy file matching retained Pi evidence (local advisory check)")
     .option("--folder <dir>", "The folder that was scanned; the threads read the code there (default: the current directory)")
     .option("--severity <levels>", "Only these severities (critical, high, medium, low, info; comma-separated)")
     .option("--category <category>", "Only this category")
@@ -736,6 +745,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
       const err = (text: string) => process.stderr.write(`${text}\n`);
       try {
         if (options.live !== undefined) {
+          if (options.policy !== undefined) throw new UsageError("--policy is only available for code verification.");
           if (options.engineReceipt !== undefined) throw new UsageError("Engine receipt recovery uses a saved source verification.");
           const live = await runVerifyLive(findings ?? [], applyWorkflowDefaults("verify", options, command), deps);
           deps.out(json ? JSON.stringify(live, null, 2) : renderLiveReport(live));
