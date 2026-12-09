@@ -146,6 +146,34 @@ describe("bounded committed-source scan", () => {
     }
   });
 
+  it.each(["clean", "repository settings", "source changed"])("checks standalone committed diff after the prepass (%s)", async mode => {
+    const { dir, base, head, dbPath } = committed();
+    if (mode !== "clean") writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set(mode === "clean" ? [] : ["?? draft.js"]);
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.prePass = vi.fn<ScanDeps["prePass"]>(async folder => {
+      expect(folder).toBe(dir);
+      if (mode !== "repository settings") writeFileSync(join(dir, "app.js"), "export const retentionDays = 60;\n");
+      return { tools: ["semgrep"], total: 0, leads: [] };
+    });
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 };
+    });
+    await runScan(dir, options({ diff: base, dbPath, prepass: "auto", repoIgnores: mode !== "clean" }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+    const report = JSON.parse(String(f.out[0]));
+    expect(report.sourceReview).toMatchObject({ runner: "pi", head, base, reviewed: mode === "repository settings" ? 1 : 0 });
+    if (mode === "repository settings") {
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    } else {
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      expect(f.err.join(" ")).toContain("Pi review did not start");
+    }
+  });
+
   it("recovers a standalone receipt after losing its first settlement without dispatching again", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());
