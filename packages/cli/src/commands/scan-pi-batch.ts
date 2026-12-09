@@ -243,7 +243,7 @@ export function pinnedBatchRunner(
         try {
           pinned = await runPinnedSourceBatch({
             setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, worktreeSource: ctx.worktreeSource,
-            committedDiffScope: setup.scan.gitBase && !attached ? ctx.scope : undefined, model: modelField(ctx.options).model,
+            committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly ? ctx.scope : undefined, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx) } : ctx.deps,

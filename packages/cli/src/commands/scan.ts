@@ -985,7 +985,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff);
-    const allowUnrelatedDiffChanges = Boolean(before?.size && options.diff && !options.computer && !options.engineUrl);
+    const allowUnrelatedDiffChanges = Boolean(before?.size && options.diff);
     const localDiff = !workbenchSource && (before?.size === 0 || allowUnrelatedDiffChanges)
       ? await localPinnedBatchDiff(resolved.folder, options, scope, allowUnrelatedDiffChanges) : undefined;
     const pinnedBase = workbenchSource?.base ?? localDiff?.base;
@@ -1033,7 +1033,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (worktreeSource) await assertWorktreeBatchUnchanged(resolved.folder, worktreeSource);
     let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : worktreeSource
       ? await runWorktreeBatchPrepass(resolved.folder, worktreeSource, Boolean(options.repoIgnores), folder => runPrePassFor(deps, folder, options)) : await runPrePassFor(deps, resolved.folder, options);
-    if (pinnedBatch && localDiff && options.prepass !== "off" && !options.computer && !options.engineUrl && !interrupt?.requested()) {
+    if (pinnedBatch && localDiff && options.prepass !== "off" && !interrupt?.requested()) {
       const current = await localPinnedBatchDiff(resolved.folder, options, scope, true);
       if (current?.head !== batched?.scan.gitHead || current?.base !== batched?.scan.gitBase) {
         throw new UsageError("The selected diff changed during the prepass. Retry the scan.");

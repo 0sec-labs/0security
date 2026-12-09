@@ -1139,10 +1139,21 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
-  it.each([[{ concurrency: "2" }, false], [{ workers: "2" }, false], [{ concurrency: "2" }, true], [{ concurrency: "1", retries: "1" }, false], [{ concurrency: "1", coverageRounds: "2" }, false]] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j)", async (scheduling, custom) => {
-    const { dir, head, dbPath } = committed(3);
+  it.each([
+    [{ concurrency: "2" }, false, false],
+    [{ workers: "2" }, false, false],
+    [{ concurrency: "2" }, true, false],
+    [{ concurrency: "1", retries: "1" }, false, false],
+    [{ concurrency: "1", coverageRounds: "2" }, false, false],
+    [{ concurrency: "1" }, false, true],
+  ] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j, custom=%s, dirty PR=%s)", async (scheduling, custom, dirtyPr) => {
+    const { dir, base, head, dbPath } = committed(3);
     const f = fakes(finishedSnapshot(), []);
-    f.deps.changedFiles = async () => new Set();
+    if (dirtyPr) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
+    f.deps.changedFiles = async () => new Set(dirtyPr ? ["?? draft.js"] : []);
+    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
+    const revisions = dirtyPr ? { head, base } : { head };
+    const remotePr = dirtyPr ? { remoteBatch: true, remoteBatchPr: true } : {};
     f.deps.gitHead = async () => head;
     const rules = join(folder(), "rules.yml");
     writeFileSync(rules, "rules: []\n");
@@ -1155,7 +1166,7 @@ describe("bounded committed-source scan", () => {
     } } : {};
     const localInference = vi.fn();
     f.deps.runPiSourceScan = localInference;
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || ("coverageRounds" in scheduling && id === "source-review-coverage-v1") || (custom && id === "source-review-scanner-leads-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || (dirtyPr && ["source-review-remote-batches-v1", "source-review-remote-batch-diff-v1"].includes(id)) || ("coverageRounds" in scheduling && id === "source-review-coverage-v1") || (custom && id === "source-review-scanner-leads-v1") });
     const withCoverage = "coverageRounds" in scheduling;
     const selections = new Map<string, string[]>();
     const reports = new Map<string, { files: string[]; failed: boolean }>();
@@ -1168,13 +1179,13 @@ describe("bounded committed-source scan", () => {
       const id = path.split("/")[4]!;
       if (path.endsWith("/preflight")) {
         const input = body as { head: string; paths: string[] };
-        expect(body).toEqual({ version: 1, head, paths: input.paths, ...scannerLeads(input.paths) });
+        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: input.paths, ...scannerLeads(input.paths) });
         selections.set(id, input.paths);
-        return { preflight: { version: 1, head, files: input.paths.length, model: "gpt-6-luna", maximumCostUsd: 0.05 } } as never;
+        return { preflight: { version: 1, ...revisions, files: input.paths.length, model: "gpt-6-luna", maximumCostUsd: 0.05 } } as never;
       }
       if (path.endsWith("/start")) {
         const selected = selections.get(id)!;
-        expect(body).toEqual({ version: 1, head, paths: selected, ...(withCoverage ? { coverageFollowups: 2 } : {}), ...scannerLeads(selected) });
+        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: selected, ...(withCoverage ? { coverageFollowups: 2 } : {}), ...scannerLeads(selected) });
         const ledger = new CoverageLedger(dbPath);
         try {
           const scan = ledger.latestScan(dir)!;
@@ -1183,7 +1194,7 @@ describe("bounded committed-source scan", () => {
         const reportId = `0548c530-383d-4c4d-9875-${id.slice(1).padStart(12, "0")}`;
         const failed = retry && reports.size === 0;
         reports.set(reportId, { files: selected, failed });
-        return { sourceReview: { version: 1, state: "complete", sessionId: id, head, files: selected.length, reportId,
+        return { sourceReview: { version: 1, state: "complete", sessionId: id, ...revisions, files: selected.length, reportId,
           opened: failed ? 0 : selected.length, pathsDigest: sourceReviewPathsDigest(selected),
           ...(failed ? { failure: { cause: "provider_server", transient: true, message: "Service unavailable." } } : {}), usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
       }
@@ -1192,12 +1203,13 @@ describe("bounded committed-source scan", () => {
     f.deps.loadReport = vi.fn(async (_client, id) => {
       const { files, failed } = reports.get(id)!;
       return { ...storedReport([]), ...(failed ? { scanStatus: "failed" } : {}),
-        ...(withCoverage ? { fileCoverage: { inScope: files.length, opened: files.length, unopenedCount: 0, unopened: [], rounds: { allowed: 2, used: 1 } } } : {}), sourceReview: { runner: "pi", head, files: files.length, reviewed: failed ? 0 : files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
+        ...(withCoverage ? { fileCoverage: { inScope: files.length, opened: files.length, unopenedCount: 0, unopened: [], rounds: { allowed: 2, used: 1 } } } : {}), sourceReview: { runner: "pi", ...revisions, files: files.length, reviewed: failed ? 0 : files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
     });
-    const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", ...(custom ? { scanner: ["semgrep"], rules: [rules] } : { prepass: "off" }), ...scheduling, budget: "0.2" };
+    const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", ...(custom ? { scanner: ["semgrep"], rules: [rules] } : { prepass: "off" }), ...scheduling, ...(dirtyPr ? { diff: base, skill: "pr-diff-review" } : {}), budget: "0.2" };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report.status).toBe("complete");
+    if (dirtyPr) expect(report.coverage.pinnedDiff).toEqual({ head, base });
     expect(selections.size).toBeGreaterThan(1);
     expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
     if (withCoverage) expect(report.coverage.rounds).toEqual({ allowed: 2, used: selections.size });
