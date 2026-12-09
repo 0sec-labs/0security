@@ -115,6 +115,37 @@ it("reports a rejected provider identity without converting unknown usage to zer
   expect(deps.loadReport).not.toHaveBeenCalled();
 });
 
+it.each([true, false])("reads the original saved receipt when the live session disappears (matching=%s)", async matching => {
+  const head = "a".repeat(40);
+  const selection = { head, paths: ["retention.ts"] };
+  const reportId = "0548c530-383d-4c4d-9875-000000000001";
+  const request = vi.fn<ConsoleClient["request"]>(async (method, path) => {
+    const identity = { version: 1, sessionId: "session" };
+    if (path.endsWith("/start")) return { sourceReview: { ...identity, state: "running" } };
+    if (method === "POST") return { sourceReview: { ...identity, state: "ineligible" } };
+    return { sourceReview: { ...identity, state: "complete", head, files: 1, opened: 1, reportId,
+      pathsDigest: sourceReviewPathsDigest(matching ? selection.paths : ["other.ts"]),
+      usage: { costUsd: 0.01, inputTokens: 12, outputTokens: 3 },
+    } };
+  });
+  const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn().mockResolvedValue({
+    scanStatus: "complete", sourceReview: { runner: "pi", head, files: 1, reviewed: 1 },
+  }) };
+  const declined = vi.fn();
+  const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1,
+    { selection, onDefinitiveIneligible: declined });
+  expect(result?.done.failed).toBe(!matching);
+  expect(result?.costUsd).toBe(matching ? 0.01 : undefined);
+  expect(declined).not.toHaveBeenCalled();
+  expect(deps.loadReport).toHaveBeenCalledTimes(matching ? 1 : 0);
+  expect(request.mock.calls.map(([method, path]) => [method, path])).toEqual([
+    ["POST", "/api/console/sessions/session/source-review/start"],
+    ["POST", "/api/console/sessions/session/source-review/status"],
+    ["GET", "/api/console/saved/session/source-review/status"],
+  ]);
+});
+
 it.each(["matching", "wrong base", "missing paths", "wrong paths"] as const)(
   "settles plain diff receipts only when the revision and path selection match (%s)", async mode => {
     const head = "a".repeat(40);

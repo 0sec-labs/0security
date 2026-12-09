@@ -88,6 +88,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
         return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
           error: remote?.done.error ?? `The attached batch in session ${id} has no settled receipt.` };
       }
+      retainRelay = false;
       const { inputTokens, outputTokens } = remote.done.usage;
       const input = typeof inputTokens === "number" ? inputTokens : undefined;
       const output = typeof outputTokens === "number" ? outputTokens : undefined;
@@ -107,8 +108,8 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
         ...(remote.failure ? { failure: remote.failure } : {}),
       };
     } finally {
-      // Admission failures never dispatched inference. Preserve the engine
-      // session for recovery while immediately freeing the local relay slot.
+      // Only an unsettled dispatch still needs the relay. Keep the engine
+      // session and its receipt available for recovery.
       if (!retainRelay) await client.releaseLocalModel?.(id).catch(() => undefined);
     }
   };

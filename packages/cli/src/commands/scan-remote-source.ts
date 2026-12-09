@@ -219,7 +219,9 @@ export async function tryAttachedSourceReview(
     state = await request("status");
     if (state?.state === "ineligible") break;
   }
-  if (!state) {
+  // An ineligible status after an admitted start can mean the live session
+  // disappeared. Only a read of its saved receipt can settle that attempt.
+  if (!state || state.state === "ineligible") {
     try {
       if (await client.supportsCapability?.("source-review-recovery-v1")) {
         const saved = envelope.parse(await client.request("GET",

@@ -104,7 +104,9 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
         && /^\/api\/console\/sessions\/([^/]+)\/(delete|source-review\/(?:start|status|cancel))$/.exec(path);
       if (sessionAction) {
         const state = (value as { sourceReview?: { state?: unknown } } | null)?.sourceReview?.state;
-        if (sessionAction[2] === "delete" || (typeof state === "string" && state !== "running")) {
+        const terminal = state === "complete" || state === "blocked" || state === "empty" || state === "unresolved";
+        const refusedStart = state === "ineligible" && sessionAction[2] === "source-review/start";
+        if (sessionAction[2] === "delete" || terminal || refusedStart) {
           await localModels.release(backendId, decodeURIComponent(sessionAction[1]!));
         }
       }

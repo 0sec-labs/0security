@@ -65,7 +65,7 @@ it.each(["engine-only", "mirrored-pr", "mirrored-known", "cancelled at reservati
     expect(result).toEqual({ costUsd: 0, reviewed: [], findings: [], error: "The engine declined the pinned batch before inference." });
     return;
   }
-  expect(releaseLocalModel).not.toHaveBeenCalled();
+  expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("batch-session");
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(known ? { known } : {}), ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05, coverageFollowups: 1,
   });
