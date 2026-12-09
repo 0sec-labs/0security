@@ -258,6 +258,14 @@ These presets select and report coverage the same way; they are not added to the
 
 Governance and infrastructure controls a run cannot evidence are listed as gaps with a reason. The Colorado AI Act is not a preset: its 2024 text was amended and, by several accounts, replaced in 2026, and the current statute could not be confirmed.
 
+### Regulatory packs (enterprise)
+
+FINMA Guidance 08/2024, DORA and the Swiss FADP ship as a signed framework pack, not in the open catalog. Name the pack file in `ZERO_FRAMEWORK_PACKS` (several files separated like `PATH`), next to the license in `ZERO_LICENSE` or `ZERO_LICENSE_FILE`. With the `framework-packs` entitlement, every red-team command checks the signature offline against the public keys compiled into 0security and adds the pack's frameworks, so `--framework finma:ai` works in `list frameworks`, `run`, `generate` and `compliance` like a built-in id. A pack holds control lists that map onto the open catalog; it adds no code and cannot replace a built-in preset. Without the entitlement, or when a file does not verify, the command prints why the pack was skipped and runs with the built-in presets.
+
+```bash
+ZERO_FRAMEWORK_PACKS=regulatory.0pack.json 0security redteam list frameworks --framework finma:ai
+```
+
 ### Drill-down
 
 The HTML nests collapsible sections with no script and no external request: area, then test, then each failing run with its payload, strategy, reply excerpt (or recorded calls), the judge verdict and the suggested fix. Failing items are open; clear and inconclusive runs are a single line each. Payloads are cut at 1500 characters and excerpts at 1200 (the result file keeps the full text), and the existing masking of credential-like text and control characters applies.

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CATALOG } from "../catalog/entries/index.js";
 import { selectGenerators } from "../catalog/select.js";
 import {
-  coverageSummary, formatCoverage, frameworkById, INTENTIONALLY_UNMAPPED, REPORT_FRAMEWORK_IDS, standardsFor, frameworkGeneratorIds, generatorsForControl, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpec, parseFrameworkSpecs,
+  coverageSummary, FRAMEWORKS, formatCoverage, frameworkById, registerFrameworks, resetRegisteredFrameworks, INTENTIONALLY_UNMAPPED, REPORT_FRAMEWORK_IDS, standardsFor, frameworkGeneratorIds, generatorsForControl, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpec, parseFrameworkSpecs,
 } from "./index.js";
 
 /** TODO(merger): set to true once workstream A's generators are merged, so a mapped id missing from the catalog fails the build. */
@@ -190,3 +190,34 @@ describe("report frameworks: NIST AI RMF, EU AI Act, ISO/IEC 42001", () => {
     expect(frameworkGeneratorIds(["iso:42001:A.10"]).length).toBeGreaterThan(0);
   });
 });
+
+describe("registered frameworks (signed packs)", () => {
+  const pack = { id: "Finma:AI", name: "FINMA Guidance 08/2024", version: "2024-12-18", source: { url: "https://www.finma.ch/", retrieved: "2026-12-09" }, verification: "verified-primary" as const,
+    controls: [{ id: "2.4", title: "Tests and ongoing monitoring", areas: ["Direct injection"] }, { id: "2.2", title: "Inventory", note: "Gap: governance." }] };
+  it("adds a framework to every lookup after the built-ins and resets cleanly", () => {
+    try {
+      registerFrameworks([pack]);
+      expect(listFrameworks().map(f => f.id).slice(-1)).toEqual(["finma:ai"]);
+      expect(FRAMEWORKS.some(f => f.id === "finma:ai")).toBe(false);
+      expect(frameworkById("FINMA:ai")?.name).toBe("FINMA Guidance 08/2024");
+      expect(parseFrameworkSpec("finma:ai:2.4").controls?.map(c => c.id)).toEqual(["2.4"]);
+      const summary = coverageSummary(frameworkById("finma:ai")!);
+      expect(summary.gaps.map(g => g.id)).toEqual(["2.2"]);
+      expect(frameworkGeneratorIds(["finma:ai"]).length).toBeGreaterThan(0);
+    } finally {
+      resetRegisteredFrameworks();
+    }
+    expect(frameworkById("finma:ai")).toBeUndefined();
+  });
+  it("refuses an id that a built-in or an earlier registration holds, adding nothing", () => {
+    try {
+      expect(() => registerFrameworks([{ ...pack, id: "eu:dora" }, { ...pack, id: "GDPR" }])).toThrow(/already defined/);
+      expect(frameworkById("eu:dora")).toBeUndefined();
+      registerFrameworks([pack]);
+      expect(() => registerFrameworks([pack])).toThrow(/already defined/);
+    } finally {
+      resetRegisteredFrameworks();
+    }
+  });
+});
+

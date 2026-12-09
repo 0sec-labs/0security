@@ -62,6 +62,8 @@ export type {
 } from "./license.js";
 export { DSSE_PAYLOAD_TYPE, EvidenceKeyError, dssePae, evidenceKeyId, signEvidenceStatement } from "./evidence-signing.js";
 export type { DsseEnvelope } from "./evidence-signing.js";
+export { FRAMEWORK_PACK_TYPE, FrameworkPackError, MAX_FRAMEWORK_PACK_BYTES, readFrameworkPackFile, verifyFrameworkPack } from "./framework-packs.js";
+export type { FrameworkPack, PackFramework, PackFrameworkControl, PackOptions, PackVerification } from "./framework-packs.js";
 export { COMPLIANCE_SCHEMA, buildComplianceReport, renderComplianceHtml, renderComplianceMarkdown } from "./compliance-report.js";
 export type { ComplianceControl, ComplianceControlInput, ComplianceFrameworkInput, ComplianceReport, ComplianceResultInput, ComplianceRunInput, ComplianceVerdict } from "./compliance-report.js";
 export { SamlError, SamlServiceProvider, parseIdpMetadata } from "./saml/index.js";
