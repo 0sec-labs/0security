@@ -752,6 +752,52 @@ jobs:
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
 
+  windows-unit:
+    name: windows unit tests (advisory)
+    # Runs the @0/engine and @0/cli unit suites on a Windows runner so win32-only regressions show up in
+    # CI (#993; the first two Windows-only failures, #991 and #992, are fixed). Same gate as `unit`: path-gated
+    # on `code`, always on tags. It builds on the runner itself, so it needs no artifact from `build`.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.code == 'true')) }}
+    runs-on: windows-latest
+    # Advisory until it has passed a few real runs: a failure here shows red on this job but does not fail `verify`
+    # (it is not in verify's `needs` or RESULTS). Remove this line once it is stable.
+    continue-on-error: true
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # No provider credentials reach the tests.
+    env:
+      ZERO_CHATGPT_ACCESS_TOKEN: ""
+      ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+      ZERO_CHATGPT_ACCOUNT_ID: ""
+      ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+      OPENAI_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      QWEN_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      AZURE_OPENAI_API_KEY: ""
+      KIMI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build
+        run: pnpm build
+      - name: Run the engine unit tests
+        run: pnpm --filter @0/engine test
+      - name: Run the CLI unit tests
+        # Runs even if the engine suite failed, so both results are reported.
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @0/cli test
+
   verify:
     name: verify
     needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, glibc, installer, netns-live, windows-sandbox-live]
