@@ -1687,6 +1687,34 @@ it.each(["scoped catalog", "broader catalog", "mixed round"])("records validated
   }
 });
 
+it("schedules defensive skill lookup through the Pi worker loop", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "invalid", name: "load_skill", input: { skill_id: 42 } },
+      { type: "tool_use", id: "list", name: "load_skill", input: {} },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the available guidance." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available guidance.", target: "skill-fixture",
+        scanId: "pi-native-skill", maxTurns: 2, tools: [skillsToolDefinitions.load_skill!] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true }),
+      expect.objectContaining({ tool_use_id: "list", is_error: false }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
 it("uses the Pi worker loop when phase policy excludes all tools", async () => {
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");

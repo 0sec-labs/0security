@@ -34,7 +34,19 @@ export interface TurnToolsHost {
 }
 
 export function isPiDefensiveWorkerTool(name: string): boolean {
-  return name === "finding" || piCodeIndexReadSchemas.has(name);
+  return name === "finding" || name === "load_skill" || piCodeIndexReadSchemas.has(name);
+}
+
+function workerToolLabel(name: string): string {
+  if (name === "finding") return "finding";
+  if (name === "load_skill") return "skill lookup";
+  return "code index lookup";
+}
+
+function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>): boolean {
+  if (block.name === "finding") return true;
+  if (block.name === "load_skill") return block.input.skill_id === undefined || typeof block.input.skill_id === "string";
+  return piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success === true;
 }
 
 // The host validates and persists findings from the original provider input.
@@ -107,12 +119,11 @@ export function createTurnTools(host: TurnToolsHost) {
             return dispatch();
           }
           if (!defensiveReview || !isPiDefensiveWorkerTool(block.name)) return dispatch();
-          const finding = block.name === "finding";
-          const toolLabel = finding ? "finding" : "code index lookup";
+          const toolLabel = workerToolLabel(block.name);
           const offered = offeredTools.find(tool => tool.name === block.name);
           if (!offered) return { success: false, output: null, error: `The ${toolLabel} tool is unavailable in this round.` };
           const rejected = `Pi rejected the ${toolLabel} arguments.`;
-          if (!finding && !piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success) {
+          if (!acceptsWorkerInput(block)) {
             return { success: false, output: null, error: rejected };
           }
           return runPiHostTool(block, offered, workerToolParameters(offered), dispatch,
@@ -238,7 +249,7 @@ export function createTurnTools(host: TurnToolsHost) {
     const rejected = (block: (typeof toolUseBlocks)[number]) => {
       if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
       if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";
-      return block.name === "finding" ? "Pi rejected the finding arguments." : "Pi rejected the code index lookup arguments.";
+      return `Pi rejected the ${workerToolLabel(block.name)} arguments.`;
     };
     let next = 0;
     let failure: { error: unknown } | undefined;
@@ -247,7 +258,7 @@ export function createTurnTools(host: TurnToolsHost) {
       blocks: toolUseBlocks,
       parameters: workerToolParameters,
       rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
-        && (block.name === "finding" || piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success) ? undefined : rejected(block),
+        && acceptsWorkerInput(block) ? undefined : rejected(block),
       async dispatch(block: (typeof toolUseBlocks)[number]) {
         if (failure) return { success: false };
         try {
