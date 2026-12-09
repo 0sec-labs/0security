@@ -230,8 +230,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
 
   const ready = (async () => {
     if (injectableToolsPresent) refreshInjectedTools();
-    // `0 finding` / `0 agent` from this session's shell; the console has no loop-level finding hooks, so nothing to run after a call.
-    await executor.attachCliBridge({ allow: toolCatalog.bridgeToolAccess, afterCall: async () => {} });
+    // Defensive sessions dispatch findings and delegation with the current turn's tool policy.
+    if (!defensiveReview) await executor.attachCliBridge();
   })();
   // Consumers observe the original rejecting promise through send() or the loader.
   void ready.catch(() => {});

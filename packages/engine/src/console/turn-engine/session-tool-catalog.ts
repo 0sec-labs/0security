@@ -1,6 +1,7 @@
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
 import type { NativeToolDef } from "../../runtime/types.js";
 import { getToolsForRole, getPackToolDefinitions } from "../../agent/tools.js";
+import { SHELL_BRIDGE_GUIDANCE } from "../../agent/tools/system.js";
 import { toNativeToolDef } from "../../agent/native-tooldef.js";
 import { partitionForToolset, resolveToolset } from "../../agent/toolset.js";
 import { DeferredToolRegistry, partitionToolDefinitions, DEFERRED_TOOLS_MIN, DEFERRED_CONTROL_TOOL_NAMES, LIST_TOOLS_NAME, LOAD_TOOL_NAME, listToolsDef, loadToolDef } from "../../agent/deferred-tools.js";
@@ -191,7 +192,9 @@ export function createSessionToolCatalog(options: {
       if (names.has(tool.name) || (tool.name === "web_search" && !webSearchEnabled())) return false;
       names.add(tool.name);
       return true;
-    });
+    }).map(tool => defensiveReview && tool.name === "bash"
+      ? { ...tool, description: tool.description.replace(SHELL_BRIDGE_GUIDANCE, " ") }
+      : tool);
   }
 
   let nativeTools = uniqueEnabledTools(baseNativeTools);
@@ -203,12 +206,8 @@ export function createSessionToolCatalog(options: {
     refreshInjectedTools();
   }
 
-  const bridgeToolAccess = defensiveReview ? {
-    finding: tools.some(tool => tool.name === "finding"),
-    agent: tools.some(tool => tool.name === "spawn_agent"),
-  } : undefined;
   return {
-    bridgeToolAccess, scopedReview, skillReadTool, injectableToolsPresent, refreshInjectedTools, tools,
+    scopedReview, skillReadTool, injectableToolsPresent, refreshInjectedTools, tools,
     coreSkill: corePartition ? roleTools.find(tool => tool.name === "load_skill") : undefined,
     get nativeTools() { return nativeTools; },
     get networkCapableTools() { return networkCapableTools; },

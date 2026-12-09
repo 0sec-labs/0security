@@ -4336,3 +4336,22 @@ it.each([false, true])("finishes a scoped Pi turn after metadata authority is wi
     await session.cleanup();
   }
 });
+
+it("uses native tools without a shell bridge in a restored defensive console", async () => {
+  const { ToolExecutor } = await import("../agent/tools.js");
+  const attach = vi.spyOn(ToolExecutor.prototype, "attachCliBridge");
+  const configuration = { role: "review" as const, refineObjective: false };
+  const session = createConsoleSession({ ...configuration, runtime: new ScriptedRuntime([endTurn("Ready.")]) });
+  try {
+    await session.send("Prepare a defensive review.");
+    const runtime = new ScriptedRuntime([endTurn("Continued.")]);
+    const restored = createConsoleSession({ ...configuration, runtime, initialCheckpoint: session.exportCheckpoint() });
+    try {
+      await restored.send("Resume the review.");
+      expect(runtime.calls[0]?.tools.map(tool => tool.name)).toContain("finding");
+      expect(attach).not.toHaveBeenCalled();
+      expect(runtime.calls[0]?.tools.find(tool => tool.name === "bash"))
+        .toMatchObject({ description: expect.not.stringContaining("0 finding add") });
+    } finally { await restored.cleanup(); }
+  } finally { attach.mockRestore(); await session.cleanup(); }
+});

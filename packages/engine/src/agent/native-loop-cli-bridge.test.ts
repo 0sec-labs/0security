@@ -15,7 +15,7 @@ const finding = {
   evidence_request: "POST /login user=' OR 1=1--", evidence_response: "200 with admin session", evidence_analysis: "db.query(`... ${user}`)",
 };
 const text = (value: string): NativeRuntimeResult => ({ content: [{ type: "text", text: value }], stopReason: "end_turn", durationMs: 1 });
-const use = (name: string, input: Record<string, unknown>): NativeRuntimeResult => ({ content: [{ type: "tool_use", id: `t-${name}`, name, input }], stopReason: "tool_use", durationMs: 1 });
+const use = (name: string, input: Record<string, unknown>, id = `t-${name}`): NativeRuntimeResult => ({ content: [{ type: "tool_use", id, name, input }], stopReason: "tool_use", durationMs: 1 });
 
 /** What `0 finding add --json -` does on the wire, as a shell command. */
 const bridgeAdd = (body: Record<string, unknown>): string =>
@@ -76,8 +76,8 @@ describe("scan loop: bash `0 finding add` saves like the finding tool", () => {
       `curl -s -X POST -H "Authorization: Bearer $ZERO_AGENT_TOKEN" -d '${JSON.stringify({ id, status })}' "$ZERO_ENGINE_URL/v1/finding.update"`;
     const { saved, toolResults } = await run([
       use("bash", { command: bridgeAdd(finding) }),
-      use("bash", { command: bridgeAdd(finding) }),
-      use("bash", { command: update("whatever", "verified") }),
+      use("bash", { command: bridgeAdd(finding) }, "t-bash-repeat"),
+      use("bash", { command: update("whatever", "verified") }, "t-bash-update"),
       text("done"),
     ], "loop-dedupe");
     expect(saved).toHaveLength(1);
