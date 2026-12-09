@@ -61,12 +61,13 @@ export class RemoteProviderRelayBroker {
     return createNativeApiRuntime({ type: "api", timeout: 120_000, model: selection.model ?? grant.model, provider: grant.provider, singleModel: selection.singleModel, agentModels: selection.agentModels, autoRoute: selection.autoRoute,
       providerTransport: this.transport(id, sessionId) });
   }
-  boundedRuntime(id: string, sessionId: string, captured: ConsoleRuntime, outputCap: number) {
+  boundedRuntime(id: string, sessionId: string, captured: ConsoleRuntime, outputCap: number, selectedModel?: string) {
     const grant = this.bind(id, sessionId);
-    const model = captured.resolvedModel();
+    const capturedModel = captured.resolvedModel();
+    const model = selectedModel ?? capturedModel;
     const cap = Math.min(captured.outputTokenLimit ?? 0, outputCap);
     const transport = this.transport(id, sessionId);
-    if ((grant.provider !== "openai" && grant.provider !== "azure") || !grant.models.includes(model) || !Number.isSafeInteger(cap) || cap < 16
+    if ((grant.provider !== "openai" && grant.provider !== "azure") || !grant.models.includes(capturedModel) || !grant.models.includes(model) || !Number.isSafeInteger(cap) || cap < 16
       || captured.resolvedProvider() !== grant.provider || captured.connectionIdentity() !== transport.identity) {
       throw new ProviderRelayError("The local model relay cannot enforce bounded inference.", 409);
     }
@@ -74,9 +75,10 @@ export class RemoteProviderRelayBroker {
       type: "api", provider: grant.provider, model, timeout: 120_000, singleModel: true, autoRoute: false,
       providerTransport: { ...transport, boundedOutputTokens: cap },
     });
-    const effort = captured.reasoningConfiguration()?.effort;
+    const effort = model === capturedModel ? captured.reasoningConfiguration()?.effort : undefined;
     if (effort !== undefined) runtime.setReasoningEffort(effort);
-    if (runtime.outputTokenLimit !== cap || runtime.reasoningConfiguration()?.effort !== effort) {
+    if (runtime.outputTokenLimit !== cap || runtime.resolvedModel() !== model
+      || (model === capturedModel && runtime.reasoningConfiguration()?.effort !== effort)) {
       throw new ProviderRelayError("The local model relay could not preserve bounded inference settings.", 409);
     }
     return runtime;

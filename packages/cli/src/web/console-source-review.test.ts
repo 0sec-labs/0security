@@ -531,6 +531,47 @@ describe("durable server-owned bounded source review", () => {
     expect(managed.runtime?.resolvedModel()).toBe("gpt-6-luna");
   });
 
+  it.each(["openai", "azure", "chatgpt-codex"] as const)("scores pinned units through a bounded %s relay", async provider => {
+    const { managed, fetch, workspacePath, head } = fixture();
+    const broker = new RemoteProviderRelayBroker({ epoch: "fixture" });
+    const grant = broker.create({ epoch: "fixture", provider, models: ["gpt-6-luna", "gpt-6-sol"], model: "gpt-6-luna" });
+    managed.modelRelayId = grant.id;
+    managed.requiresModelRelay = true;
+    managed.runtime = broker.runtime(grant.id, managed.id);
+    const options = { sourceReviewWorkspace: workspacePath, remoteProviderRelays: broker };
+    const selection = { version: 1, mode: "on", batchSize: 1, files: ["review.ts"] };
+    const input = { selection, head, model: "gpt-6-sol", budgetUsd: 0.03, min: 0, skipHighRisk: false };
+    try {
+      await expect(scoreConsoleSourceBatches(managed, { ...input, model: "gpt-4o-mini" }, options))
+        .rejects.toMatchObject({ statusCode: 409 });
+      expect(broker.poll(grant.id).requests).toEqual([]);
+      const pending = scoreConsoleSourceBatches(managed, input, options);
+      if (provider === "chatgpt-codex") {
+        await expect(pending).rejects.toMatchObject({ statusCode: 409 });
+        expect(broker.poll(grant.id).requests).toEqual([]);
+        return;
+      }
+      let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      const body = JSON.parse(request!.body);
+      expect(body).toMatchObject({ model: "gpt-6-sol", max_output_tokens: 280, stream: true, store: false });
+      expect(body.tools ?? []).toEqual([]);
+      expect(JSON.stringify(body.input)).toContain("retentionDays");
+      const response = reviewResponse('[{"id":"u1","score":2}]');
+      broker.events(grant.id, request!.requestId, { epoch: "fixture", sessionId: managed.id, events: [
+        { kind: "headers", status: 200, contentType: "text/event-stream" },
+        { kind: "chunk", data: Buffer.from(await response.text()).toString("base64") },
+        { kind: "end" },
+      ] });
+      await expect(pending).resolves.toMatchObject({ ok: true, calls: 1, spentUsd: expect.any(Number),
+        decisions: [{ model: "gpt-6-sol", score: 2, skipped: false }] });
+      expect(managed.runtime?.resolvedModel()).toBe("gpt-6-luna");
+      await expect(scoreConsoleSourceBatches(managed, input, options)).rejects.toMatchObject({ statusCode: 409 });
+      expect(broker.poll(grant.id).requests).toEqual([]);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { broker.close(grant.id); }
+  });
+
   it.each([true, false])("protects static leads from triage skips (scanner completed: %s)", async completed => {
     const { managed, fetch, workspacePath, head } = fixture();
     vi.spyOn(prepass, "runPrePass").mockImplementation(async folder => {

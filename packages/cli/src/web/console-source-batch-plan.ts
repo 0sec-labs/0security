@@ -11,7 +11,7 @@ import { directTriageModel } from "../scan-triage-stage.js";
 import { MAX_PINNED_TRIAGE_BYTES, triageUnits, type TriageLead } from "../scan-triage.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { assertSelectionModelsEnabled } from "./operator-services.js";
-import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime, configuredEngineRulesDigest } from "./console-source-review.js";
+import { assertRemoteReviewPolicy, boundedAttachedSourceRuntime, configuredEngineRulesDigest } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
 export async function planConsoleSourceBatches(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions) {
@@ -83,6 +83,7 @@ export async function scoreConsoleSourceBatches(
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
   const identity = runtime?.connectionIdentity();
+  const relayId = managed.modelRelayId;
   const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk, prepass, model: selectedModel } = request.data;
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || budgetUsd > Math.min(costCeilingUsd, options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Remote batch triage requires a bounded workspace and model budget.", 403);
@@ -105,6 +106,7 @@ export async function scoreConsoleSourceBatches(
     catch { throw new ConsoleGatewayError("Select Semgrep or OpenGrep to use the engine's custom rule pack.", 403); }
   }
   const current = () => managed.status === "ready" && managed.runtime === runtime && runtime.connectionIdentity() === identity
+    && managed.modelRelayId === relayId && (!managed.requiresModelRelay || Boolean(relayId))
     && managed.executionEpoch === executionEpoch
     && managed.costCeilingUsd === costCeilingUsd && managed.workspacePath === workspacePath && !managed.turn
     && !managed.configuration && !managed.pendingConfiguration && !signal?.aborted;
@@ -121,7 +123,7 @@ export async function scoreConsoleSourceBatches(
     }
     assertSelectionModelsEnabled({ providerId: provider, model: selectedModel });
   }
-  const bounded = boundedConsoleSourceRuntime(runtime, selectedModel);
+  const bounded = boundedAttachedSourceRuntime(managed, runtime, options, undefined, selectedModel);
   spentTriageSessions.add(managed);
   const modelName = bounded.resolvedModel();
   const deadline = Date.now() + 25_000;

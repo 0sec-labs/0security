@@ -183,11 +183,11 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
 
 export function boundedAttachedSourceRuntime(
   managed: ManagedSession, runtime: NonNullable<ManagedSession["runtime"]>,
-  options: Pick<ConsoleGatewayOptions, "remoteProviderRelays">, outputCap = 4096,
+  options: Pick<ConsoleGatewayOptions, "remoteProviderRelays">, outputCap = 4096, model?: string,
 ) {
-  if (!managed.modelRelayId) return boundedConsoleSourceRuntime(runtime, undefined, outputCap);
+  if (!managed.modelRelayId) return boundedConsoleSourceRuntime(runtime, model, outputCap);
   try {
-    const bounded = options.remoteProviderRelays?.boundedRuntime(managed.modelRelayId, managed.id, runtime, outputCap);
+    const bounded = options.remoteProviderRelays?.boundedRuntime(managed.modelRelayId, managed.id, runtime, outputCap, model);
     if (bounded) return bounded;
   } catch { throw notReady(); }
   throw notReady();
