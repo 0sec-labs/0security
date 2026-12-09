@@ -21,6 +21,7 @@ import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type 
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
+import { withDatabaseIntegrity } from "../scan-integrity.js";
 import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS, runHotspotFollowUp, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
 import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
@@ -573,7 +574,7 @@ function reportScanFinished(target: string | undefined, options: ScanOptions, du
 
 /** Format the report and write it to --output or standard output. */
 async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">): Promise<void> {
-  scanTelemetry.outcome = outcome;
+  outcome = withDatabaseIntegrity(outcome, options.dbPath); scanTelemetry.outcome = outcome;
   scanTelemetry.findings = merged.length;
   // An empty-diff scan (thread "none") writes no line. A tier skip and a pre-pass-only run do: they are runs the operator chose.
   if (outcome.threadId !== "none" || outcome.tier?.skipped || outcome.tier?.prepassOnly) {

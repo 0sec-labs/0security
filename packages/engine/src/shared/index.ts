@@ -54,4 +54,5 @@ export * from "./reproduction.js";
 export * from "./finding-display-id.js";
 export * from "./executed-poc.js";
 export * from "./provider-refusal.js";
+export { isDatabaseCorruptionText } from "./database-errors.js";
 export * from "./function-coverage.js";

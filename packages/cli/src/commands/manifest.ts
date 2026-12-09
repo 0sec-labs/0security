@@ -80,6 +80,9 @@ export const TOP_LEVEL_COMMANDS: readonly TopLevelCommand[] = [
   { name: "automation", aliases: [], description: "Discover templates, inspect saved automations, and run an automation", hidden: true },
   { name: "doctor", aliases: [], description: "Check local runtime prerequisites and suggest the next command", hidden: true, options: true },
   { name: "web", aliases: [], description: "Run the local browser console and operations workspace", hidden: true, options: true },
+  // The model's shell commands for findings and delegation: thin clients of the per-agent loopback bridge (agent-bridge.ts). Hidden from help and docs.
+  { name: "finding", aliases: [], description: "Record or update a finding from an agent's shell (agent interface)", hidden: true },
+  { name: "agent", aliases: [], description: "Start and manage helper agents from an agent's shell (agent interface)", hidden: true },
   { name: "api", aliases: [], description: "Call a trusted engine API with deterministic JSON output (defaults to its handshake)", hidden: true, options: true, arguments: "[path]" },
 ];
 

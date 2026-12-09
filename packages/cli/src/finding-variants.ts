@@ -1,4 +1,5 @@
 import { parseStoredRootCause, type RootCause } from "@0/engine/shared";
+import { openReadDatabase } from "./read-database.js";
 import { osecDB } from "@0/engine/storage";
 import { existsSync } from "node:fs";
 import { shortFindingId } from "./finding-id.js";
@@ -53,7 +54,7 @@ export function readVariantLinks(dbPaths: readonly string[]): VariantLink[] {
   const out: VariantLink[] = [];
   for (const path of dbPaths) {
     if (typeof path !== "string" || !existsSync(path)) continue;
-    const db = new osecDB(path);
+    const db = openReadDatabase(path);
     try { out.push(...db.listVariantLinks()); } finally { db.close(); }
   }
   return out;

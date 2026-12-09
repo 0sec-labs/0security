@@ -14,6 +14,7 @@
  */
 import { isAbsolute, resolve } from "node:path";
 import type { BeforeCommandInput, BeforeCommandKind } from "../hooks/before-command.js";
+import { CLI_BRIDGE_ROUTES, type CliBridgeRoute } from "./cli-bridge.js";
 
 export interface HookTarget { readonly kind: BeforeCommandKind; readonly command: string; readonly paths: readonly string[]; readonly cwd?: string }
 type Args = Record<string, unknown>;
@@ -41,6 +42,18 @@ export const INERT_TOOLS: ReadonlySet<string> = new Set([
 
 export const classifyTool = (name: string): "executing" | "network" | "delegating" | "inert" | "unclassified" =>
   Object.hasOwn(EXECUTING_TOOLS, name) ? "executing" : NETWORK_TOOLS.has(name) ? "network" : DELEGATING_TOOLS.has(name) ? "delegating" : INERT_TOOLS.has(name) ? "inert" : "unclassified";
+
+/**
+ * `0 finding ...` and `0 agent ...` reach the engine through the per-agent CLI bridge (cli-bridge.ts), as a `bash` call.
+ * Each route takes the class of the tool it stands for, so the bridge is covered by the same table as the tools:
+ *   finding.*  -> `finding`      inert       (no process, file or network effect)
+ *   agent.*    -> `spawn_agent`  delegating  (the child's own tool calls reach `execute()` and so the hook)
+ * The approval is the one the bash call already needed: `execute()` puts the bash command through `beforeCommand` and the
+ * operator approval gate before it runs, and the console does the same for its bash calls, so a `0 agent run` in `ask` mode
+ * is asked about with its full command text. The bridge raises no second prompt. `command-hook.test.ts` fails for a bridge
+ * route that is not covered here.
+ */
+export const bridgeRouteClass = (route: CliBridgeRoute): ReturnType<typeof classifyTool> => classifyTool(CLI_BRIDGE_ROUTES[route]);
 
 export interface HookBase { readonly cwd: string; readonly thread: BeforeCommandInput["thread"]; readonly hosts?: readonly string[]; readonly effectful?: boolean }
 

@@ -24,6 +24,10 @@ describe("lifecycle event gate", () => {
     expect(gate(["scan"], { CI: "true" }, true)).toBe(false);
     expect(gate(["scan", "--json"], {}, true)).toBe(false);
   });
+  it("suppresses every lifecycle event for a process a scan's agent started, even with an explicit opt-in", () => {
+    for (const args of [["finding", "add"], ["agent", "run"], ["findings", "list"]]) expect(gate(args, { ZERO_DB_ROLE: "agent-child" }, true), args.join(" ")).toBe(true);
+    expect(gate(["scan"], { ZERO_DB_ROLE: "other" })).toBe(false);
+  });
   it("treats CI=false or empty as not CI", () => {
     expect(gate(["scan"], { CI: "false" })).toBe(false);
     expect(gate(["scan"], { CI: "" })).toBe(false);

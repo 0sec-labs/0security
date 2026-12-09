@@ -1,6 +1,6 @@
 id: scan
 name: "Security scan of a repository or folder"
-description: "Scan a repository or folder (source, dependency manifests, configuration and infrastructure files) for exploitable security bugs and record every confirmed one with the finding tool. Use when asked to scan, audit or security-review a repository, package or folder end to end. Map the code, read the risky paths, prove each hypothesis, try to disprove it, then record only what survives."
+description: "Scan a repository or folder (source, dependency manifests, configuration and infrastructure files) for exploitable security bugs and record every confirmed one with `0 finding add`. Use when asked to scan, audit or security-review a repository, package or folder end to end. Map the code, read the risky paths, prove each hypothesis, try to disprove it, then record only what survives."
 summary: "Scan a repository or folder end to end and record evidenced findings."
 category: "Code review"
 version: 2
@@ -21,7 +21,7 @@ estimated_tokens: 900
 content: |
   ## Security scan: method
 
-  Your job is to find real, exploitable security bugs in the folder you were given and to record each one with the `finding` tool. A finding is a claim you can back with code. Report what the code does, not what you could demonstrate on a running system.
+  Your job is to find real, exploitable security bugs in the folder you were given and to record each one with `0 finding add`. A finding is a claim you can back with code. Report what the code does, not what you could demonstrate on a running system.
 
   Stay inside the folder. Do not run the code against anything outside it, do not touch the network, and do not change any file: never call str_replace or write a file in the folder, even to try a fix. Put a proposed fix in `suggested_replacement` on the finding. If a scan changes the code it reads, the scan is reported as failed.
 
@@ -38,7 +38,7 @@ content: |
   If there are more than about 15 entry points, or more than a few dozen source files, do not read it all yourself in one pass and do not hand a helper a whole folder ("scan the routes"). That gets a shallow look. Instead:
 
   - Split the entry-point list into batches of about 8 to 10 entries that belong together (one feature, or the files they call).
-  - Start one helper per batch with `spawn_agent`. Each task must contain: the exact entry points and files of its batch, an instruction to call `load_skill` with `scan` and follow it for those entry points only, an instruction to record every finding itself with the `finding` tool, and a demand to return one verdict per entry point (finding, checked and safe with the quoted control, or not reached).
+  - Start one helper per batch with `0 agent run --task ...`. Each task must contain: the exact entry points and files of its batch, an instruction to call `load_skill` with `scan` and follow it for those entry points only, an instruction to record every finding itself with `0 finding add`, and a demand to return one verdict per entry point (finding, checked and safe with the quoted control, or not reached).
   - Give the cross-cutting parts their own helpers too: authentication and session handling, configuration and secrets, dependency manifests, the data layer.
   - When the helpers return, check that every entry point has a verdict. Re-run any batch that came back without one. Then check each "checked, safe" verdict yourself.
 
@@ -69,7 +69,7 @@ content: |
 
   ### 5. Record
 
-  Call `finding` once per issue with:
+  Run `0 finding add` once per issue with:
 
   - a short title that names the flaw and where it is;
   - severity (critical, high, medium, low, info) based on impact and how easy it is to reach, with the reasoning in the description;

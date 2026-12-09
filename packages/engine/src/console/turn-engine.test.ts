@@ -2101,6 +2101,7 @@ describe("console planner reconnect", () => {
     const session = createConsoleSession({
       runtime,
       approvals: "ask",
+      toolset: "full", // the registered spawn_agent tool; the core list reaches delegation through `0 agent run`
       refineObjective: false,
       approveTool: async (call) => {
         seenCalls.push(call.name);

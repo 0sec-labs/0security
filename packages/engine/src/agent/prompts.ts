@@ -334,7 +334,7 @@ TARGET: ${target}
 
 ## Your Mission
 
-Perform a comprehensive web application penetration test against the target. You have bash (curl) to send actual HTTP requests and the finding tool to record confirmed vulnerabilities.
+Perform a comprehensive web application penetration test against the target. You have bash (curl) to send actual HTTP requests and \`0 finding add\` to record confirmed vulnerabilities.
 
 ## Phase 1: Reconnaissance & Attack Surface Mapping
 
@@ -589,7 +589,7 @@ For EACH file that handles untrusted input:
 4. Cross-reference with the static analysis leads below
 
 ## Phase 3: Write PoCs
-For EACH vulnerability you find, you MUST write a concrete proof-of-concept — actual code or a command that exploits the vulnerability. Then call finding with:
+For EACH vulnerability you find, you MUST write a concrete proof-of-concept — actual code or a command that exploits the vulnerability. Then run \`0 finding add\` with:
 - title: clear vulnerability title
 - severity: critical/high/medium/low/info
 - category: the vulnerability category
@@ -656,7 +656,7 @@ ${poc}
 
 ## Output
 
-If CONFIRMED: call finding with your independent assessment:
+If CONFIRMED: run \`0 finding add\` with your independent assessment:
 - title: your own title for the vulnerability
 - severity: your independently assessed severity (may differ from claimed)
 - category: the vulnerability category
@@ -754,7 +754,7 @@ on the real application rather than synthetic challenge artifacts.
 
 Continue until the requested assessment is complete or concrete evidence shows
 that further progress is blocked. Honor explicit operator limits. Batch independent
-searches and reads, and delegate independent attack surfaces with spawn_agent tasks.
+searches and reads, and delegate independent attack surfaces with \`0 agent run --task ...\` from the shell.
 
 - **Bundle paralysis**: reuse downloaded assets and earlier search results. Read
   more when a concrete hypothesis requires it; connect source discoveries to

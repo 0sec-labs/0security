@@ -62,7 +62,7 @@ describe("core toolset in the console", () => {
       await session.send("hello");
       await session.send("again");
       const first = names(runtime.calls[0]!.tools);
-      expect([...first].sort()).toEqual(["ask_operator", "bash", "finding", "spawn_agent", "web_search"]);
+      expect([...first].sort()).toEqual(["ask_operator", "bash", "web_search"]);
       expect(first).not.toContain("str_replace");
       expect(first).not.toContain("load_skill");
       expect(JSON.stringify(runtime.calls[1]!.tools)).toBe(JSON.stringify(runtime.calls[0]!.tools));
@@ -102,7 +102,7 @@ describe("core toolset in the console", () => {
     try {
       await session.send("hello");
       const first = names(runtime.calls[0]!.tools);
-      for (const name of ["callees_of", "callers_of", "routes", "trace_to_sink", ...CORE_TOOL_NAMES]) expect(first).toContain(name);
+      for (const name of ["callees_of", "callers_of", "routes", "trace_to_sink", "finding", "spawn_agent", ...CORE_TOOL_NAMES]) expect(first).toContain(name);
     } finally {
       await session.cleanup();
       if (prior === undefined) delete process.env["ZERO_TOOLSET"]; else process.env["ZERO_TOOLSET"] = prior;

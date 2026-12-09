@@ -61,6 +61,7 @@ import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerEvalCommand } from "./eval.js";
 import { registerPolicyCommand } from "./policy.js";
+import { registerAgentBridgeCommand, registerFindingBridgeCommand } from "./agent-bridge.js";
 
 export function registerCommandTree(program: Command): void {
   registerScanCommand(program);
@@ -83,6 +84,8 @@ export function registerCommandTree(program: Command): void {
   // Surfaces and operations.
   registerDashboardCommand(program);
   registerApiCommand(program);
+  registerFindingBridgeCommand(program); // hidden: `finding` / `agent` are the model's shell commands (agent-bridge.ts)
+  registerAgentBridgeCommand(program);
   registerWorkerCommand(program);
   registerTeamCommand(program);
   registerDoctorCommand(program);

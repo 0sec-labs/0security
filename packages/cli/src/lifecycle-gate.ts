@@ -8,6 +8,7 @@
  * chosen `analyticsLevel usage` in a settings file.
  */
 
+import { isAgentChildProcess } from "@0/engine/storage";
 import { QUIET_COMMANDS, wantsMachineOutput } from "./telemetry-notice.js";
 
 const INFO_FLAGS = new Set(["-h", "--help", "-V", "--version"]);
@@ -33,6 +34,8 @@ export function lifecycleSuppressed(options: {
   env?: NodeJS.ProcessEnv;
 }): boolean {
   const env = options.env ?? process.env;
+  // A `0` the scan's own model ran from bash (`0 finding add`, `0 findings list`) is internal, not user usage; no setting overrides this.
+  if (isAgentChildProcess(env)) return true;
   if (isInformationalInvocation(options.args, env)) return true;
   if ((truthy(env["CI"]) || wantsMachineOutput(options.args, env)) && !options.explicitOptIn) return true;
   return false;
