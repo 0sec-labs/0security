@@ -34,7 +34,11 @@ export async function runBoundedPiText(input: {
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
-  if (signal.aborted) return { costUsd: 0, tokens: 0, error: `${input.label} cancelled before dispatch.` };
+  const cancelledBeforeDispatch = (): BoundedPiTextOutcome => ({
+    costUsd: 0, tokens: 0, ...(timeout.aborted ? { timedOut: true } : {}),
+    error: `${input.label} cancelled before dispatch.`,
+  });
+  if (signal.aborted) return cancelledBeforeDispatch();
   const runtime = createRuntime({
     type: "api", ...(input.model ? { model: input.model } : {}), timeout: input.timeoutMs, singleModel: true, autoRoute: false,
     ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
@@ -62,14 +66,19 @@ export async function runBoundedPiText(input: {
   if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)
-      || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;
-  if (!selectionMatches() || signal.aborted) return undefined;
+      || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens) return undefined;
+  const available = await runtime.isAvailable();
+  if (signal.aborted) return cancelledBeforeDispatch();
+  if (!available || !selectionMatches()) return undefined;
   const rates = getRates(pricing);
   const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
   const costCeiling = (inputCeiling * Math.max(rates.input, rates.cachedInput ?? rates.input, rates.cacheWrite ?? rates.input * 1.25)
     + output * rates.output) / 1_000_000;
   if (costCeiling > input.budget) return { budgetExhausted: true, tokens: 0, costUsd: 0, error: `${input.label} request does not fit its budget.` };
-  if (input.beforeDispatch && !input.beforeDispatch(costCeiling)) return { budgetExhausted: true, costUsd: 0, tokens: 0, error: `${input.label} could not reserve its budget.` };
+  const reserved = !input.beforeDispatch || input.beforeDispatch(costCeiling);
+  if (signal.aborted) return cancelledBeforeDispatch();
+  if (!reserved) return { budgetExhausted: true, costUsd: 0, tokens: 0, error: `${input.label} could not reserve its budget.` };
+  if (!selectionMatches()) return { costUsd: 0, tokens: 0, error: `${input.label} provider selection changed before dispatch.` };
   const response = await runtime.executeNative(input.system, [{ role: "user", content: [{ type: "text", text: input.prompt }] }], [], undefined, signal)
     .catch(() => undefined);
   const timedOut = response?.timedOut === true || timeout.aborted;
