@@ -96,6 +96,16 @@ it.each([
   }
 });
 
+it("closes the provider invocation once when a defensive console retires", async () => {
+  const finishInvocation = vi.fn(async () => {});
+  const runtime = Object.assign(new ScriptedRuntime([endTurn("Ready.")], "claude"), { finishInvocation });
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false });
+  await session.send("Review this summary.");
+  expect(finishInvocation).not.toHaveBeenCalled();
+  await Promise.all([session.prepareHandoff(), session.cleanup()]);
+  expect(finishInvocation).toHaveBeenCalledOnce();
+});
+
 describe("Console bookkeeping progress", () => {
   const plan = (index: number): NativeRuntimeResult => ({
     content: [{ type: "tool_use", id: `plan-${index}`, name: "update_todos", input: {

@@ -1242,22 +1242,14 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         if (timer) clearTimeout(timer);
       }
     };
-    // Two independent drain tracks run CONCURRENTLY, each bounded, so total
-    // retirement is capped at the slower track (~2s if one is wedged) rather
-    // than the SUM of every step's deadline — a sum that could exceed the
-    // caller's own exit budget and re-trap the operator on the "Stopping
-    // audits…" screen. Track A is the self-extension harness (fenced first,
-    // as before). Track B is the executor resource drain, whose steps keep
-    // their original ORDER (stop workers → close plugins → cleanup) because
-    // they touch the same executor; the whole ordered chain shares one
-    // deadline so a wedge anywhere in it cannot outlast the budget.
+    // Drain the executor in order and close any pending provider invocation independently.
     const executorTrack = settleWithin("Executor drain", (async () => {
       try { await executor.stopPersistentAgents(); }
       catch (error) { warnings.push(`Worker drain: ${String(error)}`); }
       await executor.cleanup();
     })());
     retirement = (async () => {
-      await executorTrack;
+      await Promise.all([executorTrack, settleWithin("Runtime drain", Promise.resolve().then(() => runtime.finishInvocation?.()))]);
       return warnings.length ? { warnings } : {};
     })();
     return retirement;
