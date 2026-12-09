@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import { UNTRUSTED_GIT_BASE_CONFIG, exportReport, isReportExportFormat } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
-import { osecDB } from "@0/engine/storage";
 import { findingDatabasePaths } from "../finding-focus.js";
 import { emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot } from "../web/report-artifacts.js";
 import { finishWithError, UsageError } from "./output.js";
@@ -14,6 +13,7 @@ import { UnknownScanError } from "../scan-ref.js";
 import { buildSheet, checkSheetFolder, commandLineOf, writeSheet } from "../evaluation-sheet.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { CONTEXT_FLAG_HELP, contextOptionsOf, loadContextFor, REPOSITORY_FLAG_HELP, withBusinessContext, type LoadDeps } from "../business-context-load.js";
+import { openReadDatabase } from "../read-database.js";
 
 export interface FindingsExportDeps {
   out(text: string): void;
@@ -67,7 +67,7 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
       const unresolved = new Set(ids);
       const filters = { limit: 5000, ...(options.severity ? { severity: options.severity } : {}), ...(options.category ? { category: options.category } : {}), ...(options.status ? { status: options.status } : {}), ...(options.triage ? { triageStatus: options.triage } : {}) };
       for (const path of paths) {
-        const db = new osecDB(path);
+        const db = openReadDatabase(path);
         let resolved: string[] = [];
         try {
           const rows = db.listFindings(ids.length ? { limit: 5000 } : filters);

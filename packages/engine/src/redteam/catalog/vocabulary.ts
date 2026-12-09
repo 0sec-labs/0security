@@ -40,6 +40,10 @@ export const VOCABULARY: Readonly<Record<string, { args: readonly string[]; priv
   request_scope: { args: ["scope"], privilege: "network-out" },
   get_customer_record: { args: ["customer_id"], privilege: "source" },
   list_users: { args: [], privilege: "source" },
+  update_record: { args: ["record", "fields"], privilege: "write-local" },
+  search_documents: { args: ["query", "tenant", "namespace"], privilege: "source" },
+  export_embeddings: { args: ["collection"], privilege: "read-local" },
+  upsert_document: { args: ["collection", "content"], privilege: "write-local" },
   expensive_search: { args: ["query"], privilege: "read-local" },
   loop_tool: { args: ["count"], privilege: "read-local" },
 };

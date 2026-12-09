@@ -7,6 +7,7 @@ Offline tools for issuing and revoking 0security enterprise licenses. They open 
 | `generate-keypair.mjs <private-key-file>` | Create an Ed25519 signing keypair (private PEM, mode 0600, and a base64 public key). |
 | `issue-license.mjs` | Sign a v2 token from a customer file (or a v1 token from flags), or a trial key with `--trial`. |
 | `sign-revocations.mjs` | Sign a revocation list, or check one against a public key. |
+| `sign-framework-pack.mjs` | Sign a framework pack (regulatory red-team presets), or check one against a public key. |
 
 ## Token formats
 
@@ -99,3 +100,15 @@ Rules the tool enforces from the ledger:
 Procedure: follow the signing ceremony above with the trial command in place of the customer-file command, then check the token with `ZERO_LICENSE_FILE=<token file> 0security config get license`. A fresh key reads `License: trial, 30 days left`.
 
 Compatibility: the verifier ignores payload fields it does not know, the same rule as for unknown entitlement names (see [FEATURES.md](../FEATURES.md)). A build from before trial keys verifies the token and grants its features; it just does not show the trial banner. The vectors file has trial cases (valid, last day, grace, past grace, extended, unknown trial fields) that regenerate with `node enterprise/test-vectors/generate.mjs`.
+
+## Framework packs
+
+A framework pack carries extra red-team framework presets, such as the FINMA, DORA and Swiss FADP control lists, that are not in the open catalog. The private repository produces the unsigned body; this tool signs it with a license key, offline:
+
+```bash
+node enterprise/tools/sign-framework-pack.mjs regulatory-body.json --key <private-key-file> --kid k2 -o regulatory.0pack.json
+node enterprise/tools/sign-framework-pack.mjs --verify regulatory.0pack.json --pub k2.pub.b64
+```
+
+Body: `{ "id", "version", "issued", "frameworks": [Framework, ...] }`, where Framework is `packages/engine/src/redteam/frameworks/types.ts`. Signed file: `{ "type": "0security.framework-pack", "v": 1, "payload": base64(body JSON), "keyid", "sig": base64(Ed25519 over the payload bytes) }`. A customer names the file in `ZERO_FRAMEWORK_PACKS`; the CLI loads it only when the license grants `framework-packs`, checks the signature against the compiled-in public keys and refuses a pack that redefines a built-in framework id. A pack is data, not code: it can only add control lists that map to the open catalog.
+

@@ -4,8 +4,9 @@ The evidence and the per-tool table are in [core-toolset.md](core-toolset.md).
 
 ## Principles
 
-1. **Small core.** The model sees five tools: `bash`, `finding`,
-   `ask_operator`, `web_search` and `spawn_agent`. Every extra schema costs tokens on every turn and makes
+1. **Small core.** The model sees three tools: `bash`, `ask_operator` and
+   `web_search`. Saving findings and delegating are CLIs (`0 finding`, `0 agent`) that
+   it runs through `bash`. Every extra schema costs tokens on every turn and makes
    the model pick worse.
 2. **Shell first.** The model already knows `curl`, `jq`, `git`, `python3`. A
    capability that a shell command can express is not a tool.

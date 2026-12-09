@@ -21,6 +21,13 @@ const hasNode = await available("node");
 if (!hasPython) console.warn("python tests skipped: no Python 3 interpreter on this machine");
 if (!hasNode) console.warn("node tests skipped: node is not on PATH");
 
+// CI legs that must really exercise both runtimes (the Windows job) set this, so a missing interpreter is a failure and not a silent skip.
+if (process.env["ZERO_REQUIRE_SCRIPT_RUNTIMES"]) {
+  describe("required script runtimes", () => {
+    it("Python 3 and Node are both available", () => { expect({ python: hasPython, node: hasNode }).toEqual({ python: true, node: true }); });
+  });
+}
+
 const PY = {
   echo: "def echo(*args):\n    return list(args)\n",
   state: "n = 0\ndef count(*a):\n    global n\n    n += 1\n    return n\n",
@@ -332,3 +339,17 @@ describe.skipIf(!hasPython || !hasNode)("host end to end", () => {
 });
 
 it("ScriptWorkerError carries its kind", () => { expect(new ScriptWorkerError("x", "timeout").kind).toBe("timeout"); });
+
+describe("script paths that look like Windows paths", () => {
+  it("refuses a drive, a UNC path, a backslash and a trailing-dot trick on every platform", () => {
+    for (const bad of ["C:\\x\\a.py", "C:/x/a.py", "\\\\server\\share\\a.py", "sub\\a.py", "..\\a.py", "sub/../a.py", "/abs/a.py"]) expect(scriptFileProblem(bad), bad).toMatch(/relative path|'\.\.'/);
+    expect(scriptFileProblem("sub/dir/a.py")).toBeUndefined();
+    expect(scriptFileProblem("a.PY")).toBeUndefined();
+  });
+  it("resolves a script in a subfolder with forward slashes to a real path inside the folder", () => {
+    mkdirSync(join(dir, "sub"), { recursive: true });
+    writeFileSync(join(dir, "sub", "ok.py"), "def check(*a):\n    return True\n");
+    expect(resolveScriptFile(dir, "sub/ok.py")).toMatch(/ok\.py$/);
+    expect(() => resolveScriptFile(dir, "sub/missing.py")).toThrow(ScriptPathError);
+  });
+});

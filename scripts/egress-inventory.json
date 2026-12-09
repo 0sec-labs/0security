@@ -416,6 +416,32 @@
       "disable": "Not applicable."
     },
     {
+      "id": "egress-proxy-bash",
+      "class": "operator",
+      "destinations": [
+        "whatever a model-run shell command asks for, filtered by the scan scope"
+      ],
+      "files": [
+        "packages/engine/src/agent/egress-proxy.ts"
+      ],
+      "when": "A scan's shell commands, when the proxy is wired in. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused, loopback and private ranges unless in scope, and with a declared scope everything outside it. Adds no destination of its own.",
+      "sent": "The command's own request, forwarded unchanged. HTTPS is tunnelled, not inspected. The audit log gets host, port, decision and reason only.",
+      "disable": "ZERO_EGRESS_PROXY=off turns the proxy off."
+    },
+    {
+      "id": "agent-cli-bridge",
+      "class": "local",
+      "destinations": [
+        "127.0.0.1 (the engine's own per-agent loopback listener)"
+      ],
+      "files": [
+        "packages/cli/src/commands/agent-bridge.ts"
+      ],
+      "when": "A model's shell runs `0 finding add` or `0 agent run` inside a scan or thread. The command talks to the engine process that started that shell, at the address in ZERO_ENGINE_URL, with the per-agent token in ZERO_AGENT_TOKEN. It refuses any address that is not loopback.",
+      "sent": "Nothing leaves the computer. The finding fields or the helper's task go to the engine that is running the agent.",
+      "disable": "ZERO_CLI_BRIDGE=0 stops the engine from starting the listener."
+    },
+    {
       "id": "local-socket",
       "class": "local",
       "destinations": [
@@ -880,7 +906,9 @@
     "auth.openai.com",
     "auth.x.ai",
     "bitbucket.org",
+    "cdn.standards.iteh.ai",
     "chatgpt.com",
+    "cloudsecurityalliance.org",
     "code.claude.com",
     "code.visualstudio.com",
     "cognitiveservices.azure.com",
@@ -930,6 +958,7 @@
     "nvlpubs.nist.gov",
     "opencode.ai",
     "openrouter.ai",
+    "opensecurityarchitecture.org",
     "osv.dev",
     "platform.kimi.ai",
     "pypi.org",
@@ -937,14 +966,18 @@
     "registry.npmjs.org",
     "riskprofs.com",
     "router.huggingface.co",
+    "saif.google",
     "sandbox.e2b.app",
     "semgrep.dev",
     "spdx.org",
+    "store.standards.org.au",
     "token-plan.ap-southeast-1.maas.aliyuncs.com",
     "trivy.dev",
     "trojansource.codes",
     "www.alibabacloud.com",
     "www.checkov.io",
+    "www.databricks.com",
+    "www.fortra.com",
     "www.isms.online",
     "www.iso.org",
     "www.nist.gov",

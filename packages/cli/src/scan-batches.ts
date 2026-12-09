@@ -297,8 +297,11 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     if (left > 0) await sleep(left);
   };
 
+  // A worker that throws (a ledger write that fails) must not leave the others running against a ledger the caller is about to
+  // close: stop starting batches, let the running ones finish, then rethrow the first error.
+  let crash: { error: unknown } | undefined;
   const worker = async (): Promise<void> => {
-    while (queue.length && !stopped) {
+    while (queue.length && !stopped && !crash) {
       await holdForRateLimit();
       // Fewer batches at a time after a burst of transient failures: wait for a slot.
       while (active >= limit && !stopped && queue.length) await new Promise(resolve => setTimeout(resolve, 20));
@@ -432,7 +435,9 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         else if (outcome.timedOut) { timedOut = true; stopped = "time limit"; }
         else if ((outcome.failed || outcome.batchTimedOut) && !outcome.budgetExhausted) {
           if (outcome.failure || outcome.error || outcome.batchTimedOut) failures.push({ batch: batch.index + 1, cause: outcome.failure?.cause ?? (outcome.batchTimedOut ? "batch_timeout" : "unknown"), message: outcome.failure?.message ?? (outcome.error ?? (outcome.batchTimedOut ? "A batch reached its time limit" : "")).slice(0, 240) });
-          if (++consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) stopped = outcome.batchTimedOut ? "timeout" : "thread failed";
+          // A corrupt database fails the scan at once: later batches would write into the same damaged file.
+          if (outcome.failure?.cause === "database_corrupt") stopped = "thread failed";
+          else if (++consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) stopped = outcome.batchTimedOut ? "timeout" : "thread failed";
         } else consecutiveFailures = 0;
       }
       active--;
@@ -449,7 +454,8 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     say(`still working: ${active} batch${active === 1 ? "" : "es"} running, ${outcomes.filter(item => item.outcome.reviewed).length} of ${input.batches.length} reviewed in this run, ${minutes} min elapsed${waiting}`);
   }, beat) : undefined;
   timer?.unref?.();
-  try { await Promise.all(Array.from({ length: configured }, worker)); } finally { if (timer) clearInterval(timer); }
+  try { await Promise.all(Array.from({ length: configured }, () => worker().catch((error: unknown) => { crash ??= { error }; }))); } finally { if (timer) clearInterval(timer); }
+  if (crash) throw crash.error;
   if (queue.length && stopped) input.ledger.setPendingReason(input.scanId, stopped);
   return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(tooSmall ? { tooSmall } : {}), ...(stopped ? { stopped } : {}), budgetHit, timedOut, interrupted, concurrency: { configured, lowest }, retried, failures, retriesAllowed: { allowed: maxRetries, providerConnection: connectionRetries } };
 }

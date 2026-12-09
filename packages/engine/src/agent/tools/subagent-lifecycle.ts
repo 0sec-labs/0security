@@ -122,8 +122,8 @@ export function subagentCompletionInstructions(this: SubagentHost, tools: readon
   const names = new Set(tools.map(tool => tool.name));
   return [
     names.has("bash") ? "You have a shell: use bash to read files, run commands and inspect the folder." : "Use only your provided tools.",
-    names.has("spawn_agent") ? "Delegate independent subtasks when useful." : "",
-    names.has("finding") ? "Save evidence-backed findings with finding." : "",
+    names.has("spawn_agent") ? "Delegate independent subtasks when useful." : names.has("bash") ? "Delegate independent subtasks with `0 agent run --task ...` when useful." : "",
+    names.has("finding") ? "Save evidence-backed findings with finding." : names.has("bash") ? "Save evidence-backed findings with `0 finding add`." : "",
     "Reply in prose with your result when you are finished.",
   ].filter(Boolean).join(" ");
 }

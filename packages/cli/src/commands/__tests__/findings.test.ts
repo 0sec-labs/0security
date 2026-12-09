@@ -174,6 +174,7 @@ vi.mock("@0/engine/storage", () => {
   }
   return {
     osecDB: FakeOsecDB,
+    isAgentChildProcess: () => false,
     recordAudit: () => undefined,
     listOsecRunDatabasePaths: () => [],
     resolveOsecDbPath: () => undefined,

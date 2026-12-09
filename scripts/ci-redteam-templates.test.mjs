@@ -151,3 +151,32 @@ evals:
     assert.equal((await cli("redteam", "history", "compare", "previous", "latest", "--kind", "eval", "--config", "redteam.yaml", "--fail-on-new")).status, 1);
   } finally { server.close(); }
 });
+
+test("every template says plainly that exit 2 is inconclusive, never a pass, and still exits 2", () => {
+  for (const [name, script] of Object.entries(gateScripts())) {
+    const inconclusive = runGate(script, { run: 2 });
+    assert.equal(inconclusive.status, 2, name);
+    assert.match(script, /Inconclusive \(exit 2\)/, name);
+    assert.match(script, name.endsWith("evals") ? /never a pass/ : /does not mean the agent is safe/, name);
+  }
+  // GitHub also writes a job summary, to the file GitHub names, and tolerates running without one.
+  const github = gateScripts()["github evals"];
+  const dir = mkdtempSync(join(tmpdir(), "0-redteam-summary-"));
+  const summary = join(dir, "summary.md");
+  writeFileSync(summary, "");
+  const log = join(dir, "log");
+  writeFileSync(log, "");
+  const result = spawnSync("bash", ["-e", "-c", github], { cwd: dir, encoding: "utf8", env: { PATH: `${fakeBin(dir)}:/usr/bin:/bin`, FAKE_LOG: log, FAKE_RUN_EXIT: "2", FAKE_COMPARE_EXIT: "0", GITHUB_STEP_SUMMARY: summary } });
+  assert.equal(result.status, 2);
+  assert.match(readFileSync(summary, "utf8"), /### Red-team evals: inconclusive/);
+  assert.match(result.stdout, /::error title=Red-team evals inconclusive::/);
+  assert.equal(runGate(github, { run: 0 }).status, 0, "a clear run writes no summary and needs none");
+});
+
+test("the example folders fail and pass the gate as described", { skip: !existsSync(join(repo, "packages/cli/dist/index.js")) }, () => {
+  for (const [folder, expected] of [["failing", 1], ["passing", 0]]) {
+    const dir = join(repo, "examples/redteam-ci", folder);
+    const run = spawnSync(process.execPath, [join(repo, "packages/cli/dist/index.js"), "redteam", "evals", "--config", "redteam.yaml", "--no-history", "--results", join(mkdtempSync(join(tmpdir(), "0-redteam-example-")), "r.json")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ZERO_TELEMETRY: "0", DO_NOT_TRACK: "1" } });
+    assert.equal(run.status, expected, `${folder}: ${run.stderr}`);
+  }
+});

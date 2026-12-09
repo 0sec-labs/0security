@@ -26,11 +26,33 @@ describe("causeOf", () => {
     ["scan thread failed", "host_session", true],
     ["OpenAI API error 401: Incorrect API key provided: transport failure", "provider_auth", false],
     ["No model is configured. Pick one with --model", "no_model", false],
+    ["SQLiteError: database disk image is malformed", "database_corrupt", false],
+    ["SQLITE_CORRUPT: database disk image is malformed (connection closed, retry after 2s)", "database_corrupt", false],
+    ["Tree 5 page 5 cell 3: 2nd reference to page 12", "database_corrupt", false],
+    ["/Users/a/.0/0.db is damaged. Usual causes: the file was copied while a 0 process was using it ... a socket", "database_corrupt", false],
+    ["row 4 missing from index idx_findings_scan_id", "database_corrupt", false],
+    ["database is locked", "unknown", false],
     ["something nobody has seen before", "unknown", false],
     [undefined, "unknown", false],
   ] as const)("%s", (text, cause, transient) => {
     expect(causeOf(text)).toBe(cause);
     expect(classifyFailure(text).transient).toBe(transient);
+  });
+});
+
+describe("database_corrupt", () => {
+  it("has its own plain message and is never transient", () => {
+    const failure = classifyFailure("SQLiteError: database disk image is malformed");
+    expect(failure).toMatchObject({ cause: "database_corrupt", transient: false });
+    expect(failure.message).toMatch(/database is corrupt/);
+    expect(failureJson(failure).cause).toBe("database_corrupt");
+  });
+
+  it("wins over a budget or time limit stop as the scan's failure cause", () => {
+    const batchFailures = [{ batch: 2, cause: "database_corrupt" as const, message: "The scan database is corrupt" }];
+    for (const stop of [{ budgetExhausted: true, timedOut: false }, { budgetExhausted: false, timedOut: true }]) {
+      expect(scanFailure({ failed: false, ...stop, batchFailures })?.cause).toBe("database_corrupt");
+    }
   });
 });
 

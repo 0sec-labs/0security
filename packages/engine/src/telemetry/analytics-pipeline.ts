@@ -408,7 +408,7 @@ export const SCAN_OUTCOMES = ["completed", "partial", "failed", "cancelled", "no
 export const SCAN_FAILURE_CAUSES = [
   "provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "provider_auth", "provider_quota",
   "provider_invalid_request", "provider_refusal", "no_model", "budget", "batch_ceiling", "host_session", "timeout",
-  "batch_timeout", "cancelled", "console_lost", "console_crashed", "target_changed", "other",
+  "batch_timeout", "cancelled", "console_lost", "console_crashed", "target_changed", "database_corrupt", "other",
 ] as const;
 /** What kind of target a scan was started on (never the target itself). */
 export const SCAN_TARGET_KINDS = ["folder", "git", "url", "other"] as const;

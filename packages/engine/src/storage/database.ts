@@ -32,6 +32,7 @@ import {
   ensureDatabaseHealthy,
   explainDatabaseOpenError,
 } from "./database-lifecycle.js";
+import { applyConcurrencyPragmas, assertAgentChildMayWrite, checkDatabaseIntegrity, type DatabaseIntegrity } from "./database-concurrency-policy.js";
 import { SCHEMA_TABLES_SQL, SCHEMA_INDEXES_SQL, migrateLegacySchema } from "./schema-migrations.js";
 import type {
   OsecDbOpenOptions,
@@ -109,6 +110,7 @@ export class osecDB {
       return;
     }
     ensureDatabaseDirectory(path);
+    if (path !== ":memory:") assertAgentChildMayWrite(path);
     this.openDatabase(path);
   }
 
@@ -127,12 +129,10 @@ export class osecDB {
 
   private initializeDatabase(path: string): void {
     this.sqlite = createShimmedDatabase(path);
-    // WAL is intentionally omitted: node-sqlite3-wasm's VFS does not support
-    // it, and 0's single-writer CLI workload does not benefit from it.
     this.sqlite.pragma("foreign_keys = ON");
-    // Several 0 processes (scan, chat, automation runs) share one database;
-    // wait briefly for another writer instead of failing with "database is locked".
-    this.sqlite.pragma("busy_timeout = 5000");
+    // Several 0 processes (scan, chat, automation runs, the CLI the agent runs) share one database:
+    // wait for another writer, and under Bun use WAL (the Node WASM VFS has none). See database-concurrency-policy.ts.
+    applyConcurrencyPragmas(this.sqlite);
     ensureDatabaseHealthy(this.sqlite);
     this.db = createDrizzleFromShim(this.sqlite, { schema });
     this.repos = createRepositories(this.sqlite, this.db, this);
@@ -149,9 +149,14 @@ export class osecDB {
     assertDatabaseEngineCompatibility(path);
     this.sqlite = createShimmedDatabase(path, { readOnly: true });
     this.sqlite.pragma("foreign_keys = ON");
-    this.sqlite.pragma("busy_timeout = 5000");
+    applyConcurrencyPragmas(this.sqlite, { readOnly: true });
     this.db = createDrizzleFromShim(this.sqlite, { schema });
     this.repos = createRepositories(this.sqlite, this.db, this);
+  }
+
+  /** Cheap PRAGMA quick_check; never throws. Scans record the result in their report at the end of a run. */
+  checkIntegrity(): DatabaseIntegrity {
+    return checkDatabaseIntegrity(this.sqlite);
   }
 
   ensureCaseWorkPlan(scanId: string): string | null {

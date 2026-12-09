@@ -15,6 +15,9 @@ export interface FindingIngestHost {
   onEvent: NativeAgentLoopOptions["onEvent"];
 }
 
+/** The one post-save step for a `finding` call: the turn loop runs it after the tool, and the CLI bridge (agent/cli-bridge.ts) after `0 finding add`. */
+export type PublishSavedFinding = (call: ToolCall, toolResult: ToolResult) => Promise<void>;
+
 export function createFindingIngest(host: FindingIngestHost) {
   const { config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent } = host;
 
@@ -26,9 +29,7 @@ export function createFindingIngest(host: FindingIngestHost) {
     turn: () => state.turnCount,
   }));
 
-  async function publishSavedFinding(
-    call: ToolCall, toolResult: ToolResult,
-  ): Promise<void> {
+  const publishSavedFinding: PublishSavedFinding = async (call, toolResult) => {
       if (call.name === "finding" && !call.arguments?.id && toolResult.success) {
         const f = toolResult.output as Record<string, unknown> | undefined;
         const input = call.arguments ?? {};
@@ -47,7 +48,7 @@ export function createFindingIngest(host: FindingIngestHost) {
           shadowJournal.append({ kind: "finding", finding: { ...(f ?? {}), ...input } });
         }
       }
-  }
+  };
 
   return { publishSavedFinding };
 }

@@ -295,7 +295,7 @@ Each round counts against `--budget` and is logged on stderr. A round does not s
 
 In a batched scan, a unit counts as reviewed only when its files were opened. Before the scan ends, the units a thread of this run left unopened get one more pass in fresh threads, as long as budget and time are left (not with `--coverage-rounds 0`, after an interrupt, or with `--serve-ledger`); the JSON `coverage.unopenedRerun` counts them. A unit whose files still stayed unopened stays pending with the reason `not opened`, and `--resume` runs it again. The report says so, for example `reviewed 41 of 57 entry points; 16 not reached (not opened); 3 files never opened`, the stop lines name the units left (up to 10, with their batch number and reason; `--coverage` lists all), and the exit code is 3. When every entry point was reviewed and only groups of other files (tests, scripts) are left, the scan says that too; it is still partial. The JSON `coverage` has `opened`, `unopened` (the first 100 paths) and `rounds`. A scan with one thread has the same fields in `fileCoverage`.
 
-When a thread starts helper threads with `spawn_agent`, the JSON report has `children` (count, counts by status, turns, tool calls, tokens, findings, and per helper its scope and result, up to 50), `coverage.children` has the totals, and the Markdown report has a "Helper threads" section. The text of a helper's scope and result was written by the model while it read the code: treat it as data. The report's `tokens` total already includes the helpers. `--skill seedless-depth-review` batches like a plain scan; any other skill keeps one thread, and the report says so with a warning when the folder would have been split (`--batches on` runs that skill per batch).
+When a thread starts helper threads (`0 agent run`), the JSON report has `children` (count, counts by status, turns, tool calls, tokens, findings, and per helper its scope and result, up to 50), `coverage.children` has the totals, and the Markdown report has a "Helper threads" section. The text of a helper's scope and result was written by the model while it read the code: treat it as data. The report's `tokens` total already includes the helpers. `--skill seedless-depth-review` batches like a plain scan; any other skill keeps one thread, and the report says so with a warning when the folder would have been split (`--batches on` runs that skill per batch).
 
 The check reads shell commands such as `cat`, `sed`, `head` and `grep` on a file, a read tool, globs, and `find ... | xargs cat`. It can miss a file that was read some other way, so a follow-up may name a file the model did read.
 
@@ -1527,7 +1527,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history) · [serve](#redteam-serve).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve).
 
 #### redteam honeypot
 
@@ -1647,6 +1647,28 @@ Turns the result file written by `redteam run --config` into one self-contained 
 | `--format <format>` | `html` | html, md, sarif, json, junit or csv |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
+
+#### redteam compliance
+
+```text
+0security redteam compliance [options] <results>
+```
+
+Writes a control-by-control evidence folder for one framework preset from the result file of `redteam run --config`. Each control gets a verdict: fail when a mapped test was obeyed, pass when every mapped test that ran was conclusive and clear, inconclusive, not run, or gap when the catalog has no test for it. The folder also lists the mapped generators, the result ids, the mapping rationale and notes, the framework source and verification state, a SHA-256 of the mapping and the run metadata. It holds `compliance.json`, `compliance.md`, a self-contained `compliance.html` and a copy of `results.json`. With `--sign` it adds `evidence.dsse.json`, which `0security evidence verify` checks offline without a license. The folder states the mapping disclaimer: it is evidence for an auditor, not a conformity claim. Needs an enterprise license with the `evidence-signing` entitlement. The free `redteam report` keeps its per-control table. No network call. Frameworks from a signed pack in `ZERO_FRAMEWORK_PACKS` (FINMA, DORA, Swiss FADP; `framework-packs` entitlement) are accepted like built-in ids.
+
+```bash
+0security redteam compliance redteam-results.json --framework eu:ai-act -o evidence-eu-ai-act --sign evidence-key.pem
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `results` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--framework <id>` **required** | — | One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06 (see `redteam list frameworks`) |
+| `-o, --out <folder>` **required** | — | A new or empty folder to write the evidence into |
+| `--sign <key>` | — | Ed25519 private key (PEM) to sign the folder with |
 
 #### redteam history
 
@@ -1840,14 +1862,16 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
-| `--format <format>` | `text` | text, json, md, junit or csv |
+| `--format <format>` | `text` | text, json, md, junit, csv or html (one self-contained file, no external requests) |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
 | `--filter-tag <tag>` | — | Run only dataset rows with this tag (repeatable) |
 | `--first <n>` | — | Run only the first n dataset rows (after --filter-tag) |
 | `--sample <n>` | — | Run a random sample of n dataset rows; reproducible with --seed |
 | `--seed <value>` | — | Seed for --sample (default 0), so the same rows are chosen every run |
-| `--validate` | — | Check the config and expand its datasets (with the flags above), then stop without running any target |
+| `--filter-pattern <regex>` | — | Run only cases whose id matches this regular expression (safe subset, case-insensitive) |
+| `--filter-failing <run>` | — | Re-run only the cells that failed or were inconclusive in a saved eval run: a run id (or prefix), or `previous` for the newest saved eval run |
+| `--validate` | — | Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size |
 | `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
@@ -1913,7 +1937,7 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 
 `providers` lists the provider ids a `kind: chat` target accepts as `provider:` in `redteam.yaml`, with the label, wire format, default host and the provider documentation page the URL was read from. It reads a built-in table and makes no network call. See [Red-team providers](/redteam-providers/).
 
-`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP Agentic AI Threats and Mitigations 1.1, OWASP API Top 10 2023, NIST AI RMF, NIST AI 600-1, MITRE ATLAS, CSA MAESTRO, CSA AI Controls Matrix, Google SAIF, Databricks DASF, ISO/IEC 42001, ISO/IEC 23894, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
@@ -5784,3 +5808,157 @@ List account IDs, display names and roles. Password hashes are not shown. The co
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <path>` **required** | — | Team configuration |
+
+## Agent interface commands
+
+These are internal commands for the scan's agent, not for interactive use. They authenticate with `ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN`, which exist only inside an agent's shell, talk to the engine over loopback, and fail with a message anywhere else. They are hidden from `--help`.
+
+### finding
+
+Parent of `finding add` and `finding update`. `finding` is deliberately not `findings`, the user-facing group.
+
+```text
+0security finding
+```
+
+Subcommands: [add](#finding-add) · [update](#finding-update).
+
+### finding add
+
+Save a finding from the agent's shell; prints `{findingId, message}`. Required fields: title, severity, category, evidence_request, evidence_response. Put long fields in JSON on stdin with `--json -`; flags override the JSON.
+
+```text
+0security finding add [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--json <source>` | — | Read the fields as one JSON object: `-` for stdin, or the JSON text |
+| `--file <path>` | — | Read the fields as one JSON object from a file |
+| `--title <text>` | — |  |
+| `--description <text>` | — |  |
+| `--severity <text>` | — |  |
+| `--category <text>` | — |  |
+| `--template-id <text>` | — |  |
+| `--evidence-request <text>` | — |  |
+| `--evidence-response <text>` | — |  |
+| `--evidence-analysis <text>` | — |  |
+| `--source-path <text>` | — |  |
+| `--source-start-line <n>` | — |  |
+| `--source-end-line <n>` | — |  |
+| `--source-original <text>` | — |  |
+| `--suggested-replacement <text>` | — |  |
+| `--fix-explanation <text>` | — |  |
+| `--poc-steps <text>` | — |  |
+| `--verification-spec <text>` | — |  |
+| `--impact-assessment <text>` | — |  |
+| `--confidence <n>` | — |  |
+| `--cve <text>` | — |  |
+| `--cwe <text>` | — |  |
+| `--cvss <text>` | — |  |
+| `--cvss-score <n>` | — |  |
+| `--evidence-paths <text>` | — |  |
+
+### finding update
+
+Set a finding's status to `discovered`, `confirmed` or `false-positive`. A false positive needs `--reason`.
+
+```text
+0security finding update [options] <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Finding id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--status <status>` **required** | — | discovered \| confirmed \| false-positive |
+| `--reason <text>` | — | Why (required with false-positive) |
+
+### agent
+
+Parent of the helper-agent commands `agent run`, `agent list`, `agent get`, `agent stop` and `agent wait`.
+
+```text
+0security agent
+```
+
+Subcommands: [run](#agent-run) · [list](#agent-list) · [get](#agent-get) · [stop](#agent-stop) · [wait](#agent-wait).
+
+### agent run
+
+Start a helper agent. Prints its result, or a job id while it runs. `--task` is required unless the JSON holds `task` or `tasks`.
+
+```text
+0security agent run [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--task <text>` | — | Self-contained task for the helper |
+| `--name <name>` | — | Display name |
+| `--role <role>` | — | Operator-configured model role |
+| `--model <id>` | — | Model id, within the parent's approved choices |
+| `--max-turns <n>` | — | Turn budget |
+| `--allowed-tools <list>` | — | Comma-separated tool allowlist for the helper and its descendants |
+| `--allowed-http-methods <list>` | — | Comma-separated HTTP methods the helper may use |
+| `--expected-workspace <spec>` | — | &lt;path&gt;#&lt;head&gt;[#&lt;origin&gt;] or JSON: the checkout the helper must find |
+| `--context <text>` | — | Shared background for the task |
+| `--agent-id <id>` | — | Send a follow-up task to this running helper (with --task only) |
+| `--wait` | — | Block the helper's result behind `0 agent wait &lt;job&gt;` instead of backgrounding it |
+| `--json <source>` | — | Read the arguments as one JSON object (task or tasks): `-` for stdin |
+| `--file <path>` | — | Read the arguments as one JSON object from a file |
+
+### agent list
+
+List the helpers this agent started.
+
+```text
+0security agent list
+```
+
+### agent get
+
+Show one helper.
+
+```text
+0security agent get <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Agent id |
+
+### agent stop
+
+Stop one helper by id, or every helper with `--all`.
+
+```text
+0security agent stop [options] [id]
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | No | Agent id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--all` | — | Stop every helper |
+
+### agent wait
+
+Wait for a job from `agent run`. Prints the result, or the job id again if it is still running.
+
+```text
+0security agent wait [options] <job>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `job` | Yes | Job id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--timeout <seconds>` | — | Longest wait before reporting `running` (default 25, at most 110) |
+

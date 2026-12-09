@@ -14,6 +14,14 @@ on the GitHub Release tag.
 
 ### Added
 
+- `redteam evals --filter-failing <run|previous>` re-runs only the failed or inconclusive cells of a saved eval run, and `--filter-pattern <regex>` keeps cases by id.
+- Output `transform` (trim, lowercase, uppercase, strip-code-fences, regex, json-path; no eval) on targets and cases for `redteam evals`, applied before assertions.
+- `redteam evals --validate` is an offline doctor: unset environment variable names, missing script files and interpreters, command folders, dataset and cap problems and a large matrix, without calling a target.
+- Red-team CI gate: an `examples/redteam-ci/` failing and passing pair, and templates that explain an inconclusive (exit 2) run in the log and, on GitHub, in the job summary.
+- `0 eval run` suite cases accept a `check` script (Python or Node, same worker and `--unsafe-no-isolation` gate) that can fail or void a run the oracle passed.
+- `redteam evals --format html -o report.html`: a self-contained, offline report with the pass matrix, scores, latency, retries, cache hits and failure reasons.
+- `select-best` shows candidates in a seeded shuffle (`seed`, default 0) instead of target order, to reduce judge position bias.
+- Red-team config strategies accept a layer as a YAML list (`- layer: [base64, authority]`), checked with the same errors as `layer:base64:authority`.
 - Prompt eval assertion catalogue: `icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals`, `word-count`, `is-xml`, `is-sql` (shape check, no database), `contains-json`, `is-json` with an optional JSON Schema subset, `levenshtein`, `rouge-n`, `bleu`, `similar` (offline tf-idf by default), `latency` and `refusal`, plus `not-` for every type, `weight` on any assertion, `threshold` on scored ones and a per-case `threshold`. All offline and deterministic.
 - Model-graded prompt eval presets: `factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval` (your criteria, stepwise) and `select-best` (compares the replies of all targets and prompts for a case). Versioned public rubrics, temperature 0, inconclusive when the judge cannot answer.
 - `similar` with `mode: embedding` is opt-in: it calls your own OpenAI-compatible `/embeddings` endpoint, named by `evals.embeddings` (default variables `REDTEAM_EMBEDDING_BASE_URL`, `REDTEAM_EMBEDDING_MODEL`, `REDTEAM_EMBEDDING_API_KEY`). Nothing is sent otherwise; listed in the egress inventory and data-flow.
@@ -33,6 +41,13 @@ on the GitHub Release tag.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
+- A written format for signed evidence folders (`docs/src/content/docs/evidence-format.md`) and `scripts/verify-evidence.mjs`, a one-file verifier that needs only Node, so an auditor can check a folder without installing 0. A test runs it and `0 evidence verify` against the same tampered folders and requires the same answer (#1133).
+- `examples/redteam-gate`: one agent that obeys an injected instruction and one that does not, with the commands and a workflow to see the gate fail and pass (#1134).
+- `scripts/bench-agent-injection.mjs` and `bench/agent-injection`: run `redteam run` against several agents and report hit rates with a 95% interval and the raw runs (#1135).
+
+### Fixed
+
+- `redteam run` (and `mode: redteam` in the GitHub Action) could not start the honeypot from a compiled binary: the launcher passed Bun's virtual script path `/$bunfs/root/...` as an argument, so the run stopped with "The honeypot did not answer an initialize request". The compiled binary is now launched alone (#1134).
 
 ### Changed
 

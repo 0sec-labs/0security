@@ -13,7 +13,7 @@ const FIELDS: Record<EvalBaseType, readonly string[]> = {
   "is-json": ["schema"], "contains-json": ["schema"], "is-xml": [], "is-sql": ["allow"], "max-length": ["value"], "word-count": ["min", "max"],
   levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
   "llm-rubric": ["rubricId", "criteria"], factuality: ["reference"], "answer-relevance": [], "context-faithfulness": ["context"], "context-relevance": ["context"],
-  "g-eval": ["criteria", "steps"], "select-best": ["criteria"], script: [...SCRIPT_SPEC_KEYS],
+  "g-eval": ["criteria", "steps"], "select-best": ["criteria", "seed"], script: [...SCRIPT_SPEC_KEYS],
 };
 
 export const ASSERTION_TEXT_MAX = 4000;
@@ -125,7 +125,10 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       if (read.spec) Object.assign(out, read.spec);
       break;
     }
-    case "select-best": if (a["criteria"] !== undefined) need("criteria", EVAL_LIMITS.criteria); break;
+    case "select-best":
+      if (a["criteria"] !== undefined) need("criteria", EVAL_LIMITS.criteria);
+      if (a["seed"] !== undefined) { if (!whole(a["seed"], 0, 2_147_483_647)) problems.push(`${path}.seed: must be a whole number from 0 to 2147483647`); else out["seed"] = a["seed"]; }
+      break;
   }
   return problems.length > before ? undefined : out as unknown as EvalAssertion;
 }

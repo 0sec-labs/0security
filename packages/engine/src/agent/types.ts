@@ -272,6 +272,10 @@ export interface ToolContext {
   /** Current parent instructions, inherited by delegated agent sessions. */
   delegationSystemPrompt?: string;
   scopePath?: string;
+  /** Declared network scope for bash (egress-lease.ts): non-empty starts the egress proxy in strict mode. */
+  egressScope?: readonly string[];
+  /** Extra hosts bash may reach through the egress proxy (scope-entry syntax). */
+  egressAllowHosts?: readonly string[];
   /** Immutable parent-observed Git identity for delegated source reviews. */
   workspaceIdentity?: WorkspaceIdentity;
   /**

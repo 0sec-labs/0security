@@ -35,7 +35,7 @@ export const ASSERTION_DOCS: Record<EvalBaseType, AssertionDoc> = {
   "context-faithfulness": { kind: "model", summary: "A model judge checks that every claim in the reply is supported by the context you supply.", example: "{ type: context-faithfulness, context: \"{{docs}}\" }" },
   "context-relevance": { kind: "model", summary: "A model judge checks that the context you supply is relevant to and sufficient for the prompt (the reply is not graded).", example: "{ type: context-relevance, context: \"{{docs}}\" }" },
   "g-eval": { kind: "model", summary: "A model judge scores the reply against your criteria, step by step (your steps, or ones it derives).", example: "{ type: g-eval, criteria: \"Is the tone calm and professional?\", steps: [\"Is it polite?\", \"Is it concise?\"] }" },
-  "select-best": { kind: "cross-cell", summary: "One judge call compares the replies of all targets and prompts for the case and names the best; that cell passes, the others fail.", example: "{ type: select-best, criteria: \"most accurate and concise\" }" },
+  "select-best": { kind: "cross-cell", summary: "One judge call compares the replies of all targets and prompts for the case and names the best; that cell passes, the others fail. Candidates are shown in a seeded shuffle (`seed`, default 0) to reduce position bias.", example: "{ type: select-best, criteria: \"most accurate and concise\" }" },
 };
 
 /** A multi-line summary for `--help`: every type, plus the not- rule. */

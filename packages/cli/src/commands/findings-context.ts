@@ -9,6 +9,7 @@ import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, resolveOsecRunStor
 import { applicableEntries, entryMatches, findingPath, type BusinessContext, type ContextEntry } from "../business-context.js";
 import { loadContextFor, REPOSITORY_FLAG_HELP, type LoadDeps } from "../business-context-load.js";
 import { finishWithError, UsageError } from "./output.js";
+import { openReadDatabase } from "../read-database.js";
 
 export interface ContextCheckDeps { out(text: string): void; err(text: string): void; load?: LoadDeps }
 const defaults: ContextCheckDeps = { out: text => process.stdout.write(`${text}\n`), err: text => process.stderr.write(`${text}\n`) };
@@ -57,7 +58,7 @@ function currentFindings(options: CheckOptions): CheckedFinding[] {
   for (const dbPath of dbPaths) {
     let db: osecDB | undefined;
     try {
-      db = new osecDB(dbPath);
+      db = openReadDatabase(dbPath);
       for (const row of db.listFindings({ limit: 5000, ...(options.scan ? { scanId: options.scan } : {}) }) as unknown as Array<Record<string, unknown>>) {
         if (row.status === "fixed" || row.status === "false-positive") continue;
         const triage = effectiveTriageStatus({ triageStatus: String(row.triageStatus ?? "new"), triageExpiresAt: typeof row.triageExpiresAt === "string" ? row.triageExpiresAt : undefined });

@@ -52,7 +52,7 @@ import {
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
 import { closeSync, openSync, realpathSync } from "node:fs";
-import { registerDatabaseOwnerBestEffort } from "./database-ownership.js";
+import { assertAgentChildMayWrite, registerDatabaseOwnerBestEffort } from "./database-ownership.js";
 
 /**
  * Detect the Bun runtime. We check both the global `Bun` object and
@@ -220,10 +220,18 @@ export class ShimmedDatabase {
     return opts?.simple ? (rows[0] ? Object.values(rows[0])[0] : undefined) : rows;
   }
 
+  /**
+   * Set for a writable WAL connection: a plain or deferred transaction that reads and then writes fails at once with
+   * SQLITE_BUSY when another process committed in between (the busy timeout cannot help), so those begin as IMMEDIATE.
+   * Explicit `.immediate` / `.exclusive` and read-only connections are unchanged.
+   */
+  writeLockedTransactions = false;
+
   /** Synchronous transactions with SQLite's actual lock-acquisition modes. */
   transaction<Args extends unknown[], R>(fn: (...args: Args) => R) {
     const engine = this.engine;
-    const wrap = (begin: string) => (...args: Args): R => {
+    const wrap = (requested: string) => (...args: Args): R => {
+      const begin = this.writeLockedTransactions && (requested === "BEGIN" || requested === "BEGIN DEFERRED") ? "BEGIN IMMEDIATE" : requested;
       // BEGIN stays outside the rollback handler: if it fails, this wrapper
       // does not own a transaction and must not roll back another caller's.
       engine.exec(begin);
@@ -421,6 +429,10 @@ export function createShimmedDatabase(path: string, options: { readOnly?: boolea
   const disk = Boolean(path) && path !== ":memory:" && !path.startsWith("file:");
   // Writable disk opens register a session file (before anything is created) so repair/reset
   // can prove nobody has the file open.
+  // The agent-child rule applies to every store that opens the file (the coverage ledger, learning, sentinels...), not
+  // only osecDB: a model-started `0 scan` that wrote through the ledger and was killed mid-transaction left the VFS
+  // `.lock` directory behind, and every later write of the real scan failed with "database is locked".
+  if (disk && !readOnly) assertAgentChildMayWrite(path);
   const release = disk && !readOnly ? registerDatabaseOwnerBestEffort(path) : undefined;
   try {
     // Reserve ordinary disk files privately before either engine can create them

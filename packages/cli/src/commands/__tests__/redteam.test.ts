@@ -302,11 +302,11 @@ describe("0 redteam list", () => {
     expect(rows.map(row => row.id)).toContain("mitre:atlas");
     // The content catalog tags LLM09, so OWASP LLM has no gap left; OWASP API still does.
     expect(rows.find(row => row.id === "owasp:llm")!.gaps).not.toContain("LLM09");
-    expect(rows.find(row => row.id === "owasp:api")!.gaps).toContain("API3:2023");
+    expect(rows.find(row => row.id === "owasp:api")!.gaps).toContain("API9:2023");
   });
   it("shows per-control coverage for one preset and rejects unknown ones and unrelated flags", () => {
-    const detail = run("frameworks", { framework: "owasp:api:API3+API1" });
-    expect(detail.out).toMatch(/GAP\s+API3/);
+    const detail = run("frameworks", { framework: "owasp:api:API9+API1" });
+    expect(detail.out).toMatch(/GAP\s+API9/);
     expect(detail.out).toMatch(/covered\s+API1/);
     expect(() => run("frameworks", { framework: "nope" })).toThrow(/Unknown framework/);
     expect(() => run("frameworks", { area: "Payment" })).toThrow(/does not apply to frameworks/);
