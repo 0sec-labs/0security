@@ -1,5 +1,6 @@
 import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
+import { knownReviewSettings, type KnownSet } from "../scan-known.js";
 import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -21,10 +22,10 @@ export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
 export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, before: undefined, startedAt: string, budget: number) => Promise<string[]>;
 
 export async function runRemoteWorkspaceBatches(input: {
-  target: string; paths?: string[]; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
+  target: string; paths?: string[]; known?: KnownSet; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
   sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string;
 }): Promise<boolean> {
-  const { target, paths, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
+  const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
   const forced = options.batches === "on" || options.resume !== undefined || options.rescan !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0;
   const plain = ["scan", "review", "policy-check", "pr-diff-review"].includes(options.skill);
@@ -79,12 +80,21 @@ export async function runRemoteWorkspaceBatches(input: {
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
-    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : []), ...(diff ? [diff.pr] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : []), ...(plan.engineRulesDigest ? [{ engineRulesDigest: plan.engineRulesDigest }] : [])])).digest("hex");
+    const runtimeSettings = [
+      options.provider ?? null, options.model ?? null, options.prepass !== "off",
+      ...(paths ? [[...paths].sort()] : []),
+      ...(diff ? [diff.pr] : []),
+      ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
+      ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : []),
+      ...(plan.engineRulesDigest ? [{ engineRulesDigest: plan.engineRulesDigest }] : []),
+      ...(known ? [{ known: knownReviewSettings(known, options.onlyNew === true) }] : []),
+    ];
+    const runtimeKey = createHash("sha256").update(JSON.stringify(runtimeSettings)).digest("hex");
     const key = `${previousKey}:settings-v2:${runtimeKey}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const rescan = options.rescan?.trim();
@@ -126,7 +136,9 @@ export async function runRemoteWorkspaceBatches(input: {
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
-      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined }, extras: {},
+      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined },
+      ...(known ? { known: known.items } : {}),
+      extras: known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {},
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
       deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
       scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],

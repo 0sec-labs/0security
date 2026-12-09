@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { homeStateDir, parseScannerList } from "@0/engine/shared";
 import { z } from "zod";
+import { SOURCE_KNOWN_CAPABILITY, knownIn, loadKnown } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
@@ -38,7 +39,7 @@ function assertSupported(options: ScanOptions): void {
       || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
       || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
-      || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
+      || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.evaluationSheet
       || options.triage || options.triageBudget !== undefined
       || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
     throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
@@ -60,6 +61,7 @@ export async function scanRemoteWorkspace(
   }
   const context = boundedSteeringContext(loadContextFiles(options.context ?? []));
   const policies = loadPolicyFiles(options, deps.err);
+  const known = options.known?.length ? loadKnown(options.known, [target], { engineOnly: true }) : undefined;
   if (policies.length && !boundedPolicySchema.safeParse(policies).success) {
     throw new UsageError("This policy set exceeds the limits for one bounded remote review.");
   }
@@ -85,20 +87,25 @@ export async function scanRemoteWorkspace(
       throw new UsageError("The selected engine cannot run the remote prepass. Update the engine to use the default prepass, or pass --prepass off.");
     }
     if (context.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi context support.");
+    if (known && !await client.supportsCapability?.(SOURCE_KNOWN_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi second-opinion review support.");
     if (policies.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi policy review support.");
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
+    if (await runRemoteWorkspaceBatches({ target, paths, known, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
     const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
     if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { retryOnce, coverageFollowups, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
+      retryOnce, coverageFollowups, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
+      ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
+      ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
+    });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;
@@ -112,6 +119,7 @@ export async function scanRemoteWorkspace(
       ...(result.done.reply ? { summary: result.done.reply } : {}),
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
+      ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
     await writeReport(outcome, merged, { ...result.stored, findings: merged }, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);

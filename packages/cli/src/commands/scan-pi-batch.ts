@@ -1,7 +1,7 @@
 import { UsageError } from "./output.js";
 import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
-import { knownIn, type KnownSet } from "../scan-known.js";
+import { knownIn, knownReviewSettings, type KnownSet } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
@@ -104,10 +104,6 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
   if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known) return;
-  const knownSettings = known && {
-    tools: known.tools, onlyNew: options.onlyNew === true,
-    items: known.items.map(({ tool, ruleId, title, category, path, startLine, endLine }) => ({ tool, ruleId, title, category, path, startLine, endLine })),
-  };
   const settings = [
     boundedSteeringContext(steering.context), steering.policies,
     ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []),
@@ -115,7 +111,7 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     ...(scannerSettings ? [scannerSettings] : []),
     ...(worktreeDigest ? [{ worktreeDigest }] : []),
     ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : []),
-    ...(knownSettings ? [{ known: knownSettings }] : []),
+    ...(known ? [{ known: knownReviewSettings(known, options.onlyNew === true) }] : []),
   ];
   return `local-steering:${createHash("sha256").update(JSON.stringify(settings)).digest("hex")}`;
 }

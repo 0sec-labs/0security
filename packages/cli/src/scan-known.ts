@@ -15,7 +15,7 @@ const MAX_KNOWN_ITEMS = 20_000;
 export interface KnownSet { items: ImportedFinding[]; tools: string[]; files: string[] }
 
 /** The items in the SARIF files named with --known. Paths are made relative to the scanned folder; an item outside it keeps no location. */
-export function loadKnown(files: readonly string[], roots: readonly string[]): KnownSet {
+export function loadKnown(files: readonly string[], roots: readonly string[], { engineOnly = false } = {}): KnownSet {
   const items: ImportedFinding[] = [];
   const tools = new Set<string>();
   const used: string[] = [];
@@ -27,7 +27,7 @@ export function loadKnown(files: readonly string[], roots: readonly string[]): K
     if (size > MAX_KNOWN_FILE_BYTES) throw new UsageError(`--known ${raw} is ${size} bytes; the limit is ${MAX_KNOWN_FILE_BYTES}.`);
     try {
       const parsed = parseSarif(readFileSync(path, "utf8"), { roots });
-      items.push(...parsed.findings.map(item => withoutFolderPrefix(item, roots)));
+      items.push(...(engineOnly ? parsed.findings : parsed.findings.map(item => withoutFolderPrefix(item, roots))));
       for (const tool of parsed.tools) tools.add(tool);
     } catch (error) { throw new UsageError(`--known ${raw}: ${error instanceof Error ? error.message : String(error)}`); }
     used.push(path);
@@ -55,6 +55,14 @@ export function withoutFolderPrefix<T extends { path?: string | undefined }>(ite
 /** The known items that sit in these files (a batch lists only its own), keeping those without a location out of it. */
 export function knownIn(items: readonly KnownItem[], files: ReadonlySet<string>): KnownItem[] {
   return items.filter(item => item.path !== undefined && files.has(item.path));
+}
+
+/** Bind the advisory and reporting fields, without retaining the source SARIF. */
+export function knownReviewSettings(known: KnownSet, onlyNew: boolean) {
+  return {
+    tools: known.tools, onlyNew,
+    items: known.items.map(({ tool, ruleId, title, category, path, startLine, endLine }) => ({ tool, ruleId, title, category, path, startLine, endLine })),
+  };
 }
 
 export const SOURCE_KNOWN_CAPABILITY = "source-review-known-v1";
