@@ -102,16 +102,33 @@ export function shouldBatch(inventory: Inventory, batchSize: number): boolean {
   return inventory.summary.entryPoints > batchSize || inventory.summary.sourceFiles > AUTO_BATCH_FILES;
 }
 
-function assertWorktreeBatchLimits(batches: readonly Batch[], source: PinnedScanSource | undefined): void {
-  if (!source) return;
+function worktreeBatchFits(source: PinnedScanSource): (units: readonly InventoryUnit[]) => boolean {
   const captured = new Map(source.files.map(file => [file.path, file]));
-  for (const batch of batches) {
-    const paths = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
+  return units => {
+    const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
     const files = [...paths].flatMap(path => captured.get(path) ?? []);
-    if (files.length !== paths.size || !fitsPinnedInferenceSource(files)) {
-      throw new UsageError("A worktree batch exceeds the Pi request limits. Use a smaller --batch-size or a narrower --only-files selection.");
+    return files.length === paths.size && fitsPinnedInferenceSource(files);
+  };
+}
+
+/** Split at review-unit boundaries while retaining the plan's priority, module and owner ordering. */
+function splitWorktreeBatches(batches: Batch[], source: PinnedScanSource | undefined): Batch[] {
+  if (!source) return batches;
+  const fits = worktreeBatchFits(source);
+  const result: Batch[] = [];
+  for (const batch of batches) {
+    let units: InventoryUnit[] = [];
+    for (const unit of batch.units) {
+      if (!fits([...units, unit])) {
+        if (!fits([unit])) throw new UsageError("A worktree review unit exceeds the Pi request limits. Use a narrower --only-files selection.");
+        result.push({ ...batch, index: result.length, units });
+        units = [];
+      }
+      units.push(unit);
     }
+    result.push({ ...batch, index: result.length, units });
   }
+  return result;
 }
 
 export const STANDALONE_PI_REVIEW_KEY = "standalone-pi-review-v1";
@@ -164,7 +181,10 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       ledger.releaseClaims(scan.id);
       const pending = ledger.units(scan.id, "pending");
       const batches = pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
-      assertWorktreeBatchLimits(batches, input.worktreeSource);
+      const fits = input.worktreeSource && worktreeBatchFits(input.worktreeSource);
+      if (fits && !batches.every(batch => fits(batch.units))) {
+        throw new UsageError("A saved worktree batch exceeds the Pi request limits. Start a new scan to replan it.");
+      }
       return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText, resumed: true, batches };
     } catch (error) { ledger.close(); throw error; }
   }
@@ -175,8 +195,8 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
     const plannedFiles = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
     if (input.scope.some(file => !plannedFiles.has(file))) throw new UsageError("The pinned scan could not plan every file in the selected scope.");
   }
-  const batches = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
-  assertWorktreeBatchLimits(batches, input.worktreeSource);
+  const planned = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+  const batches = splitWorktreeBatches(planned, input.worktreeSource);
   const batchOf = new Map<string, number>();
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);

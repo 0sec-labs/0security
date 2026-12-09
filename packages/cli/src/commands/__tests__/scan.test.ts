@@ -797,20 +797,42 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
-  it("rejects an oversized dirty batch before inference", async () => {
+  it.each([true, false])("handles oversized worktree groups (splittable=%s)", async splittable => {
     const { dir, head, dbPath } = committed(2);
     const largeComment = "// " + "x".repeat(36_000) + "\n";
     for (const file of ["route-0.js", "route-1.js"]) {
       const path = join(dir, file);
-      writeFileSync(path, readFileSync(path, "utf8") + largeComment);
+      writeFileSync(path, (splittable ? readFileSync(path, "utf8") : "export const value = 1;\n") + largeComment);
     }
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set(["route-0.js", "route-1.js"]);
     f.deps.gitHead = async () => head;
-    f.deps.runPiSourceScan = vi.fn();
-    await runScan(dir, options({ dbPath, batches: "on", batchSize: "8", prepass: "off" }), f.deps);
-    expect(f.err).toContainEqual(expect.stringContaining("A worktree batch exceeds the Pi request limits"));
-    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    const batches: string[][] = [];
+    let interruptCoverage = true;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      const reviewed = input.source.files.map(file => file.path);
+      batches.push(reviewed);
+      if (interruptCoverage && reviewed.includes("route-1.js")) {
+        return { findings: [], reviewed: [], coverageIncomplete: true, costUsd: 0.01 };
+      }
+      return { findings: [], reviewed, costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "on", batchSize: "8", prepass: "off", retries: "0", coverageRounds: "0" };
+    await runScan(dir, options(config), f.deps);
+    if (splittable) {
+      const report = JSON.parse(String(f.out[0]));
+      expect(report.coverage.batches).toEqual({ total: 3, reviewed: 2, pending: 1 });
+      expect(batches).toEqual(expect.arrayContaining([["route-0.js"], ["route-1.js"], ["app.js"]]));
+      interruptCoverage = false;
+      batches.length = 0;
+      await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+      expect(batches).toEqual([["route-1.js"]]);
+      expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", coverage: { batches: { reviewed: 3 } } });
+    } else {
+      expect(f.err).toContainEqual(expect.stringContaining("A worktree review unit exceeds the Pi request limits"));
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    }
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
