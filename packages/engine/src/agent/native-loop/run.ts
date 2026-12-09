@@ -350,6 +350,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
   const defensiveReview = config.role === "review" || config.role === "report" || config.role === "audit";
+  const priorDefensiveCallIds = new Set(defensiveReview
+    ? state.messages.flatMap(message => message.content.flatMap(block => block.type === "tool_use" ? [block.id] : []))
+    : []);
   const { prepareToolRound } = createTurnTools({
     state, defensiveReview,
     onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
@@ -676,6 +679,25 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         });
       }
       break;
+    }
+
+    // A repeated call ID cannot be joined unambiguously to the retained tool
+    // result. Stop before adding the turn to history or scheduling any calls.
+    if (defensiveReview) {
+      const callIds = result.content.flatMap(block => block.type === "tool_use" && block.id ? [block.id] : []);
+      if (callIds.some(id => priorDefensiveCallIds.has(id))) {
+        const error = "The provider reused a tool call ID from an earlier worker turn.";
+        state.done = false;
+        state.summary = `Error: ${error}`;
+        state.errorExit = { error, turn: state.turnCount, source: "provider" };
+        if (config.requirePricedUsage && !result.usage) config.costLedger?.markUnpricedUsage(pricingModel());
+        onEvent?.("agent_error", { turn: state.turnCount, error });
+        eventBus.emit("agent_turn_completed", {
+          turn: state.turnCount, duration_ms: Date.now() - turnStartedAt, reason: "error", role: config.role,
+        });
+        break;
+      }
+      for (const id of callIds) priorDefensiveCallIds.add(id);
     }
 
     // Append assistant response. `providerRaw` rides along so the next request

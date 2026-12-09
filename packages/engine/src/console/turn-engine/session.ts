@@ -980,7 +980,6 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       });
       return conversationTitle ? { ...outcome, conversationTitle } : outcome;
     }
-    // Route self-extension audit lines to THIS turn's operator notify hook.
     for (;;) {
       // Close the previous round before stopping, but do not spend another
       // planner/compaction request on a bookkeeping-only loop.

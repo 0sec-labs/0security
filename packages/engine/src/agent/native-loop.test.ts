@@ -1900,6 +1900,36 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
   }
 });
 
+it("stops a defensive worker before a repeated provider tool ID reaches history or dispatch", async () => {
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-repeat-id-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 14; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const lookup: NativeRuntimeResult = {
+    content: [{ type: "tool_use", id: "retention-call", name: "callers_of", input: { symbol: "getRetention" } }],
+    stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+  };
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the retention setting.", target: folder, workspaceRoot: folder,
+        scanId: "pi-repeat-id", maxTurns: 3, tools: [codeIndexToolDefinitions.callers_of!] },
+      runtime: createMockRuntime([lookup, lookup]), db: null,
+    });
+    expect(state.summary).toContain("reused a tool call ID");
+    expect(state.errorExit).toMatchObject({ source: "provider", turn: 2 });
+    expect(state.totalUsage).toMatchObject({ inputTokens: 20, outputTokens: 10 });
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_use" || block.type === "tool_result")).toEqual([
+      expect.objectContaining({ type: "tool_use", id: "retention-call" }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "retention-call", is_error: false }),
+    ]);
+  } finally {
+    dispatch.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it.each([false, true])("keeps native worker lookup rounds within the offered tools (duplicate=%s)", async duplicate => {
   const { systemToolDefinitions } = await import("./tools/system.js");
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
@@ -2125,8 +2155,11 @@ describe("optional native turn allowance", () => {
   });
 
   it("preserves an explicit allowance", async () => {
-    const response: NativeRuntimeResult = { content: [{ type: "tool_use", id: "todo", name: "update_todos", input: { todos: [{ content: "Inspect", status: "in_progress" }] } }], stopReason: "tool_use", durationMs: 0 };
-    const state = await runNativeAgentLoop({ config: { ...config, maxTurns: 2 }, runtime: createMockRuntime([response]), db: null });
+    const responses: NativeRuntimeResult[] = ["first", "second"].map(id => ({
+      content: [{ type: "tool_use", id, name: "update_todos", input: { todos: [{ content: "Inspect", status: "in_progress" }] } }],
+      stopReason: "tool_use", durationMs: 0,
+    }));
+    const state = await runNativeAgentLoop({ config: { ...config, maxTurns: 2 }, runtime: createMockRuntime(responses), db: null });
     expect(state.turnCount).toBe(2);
     expect(state.done).toBe(false);
     expect(state.summary).toContain("max turns (2)");
