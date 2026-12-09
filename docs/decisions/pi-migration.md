@@ -161,3 +161,5 @@ Mixed defensive console catalogs now schedule the same trusted local MCP metadat
 Native release qualification uses the existing Release workflow with `dry_run=true` and the exact integration commit as the `tag` input. Its Linux x64 and Windows x64 jobs build and smoke the standalone executable on their respective hosted runners. The integration commit must be available to the GitHub checkout job. The release trigger also watches changes to the provider-route smoke script on main.
 
 At `cdbcf636a`, the native macOS ARM64 binary passed the full standalone release smoke again, including restored scoped worker reads and edits, the embedded console, and all seven provider-route fixtures. The integration branch has no remote ref, so the hosted native dry run still cannot check out that revision.
+
+At `346784567`, the Linux ARM64 standalone binary passed the GLIBC baseline check with a highest required symbol version of GLIBC_2.17. In a network-disabled ARM64 Debian Bookworm container, it reported version 0.49.0 and passed embedded web setup, folder access, scan auto-start, and all seven provider-route fixtures.
