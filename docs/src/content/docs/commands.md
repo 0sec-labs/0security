@@ -5761,3 +5761,157 @@ List account IDs, display names and roles. Password hashes are not shown. The co
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <path>` **required** | — | Team configuration |
+
+## Agent interface commands
+
+These are internal commands for the scan's agent, not for interactive use. They authenticate with `ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN`, which exist only inside an agent's shell, talk to the engine over loopback, and fail with a message anywhere else. They are hidden from `--help`.
+
+### finding
+
+Parent of `finding add` and `finding update`. `finding` is deliberately not `findings`, the user-facing group.
+
+```text
+0security finding
+```
+
+Subcommands: [add](#finding-add) · [update](#finding-update).
+
+### finding add
+
+Save a finding from the agent's shell; prints `{findingId, message}`. Required fields: title, severity, category, evidence_request, evidence_response. Put long fields in JSON on stdin with `--json -`; flags override the JSON.
+
+```text
+0security finding add [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--json <source>` | — | Read the fields as one JSON object: `-` for stdin, or the JSON text |
+| `--file <path>` | — | Read the fields as one JSON object from a file |
+| `--title <text>` | — |  |
+| `--description <text>` | — |  |
+| `--severity <text>` | — |  |
+| `--category <text>` | — |  |
+| `--template-id <text>` | — |  |
+| `--evidence-request <text>` | — |  |
+| `--evidence-response <text>` | — |  |
+| `--evidence-analysis <text>` | — |  |
+| `--source-path <text>` | — |  |
+| `--source-start-line <n>` | — |  |
+| `--source-end-line <n>` | — |  |
+| `--source-original <text>` | — |  |
+| `--suggested-replacement <text>` | — |  |
+| `--fix-explanation <text>` | — |  |
+| `--poc-steps <text>` | — |  |
+| `--verification-spec <text>` | — |  |
+| `--impact-assessment <text>` | — |  |
+| `--confidence <n>` | — |  |
+| `--cve <text>` | — |  |
+| `--cwe <text>` | — |  |
+| `--cvss <text>` | — |  |
+| `--cvss-score <n>` | — |  |
+| `--evidence-paths <text>` | — |  |
+
+### finding update
+
+Set a finding's status to `discovered`, `confirmed` or `false-positive`. A false positive needs `--reason`.
+
+```text
+0security finding update [options] <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Finding id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--status <status>` **required** | — | discovered \| confirmed \| false-positive |
+| `--reason <text>` | — | Why (required with false-positive) |
+
+### agent
+
+Parent of the helper-agent commands `agent run`, `agent list`, `agent get`, `agent stop` and `agent wait`.
+
+```text
+0security agent
+```
+
+Subcommands: [run](#agent-run) · [list](#agent-list) · [get](#agent-get) · [stop](#agent-stop) · [wait](#agent-wait).
+
+### agent run
+
+Start a helper agent. Prints its result, or a job id while it runs. `--task` is required unless the JSON holds `task` or `tasks`.
+
+```text
+0security agent run [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--task <text>` | — | Self-contained task for the helper |
+| `--name <name>` | — | Display name |
+| `--role <role>` | — | Operator-configured model role |
+| `--model <id>` | — | Model id, within the parent's approved choices |
+| `--max-turns <n>` | — | Turn budget |
+| `--allowed-tools <list>` | — | Comma-separated tool allowlist for the helper and its descendants |
+| `--allowed-http-methods <list>` | — | Comma-separated HTTP methods the helper may use |
+| `--expected-workspace <spec>` | — | &lt;path&gt;#&lt;head&gt;[#&lt;origin&gt;] or JSON: the checkout the helper must find |
+| `--context <text>` | — | Shared background for the task |
+| `--agent-id <id>` | — | Send a follow-up task to this running helper (with --task only) |
+| `--wait` | — | Block the helper's result behind `0 agent wait &lt;job&gt;` instead of backgrounding it |
+| `--json <source>` | — | Read the arguments as one JSON object (task or tasks): `-` for stdin |
+| `--file <path>` | — | Read the arguments as one JSON object from a file |
+
+### agent list
+
+List the helpers this agent started.
+
+```text
+0security agent list
+```
+
+### agent get
+
+Show one helper.
+
+```text
+0security agent get <id>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | Yes | Agent id |
+
+### agent stop
+
+Stop one helper by id, or every helper with `--all`.
+
+```text
+0security agent stop [options] [id]
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `id` | No | Agent id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--all` | — | Stop every helper |
+
+### agent wait
+
+Wait for a job from `agent run`. Prints the result, or the job id again if it is still running.
+
+```text
+0security agent wait [options] <job>
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `job` | Yes | Job id |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--timeout <seconds>` | — | Longest wait before reporting `running` (default 25, at most 110) |
+
