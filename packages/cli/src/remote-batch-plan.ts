@@ -10,6 +10,7 @@ export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
 export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
 export const REMOTE_BATCH_FILES_CAPABILITY = "source-review-remote-batch-files-v1";
 export const REMOTE_BATCH_CAPABILITY = "source-review-remote-batches-v1";
+export const attachedBatchId = z.string().regex(/^scan-[a-f0-9]{8}$/);
 const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 export const remoteBatchDiff = z.object({ ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/), pr: z.boolean() }).strict();
 export const remoteBatchPlanInput = z.object({
@@ -49,6 +50,7 @@ export const remoteBatchPlan = z.discriminatedUnion("mode", [
 
 export const remoteBatchTriageInput = z.object({
   selection: remoteBatchPlanInput,
+  attachedBatchId: attachedBatchId.optional(),
   head: revision,
   base: revision.optional(),
   model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/).optional(),
@@ -69,7 +71,7 @@ export const REMOTE_BATCH_TRIAGE_CAPABILITY = "source-review-remote-batch-triage
 
 const triageUsage = { spentUsd: z.number().finite().nonnegative(), calls: z.number().int().nonnegative() };
 export const remoteBatchTriageResult = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(false), reason: z.string(), ...triageUsage }),
+  z.object({ ok: z.literal(false), reason: z.string(), usageUnconfirmed: z.literal(true).optional(), ...triageUsage }),
   z.object({
     ok: z.literal(true), budgetStopped: z.boolean(), ...triageUsage,
     decisions: z.array(z.object({

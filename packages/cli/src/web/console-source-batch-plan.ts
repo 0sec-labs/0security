@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
+import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-source-central-policy.js";
 import { centralPolicyRequested } from "../central-policy/config.js";
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
@@ -87,10 +90,11 @@ const spentTriageSessions = new WeakSet<ManagedSession>();
 export async function scoreConsoleSourceBatches(
   managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal?: AbortSignal,
 ) {
+  const startTime = Date.now();
   const request = remoteBatchTriageInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
-  if (centralPolicyRequested(process.env)) {
-    throw new ConsoleGatewayError("Remote triage is unavailable under the engine's central policy batch budget.", 403);
+  if (centralPolicyRequested(process.env) && !request.data.attachedBatchId) {
+    throw new ConsoleGatewayError("Remote triage requires the engine's central policy batch budget.", 403);
   }
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
   const identity = runtime?.connectionIdentity();
@@ -135,11 +139,15 @@ export async function scoreConsoleSourceBatches(
     assertSelectionModelsEnabled({ providerId: provider, model: selectedModel });
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, undefined, selectedModel);
+  const admitted = await applyEngineSourcePolicy({ workspacePath, runtime: bounded, options, budget: budgetUsd,
+    timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
+  if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
+  const deadline = startTime + admitted.timeoutMs;
+  if (deadline <= Date.now()) throw new ConsoleGatewayError("The triage deadline expired before reservation.", 403);
   spentTriageSessions.add(managed);
   const modelName = bounded.resolvedModel();
-  const deadline = Date.now() + 25_000;
   const cancellation = new AbortController();
-  const timeLimit = AbortSignal.timeout(25_000);
+  const timeLimit = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
   const callSignal = AbortSignal.any(signal ? [signal, cancellation.signal, timeLimit] : [cancellation.signal, timeLimit]);
   managed.sourceReviewAbort = cancellation;
   try {
@@ -167,13 +175,56 @@ export async function scoreConsoleSourceBatches(
       } catch { return incomplete; }
     }
     const model = directTriageModel({}, modelName, deadline, async () => bounded, undefined, callSignal);
-    const result = await triageUnits({
-      units, folder: workspacePath, min, skipHighRisk,
-      leads, model, modelName, budgetUsd, signal: callSignal, deadline, readSource,
+    const score = (budget: number) => triageUnits({
+      units, folder: workspacePath, min, skipHighRisk, requireUsageReceipt: true,
+      leads, model, modelName, budgetUsd: budget, signal: callSignal, deadline, readSource,
     });
+    const batchId = request.data.attachedBatchId;
+    const result = batchId && units.length && !callSignal.aborted
+      ? await scoreWithBatchReservation({
+        dbPath: options.dbPath, id: managed.savedId ?? managed.id, workspacePath, head, base, batchId,
+        capUsd: admitted.scanCapUsd ?? Infinity, budgetUsd: admitted.budget, score,
+      })
+      : await score(admitted.budget);
     if (!current()) throw new ConsoleGatewayError("The engine workspace changed during triage.", 409);
     return result;
   } finally {
     if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;
   }
+}
+
+async function scoreWithBatchReservation(input: {
+  dbPath?: string; id: string; workspacePath: string; head: string; base?: string; batchId: string;
+  capUsd: number; budgetUsd: number; score: (budget: number) => ReturnType<typeof triageUnits>;
+}) {
+  const { dbPath, id, workspacePath, head, base, batchId, capUsd, budgetUsd, score } = input;
+  const key = attachedSourceBatchKey(workspacePath, head, base, batchId);
+  const triageId = `triage-${createHash("sha256").update(id).digest("hex")}`;
+  const scanId = attachedPinnedSourceScanId(triageId);
+  const ledger = new CoverageLedger(dbPath);
+  try {
+    const claim = ledger.transaction(() => {
+      if (ledger.getScan(scanId)) throw new ConsoleGatewayError("This session has already reserved bounded inference.", 409);
+      const budget = Math.min(budgetUsd, capUsd - ledger.attachedBatchExposureUsd(key));
+      if (budget <= 0) throw new ConsoleGatewayError("The engine's batch budget is exhausted or reserved.", 403);
+      ledger.createScan({ attachedSessionId: triageId, attachedBatchKey: key, folder: workspacePath, label: "Batch triage",
+        gitHead: head, gitBase: base, batchSize: 1, budgetUsd: budget, executionMode: "pinned-source" },
+      [{ id: "triage", path: ".", kind: "other", batch: 0 }]);
+      const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
+        scanId, gitHead: head, batch: 0, maxBudgetUsd: budget, requirePinnedMode: true,
+      });
+      if (!claim) throw new ConsoleGatewayError("The engine could not reserve the triage budget.", 403);
+      return claim;
+    });
+    const result = await score(claim.budgetShareUsd);
+    if (result.ok || !result.usageUnconfirmed) {
+      ledger.transaction(() => {
+        ledger.addSpend(scanId, result.spentUsd);
+        ledger.settleClaimed(scanId, claim.leaseId, claim.units.map(unit => unit.unitId), { status: "skipped", reason: "triage settled" });
+        ledger.closeLease(claim.leaseId, "completed", Date.now());
+        ledger.setStatus(scanId, "completed");
+      });
+    }
+    return result;
+  } finally { ledger.close(); }
 }

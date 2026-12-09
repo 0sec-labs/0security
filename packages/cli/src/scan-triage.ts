@@ -231,7 +231,7 @@ export interface TriageDecision { unitId: string; kind: string; path: string; st
 
 export type TriageResult =
   | { ok: true; decisions: TriageDecision[]; spentUsd: number; calls: number; budgetStopped: boolean }
-  | { ok: false; reason: string; spentUsd: number; calls: number };
+  | { ok: false; reason: string; spentUsd: number; calls: number; usageUnconfirmed?: true };
 
 export interface TriageInput {
   units: readonly InventoryUnit[];
@@ -243,6 +243,7 @@ export interface TriageInput {
   budgetUsd: number;
   skipHighRisk: boolean;
   batchUnits?: number;
+  requireUsageReceipt?: boolean;
   readSource?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
   signal?: AbortSignal;
   /** Epoch milliseconds after which no call is started: the scan's own time limit also bounds triage. Units not scored are kept. */
@@ -292,11 +293,19 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     const group = slice.slice(0, fit);
     from += fit - size;
     calls++;
+    const unconfirmed = (): TriageResult => ({
+      ok: false, reason: "the triage provider did not return a usable usage receipt", spentUsd: spent, calls, usageUnconfirmed: true,
+    });
     let reply: TriageReply;
     try { reply = await input.model(promptFromTexts(texts.slice(0, fit)), remaining, maxOutputTokens(fit)); }
-    catch (error) { return { ok: false, reason: `the model call failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), spentUsd: spent, calls }; }
-    // A reply that reports no usage is charged its worst case, never zero.
-    spent += reply.costUsd ?? await worst(fit);
+    catch (error) {
+      if (input.requireUsageReceipt) return unconfirmed();
+      return { ok: false, reason: `the model call failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), spentUsd: spent, calls };
+    }
+    const cost = reply.costUsd;
+    if (input.requireUsageReceipt && (cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > remaining)) return unconfirmed();
+    // Local triage can retain the conservative estimate when a provider omits usage.
+    spent += cost ?? await worst(fit);
     if (input.signal?.aborted) return cancelled();
     if (reply.refused) return { ok: false, reason: "the model provider refused the triage request", spentUsd: spent, calls };
     if (reply.error) return { ok: false, reason: reply.error.slice(0, 240), spentUsd: spent, calls };

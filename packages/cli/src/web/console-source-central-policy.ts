@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { UNTRUSTED_GIT_BASE_CONFIG, type ConsoleRuntime } from "@0/engine";
@@ -43,3 +44,7 @@ export async function applyEngineSourcePolicy(input: {
   }
 }
 
+
+export function attachedSourceBatchKey(workspace: string, head: string, base: string | undefined, batchId: string): string {
+  return createHash("sha256").update(JSON.stringify([workspace, head, base, batchId])).digest("hex");
+}

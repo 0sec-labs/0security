@@ -660,6 +660,28 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("settles signed batch triage only when provider usage is confirmed (%s)", async metered => {
+    const { managed, request, fetch, workspacePath, head } = fixture({ costCeilingUsd: 0.1 });
+    const host = jobHost();
+    host.options.homeDir = dirname(host.options.dbPath!);
+    host.options.sourceReviewWorkspace = workspacePath;
+    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 } });
+    const attachedBatchId = "scan-1234abcd";
+    const input = {
+      selection: { version: 1, mode: "on", batchSize: 1, sharedBatchBudget: true, files: ["review.ts"] },
+      head, attachedBatchId, budgetUsd: 0.1, min: 0, skipHighRisk: false,
+    };
+    if (metered) fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":2}]'));
+    const result = await scoreConsoleSourceBatches(managed, input, host.options);
+    expect(result).toMatchObject(metered ? { ok: true, calls: 1 } : { ok: false, usageUnconfirmed: true, calls: 1 });
+    const review = { ...managed, id: "after-triage" };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const started = await startConsoleSourceReview(host, review, { ...request, attachedBatchId, attachedBatchMember: true });
+    expect(started.state).toBe(metered ? "running" : "blocked");
+    await review.turn;
+    expect(fetch).toHaveBeenCalledTimes(metered ? 2 : 1);
+  });
+
   it("scores the pinned engine source and returns only triage decisions", async () => {
     const { managed, fetch, workspacePath, head } = fixture();
     const selection = { version: 1, mode: "on", batchSize: 1, files: ["review.ts"] };

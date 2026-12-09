@@ -1,8 +1,8 @@
-import { applyEngineSourcePolicy } from "./console-source-central-policy.js";
+import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-source-central-policy.js";
 import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
-import { engineRulesDigest } from "../remote-batch-plan.js";
+import { attachedBatchId, engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
@@ -39,7 +39,7 @@ const requestSchema = z.object({
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   attachedBatchMember: z.literal(true).optional(),
-  attachedBatchId: z.string().regex(/^scan-[a-f0-9]{8}$/).optional(),
+  attachedBatchId: attachedBatchId.optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   engineRules: z.union([z.literal(true), engineRulesDigest]).optional(),
@@ -335,7 +335,7 @@ export async function prepareConsoleSourceReview(
     budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
   const batchBudget = request.attachedBatchId ? {
-    key: createHash("sha256").update(JSON.stringify([workspacePath, source.head, source.base, request.attachedBatchId])).digest("hex"),
+    key: attachedSourceBatchKey(workspacePath, source.head, source.base, request.attachedBatchId),
     capUsd: scanCapUsd ?? Infinity,
   } : undefined;
   assertRequestTime();

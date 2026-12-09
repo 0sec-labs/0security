@@ -40,9 +40,10 @@ export async function runRemoteWorkspaceBatches(input: {
   }
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   const route = `/api/console/sessions/${sessionId}`;
+  const sharedBatchBudget = await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY);
   const selection = {
     version: 1, batchSize, mode: forced ? "on" : "auto",
-    ...(await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY) ? { sharedBatchBudget: true } : {}), ...(paths ? { files: paths } : {}),
+    ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}), ...(paths ? { files: paths } : {}),
     ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
   };
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));
@@ -200,13 +201,14 @@ export async function runRemoteWorkspaceBatches(input: {
           accounting.reportedCalls = null;
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${triageRoute}/source-review/batch-triage`,
-            { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+            { selection, head: plan.head, base: plan.base, ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },
               } : {}) }, signal,
           ));
           if (interrupt.requested()) return true;
+          if (!triage.ok && triage.usageUnconfirmed) throw new Error(triage.reason);
           accounting.reportedSpendUsd = triage.spentUsd;
           accounting.reportedCalls = triage.calls;
           accounting.status = "failed";
