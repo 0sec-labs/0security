@@ -487,7 +487,12 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       sourceContext = { status: lessons.length ? "supplied" : "none", lessons: structuredClone(lessons) };
     };
     const requestTools = () => {
-      return filterWorkflowAgentTools(titleMetadataEnabled() && !conversationTitle ? [...toolCatalog.nativeTools, titleTool] : toolCatalog.nativeTools);
+      const tools = toolCatalog.nativeTools;
+      const coreSkill = toolCatalog.coreSkill;
+      const scopedSkill = defensiveReview && workflowLimitsTurnTools && coreSkill && isScopedReviewTool(coreSkill.name, config)
+        && !tools.some(tool => tool.name === coreSkill.name) ? [toNativeToolDef(coreSkill)] : [];
+      const title = titleMetadataEnabled() && !conversationTitle ? [titleTool] : [];
+      return filterWorkflowAgentTools([...tools, ...scopedSkill, ...title]);
     };
 
     // Checkpoint — already aborted before any work. Return immediately with the
@@ -913,7 +918,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         contextInputTokens: lastPlannerInputTokens || undefined,
         ...(conversationTitle ? { conversationTitle } : {}) };
     };
-    const { allowsWorkflowDraftRead, allowsWorkflowReads, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound } =
+    const { allowsWorkflowDraftRead, isLocalMcpMetadata, isPiReviewCatalog, piToolsForRound } =
       createPiReviewCatalog({ config, workflowLimitsTurnTools, webSearchEnabled, deferredDefinitions: () => toolCatalog.deferredDefinitions,
         requestTools, isTitleMetadata });
     if (canUsePiReviewTools && isPiReviewCatalog(reviewTools)) {
@@ -921,7 +926,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         signal, cancelledToolMessage, toolCallContractError, allowDraftTools: allowsWorkflowDraftRead,
         isTitleMetadata, recordTitle, isPiReviewCatalog, recoverDefensivePlanner, keepOutputCap, validToolCallIds, resultBlock,
         toolsForRound() {
-          if (config.mcpHost || config.workflowLifecycle?.readOnly || allowsWorkflowReads || allowsWorkflowDraftRead) refreshInjectedTools();
+          if (injectableToolsPresent) refreshInjectedTools();
           return piToolsForRound();
         },
         async beforeRequest() {

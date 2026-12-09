@@ -849,8 +849,9 @@ export class ToolExecutor {
     const registry = !isFolderSkill ? (packToolsOf(this.ctx) ?? deferredToolsOf(this.ctx)) : undefined;
     if (registry && skill.tools?.length) {
       const wanted = resolvePacks(skill.tools).tools;
-      const result = registry.load(wanted);
-      packNote = { tools_available_next_turn: result.loaded, ...(result.unknown.length ? { unavailable: result.unknown } : {}) };
+      const result = registry.load(wanted.filter(isWorkflowAgentToolAllowed));
+      const unavailable = [...result.unknown, ...wanted.filter(name => !isWorkflowAgentToolAllowed(name))];
+      packNote = { tools_available_next_turn: result.loaded, ...(unavailable.length ? { unavailable } : {}) };
     }
 
     return {
