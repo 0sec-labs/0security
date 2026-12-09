@@ -100,7 +100,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   accessibleProviders(): ApiProvider[] { return this.#impl.accessibleProviders(); }
   refreshConnection(env: NodeJS.ProcessEnv): void { this.#impl.refreshConnection(env); }
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics { return this.#impl.getConfigurationDiagnostics(); }
-  workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
+  workbenchCredentialResolver(): (signal?: AbortSignal) => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
   resolvedWireApi() { return this.#impl.resolvedWireApi(); }
   workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./providers/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {

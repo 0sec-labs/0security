@@ -101,14 +101,14 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
   let cached: { token: string; expiresAt: number } | undefined;
   let inflight: Promise<{ token: string; expiresAt: number }> | undefined;
 
-  async function request(url: URL, init: RequestInit, signal?: AbortSignal): Promise<TokenResponse> {
+  async function request(url: URL, init: RequestInit): Promise<TokenResponse> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const res = await doFetch(url, { ...init, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    const res = await doFetch(url, { ...init, redirect: "error", signal: timeout });
     if (!res.ok) throw new Error(`Entra ID token request failed with HTTP ${res.status}. Check the identity's access to the Azure OpenAI resource.`);
     return await res.json() as TokenResponse;
   }
 
-  async function fetchToken(signal?: AbortSignal): Promise<{ token: string; expiresAt: number }> {
+  async function fetchToken(): Promise<{ token: string; expiresAt: number }> {
     const source = azureEntraSource(env);
     let body: TokenResponse;
     try {
@@ -122,19 +122,19 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
           grant_type: "client_credentials",
         });
         const url = new URL(`${authorityOf(env)}/${encodeURIComponent(env.AZURE_TENANT_ID as string)}/oauth2/v2.0/token`);
-        body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form }, signal);
+        body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
       } else if (source === "managed-identity-endpoint") {
         const url = localEndpoint(env.IDENTITY_ENDPOINT as string, "IDENTITY_ENDPOINT");
         url.searchParams.set("api-version", "2019-08-01");
         url.searchParams.set("resource", SCOPE_RESOURCE);
         if (env.AZURE_CLIENT_ID) url.searchParams.set("client_id", env.AZURE_CLIENT_ID);
-        body = await request(url, { method: "GET", headers: { "X-IDENTITY-HEADER": env.IDENTITY_HEADER as string } }, signal);
+        body = await request(url, { method: "GET", headers: { "X-IDENTITY-HEADER": env.IDENTITY_HEADER as string } });
       } else {
         const url = new URL(IMDS_URL);
         url.searchParams.set("api-version", "2018-02-01");
         url.searchParams.set("resource", SCOPE_RESOURCE);
         if (env.AZURE_CLIENT_ID) url.searchParams.set("client_id", env.AZURE_CLIENT_ID);
-        body = await request(url, { method: "GET", headers: { Metadata: "true" } }, signal);
+        body = await request(url, { method: "GET", headers: { Metadata: "true" } });
       }
     } catch (error) {
       if (error instanceof Error && /^(?:Entra ID|AZURE_|IDENTITY_)/.test(error.message)) throw error;
@@ -148,12 +148,21 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
 
   return {
     async getToken(signal) {
+      signal?.throwIfAborted();
       if (cached && cached.expiresAt - EXPIRY_SKEW_MS > now()) return cached.token;
-      inflight ??= fetchToken(signal).then(
+      // The transport deadline owns the shared refresh. Each waiter can cancel independently.
+      const refresh = inflight ??= fetchToken().then(
         (value) => { cached = value; inflight = undefined; return value; },
         (error) => { inflight = undefined; throw error; },
       );
-      return (await inflight).token;
+      if (!signal) return (await refresh).token;
+      return new Promise<string>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+        refresh.then(value => resolve(value.token), reject)
+          .finally(() => signal.removeEventListener("abort", abort));
+      });
     },
   };
 }

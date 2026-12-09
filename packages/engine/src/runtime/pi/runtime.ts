@@ -371,7 +371,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     this.admissionCache.clear();
   }
 
-  workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> {
+  workbenchCredentialResolver(): (signal?: AbortSignal) => Promise<{ accessToken: string; accountId?: string }> {
     const route = this.route;
     const auth = route?.auth;
     // A relay owns no credential to broker onward.
@@ -382,7 +382,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (route && usesAzureEntra(route, this.env)) {
       assertAzureEntraEndpoint(route.rawBaseUrl);
       const tokens = this.entraTokens();
-      return async () => ({ accessToken: await tokens.getToken(), accountId: "entra" });
+      return async signal => ({ accessToken: await tokens.getToken(signal), accountId: "entra" });
     }
     if (route?.zeroProvider === "bedrock") throw new Error("Host workbench credential broker does not support bedrock; AWS credentials stay on the host SDK path");
     const apiKey = route?.apiKey;

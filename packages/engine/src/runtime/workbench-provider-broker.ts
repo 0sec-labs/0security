@@ -53,7 +53,7 @@ export interface WorkbenchProviderBrokerOptions {
   /** Host-selected exact models; guest requests cannot expand this list. */
   models: readonly string[];
   /** Host-only closure. Never serialize this or its result into admission. */
-  resolveCredentials: () => Promise<WorkbenchProviderCredentials>;
+  resolveCredentials: (signal?: AbortSignal) => Promise<WorkbenchProviderCredentials>;
   /**
    * Host-resolved upstream base (origin + optional path prefix). Required for
    * every provider except chatgpt-codex, whose endpoint is fixed.
@@ -519,7 +519,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
         let pinned: string | undefined;
         if (options.provider !== "chatgpt-codex" && resolveHost) pinned = await abortable(() => assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
-        const credentials = await abortable(() => options.resolveCredentials(), signal);
+        const credentials = await abortable(() => options.resolveCredentials(signal), signal);
         assertCredentialShape(credentials);
         signal.throwIfAborted();
         const upstream = await abortable(() => (options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {

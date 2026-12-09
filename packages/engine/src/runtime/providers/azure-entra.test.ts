@@ -83,6 +83,28 @@ describe("azure entra token provider", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])("cancels only the departing token waiter (first caller=%s)", async firstCaller => {
+    const caller = new AbortController();
+    const response = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValue(response.promise);
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    const first = provider.getToken(firstCaller ? caller.signal : undefined);
+    const second = provider.getToken(firstCaller ? undefined : caller.signal);
+    caller.abort();
+    await expect(firstCaller ? first : second).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    response.resolve(Response.json(ENTRA_BODY));
+    await expect(firstCaller ? second : first).resolves.toBe(ENTRA_BODY.access_token);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("does not start a token request for an already cancelled caller", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    await expect(provider.getToken(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("fails with a message that holds no response body or secret", async () => {
     const body = JSON.stringify({ error: "invalid_client", error_description: "AADSTS700024: leaked-detail" });
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(body, { status: 401 }));
