@@ -767,6 +767,7 @@ describe("bounded committed-source scan", () => {
           }))),
         } } as never;
       }
+      const head = plan.head;
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
       expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
       if (knownPath) expect(body).toMatchObject({ known: selection.paths.includes("a.ts") ? [expect.objectContaining({ path: "a.ts" })] : [] });
@@ -781,7 +782,7 @@ describe("bounded committed-source scan", () => {
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
       expect(reports.has(id)).toBe(true);
-      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["semgrep"], leads: 0 } } : {}) } } as never;
+      return { ...storedReport([]), sourceReview: { runner: "pi", head: plan.head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["semgrep"], leads: 0 } } : {}) } } as never;
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
@@ -820,6 +821,20 @@ describe("bounded committed-source scan", () => {
       await runScan(target, options({ ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" }), f.deps);
       expect(f.err).toContainEqual(expect.stringContaining("did not confirm every selected rescan unit"));
       expect(f.requests.filter(([, requestPath]) => requestPath.endsWith("/start"))).toHaveLength(3);
+      plan.batches[1]!.units[0]!.path = "b.ts";
+      plan.head = head === "a".repeat(40) ? "b".repeat(40) : "a".repeat(40);
+      const changed = { ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" };
+      await runScan(target, options(changed), f.deps);
+      expect(f.err).toContainEqual(expect.stringContaining("Pass --force to review the current revision"));
+      await runScan(target, options({ ...changed, force: true }), f.deps);
+      const updated = JSON.parse(String(f.out[4]));
+      expect(updated).toMatchObject({ status: "complete", costUsd: 0.01 });
+      const updatedLedger = new CoverageLedger(dbPath);
+      try {
+        expect(updatedLedger.getScan(updated.coverage.scanId)).toMatchObject({ gitHead: plan.head, executionMode: "pinned-source" });
+        expect(updatedLedger.rescanLink(updated.coverage.scanId)).toMatchObject({ previousScanId: report.coverage.scanId });
+      } finally { updatedLedger.close(); }
+      expect(f.requests.filter(([, requestPath]) => requestPath.endsWith("/start"))).toHaveLength(4);
     }
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
   });

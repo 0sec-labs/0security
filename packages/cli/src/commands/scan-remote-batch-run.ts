@@ -123,11 +123,15 @@ export async function runRemoteWorkspaceBatches(input: {
     const previous = rescan === "latest" || rescan === "" ? ledger.latestScan(target)
       : rescan ? ledger.getScan(rescan) ?? ledger.scanOfThread(rescan) : undefined;
     const priorKeySuffix = previous?.attachedSelectionKey?.slice(`remote-batches:${engine}`.length);
-    if (options.rescan !== undefined && (!previous || previous.folder !== target || previous.gitHead !== plan.head
+    if (options.rescan !== undefined && (!previous || previous.folder !== target
       || previous.gitBase !== plan.base || previous.executionMode !== "pinned-source"
       || !previous.attachedSelectionKey?.startsWith(`remote-batches:${engine}`)
       || !/^(?::[a-f0-9]{64})?(?::settings-v2:[a-f0-9]{64})?$/.test(priorKeySuffix ?? ""))) {
       throw new UsageError("Remote rescan requires a saved batch scan from the same engine, workspace, and pinned commit.");
+    }
+
+    if (previous && previous.gitHead !== plan.head && !options.force) {
+      throw new UsageError("Remote rescan requires the saved pinned commit. Pass --force to review the current revision if the engine can confirm every selected unit.");
     }
 
     let selectedUnitIds: string[] | undefined;
@@ -142,6 +146,9 @@ export async function runRemoteWorkspaceBatches(input: {
           || JSON.stringify([...(confirmed.files ?? [])].sort()) !== JSON.stringify([...(unit.files ?? [])].sort())) {
           throw new UsageError("The engine did not confirm every selected rescan unit at the pinned commit.");
         }
+      }
+      if (previous.gitHead !== plan.head) {
+        deps.err(`warning: rescanning scan ${previous.id} at a new engine revision (${previous.gitHead?.slice(0, 8) ?? "unknown"}, now ${plan.head.slice(0, 8)})`);
       }
       const ids = new Set(selected.map(unit => unit.unitId));
       if (selected.length < saved.length) selectedUnitIds = [...ids];
