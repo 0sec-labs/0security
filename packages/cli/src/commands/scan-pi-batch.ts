@@ -29,7 +29,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
-    || (options.rescan !== undefined && (options.computer || options.engineUrl)) || options.force
+    || options.force
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;

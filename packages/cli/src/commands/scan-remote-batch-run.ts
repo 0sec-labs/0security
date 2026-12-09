@@ -14,6 +14,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
+import { rescanPlan, selectRescanUnits } from "../scan-rescan.js";
 import { UsageError } from "./output.js";
 
 export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
@@ -25,7 +26,7 @@ export async function runRemoteWorkspaceBatches(input: {
 }): Promise<boolean> {
   const { target, paths, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
-  const forced = options.batches === "on" || options.resume !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0;
+  const forced = options.batches === "on" || options.resume !== undefined || options.rescan !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0;
   const plain = ["scan", "review", "policy-check", "pr-diff-review"].includes(options.skill);
   const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
   if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)
@@ -86,8 +87,42 @@ export async function runRemoteWorkspaceBatches(input: {
     if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
+    const rescan = options.rescan?.trim();
+    const previous = rescan === "latest" || rescan === "" ? ledger.latestScan(target)
+      : rescan ? ledger.getScan(rescan) ?? ledger.scanOfThread(rescan) : undefined;
+    const priorKeySuffix = previous?.attachedSelectionKey?.slice(`remote-batches:${engine}`.length);
+    if (options.rescan !== undefined && (!previous || previous.folder !== target || previous.gitHead !== plan.head
+      || previous.gitBase !== plan.base || previous.executionMode !== "pinned-source"
+      || !previous.attachedSelectionKey?.startsWith(`remote-batches:${engine}`)
+      || !/^(?::[a-f0-9]{64})?(?::settings-v2:[a-f0-9]{64})?$/.test(priorKeySuffix ?? ""))) {
+      throw new UsageError("Remote rescan requires a saved batch scan from the same engine, workspace, and pinned commit.");
+    }
+
+    let selectedUnitIds: string[] | undefined;
+    let batches = plan.batches;
+    if (previous) {
+      const saved = ledger.units(previous.id);
+      const selected = selectRescanUnits(saved, options.rescanUnits);
+      const byId = new Map(units.map(unit => [unit.id, unit]));
+      for (const unit of selected) {
+        const confirmed = byId.get(unit.unitId);
+        if (!confirmed || confirmed.path !== unit.path || confirmed.kind !== unit.kind || confirmed.startLine !== unit.startLine
+          || JSON.stringify([...(confirmed.files ?? [])].sort()) !== JSON.stringify([...(unit.files ?? [])].sort())) {
+          throw new UsageError("The engine did not confirm every selected rescan unit at the pinned commit.");
+        }
+      }
+      const ids = new Set(selected.map(unit => unit.unitId));
+      if (selected.length < saved.length) selectedUnitIds = [...ids];
+      batches = plan.batches.map(batch => ({ ...batch, units: batch.units.filter(unit => ids.has(unit.id)) }))
+        .filter(batch => batch.units.length > 0).map((batch, index) => ({ ...batch, index }));
+    }
     const scan = old ?? ledger.createScan({ folder: target, label: target, gitHead: plan.head, ...(plan.base ? { gitBase: plan.base } : {}),
-      attachedSelectionKey: key, batchSize, budgetUsd: budget, executionMode: "pinned-source" }, units);
+      attachedSelectionKey: key, batchSize, budgetUsd: budget, executionMode: "pinned-source" },
+    previous ? batches.flatMap(batch => batch.units.map(unit => ({ ...unit, batch: batch.index }))) : units);
+    if (previous) {
+      const record = rescanPlan(options, options.model ?? "provider default").rescanRecord!;
+      ledger.linkRescan({ scanId: scan.id, previousScanId: previous.id, unitIds: selectedUnitIds, ...record });
+    }
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
@@ -104,8 +139,8 @@ export async function runRemoteWorkspaceBatches(input: {
     }
     if (interrupt.requested()) return true;
     await client.request("POST", `${route}/delete`, {}).catch(() => undefined);
-    const batches = old ? pendingBatches(ledger.units(scan.id, "pending")) : plan.batches;
-    tail = await runner(ctx, { ledger, scan, batches, summaryText: plan.summary, resumed: Boolean(old) }, undefined, startedAt, budget);
+    if (old) batches = pendingBatches(ledger.units(scan.id, "pending"));
+    tail = await runner(ctx, { ledger, scan, batches, summaryText: plan.summary, resumed: Boolean(old), rescanOf: previous?.id }, undefined, startedAt, budget);
     return true;
   } finally {
     ledger.close();

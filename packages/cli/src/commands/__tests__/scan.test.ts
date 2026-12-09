@@ -549,7 +549,8 @@ describe("bounded committed-source scan", () => {
     const { head, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = vi.fn(async () => { throw new Error("No local checkout"); });
-    Object.assign(f.client, { attachedEngineId: async () => "remote-plan-engine",
+    let engineId = "remote-plan-engine";
+    Object.assign(f.client, { attachedEngineId: async () => engineId,
       supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1"].includes(id) });
     const rulesDigest = "a".repeat(64);
     const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
@@ -592,6 +593,26 @@ describe("bounded committed-source scan", () => {
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
+    if (!scoped && !explicitScanner) {
+      await runScan(target, options({ ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" }), f.deps);
+      expect(f.out[2], f.err.join("\n")).toBeDefined();
+      const rescan = JSON.parse(String(f.out[2]));
+      expect(rescan).toMatchObject({ status: "complete", costUsd: 0.01, coverage: { batches: { reviewed: 1, total: 1 } } });
+      expect([...reports.values()].at(-1)).toBe("b.ts");
+      const ledger = new CoverageLedger(dbPath);
+      try { expect(ledger.rescanLink(rescan.coverage.scanId)).toMatchObject({ previousScanId: report.coverage.scanId, unitIds: ["b.ts"] }); }
+      finally { ledger.close(); }
+      await runScan(target, options({ ...config, batches: "auto", resume: rescan.coverage.scanId }), f.deps);
+      expect(JSON.parse(String(f.out[3]))).toMatchObject({ status: "complete", costUsd: 0 });
+      engineId = "different-engine";
+      await runScan(target, options({ ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" }), f.deps);
+      expect(f.err).toContainEqual(expect.stringContaining("same engine, workspace, and pinned commit"));
+      engineId = "remote-plan-engine";
+      plan.batches[1]!.units[0]!.path = "different.ts";
+      await runScan(target, options({ ...config, batches: "auto", rescan: report.coverage.scanId, rescanUnits: "b.ts" }), f.deps);
+      expect(f.err).toContainEqual(expect.stringContaining("did not confirm every selected rescan unit"));
+      expect(f.requests.filter(([, requestPath]) => requestPath.endsWith("/start"))).toHaveLength(3);
+    }
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
   });
 
@@ -1086,6 +1107,17 @@ describe("bounded committed-source scan", () => {
     expect(f.requests).toHaveLength(requests);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0,
       ...(withCoverage ? { coverage: { rounds: { allowed: 2, used: selections.size } } } : {}) });
+    if (!custom && "concurrency" in scheduling && scheduling.concurrency === "2") {
+      await runScan(dir, options({ ...config, rescan: id, rescanUnits: "route-1.js" }), f.deps);
+      expect(f.out[2], f.err.join("\n")).toBeDefined();
+      const rescan = JSON.parse(String(f.out[2]));
+      expect(rescan).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 1, total: 1 } } });
+      expect([...selections.values()].at(-1)).toEqual(["route-1.js"]);
+      expect(localInference).not.toHaveBeenCalled();
+      const ledger = new CoverageLedger(dbPath);
+      try { expect(ledger.rescanLink(rescan.coverage.scanId)?.previousScanId).toBe(id); }
+      finally { ledger.close(); }
+    }
   });
 
   it.each([false, true])("settles a lost attached receipt only from the original engine and paths (partial=%s)", async partial => {
