@@ -60,6 +60,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   return responsesStream(`loopback-${requests}`, [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Compiled worker request completed" }] }], { input_tokens: 3, output_tokens: 2 });
 } });
 const sessions: HostConsoleSession[] = [];
+const failures: unknown[] = [];
 try {
   const selected = createNativeApiRuntime({ type: "api", timeout: 5000, provider: "openai", model: "gpt-native-fixture", env: {
     OPENAI_API_KEY: "synthetic-loopback-only", OPENAI_BASE_URL: `http://127.0.0.1:${server.port}/v1`, OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "",
@@ -102,10 +103,16 @@ try {
   assert.equal((await restored.send("Summarize the retained setting.")).stopReason, "end_turn");
   assert.deepEqual(approved, [readCommand]);
   assert.equal(scopedRound, 4);
-  console.log(JSON.stringify({ nativeWorker: "qualified", privateBootstrap: true, confirmedExit: true, databaseWritable: true,
-    restoredScopedRead: true, loopbackRequests: requests }));
+} catch (error) {
+  failures.push(error);
 } finally {
   const cleanup = await Promise.allSettled(sessions.map(session => session.cleanup()));
+  for (const result of cleanup) if (result.status === "rejected") failures.push(result.reason);
   server.stop(true); rmSync(root, { recursive: true, force: true });
-  assert(cleanup.every(result => result.status === "fulfilled"), "Native worker teardown was not confirmed");
 }
+if (failures.length) {
+  for (const failure of failures) console.error(failure);
+  throw new Error("Native worker qualification failed");
+}
+console.log(JSON.stringify({ nativeWorker: "qualified", privateBootstrap: true, confirmedExit: true, databaseWritable: true,
+    restoredScopedRead: true, loopbackRequests: requests }));
