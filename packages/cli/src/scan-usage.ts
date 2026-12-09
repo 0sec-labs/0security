@@ -31,11 +31,12 @@ export function batchTally(units: readonly { batch: number; status: string }[]):
 
 
 /** Scanner occurrences in the committed receipts, including batches loaded on resume. */
-export function batchPrepass(reports: readonly ScanReport[]): { prepass?: { tools: string[]; leads: number; batches: number } } {
+export function batchPrepass(reports: readonly ScanReport[]): Pick<NonNullable<ScanReport["coverage"]>, "prepass"> {
   const receipts = reports.flatMap(report => report.sourceReview?.prepass ? [report.sourceReview.prepass] : []);
   if (!receipts.length) return {};
   return { prepass: { tools: [...new Set(receipts.flatMap(receipt => receipt.tools))],
-    leads: receipts.reduce((count, receipt) => count + receipt.leads, 0), batches: receipts.length } };
+    leads: receipts.reduce((count, receipt) => count + receipt.leads, 0), batches: receipts.length,
+    ...(receipts.some(receipt => receipt.input === "worktree") ? { input: "worktree" as const } : {}) } };
 }
 
 /** Only complete receipts contribute to a policy pass. A verified failure survives partial coverage. */

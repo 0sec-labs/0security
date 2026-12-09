@@ -797,6 +797,45 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("validates the worktree after the repository-configured batch prepass (changed=%s)", async changed => {
+    const { dir, head, dbPath } = committed(2);
+    const path = join(dir, "route-0.js");
+    const original = readFileSync(path, "utf8");
+    const captured = original + "// Batched review fixture.\n";
+    writeFileSync(path, captured);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set(["route-0.js"]);
+    f.deps.gitHead = async () => head;
+    f.deps.prePass = vi.fn(async (folder, scanners, _rules, scanOptions) => {
+      expect(folder).toBe(dir);
+      expect(scanners).toEqual(["semgrep"]);
+      expect(scanOptions?.repoIgnores).toBe(true);
+      if (changed) writeFileSync(path, original + "// Changed while the scanner ran.\n");
+      return { tools: ["semgrep"], leads: [], total: 0 };
+    });
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      const file = input.source.files.find(entry => entry.path === "route-0.js");
+      if (file) expect(file.content).toBe(captured);
+      return { findings: [], reviewed: input.source.files.map(entry => entry.path), costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, batches: "on", batchSize: "1", repoIgnores: true, scanner: ["semgrep"] }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+    if (changed) {
+      expect(f.err).toContainEqual(expect.stringContaining("changed during the repository-configured prepass"));
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      const ledger = new CoverageLedger(dbPath);
+      try { expect(ledger.activeLeases(ledger.latestScan(dir)!.id)).toEqual([]); }
+      finally { ledger.close(); }
+    } else {
+      expect(f.deps.runPiSourceScan).toHaveBeenCalled();
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", coverage: {
+        pinnedWorktree: { head }, prepass: { input: "worktree", tools: ["semgrep"] },
+      } });
+    }
+  });
+
   it.each([true, false])("splits oversized worktree groups and resumes (entry points=%s)", async entryPoints => {
     const { dir, head, dbPath } = committed(2);
     const largeComment = "// " + "x".repeat(36_000) + "\n";

@@ -95,7 +95,7 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   batches: { total: number; reviewed: number; pending: number };
   pinnedDiff?: { base: string; head: string };
   pinnedWorktree?: { head: string; digest: string };
-  prepass?: { tools: readonly string[]; leads: number; batches: number };
+  prepass?: { tools: readonly string[]; leads: number; batches: number; input?: "worktree" };
   policyVerdicts?: Array<{ id: string; title: string; source: "org" | "policy"; verdict: CommittedPolicyVerdict["verdict"] | "incomplete"; evidence?: string; path?: string; line?: number; reviewedBatches: number; totalBatches: number }>;
   /** Current invocation only, including retries. Costs stay null when any attempted thread did not report cost. */
   batchRuns?: Array<{ batch: number; module?: string; owners?: string[]; attempts: number; durationMs: number; costUsd: number | null; threadIds: string[]; reviewedUnits: number; totalUnits: number; /** Helper threads this batch's thread started (spawn_agent). */ children?: number }>;

@@ -5,7 +5,7 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { rulePackDigests, tagCustomFindings } from "../scan-rules.js";
-import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
+import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { buildInventory, type Batch } from "@0/engine";
 import { inventoryOptions, matcherFlags } from "../inventory-options.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
@@ -38,18 +38,27 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
 }
 
 export async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
-  if (options.diff || options.engineUrl || options.computer || options.repoIgnores || options.batches === "off") return;
+  if (options.diff || options.engineUrl || options.computer || options.batches === "off") return;
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
   if (options.batches !== "on" && options.resume === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
   const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
   return pinWorktreeSource(folder, files, "batch");
 }
 
-export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource): Promise<void> {
+export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource, stage = "batch planning"): Promise<void> {
   const current = await pinWorktreeSource(folder, source.files.map(file => file.path), "batch");
   if (current?.head !== source.head || current.worktreeDigest !== source.worktreeDigest) {
-    throw new UsageError("The selected worktree files changed during batch planning. Retry the scan.");
+    throw new UsageError(`The selected worktree files changed during ${stage}. Retry the scan.`);
   }
+}
+
+export async function runWorktreeBatchPrepass(
+  folder: string, source: PinnedScanSource, repoIgnores: boolean, run: (folder: string) => Promise<PrePassLeads | undefined>,
+): Promise<PrePassLeads | undefined> {
+  if (!repoIgnores) return withPinnedPrepassSource(source, run);
+  const result = await run(folder);
+  await assertWorktreeBatchUnchanged(folder, source, "the repository-configured prepass");
+  return result;
 }
 
 export async function localPinnedBatchBase(folder: string, options: ScanOptions, scope: readonly string[] | undefined): Promise<string | undefined> {
@@ -184,7 +193,7 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, ...("worktreeDigest" in source && source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
+    sourceReview: { runner: "pi", head: source.head, ...("worktreeDigest" in source && source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0, ...(input.worktreeSource && options.repoIgnores ? { input: "worktree" as const } : {}) } } : {}) },
     fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: result.fileCoverage?.rounds ?? { allowed: coverageAllowed, used: coverageUsed } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
