@@ -381,7 +381,7 @@ it("windows a dense primary source when numbering pushes it over the context lim
 });
 
 it("counts numbered extra files against the shared source limit before dispatch", async () => {
-  const input = await fixture("example.js", false, "\n".repeat(4500));
+  const input = await fixture("example.js", false, "\n".repeat(12000));
   const { factory } = runtime();
   expect(await proposePiFix({ ...input, includeFile: ["additional.js"] }, factory)).toMatchObject({
     failed: true, error: expect.stringContaining("remaining Pi context limit"),
@@ -429,6 +429,31 @@ it("applies edits to the finding and one explicitly approved file in the disposa
   expect(executeNative).toHaveBeenCalledOnce();
   expect(await input.git(input.folder, ["status", "--porcelain=v1"])).toBe(" M additional.js\n M example.js\n");
   expect(await input.git(input.repo, ["status", "--porcelain=v1"])).toBe("");
+});
+
+it("uses expanded committed context for both approved files", async () => {
+  const extra = "const debug = true;\n" + "// supplemental configuration context\n".repeat(900);
+  const input = await fixture("example.js", false, extra);
+  const { factory, executeNative } = runtime(multiProposal);
+  expect(await proposePiFix({ ...input, includeFile: ["additional.js"] }, factory)).toMatchObject({ failed: false });
+  expect(executeNative).toHaveBeenCalledOnce();
+  expect(JSON.stringify(executeNative.mock.calls[0])).toContain("901: // supplemental configuration context");
+  expect(await input.git(input.folder, ["status", "--porcelain=v1"])).toBe(" M additional.js\n M example.js\n");
+  expect(await input.git(input.repo, ["status", "--porcelain=v1"])).toBe("");
+});
+
+it("refuses expanded remediation context when the connection has no verified window", async () => {
+  const input = await fixture("example.js", false, "// supplemental context\n".repeat(1300));
+  const { factory, executeNative } = runtime(multiProposal);
+  const unlisted = (() => ({
+    ...factory({ type: "api", timeout: 5000 }),
+    resolvedModel: () => "fixture-no-verified-context",
+  })) as typeof createNativeApiRuntime;
+  expect(await proposePiFix({ ...input, includeFile: ["additional.js"] }, unlisted)).toMatchObject({
+    failed: true, error: expect.stringContaining("verified context window"),
+  });
+  expect(executeNative).not.toHaveBeenCalled();
+  expect(await input.git(input.folder, ["status", "--porcelain=v1"])).toBe("");
 });
 
 it.each(["unapproved.js", "../outside.js", "example.js"])("rejects unauthorized or duplicate proposal path %s before applying any edit", async path => {

@@ -7,7 +7,8 @@ import { getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/
 import type { FixDeps, FindingToFix } from "./fix.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
-import { supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
+import { MAX_PINNED_SOURCE_BYTES } from "../scan-pinned-source.js";
+import { fitsVerifiedPiContext, supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
 import { isContainerOrProxyConfig, isJavaBuildFile } from "./review-config-paths.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
@@ -155,7 +156,7 @@ export async function proposePiFix(input: {
   if (input.expectedHead !== undefined && input.expectedHead !== head) {
     return refused("The worktree base changed after selecting the source file.");
   }
-  const primary = await capture(root, head, path, git, start === undefined ? MAX_SOURCE_BYTES : MAX_PRIMARY_FILE_BYTES);
+  const primary = await capture(root, head, path, git, start === undefined ? MAX_PINNED_SOURCE_BYTES : MAX_PRIMARY_FILE_BYTES);
   if (!primary) return refused("Pi needs unchanged committed text files with no symbolic links and within the file size limit.");
   const sources = new Map([[path, primary]]);
   const { lines } = primary;
@@ -167,15 +168,16 @@ export async function proposePiFix(input: {
   const latest = end === undefined ? lines.length : Math.min(lines.length, end + 8);
   const numberLines = (source: readonly string[], offset = 0) =>
     source.map((text, index) => `${offset + index + 1}: ${text}`).join("\n");
-  let numberedSource = primary.sourceBytes.length <= MAX_SOURCE_BYTES ? numberLines(lines) : undefined;
+  const primaryLimit = start === undefined ? MAX_PINNED_SOURCE_BYTES : MAX_SOURCE_BYTES;
+  let numberedSource = primary.sourceBytes.length <= primaryLimit ? numberLines(lines) : undefined;
   if (start !== undefined && (numberedSource === undefined || Buffer.byteLength(numberedSource) > MAX_SOURCE_BYTES)) {
     numberedSource = numberLines(lines.slice(earliest - 1, latest), earliest - 1);
   }
-  if (numberedSource === undefined || Buffer.byteLength(numberedSource) > MAX_SOURCE_BYTES) {
+  if (numberedSource === undefined || Buffer.byteLength(numberedSource) > primaryLimit) {
     return refused("The source window around the finding exceeds the Pi context limit.");
   }
   const context = [{ path, source: numberedSource }];
-  let remaining = MAX_SOURCE_BYTES - Buffer.byteLength(numberedSource);
+  let remaining = MAX_PINNED_SOURCE_BYTES - Buffer.byteLength(numberedSource);
   for (const sourcePath of includeFile) {
     const source = await capture(root, head, sourcePath, git, remaining);
     const numbered = source && numberLines(source.lines);
@@ -186,6 +188,7 @@ export async function proposePiFix(input: {
     context.push({ path: sourcePath, source: numbered });
     remaining -= Buffer.byteLength(numbered);
   }
+  const expandedContext = MAX_PINNED_SOURCE_BYTES - remaining > MAX_SOURCE_BYTES;
   const payload = JSON.stringify({
     finding: { title: finding.title.slice(0, 300), description: finding.description.slice(0, 2500), path, startLine: start, endLine: end,
       ...(finding.fixExplanation ? { fixExplanation: finding.fixExplanation.slice(0, 600) } : {}) },
@@ -244,6 +247,9 @@ export async function proposePiFix(input: {
     const priceCeiling = (inputCeiling * maximumInputRate + outputLimit * rates.output) / 1_000_000;
     const priorUsage = continuation ? measured : {};
     if (signal.aborted) return { ...interrupted(), ...priorUsage };
+    if (expandedContext && !fitsVerifiedPiContext(provider, resolvedModel, inputCeiling, outputLimit)) {
+      return { ...refused("The Pi proposal exceeds the selected model's verified context window."), ...priorUsage };
+    }
     if (priceCeiling > input.budget - measured.costUsd) {
       return { ...refused("The Pi proposal does not fit the supplied budget."), ...priorUsage, budgetExhausted: true };
     }

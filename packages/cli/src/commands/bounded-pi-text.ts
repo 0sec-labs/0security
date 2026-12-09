@@ -28,6 +28,11 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
     && !(provider === "deepseek" && wire === "anthropic_messages");
 }
 
+export function fitsVerifiedPiContext(providerId: string | undefined, modelId: string | undefined, inputCeiling: number, outputCeiling: number): boolean {
+  const context = resolveContextLimit({ modelId, providerId });
+  return Boolean(context && context.tokens >= inputCeiling + outputCeiling);
+}
+
 export async function runBoundedPiText(input: {
   model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number; requireContextFit?: boolean;
@@ -70,11 +75,8 @@ export async function runBoundedPiText(input: {
       || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens) return undefined;
   const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
-  if (input.requireContextFit) {
-    const context = resolveContextLimit({ modelId: model, providerId: provider });
-    if (!context || context.tokens < inputCeiling + output) {
-      return { costUsd: 0, tokens: 0, contextExceeded: true, error: `${input.label} exceeds the verified context window for ${model}.` };
-    }
+  if (input.requireContextFit && !fitsVerifiedPiContext(provider, model, inputCeiling, output)) {
+    return { costUsd: 0, tokens: 0, contextExceeded: true, error: `${input.label} exceeds the verified context window for ${model}.` };
   }
   const available = await runtime.isAvailable();
   if (signal.aborted) return cancelledBeforeDispatch();
