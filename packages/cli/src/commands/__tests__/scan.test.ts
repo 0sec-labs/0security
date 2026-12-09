@@ -298,6 +298,36 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
+  it("keeps an explicit pinned PR hotspot follow-up on Pi and settles both requests", async () => {
+    const { dir, base, dbPath, commit } = committed();
+    const content = "export function compareDigests(x, y) { return timingSafeEqual(x, y); }\n";
+    writeFileSync(join(dir, "app.js"), content);
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    const inference = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>()
+      .mockImplementationOnce(async ({ beforeDispatch, hotspots }) => {
+        expect(hotspots).toBeUndefined();
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        return { findings: [], reviewed: ["app.js"], costUsd: 0.02 };
+      })
+      .mockImplementationOnce(async ({ beforeDispatch, source, prDiff, hotspots }) => {
+        expect(source).toMatchObject({ head, base, files: [{ path: "app.js", content }] });
+        expect(prDiff).toMatchObject({ head, base, files: [{ path: "app.js" }] });
+        expect(hotspots).toEqual([expect.objectContaining({ file: "app.js", line: 1, name: "compareDigests" })]);
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+      });
+    f.deps.runPiSourceScan = inference;
+    await runScan(dir, options({ dbPath, budget: "0.1", timeout: "60", batches: "off", prepass: "off",
+      skill: "pr-diff-review", diff: base, coverageRounds: "1", hotspotFollowUp: true }), f.deps);
+    expect(inference).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ costUsd: 0.03, status: "complete",
+      sourceReview: { head, base, reviewed: 1 }, fileCoverage: { rounds: { allowed: 1, used: 1 } } });
+  });
+
   it.each(["recovered", "unmetered", "disabled"])("runs pinned PR coverage follow-ups only for the missed files (%s)", async mode => {
     const { dir, head, base, dbPath } = committed(1);
     const f = fakes(finishedSnapshot());

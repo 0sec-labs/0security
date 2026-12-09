@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import type { PrePassLeads, ScanReport } from "@0/engine/shared";
+import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { tagCustomFindings } from "../scan-rules.js";
@@ -15,13 +15,13 @@ import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prep
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
-import { reviewScopeFiles } from "../scan-review.js";
+import { reviewScopeFiles, ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
-import { continuePiSourceCoverage, retryPiSourceScan } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, followUpPiHotspots, retryPiSourceScan } from "./scan-pi-source.js";
 import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
 import { scrubFailureText } from "../scan-failure.js";
 import { scanTimeout } from "../scan-timeout.js";
@@ -68,8 +68,8 @@ export async function tryPiSourceReview(input: {
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
   if (!deps.runPiSourceScan || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
-    || options.resume || options.rescan || options.force || options.serveLedger || (options.hotspotFollowUp && coverageRounds(options) > 0)
-    || options.centralGuard || (options.known?.length && policies) || (steering.policies.length && !policies)
+    || options.resume || options.rescan || options.force || options.serveLedger
+    || (options.hotspotFollowUp && isPolicyReview) || options.centralGuard || (options.known?.length && policies) || (steering.policies.length && !policies)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -170,13 +170,16 @@ export async function tryPiSourceReview(input: {
     let coverageUsed = 0;
     const coverageAllowed = coverageRounds(options);
     const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
+    const hotspots = options.hotspotFollowUp && coverageAllowed > 0
+      ? source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
     const unitIds = source.files.map(file => file.path);
     const selectedPaths = new Set(unitIds);
     const folder = resolved.roots.at(-1) ?? resolved.folder;
     let interruptExitCode: number | undefined;
     let deadline = multiPassDeadline ?? Date.now() + timeoutMs;
-    const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
-      ...(paths ? { coverageFollowup: true } : {}),
+    const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>, focus?: readonly RiskyFunction[], targeted = false) => deps.runPiSourceScan!({
+      ...(paths && !targeted ? { coverageFollowup: true } : {}),
+      ...(focus?.length ? { hotspots: focus } : {}),
       source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
       ...(options.reasoning ? { reasoning: options.reasoning } : {}),
       ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
@@ -234,10 +237,24 @@ export async function tryPiSourceReview(input: {
         const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline, requireCompletePass: Boolean(policies?.length),
           signal: controller.signal, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
           run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
-            { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths),
+            { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths,
+            hotspots.length ? hotspots.filter(hotspot => paths.has(hotspot.file)) : undefined),
         });
         result = continued.result;
         coverageUsed = continued.rounds;
+      }
+      if (dispatched && result && !result.error && !result.costUnknown && result.costUsd !== undefined
+        && coverageUsed === 0 && hotspots.length && Date.now() + ROUND_MIN_SECONDS * 1000 <= deadline) {
+        const reserved = attempt.reservation?.claim.budgetShareUsd ?? budget;
+        const remaining = reserved - result.costUsd;
+        if (remaining >= Math.max(ROUND_BUDGET_FLOOR_USD, reserved * ROUND_BUDGET_SHARE)) {
+          const paths = new Set(hotspots.map(hotspot => hotspot.file));
+          const selection = { model: result.model ?? model, provider: result.provider ?? options.provider };
+          const followUp = await followUpPiHotspots({ first: { ...result, costUsd: result.costUsd }, remaining, deadline, signal: controller.signal,
+            run: beforeDispatch => run(remaining, beforeDispatch, selection, paths, hotspots, true),
+          });
+          if (followUp) { result = followUp; coverageUsed++; }
+        }
       }
     } catch (error) {
       if (!dispatched && !controller.signal.aborted) throw error;
