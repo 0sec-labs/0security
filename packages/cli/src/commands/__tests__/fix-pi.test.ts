@@ -791,3 +791,25 @@ it("validates an attached proposal against the client snapshot before applying i
   expect(result).toMatchObject({ failed: false, tokens: 240 });
   expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original.replace("console.log(info.apiToken);", proposal.replacement));
 });
+
+
+it.each(["operator cancellation", "deadline", "unresolved receipt"])("keeps attached usage without applying an interrupted proposal (%s)", async mode => {
+  const input = await fixture();
+  const { factory } = runtime();
+  const preview = await proposePiFix({ ...input, preview: true }, factory);
+  const cancellation = new AbortController();
+  const result = await proposePiFix({
+    ...input, timeoutMs: mode === "deadline" ? 20 : input.timeoutMs, signal: cancellation.signal,
+    requestProposal: async (_head, _digest, signal) => {
+      if (mode === "deadline") {
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      } else cancellation.abort();
+      return mode === "unresolved receipt" ? { failed: true, timedOut: false, budgetExhausted: false, costUnknown: true,
+        error: "Engine remediation response unavailable for session fixture." } : preview;
+    },
+  });
+  expect(result).toMatchObject({ failed: true, timedOut: mode === "deadline",
+    ...(mode === "unresolved receipt" ? { costUnknown: true, error: expect.stringContaining("session fixture") } : { tokens: 240, costUsd: preview.costUsd }) });
+  expect(result.proposal).toBeUndefined();
+  expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+});

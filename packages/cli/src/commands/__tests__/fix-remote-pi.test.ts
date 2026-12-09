@@ -16,17 +16,22 @@ const proposal = {
   sourceHead: head, proposal: { payloadDigest: digest, output: "{}" },
 };
 
-it.each(["automatic", "manual", "mismatch", "unresolved"])("recovers an attached fix without replaying inference (%s)", async mode => {
+it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved"])("recovers an attached fix without replaying inference (%s)", async mode => {
+  const cancellation = new AbortController();
+  const dispatched = mode === "automatic" || mode === "cancelled";
   const request = vi.fn(async (method: string, path: string) => {
     if (method === "GET" && mode === "unresolved") return { state: "unresolved" };
     if (method === "GET") return { state: "complete", workspace, findingId: mode === "mismatch" ? "f2" : "f1",
       head, payloadDigest: digest, proposal };
     if (path === "/api/console/sessions") return { session: { id: "receipt" } };
-    if (path.endsWith("/fix-proposal")) throw new Error("Disconnected after completion");
+    if (path.endsWith("/fix-proposal")) {
+      if (mode === "cancelled") cancellation.abort();
+      throw new Error("Disconnected after completion");
+    }
   });
   const dispose = vi.fn();
   const result = await proposeFixOnAttachedPi(async () => ({ request, dispose, supportsCapability: async () => true }),
-    workspace, input, head, digest, new AbortController().signal, mode === "automatic" ? undefined : "receipt");
+    workspace, input, head, digest, cancellation.signal, dispatched ? undefined : "receipt");
   if (mode === "mismatch") expect(result).toMatchObject({ failed: true, costUsd: 0 });
   else if (mode === "unresolved") expect(result).toMatchObject({ failed: true, costUnknown: true });
   else expect(result).toEqual(proposal);
@@ -34,6 +39,6 @@ it.each(["automatic", "manual", "mismatch", "unresolved"])("recovers an attached
     ["GET", "/api/console/saved/receipt/source-review/fix-status", undefined, expect.any(AbortSignal)],
   ]);
   expect(request.mock.calls.filter(([method, path]) => method === "POST" && path.endsWith("/fix-proposal")))
-    .toHaveLength(mode === "automatic" ? 1 : 0);
+    .toHaveLength(dispatched ? 1 : 0);
   expect(dispose).toHaveBeenCalledOnce();
 });

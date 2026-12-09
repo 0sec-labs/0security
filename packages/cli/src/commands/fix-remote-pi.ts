@@ -56,7 +56,7 @@ export async function proposeFixOnAttachedPi(
     dispatched = true;
     return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, payload.data, signal)).proposal;
   } catch (error) {
-    if (dispatched && id && client && !signal.aborted) {
+    if (dispatched && id && client) {
       try { return await recover(client, id, AbortSignal.timeout(2000)); }
       catch { /* A missing receipt never authorizes another proposal request. */ }
     }

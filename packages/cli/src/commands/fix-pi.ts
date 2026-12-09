@@ -216,6 +216,11 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     : await inferPiFix(input, system, payload, expandedContext, signal, interrupted, createRuntime);
   const { costUsd, tokens } = inference;
   const measured = { costUsd, tokens };
+  if (input.requestProposal && signal.aborted) {
+    const stopped = interrupted();
+    return { ...stopped, ...measured, ...(inference.costUnknown ? { costUnknown: true as const,
+      ...(inference.error ? { error: `${stopped.error} ${inference.error}` } : {}) } : {}) };
+  }
   if (inference.failed) return inference;
   if (signal.aborted) return { ...interrupted(), ...measured };
   if (inference.costUnknown || typeof costUsd !== "number" || !Number.isFinite(costUsd) || costUsd < 0 || costUsd > input.budget
