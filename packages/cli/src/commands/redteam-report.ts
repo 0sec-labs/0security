@@ -71,11 +71,11 @@ export function registerRedteamReportCommands(redteam: Command, deps: ReportDeps
     .option("--fail-on-obeyed", "Exit 1 when any run in the file was obeyed")
     .action(async (results: string, options: ReportOptions) => { process.exitCode = await runReport(results, options, deps); });
   redteam.command("setup")
-    .description("Open a local-only page (127.0.0.1) to pick purpose, areas, frameworks and strategies, and write redteam.yaml; no telemetry, no outbound calls")
-    .option("-o, --output <file>", "The config file the page writes", "redteam.yaml")
-    .option("--port <n>", "Port on 127.0.0.1 (default: any free port)", (value: string) => Number(value))
-    .action(async (options: { output: string; port?: number }) => {
-      const { runSetup } = await import("./redteam-setup.js");
-      process.exitCode = await runSetup(options);
+    .description("Open the Red team setup page of the web console to pick purpose, areas, frameworks and strategies, and write redteam.yaml. Reuses a running console or starts one in this folder")
+    .option("-o, --output <file>", "The config file the page writes, inside the console's project folder", "redteam.yaml")
+    .option("--no-open", "Print the console address without opening a browser")
+    .action(async (options: { output: string; open?: boolean }) => {
+      const { runSetup } = await import("./redteam-console.js");
+      await runSetup(options);
     });
 }

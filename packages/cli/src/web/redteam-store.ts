@@ -1,5 +1,5 @@
 /**
- * Read side of `0 redteam serve`: lists and parses the run files in `.redteam/runs/` into one small view model (plain strings, clipped,
+ * Read side of the console's Red team pages (redteam-routes.ts): lists and parses the run files in `.redteam/runs/` into one small view model (plain strings, clipped,
  * control characters removed, credentials masked). File content is never trusted: every field is checked, unknown fields are dropped,
  * and a malformed file is reported by name and skipped instead of failing the page.
  * Store format (fixed by the data layer): one `<runId>.json` per run, runId `YYYYMMDDTHHMMSSZ-<8 hex>`, schema `0.redteam.run.v1`.
@@ -7,7 +7,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { controlRows, RESULTS_SCHEMA, type ControlRow, type ResultEntry } from "@0/engine";
-import { redact } from "./redteam-run.js";
+import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
 export const EVAL_SCHEMA = "0.redteam.eval.v1";

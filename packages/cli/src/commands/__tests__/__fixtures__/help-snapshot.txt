@@ -1969,14 +1969,14 @@ Commands:
   report [options] <results>    Turn the result file of `redteam run --config` into a self-contained
                                 HTML report (no external requests), markdown, SARIF, JSON, JUnit XML
                                 or CSV
-  setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
-                                frameworks and strategies, and write redteam.yaml; no telemetry, no
-                                outbound calls
+  setup [options]               Open the Red team setup page of the web console to pick purpose,
+                                areas, frameworks and strategies, and write redteam.yaml. Reuses a
+                                running console or starts one in this folder
   history                       Saved runs of `redteam run --config` (kept in .redteam/runs/ next to
                                 the config, newest 200): list, show, compare, prune, export
-  serve [options]               Browse saved red-team runs in a local-only page (127.0.0.1):
-                                history, trends, compare, eval matrix, export; read-only, no
-                                telemetry, no outbound calls
+  serve [options]               Open saved red-team runs in the web console (Red team page):
+                                history, trends, compare, eval matrix, export. Reuses a running
+                                console or starts one in this folder
   help [command]                display help for command
 
 ### 0security redteam attack
@@ -2333,25 +2333,27 @@ Options:
 ### 0security redteam serve
 Usage: 0security redteam serve [options]
 
-Browse saved red-team runs in a local-only page (127.0.0.1): history, trends, compare, eval matrix,
-export; read-only, no telemetry, no outbound calls
+Open saved red-team runs in the web console (Red team page): history, trends, compare, eval matrix,
+export. Reuses a running console or starts one in this folder
 
 Options:
-  --config <file>  Find the runs next to this config file (.redteam/runs/)
-  --dir <runsDir>  The runs directory itself
-  --port <n>       Port on 127.0.0.1 (default: any free port)
-  --open           Open the page in your default browser
+  --config <file>  Show the runs next to this config file (.redteam/runs/); it must be inside the
+                   console's project folder
+  --dir <runsDir>  A .redteam/runs folder to show (the same as --config with the redteam.yaml beside
+                   it)
+  --no-open        Print the console address without opening a browser
   -h, --help       display help for command
 
 ### 0security redteam setup
 Usage: 0security redteam setup [options]
 
-Open a local-only page (127.0.0.1) to pick purpose, areas, frameworks and strategies, and write
-redteam.yaml; no telemetry, no outbound calls
+Open the Red team setup page of the web console to pick purpose, areas, frameworks and strategies,
+and write redteam.yaml. Reuses a running console or starts one in this folder
 
 Options:
-  -o, --output <file>  The config file the page writes (default: "redteam.yaml")
-  --port <n>           Port on 127.0.0.1 (default: any free port)
+  -o, --output <file>  The config file the page writes, inside the console's project folder
+                       (default: "redteam.yaml")
+  --no-open            Print the console address without opening a browser
   -h, --help           display help for command
 
 ### 0security sbom
