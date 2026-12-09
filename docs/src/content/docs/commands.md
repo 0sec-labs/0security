@@ -188,7 +188,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--fail-on <severity>` | — | Exit 1 when a finding is at or above this severity (critical, high, medium, low, info) |
 | `--passes <n>` | `1` | Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to 5 |
 | `--diff <ref>` | — | Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing |
-| `--only-files <list>` | — | Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume |
+| `--only-files <list>` | — | Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; repeat the same list when resuming a pinned batch, and do not combine it with --diff |
 | `--prepass-timeout <seconds>` | — | Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan |
 | `--use-engine-rules` | — | Use the engine operator’s configured rule pack with an explicit Semgrep or OpenGrep scanner on an engine-only checkout |
 | `--prepass <mode>` | `auto` | auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them |

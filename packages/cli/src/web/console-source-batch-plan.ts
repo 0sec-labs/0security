@@ -20,10 +20,14 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   }
   assertRemoteReviewPolicy(workspacePath, options);
   if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
-  const head = await cleanPinnedHead(workspacePath);
+  const requestDiff = parsed.data.diff;
+  const resolveDiff = () => requestDiff ? resolvePinnedSourceDiff(workspacePath, requestDiff.ref, {
+    allChanges: requestDiff.pr, allowUnrelatedChanges: true,
+  }) : undefined;
+  const diff = await resolveDiff();
+  if (requestDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve the pinned batch diff.", 409);
+  const head = diff?.head ?? await cleanPinnedHead(workspacePath);
   if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
-  const diff = parsed.data.diff ? await resolvePinnedSourceDiff(workspacePath, parsed.data.diff.ref, { allChanges: parsed.data.diff.pr }) : undefined;
-  if (parsed.data.diff && (!diff || diff.head !== head)) throw new ConsoleGatewayError("The engine could not resolve the pinned batch diff.", 409);
   if (diff && !diff.paths.length) return { mode: "single" as const };
   const files = diff?.paths ?? parsed.data.files;
   const reviewable = new Set(reviewScopeFiles(workspacePath, files));
@@ -37,7 +41,10 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
     return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path));
   })) throw new ConsoleGatewayError("The engine could not create a complete bounded plan for these source files.", 409);
-  if (head !== await cleanPinnedHead(workspacePath) || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
+  const currentDiff = await resolveDiff();
+  const sameRevision = diff ? currentDiff?.head === head && currentDiff.base === diff.base
+    : head === await cleanPinnedHead(workspacePath);
+  if (!sameRevision || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
   const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(inventory.summary), batches, ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });

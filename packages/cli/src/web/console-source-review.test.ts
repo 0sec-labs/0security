@@ -324,12 +324,17 @@ describe("durable server-owned bounded source review", () => {
     git("add", ".");
     git("commit", "-m", "add routes");
     const head = git("rev-parse", "HEAD");
+    writeFileSync(join(workspacePath, "draft.ts"), "export const draft = true;\n");
     const options = { sourceReviewWorkspace: workspacePath };
     const plan = await planConsoleSourceBatches(managed, { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } }, options);
     expect(plan).toMatchObject({ mode: "batched", base, head, batches: [{ index: 0 }, { index: 1 }] });
     const request = { version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: ["route-a.ts"] };
     await expect(preflightConsoleSourceReview(managed, request, options)).resolves.toMatchObject({ head, base, files: 1 });
     await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["review.ts"] }, options)).rejects.toMatchObject({ statusCode: 409 });
+    writeFileSync(join(workspacePath, "route-b.ts"), "app.get('/b', () => 'edited');\n");
+    await expect(planConsoleSourceBatches(managed, { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } }, options))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(preflightConsoleSourceReview(managed, request, options)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -457,6 +462,7 @@ describe("durable server-owned bounded source review", () => {
     git("add", "review.ts");
     git("commit", "-m", "change");
     const head = git("rev-parse", "HEAD");
+    writeFileSync(join(workspacePath, "draft.ts"), "export const draft = true;\n");
     const host = jobHost();
     host.options.sourceReviewWorkspace = workspacePath;
     const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: "HEAD^", pr } };

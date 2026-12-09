@@ -197,8 +197,8 @@ export async function prepareConsoleSourceReview(
   if (request.remoteScanners?.some(id => !(options.sourceReviewScanners ?? DEFAULT_SCANNERS).includes(id))) {
     throw new ConsoleGatewayError("The engine operator did not allow a requested static scanner.", 403);
   }
-  const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref) : undefined;
-  if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve the diff on a clean Git checkout.", 403);
+  const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref, { allowUnrelatedChanges: true }) : undefined;
+  if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve a committed diff with unchanged selected files.", 403);
   if (!ready() || options.signal?.aborted) throw notReady();
   if (diff && !diff.paths.length) throw new EmptyRemoteSourceDiff(diff.head, diff.base);
   const remoteScope = diff?.paths ?? remoteFiles;
@@ -231,9 +231,11 @@ export async function prepareConsoleSourceReview(
     if (remoteFiles) throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
     throw notReady();
   }
-  const batchDiff = request.remoteBatch && base ? await resolvePinnedSourceDiff(workspacePath, base) : undefined;
-  if (request.remoteBatch && base && (!batchDiff || batchDiff.base !== base || batchDiff.head !== head)) throw notReady();
-  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, { changedPaths: diff?.paths ?? batchDiff?.paths });
+  const explicitDiff = base ? await resolvePinnedSourceDiff(workspacePath, base, { allowUnrelatedChanges: true }) : undefined;
+  if (base && (!explicitDiff || explicitDiff.base !== base || explicitDiff.head !== head)) throw notReady();
+  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, {
+    changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
+  });
   const expectedHead = diff?.head ?? head;
   if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
 
