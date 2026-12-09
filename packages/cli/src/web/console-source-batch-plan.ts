@@ -1,10 +1,10 @@
 import { realpathSync } from "node:fs";
-import { buildInventory, inventorySummaryText, planBatches, type InventoryUnit } from "@0/engine";
+import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
 import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
 import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
-import { fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
-import { cleanPinnedHead, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
+import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
@@ -47,11 +47,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   } catch {
     throw new ConsoleGatewayError("The engine could not read the pinned batch source sizes.", 409);
   }
-  const fits = (units: readonly InventoryUnit[]) => {
-    const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
-    return paths.size <= MAX_PINNED_SOURCE_FILES
-      && [...paths].reduce((sum, path) => sum + (sizes.get(path) ?? Infinity), 0) <= MAX_PINNED_SOURCE_BYTES;
-  };
+  const fits = committedBatchFits(sizes);
   const currentDiff = await resolveDiff();
   const sameRevision = diff ? currentDiff?.head === head && currentDiff.base === diff.base
     : head === await cleanPinnedHead(workspacePath);

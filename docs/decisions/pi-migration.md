@@ -77,3 +77,5 @@ Engine-only batched scans can now triage through the engine's selected model. Th
 A second live engine-only rehearsal used Foxguard and GPT-6 Luna with a triage threshold of 3. Both units scored below the threshold. Triage kept both high-risk entry points, and the engine completed both reviews. A regression fixture separately verifies protection for an ordinary unit with a scanner lead and confirms that a failed prepass prevents score-based skips.
 
 A live engine-only rehearsal selected GPT-6 Luna for triage and GPT-6 Sol for review. Luna scored two units in one call under the separate $0.03 cap. Both review receipts recorded Sol and the CLI reported $0.006234 in review spend.
+
+Local and mirrored scans of committed files use the same pinned source sizing as engine-only planning. Auto mode sends individually bounded files through multiple Pi requests when the selection exceeds one request. A packaged Linux ARM64 run reviewed two 36 KiB files in two GPT-6 Luna batches. Resume retained both reviews and recorded zero additional spend.

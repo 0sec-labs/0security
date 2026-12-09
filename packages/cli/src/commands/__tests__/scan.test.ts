@@ -1173,6 +1173,40 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("automatically splits a committed source selection that exceeds the Pi byte limit", async () => {
+    const { dir, dbPath } = committed();
+    const files = ["large-a.js", "large-b.js"];
+    for (const file of files) {
+      writeFileSync(join(dir, file), `export const message = "${"a".repeat(36 * 1024)}";\n`);
+    }
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com",
+      "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    git("add", ".");
+    git("commit", "-m", "large source files");
+    const head = git("rev-parse", "HEAD");
+    const selection = join(folder(), "files.txt");
+    writeFileSync(selection, files.join("\n"));
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    const calls: string[][] = [];
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(beforeDispatch?.(0.03)).toBe(true);
+      const reviewed = source.files.map(file => file.path);
+      calls.push(reviewed);
+      return { findings: [], reviewed, costUsd: 0.01 };
+    });
+    const config = { dbPath, onlyFiles: selection, prepass: "off", batches: "auto" };
+    await runScan(dir, options(config), f.deps);
+    const first = JSON.parse(String(f.out[0]));
+    expect(first).toMatchObject({ status: "complete", coverage: { batches: { total: 2, reviewed: 2 } } });
+    expect(calls).toEqual(files.map(file => [file]));
+    await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(calls).toHaveLength(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("rescans selected source units through Pi and retains linked findings (dirty=%s)", async dirty => {
     const { dir, head, dbPath } = committed(2);
     const f = fakes(finishedSnapshot(), []);

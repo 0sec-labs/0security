@@ -10,7 +10,7 @@ import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
 import { unitFromLedger } from "./scan-batches.js";
-import { fitsPinnedInferenceSource, type PinnedScanSource } from "./scan-pinned-source.js";
+import { fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, type PinnedScanSource } from "./scan-pinned-source.js";
 import { selectRescanUnits } from "./scan-rescan.js";
 
 export const DEFAULT_BATCH_SIZE = 8;
@@ -112,6 +112,25 @@ function worktreeBatchFits(source: PinnedScanSource): (units: readonly Inventory
   };
 }
 
+export function committedBatchFits(sizes: ReadonlyMap<string, number>): (units: readonly InventoryUnit[]) => boolean {
+  return units => {
+    const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+    return paths.size <= MAX_PINNED_SOURCE_FILES
+      && [...paths].reduce((sum, path) => sum + (sizes.get(path) ?? Infinity), 0) <= MAX_PINNED_SOURCE_BYTES;
+  };
+}
+
+async function batchFits(input: PlanInput, head: string | undefined, units: readonly InventoryUnit[]) {
+  if (input.worktreeSource) return worktreeBatchFits(input.worktreeSource);
+  if (!input.pinnedSource || input.pinnedManifestPaths || !head) return;
+  const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+  if (!paths.size) return;
+  const sizes = await pinnedCommitFileSizes(input.folder, head, paths).catch(() => undefined);
+  // Preserve the existing admission path when the commit cannot supply individually bounded files.
+  if (!sizes || sizes.size !== paths.size || [...sizes.values()].some(size => size > MAX_PINNED_SOURCE_BYTES)) return;
+  return committedBatchFits(sizes);
+}
+
 function partitionPinnedItems<T>(items: readonly T[], fits: (items: readonly T[]) => boolean): T[][] {
   const partitions: T[][] = [];
   let group: T[] = [];
@@ -170,9 +189,10 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       throw new UsageError("The selected batches do not match the pinned source snapshot.");
     }
   }
-  const inventory = input.worktreeSource ? fitPinnedInventory(discovered, worktreeBatchFits(input.worktreeSource)) : discovered;
-  const summaryText = inventorySummaryText(inventory.summary);
   const head = await input.gitHead(input.folder);
+  const fits = !resuming || input.worktreeSource ? await batchFits(input, head, discovered.units) : undefined;
+  const inventory = fits ? fitPinnedInventory(discovered, fits) : discovered;
+  const summaryText = inventorySummaryText(inventory.summary);
 
   if (resuming) {
     const ledger = input.openLedger(input.dbPath);
@@ -213,14 +233,14 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
     } catch (error) { ledger.close(); throw error; }
   }
 
-  if (input.mode === "auto" && !shouldBatch(inventory, input.batchSize)) return undefined;
+  if (input.mode === "auto" && !shouldBatch(inventory, input.batchSize) && (!fits || fits(inventory.units))) return undefined;
   if (!inventory.units.length) return undefined;
   if (input.pinnedSource && input.scope) {
     const plannedFiles = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
     if (input.scope.some(file => !plannedFiles.has(file))) throw new UsageError("The pinned scan could not plan every file in the selected scope.");
   }
   const planned = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
-  const batches = splitPinnedBatches(planned, input.worktreeSource && worktreeBatchFits(input.worktreeSource));
+  const batches = splitPinnedBatches(planned, fits);
   const batchOf = new Map<string, number>();
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);
@@ -274,8 +294,9 @@ async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOf
       : inventory.units.flatMap(unit => unit.files ?? [unit.path]));
     const pinned = input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
       && units.every(unit => (unit.files ?? [unit.path]).every(path => available.has(path)));
+    const fits = pinned ? await batchFits(input, head, units) : undefined;
     const planned = planBatches(units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
-    const batches = splitPinnedBatches(planned, pinned && input.worktreeSource ? worktreeBatchFits(input.worktreeSource) : undefined);
+    const batches = splitPinnedBatches(planned, fits);
     const batchOf = new Map<string, number>();
     for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
     const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd,
