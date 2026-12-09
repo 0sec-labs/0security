@@ -7,7 +7,21 @@ it("does not start remote inference after the scan deadline", async () => {
   const request = vi.fn<ConsoleClient["request"]>();
   const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
   const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
-  await expect(tryAttachedSourceReview(client, "session", { deps, deadline: 0 }, 1)).resolves.toMatchObject({ timedOut: true });
+  await expect(tryAttachedSourceReview(client, "session", { deps, deadline: 0 }, 1)).resolves.toMatchObject({ timedOut: true, costUsd: 0 });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("reports zero spend when cancellation arrives during capability admission", async () => {
+  const controller = new AbortController();
+  const request = vi.fn<ConsoleClient["request"]>();
+  const client: ConsoleClient = { request, supportsCapability: async () => {
+    controller.abort();
+    return true;
+  }, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
+  const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 },
+    1, { signal: controller.signal });
+  expect(result).toMatchObject({ interrupted: true, costUsd: 0, done: { usage: { costUsd: 0 } } });
   expect(request).not.toHaveBeenCalled();
 });
 

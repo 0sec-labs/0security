@@ -76,7 +76,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     }
     let declined = false;
     const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
-      selection, coverageFollowups, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
+      signal, selection, coverageFollowups, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
       ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
     });
     if (declined) return refused("The engine declined the pinned batch before inference.");

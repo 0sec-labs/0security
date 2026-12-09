@@ -30,7 +30,7 @@ export const SCANNER_LEADS_CAPABILITY = "source-review-scanner-leads-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
 interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
-interface SourceRequestOptions { retryOnce?: boolean; coverageFollowups?: number; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
+interface SourceRequestOptions { signal?: AbortSignal; retryOnce?: boolean; coverageFollowups?: number; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
   if (selection.diff) return REMOTE_DIFF_CAPABILITY;
@@ -116,7 +116,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { signal: dispatchSignal, retryOnce, coverageFollowups, selection, remoteWorkspace, repositoryContext, context, policies, remoteBatch, remoteBatchPr, remoteBatchPrepass, pinnedPrepass, remoteScanners, engineRules, scannerLeads, inferenceCapUsd, onDefinitiveIneligible }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   if (engineRules && !await client.supportsCapability?.(ENGINE_RULES_CAPABILITY)) return;
@@ -128,32 +128,35 @@ export async function tryAttachedSourceReview(
   if (remoteWorkspace?.repositoryContext && !await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
+  const isInterrupted = () => dispatchSignal?.aborted === true || ctx.interrupt?.requested() === true;
+  let startSent = false;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
     const cancelling = action === "cancel";
     const remaining = Math.floor(ctx.deadline - Date.now());
-    if (!cancelling && (remaining <= 0 || ctx.interrupt?.requested())) return undefined;
+    if (!cancelling && (remaining <= 0 || isInterrupted())) return undefined;
     const timeout = AbortSignal.timeout(cancelling ? 5_000 : Math.min(30_000, remaining));
     const interrupt = new AbortController();
     const watch = !cancelling && ctx.interrupt ? setInterval(() => {
       if (ctx.interrupt?.requested()) interrupt.abort();
     }, 25) : undefined;
     try {
-      const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
+      const signals = [timeout, ...(watch ? [interrupt.signal] : []), ...(!cancelling && dispatchSignal ? [dispatchSignal] : [])];
+      const signal = signals.length === 1 ? timeout : AbortSignal.any(signals);
+      if (action === "start") startSent = true;
       const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(retryOnce ? { retryOnce: true } : {}), ...(coverageFollowups ? { coverageFollowups } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(remoteBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(repositoryContext ? { repositoryContext } : {}), ...((remoteBatchPrepass || pinnedPrepass) ? { remotePrepass: true } : {}), ...(inferenceCapUsd !== undefined ? { inferenceCapUsd } : {}), ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
   };
-  const initiallyInterrupted = ctx.interrupt?.requested() === true;
-  const initiallyTimedOut = Date.now() >= ctx.deadline;
-  if (initiallyInterrupted || initiallyTimedOut) {
+  let state = await request("start");
+  if (!startSent) {
     return {
-      threadId: id, stored: emptyStoredReport(startedAt), done: { session: {}, usage: {}, failed: false, claimBlocked: false },
-      budgetExhausted: false, timedOut: initiallyTimedOut, batchTimedOut: false, interrupted: initiallyInterrupted,
+      threadId: id, stored: emptyStoredReport(startedAt),
+      done: { session: {}, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 }, failed: false, claimBlocked: false },
+      costUsd: 0, budgetExhausted: false, timedOut: ctx.deadline - Date.now() < 1, batchTimedOut: false, interrupted: isInterrupted(),
       toolCalls: "", files: { expected: [], unopened: [], rounds: 0 }, children: [],
     };
   }
-  let state = await request("start");
   if (state?.state === "ineligible") { onDefinitiveIneligible?.(); return; }
   if (state?.state === "empty" && remoteWorkspace?.diff && state.head && state.base) {
     return {
@@ -168,7 +171,7 @@ export async function tryAttachedSourceReview(
   let cancelled = false;
   let failures = 0;
   while (state?.state !== "complete" && state?.state !== "unresolved" && state?.state !== "blocked" && state?.state !== "empty") {
-    if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) {
+    if (isInterrupted() || Date.now() >= ctx.deadline) {
       state = await request("cancel");
       cancelled = true;
       break;
@@ -179,7 +182,7 @@ export async function tryAttachedSourceReview(
     state = await request("status");
     if (state?.state === "ineligible") break;
   }
-  const operatorInterrupted = ctx.interrupt?.requested() === true;
+  const operatorInterrupted = isInterrupted();
   const report = state?.state === "complete" && state.reportId
     ? await ctx.deps.loadReport(client, state.reportId).catch(() => undefined) : undefined;
   const timedOut = Boolean(state?.timedOut || report?.scanStatus === "timed_out" || (cancelled && !operatorInterrupted));
