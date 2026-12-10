@@ -4043,7 +4043,11 @@ it("schedules an explicitly exposed tool catalog lookup through the Pi loop", as
   } finally { scheduler.mockRestore(); await session.cleanup(); }
 });
 
-it.each([false, true])("rejects duplicate calls before dispatch in a general Pi review (restored=%s)", async restored => {
+it.each([
+  { case: "duplicate in a single round", restored: false, blank: false },
+  { case: "reused after restore", restored: true, blank: false },
+  { case: "blank after restore", restored: true, blank: true },
+])("rejects invalid calls before dispatch in a general Pi review ($case)", async ({ restored, blank }) => {
   const call = { type: "tool_use" as const, id: "catalog-call", name: "load_skill", input: {} };
   const catalogRound = { content: [call], stopReason: "tool_use" as const, durationMs: 1 };
   const config = { role: "review" as const, refineObjective: false, skillDiscoveryOptions: { homeDir: null } };
@@ -4051,7 +4055,8 @@ it.each([false, true])("rejects duplicate calls before dispatch in a general Pi 
   const dispatch = vi.fn();
   try {
     if (restored) await original.send("List the skills.");
-    const runtime = new ScriptedRuntime([{ ...catalogRound, content: restored ? [call] : [call, call],
+    const content = blank ? [{ ...call, id: " \t " }] : restored ? [call] : [call, call];
+    const runtime = new ScriptedRuntime([{ ...catalogRound, content,
       usage: { inputTokens: 60, outputTokens: 10 } }]);
     const session = createConsoleSession({ ...config, runtime, ...(restored ? { initialCheckpoint: original.exportCheckpoint() } : {}) });
     try {
@@ -4060,8 +4065,8 @@ it.each([false, true])("rejects duplicate calls before dispatch in a general Pi 
         usage: { inputTokens: 60, outputTokens: 10 }, toolCalls: [] });
       expect(dispatch).not.toHaveBeenCalled();
       const blocks = session.exportCheckpoint().messages.flatMap(message => message.content);
-      expect(blocks.filter(block => block.type === "tool_use" && block.id === call.id)).toHaveLength(restored ? 1 : 0);
-      expect(blocks.filter(block => block.type === "tool_result" && block.tool_use_id === call.id)).toHaveLength(restored ? 1 : 0);
+      expect(blocks.filter(block => block.type === "tool_use")).toHaveLength(restored ? 1 : 0);
+      expect(blocks.filter(block => block.type === "tool_result")).toHaveLength(restored ? 1 : 0);
     } finally { await session.cleanup(); }
   } finally { await original.cleanup(); }
 });
