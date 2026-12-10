@@ -455,7 +455,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
     return structuredClone({
       config, env, provider: route.zeroProvider as ApiProvider, apiKey: route.apiKey, baseUrl: route.rawBaseUrl, model: route.model,
-      wireApi: wireOfRoute(route),
+      wireApi: wireOfRoute(route), connectionWireApi: route.connWireApi,
       reasoningEffort: this.reasoningEffort ?? route.configuredEffort, azureConfig: parseCodexAzureConfig(this.env),
       ...(this.config.serverCompactionTokens !== undefined ? { serverCompactionTokens: Math.max(1000, this.config.serverCompactionTokens) } : {}),
       ...(route.auth?.kind === "codex" ? { codexAuthState: codexAuthState as PrivateWorkerRuntimeBinding["codexAuthState"] } : {}),
@@ -469,11 +469,12 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   static fromPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options: PiAiRuntimeOptions = {}): PiAiRuntime {
     const sealed = structuredClone(binding);
     if ((sealed.runtimeKind !== undefined && sealed.runtimeKind !== "pi-ai" && sealed.runtimeKind !== "legacy") || !/^ses_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(sealed.opencodeConversationId) || !sealed.identity
+      || (sealed.connectionWireApi !== undefined && typeof sealed.connectionWireApi !== "string")
       || sealed.config.type !== "api" || sealed.config.model !== sealed.model || sealed.config.provider !== sealed.provider || !Number.isFinite(sealed.config.timeout) || sealed.config.timeout <= 0) {
       throw new Error("Invalid host worker runtime binding.");
     }
     const route = buildPiRoute(sealed.provider, {
-      apiKey: sealed.apiKey, baseUrl: sealed.baseUrl, wireApi: sealed.wireApi,
+      apiKey: sealed.apiKey, baseUrl: sealed.baseUrl, wireApi: sealed.connectionWireApi ?? sealed.wireApi,
       // The captured OAuth state is carried as-is (no discovery); a worker refreshes it itself.
       ...(sealed.codexAuthState ? { auth: { kind: "codex" as const, state: { ...sealed.codexAuthState } } } : {}),
       ...(sealed.reasoningEffort ? { reasoningEffort: sealed.reasoningEffort } : {}),

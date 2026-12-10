@@ -12,6 +12,8 @@ export interface PrivateWorkerRuntimeBinding {
   baseUrl: string;
   model: string;
   wireApi: WireApi;
+  /** Configured wire before applying model-specific routing. Older bindings contain only the effective wire. */
+  connectionWireApi?: string;
   reasoningEffort?: string;
   azureConfig: ReturnType<typeof parseCodexAzureConfig>;
   serverCompactionTokens?: number;

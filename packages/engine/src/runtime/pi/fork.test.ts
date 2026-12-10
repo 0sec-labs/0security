@@ -15,6 +15,21 @@ afterEach(() => {
 });
 
 describe("isolated child runtimes", () => {
+  it("restores the configured wire for a worker that changes models", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });
+    const binding = JSON.parse(JSON.stringify(parent.exportPrivateWorkerBinding()));
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(restored.resolvedWireApi()).toBe("responses");
+    const [direct, worker] = await Promise.all([
+      parent.forkForSubagent(1000, { model: "gpt-4o-mini" }),
+      restored.forkForSubagent(1000, { model: "gpt-4o-mini" }),
+    ]);
+    expect(direct.resolvedWireApi()).toBe("chat_completions");
+    expect(worker.resolvedWireApi()).toBe(direct.resolvedWireApi());
+    expect(worker.connectionIdentity()).toBe(direct.connectionIdentity());
+  });
+
   it("inherits each parent's resolved route and credentials despite caller and ambient mutation", async () => {
     const azureEnv = { ...environment(), AZURE_OPENAI_API_KEY: "azure-original", AZURE_OPENAI_BASE_URL: "https://azure.fixture/openai/v1", AZURE_OPENAI_WIRE_API: "chat_completions" };
     const openaiEnv = { ...environment(), OPENAI_API_KEY: "openai-original", OPENAI_BASE_URL: "https://openai.fixture/v1" };
