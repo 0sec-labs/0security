@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -548,7 +548,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const siblingPath = "app/(fixture)/s/owner's settings, 本地 & policy;.js";
   const configPath = "app/config.js";
   const multi = profile === "multi-file host";
-  const soleSource = profile === "sole source";
+  const explicitRepoSource = profile === "sole source under explicit repo";
+  const soleSource = profile === "sole source" || explicitRepoSource;
   const fileScanTarget = profile === "file scan target";
   const absentFromCheckout = profile === "directory absent from checkout";
   const relativeFindingPath = profile === "directory-relative finding path" || snapshotCollision;
@@ -568,7 +569,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   }
   writeFileSync(join(repo, sourcePath), prefix + source);
   if (snapshotCollision) writeFileSync(join(repo, relativePath), original);
-  git("--literal-pathspecs", "add", "--", sourcePath, ...(snapshotCollision ? [relativePath] : []), ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
+  if (explicitRepoSource) writeFileSync(join(repo, configPath), "const debug = true;\n");
+  git("--literal-pathspecs", "add", "--", sourcePath, ...(snapshotCollision ? [relativePath] : []), ...(explicitRepoSource ? [configPath] : []), ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Add synthetic source");
   const sourceHead = git("rev-parse", "HEAD");
   if (absentFromCheckout) {
@@ -584,7 +586,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   });
   const db = new osecDB(dbPath);
   try {
-    db.createScan({ target: fileScanTarget ? join(repo, sourcePath) : (directoryScanTarget || relativeFindingPath && !snapshotCollision) ? join(repo, dirname(sourcePath)) : snapshotCollision ? "service" : repo, depth: "default", format: "json" }, "fixture-scan");
+    db.createScan({ target: explicitRepoSource ? "" : fileScanTarget ? join(repo, sourcePath) : (directoryScanTarget || relativeFindingPath && !snapshotCollision) ? join(repo, dirname(sourcePath)) : snapshotCollision ? "service" : repo, depth: "default", format: "json" }, "fixture-scan");
     db.saveFinding("fixture-scan", {
       id: "fixture-finding", templateId: "review", title: systemd ? "Service can gain privileges" : workflow ? "Workflow token has broad write permissions" : container ? "Container runs as root" : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659" : manifest ? "Host networking enabled" : sql ? "Row-level security disabled" : apache ? "Apache directory listing enabled" : "Credential appears in logs",
       description: systemd ? "Enable NoNewPrivileges for the service." : workflow ? "The workflow only reads repository content." : container ? "Use a non-root runtime user." : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659. Fixed in 1.10.0." : manifest ? "The workload uses the host network." : sql ? "The migration disables row-level security." : apache ? "Disable directory listing for /srv/www." : "Use the public name in the log.",
@@ -685,7 +687,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
     const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", "fix", "fixture-finding",
-      "--repo", repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,

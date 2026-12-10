@@ -610,12 +610,15 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       }
     }
     if (!finding.path && finding.startLine === undefined && finding.endLine === undefined && (requirePi || deps.proposePiFix)) {
-      const scanPath = recordedScanPath(finding.scanTarget, repo, tree);
+      const explicitScope = !finding.scanTarget && options.repo ? resolve(options.repo) : undefined;
+      const scanPath = recordedScanPath(finding.scanTarget || explicitScope, repo, tree);
       if (scanPath?.directory) {
         inferredSource = await solePiFixSource(tree, deps.git, scanPath.path).catch(() => undefined);
         if (inferredSource) {
           finding = { ...finding, path: inferredSource.path };
-          deps.err("using the sole eligible committed source file from the finding’s scan directory");
+          deps.err(explicitScope
+            ? "using the sole eligible committed source file under --repo"
+            : "using the sole eligible committed source file from the finding’s scan directory");
         }
       } else if (scanPath && supportsPiSourceFix({ ...finding, path: scanPath.path })) {
         finding = { ...finding, path: scanPath.path };
