@@ -122,9 +122,6 @@ export function shouldRetryNativeStream(result: NativeRuntimeResult): boolean {
 // signal; the scan layer reports the work as not reviewed. The signal table is
 // shared/provider-refusal.ts.
 
-/** Marker `consumeResponsesStream` prefixes the embedded failure envelope with. */
-export const RESPONSES_TERMINAL_FAILURE_MARKER = "Responses terminal failure ";
-
 /**
  * The refusal a native result ended with, or undefined. Quota, auth, rate-limit,
  * transport and empty-stream failures are different classes and return undefined,
@@ -138,21 +135,6 @@ export function providerRefusalOf(result: NativeRuntimeResult): ProviderRefusal 
 /** Did this native result end because the provider refused the request? */
 export function isPolicyRefusalResult(result: NativeRuntimeResult): boolean {
   return providerRefusalOf(result) !== undefined;
-}
-
-/** Sum two optional usage readings into one honest total (all fields optional). */
-export function mergeRuntimeUsage(
-  a: NativeRuntimeResult["usage"],
-  b: NativeRuntimeResult["usage"],
-): NativeRuntimeResult["usage"] {
-  const cached = (a?.cachedInputTokens ?? 0) + (b?.cachedInputTokens ?? 0);
-  const cacheWrites = (a?.cacheWriteTokens ?? 0) + (b?.cacheWriteTokens ?? 0);
-  return {
-    inputTokens: (a?.inputTokens ?? 0) + (b?.inputTokens ?? 0),
-    outputTokens: (a?.outputTokens ?? 0) + (b?.outputTokens ?? 0),
-    ...(cached > 0 ? { cachedInputTokens: cached } : {}),
-    ...(cacheWrites > 0 ? { cacheWriteTokens: cacheWrites } : {}),
-  };
 }
 
 export interface TransportFailure {
