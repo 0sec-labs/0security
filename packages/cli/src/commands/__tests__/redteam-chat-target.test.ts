@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,8 +25,8 @@ function harness(config: string, env: NodeJS.ProcessEnv = ENV) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent in a chat test"); },
@@ -139,7 +140,9 @@ describe("chat target", () => {
   });
 });
 
-describe("command target", () => {
+// POSIX-only by design: a command target is started through /bin/sh, which Windows does not have.
+
+describe.skipIf(process.platform === "win32")("command target", () => {
   it("reads the attack text on stdin and the reply from stdout, with the real shell", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chat-cmd-"));
     try {

@@ -118,7 +118,7 @@ async function fixture(options: { maxBody?: number; deliver?: SignedWebhookDispa
 describe("receiver", () => {
   it("stores the secret in a 0600 file and starts the trigger once for a signed call", async () => {
     const f = await fixture();
-    expect(statSync(join(f.dir, `signed-webhook-${ID}.json`)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(join(f.dir, `signed-webhook-${ID}.json`)).mode & 0o777).toBe(0o600);
     expect(f.secret).toMatch(/^[0-9a-f]{64}$/);
     const body = JSON.stringify({ message: "deploy done", ref: "main" });
     expect((await f.own(body, { "x-0-delivery": "delivery-0001" })).status).toBe(202);

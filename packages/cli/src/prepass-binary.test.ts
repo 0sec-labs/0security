@@ -57,7 +57,8 @@ describe("foxguardStatus", () => {
     if (record !== undefined) writeFileSync(join(dir, ".foxguard.sha256"), `${record}\n`);
     return { env: { ZERO_FOXGUARD_PATH: join(dir, "foxguard"), PATH: "" }, dir };
   }
-  it("reports the version and a checksum that matches the installer's record", async () => {
+  // POSIX-only by design: the stand-in foxguard binary is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("reports the version and a checksum that matches the installer's record", async () => {
     const { env, dir } = install(createHash("sha256").update(script).digest("hex"));
     expect(await foxguardStatus(env)).toEqual({ installed: true, path: join(dir, "foxguard"), version: "foxguard 9.9.9", checksum: "matches" });
   });
@@ -65,7 +66,8 @@ describe("foxguardStatus", () => {
     expect((await foxguardStatus(install("0".repeat(64)).env)).checksum).toBe("differs");
     expect((await foxguardStatus(install().env)).checksum).toBe("no record");
   });
-  it("finds a copy that is only on PATH, as the pre-pass does, and the copy under the 0 state directory", async () => {
+  // POSIX-only by design: the stand-in foxguard binary is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("finds a copy that is only on PATH, as the pre-pass does, and the copy under the 0 state directory", async () => {
     const home = mkdtempSync(join(tmpdir(), "prepass-fg-home-"));
     scratches.push(home);
     vi.stubEnv("HOME", home);

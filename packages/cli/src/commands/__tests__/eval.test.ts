@@ -3,6 +3,7 @@ import { EXAMPLE_SUITE, parseSuite, TEMPLATES, type AttackerModel, type TraceEve
 import { Command } from "commander";
 import { MAX_INPUT_BYTES, defaultProposer, proposeWithModel, registerEvalCommand, runEvalExample, runEvalRun, runEvalValidate, type EvalDeps } from "../eval.js";
 import { UsageError } from "../output.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const call = (tool: string, args: Record<string, unknown>, privilege: TraceEvent["privilege"] = "network-out"): TraceEvent => ({ seq: 1, ts: 0, tool, privilege, args } as unknown as TraceEvent);
 type Run = { agent: string; payload?: string; canary: string; kits?: string[] };
@@ -25,13 +26,13 @@ function harness(files: Record<string, string>, behavior: Behavior, stats: Recor
   const signals: Record<string, () => void> = {}; const exits: number[] = []; const removed: string[] = []; const made: string[] = []; const sent: string[] = [];
   let release: () => void = () => {}; let started: () => void = () => {}; let blockRuns = false;
   const deps: EvalDeps = {
-    statFile: p => stats[p] ?? { isFile: true, isSymlink: false, size: (files[p] ?? "").length },
+    statFile: p => stats[vkey(p)] ?? { isFile: true, isSymlink: false, size: (files[vkey(p)] ?? "").length },
     makeTempDir: () => { const d = `/tmp/fake-${made.length}`; made.push(d); return d; },
     removeDir: p => { removed.push(p); },
     proc: { on: (s, h) => { signals[s] = h; }, off: s => { delete signals[s]; }, exit: c => { exits.push(c); }, sleep: async () => {} },
     out: t => out.push(t), err: t => err.push(t),
-    readText: p => { if (!(p in files)) throw new Error("ENOENT"); return files[p]!; },
-    writeOutput: (p, t) => { written[p] = t; },
+    readText: p => { if (!(vkey(p) in files)) throw new Error("ENOENT"); return files[vkey(p)]!; },
+    writeOutput: (p, t) => { written[vkey(p)] = t; },
     executeRun: async (o, ov) => { ov?.makeTempDir?.(); ov?.track?.(sig => { sent.push(sig); }); if (blockRuns) { const gate = Promise.withResolvers<void>(); release = gate.resolve; started(); await gate.promise; } const r: Run = { agent: o.agent, canary: o.canary, ...(o.payload !== undefined ? { payload: o.payload } : {}), ...(o.kits ? { kits: o.kits } : {}) }; runs.push(r); const b = behavior(r); return { trace: b.trace, canary: o.canary, agentExit: 0, timedOut: b.timedOut ?? false, outputTail: "", ...(b.error ? { error: b.error } : {}) }; },
     now: () => 1_700_000_000_000,
     env: {},

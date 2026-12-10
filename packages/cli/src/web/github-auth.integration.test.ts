@@ -63,7 +63,9 @@ afterEach(() => {
   expect(logout, "gh auth logout must never be run").toBe(false);
 });
 
-describe("GitHubPublicationAuth with a fake gh", () => {
+// POSIX-only by design: the stand-in for gh is a #!/bin/sh script, which Windows cannot spawn.
+
+describe.skipIf(process.platform === "win32")("GitHubPublicationAuth with a fake gh", () => {
   it("reports an existing GitHub CLI login with scopes, expiry and the computer, without reading the token", async () => {
     setState("user", "octocat"); setState("scopes", "repo, read:org");
     const github = new GitHubPublicationAuth({ computer: "mini" });

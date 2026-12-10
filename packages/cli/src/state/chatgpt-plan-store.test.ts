@@ -40,7 +40,7 @@ describe("private 0-owned ChatGPT profile storage", () => {
     expect(values.every(value => value.accessToken === "new-access")).toBe(true);
     expect(t.fetch.mock.calls.filter(([url]) => String(url).endsWith("oauth/token"))).toHaveLength(1);
     const disk = JSON.parse(readFileSync(f.file, "utf8")); expect(disk.profiles[0].refreshToken).toBe("replacement-refresh"); expect(disk.profiles[0].pendingRotation).toBeUndefined();
-    expect(statSync(f.file).mode & 0o077).toBe(0);
+    if (process.platform !== "win32") expect(statSync(f.file).mode & 0o077).toBe(0);
     expect(JSON.stringify(listChatGptPlanProfiles(f.home))).not.toMatch(/new-access|replacement-refresh|old-id/);
   });
   it("retains rotated refresh tokens before verification and recovers without replaying an already-consumed refresh", async () => {

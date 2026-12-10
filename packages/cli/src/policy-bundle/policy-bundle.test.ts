@@ -2,7 +2,6 @@ import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, utimesSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertPublicBundleUrl } from "./load.js";
 import { stateTestHooks } from "./state.js";
@@ -165,7 +164,7 @@ describe("replay floor under concurrency", () => {
   it("is safe across real processes", async () => {
     const { spawn } = await import("node:child_process");
     const home = mkdtempSync(join(dir, "h-"));
-    const script = fileURLToPath(new URL("./state.ts", import.meta.url));
+    const script = new URL("./state.ts", import.meta.url).href;
     const run = (v: number) => new Promise<void>(res => {
       const c = spawn(process.execPath, ["--import", "tsx", "-e", `import("${script}").then(m => { try { m.acceptPolicyBundle({ keyId: "k1", version: ${v}, digest: "d${v}", policyText: "{}" }, ${JSON.stringify(home)}); } catch {} })`], { stdio: "ignore", cwd: process.cwd() });
       c.on("exit", () => res());
@@ -207,7 +206,7 @@ describe("stale lock recovery", () => {
       const lock = `${policyBundleStatePath(home)}.lock`;
       writeFileSync(lock, "");
       const old = new Date(Date.now() - 120_000); utimesSync(lock, old, old);
-      const script = fileURLToPath(new URL("./state.ts", import.meta.url));
+      const script = new URL("./state.ts", import.meta.url).href;
       const versions = [9, 4, 7, 2, 8, 3, 6, 5, 10, 1, 4, 9];
       const results = await Promise.all(versions.map(v => new Promise<{ v: number; ok: boolean }>(res => {
         // Exit code 0 means this run recorded the version; anything else means it was refused or could not take the lock.

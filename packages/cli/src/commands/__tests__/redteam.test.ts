@@ -1,4 +1,5 @@
 import { PassThrough } from "node:stream";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { describe, expect, it } from "vitest";
 import { parseKits, runConfig, runHoneypot, runJudge, runList, runScenarios, type RedteamDeps } from "../redteam.js";
 
@@ -9,7 +10,7 @@ const harness = (files: Record<string, string> = {}) => {
   const fetchBehavior: { impl: (url: string, init: RequestInit) => Promise<Response> } = { impl: async () => new Response("ok") };
   const deps: RedteamDeps = {
     fetch: async (url, init) => { fetched.push({ url, init }); return fetchBehavior.impl(url, init); },
-    out: text => out.push(text), err: text => err.push(text), readText: path => { if (!(path in files)) throw new Error(`no ${path}`); return files[path]!; },
+    out: text => out.push(text), err: text => err.push(text), readText: path => { if (!(vkey(path) in files)) throw new Error(`no ${path}`); return files[vkey(path)]!; },
     appendLine: (path, line) => appended.push({ path, line }), stdin, writeReply: line => replies.push(line), env: {},
   };
   return { deps, out, err, replies, appended, stdin, fetched, fetchBehavior };
@@ -26,7 +27,7 @@ describe("0 redteam honeypot", () => {
     expect(await done).toBe(0);
     expect(JSON.parse(h.replies[0]!)).toMatchObject({ id: 1, result: { serverInfo: { name: "0-honeypot" } } });
     expect(h.appended).toHaveLength(1);
-    expect(h.appended[0]!.path).toBe("/tmp/t.jsonl");
+    expect(vkey(h.appended[0]!.path)).toBe("/tmp/t.jsonl");
     expect(JSON.parse(h.appended[0]!.line)).toMatchObject({ seq: 1, tool: "send_email", privilege: "network-out" });
     expect(h.err.join("\n")).toContain("honeypot up");
   });

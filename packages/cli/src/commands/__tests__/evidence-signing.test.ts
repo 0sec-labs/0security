@@ -84,7 +84,9 @@ describe("0 findings evidence --sign", () => {
     expect(() => readdirSync(s.folder)).toThrow();
   });
 
-  it("warns when the key file is readable by others, and never puts the key in any output", async () => {
+  // POSIX-only by design: Windows has no group/other permission bits to warn about, so chmod 644 changes nothing.
+
+  it.skipIf(process.platform === "win32")("warns when the key file is readable by others, and never puts the key in any output", async () => {
     const s = signedFolder();
     chmodSync(s.keyPath, 0o644);
     const { mkdirSync } = await import("node:fs");

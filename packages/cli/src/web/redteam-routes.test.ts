@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import { parseConfigText, saveRun } from "@0/engine";
@@ -349,8 +349,8 @@ describe("command wiring", () => {
   });
 
   it("finds the config from --config or a .redteam/runs --dir, never both", () => {
-    expect(configFor({ config: "/work/app/redteam.yaml" })).toBe("/work/app/redteam.yaml");
-    expect(configFor({ dir: "/work/app/.redteam/runs" })).toBe("/work/app/redteam.yaml");
+    expect(configFor({ config: "/work/app/redteam.yaml" })).toBe(resolve("/work/app/redteam.yaml"));
+    expect(configFor({ dir: "/work/app/.redteam/runs" })).toBe(resolve("/work/app/redteam.yaml"));
     expect(() => configFor({ dir: "/tmp/x/runs" })).toThrow(".redteam/runs");
     expect(() => configFor({ dir: "a", config: "b" })).toThrow("not both");
   });
