@@ -47,6 +47,11 @@ function pinnedGit(folder: string) {
   return { run, resolve };
 }
 
+export async function isGitSubdirectory(folder: string): Promise<boolean> {
+  try { return Boolean(decode(await pinnedGit(folder).run("rev-parse", "--show-prefix")).trim()); }
+  catch { return false; }
+}
+
 const worktreeStatus = async (run: ReturnType<typeof pinnedGit>["run"]): Promise<string> =>
   decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"));
 
@@ -225,8 +230,7 @@ async function captureWorktreeSource(
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
     const root = realpathSync(folder);
-    const { run, resolve } = pinnedGit(root);
-    if (mode === "batch" && decode(await run("rev-parse", "--show-prefix")).trim()) return;
+    const { resolve } = pinnedGit(root);
     const head = directory ? undefined : await resolve("HEAD");
     if (!directory && (!head || !SHA.test(head) || (expected && expected.head !== head))) return;
     const sorted = [...paths].sort();

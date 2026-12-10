@@ -1444,16 +1444,31 @@ describe("bounded committed-source scan", () => {
     } finally { ledger.close(); }
   });
 
-  it("pins non-Git batches and refuses resume after the directory changes", async () => {
-    const dir = folder();
+  it.each([false, true])("pins folder batches and refuses resume after the directory changes (Git subtree=%s)", async nested => {
+    const root = folder();
+    const dir = nested ? join(root, "service") : root;
+    if (nested) mkdirSync(dir);
     const dbPath = join(folder(), "review.db");
     for (const section of ["accounts", "billing"]) {
       mkdirSync(join(dir, section));
       writeFileSync(join(dir, section, "retention.ts"), "export const retentionDays = 14;\n");
     }
+    let head: string | undefined;
+    if (nested) {
+      writeFileSync(join(root, "unrelated.ts"), "export const unrelated = 1;\n");
+      execFileSync("git", ["init", "-q"], { cwd: root });
+      execFileSync("git", ["add", "."], { cwd: root });
+      execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture"], { cwd: root });
+      head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    }
     const f = fakes(finishedSnapshot(), []);
+    let dirty = false;
+    if (nested) {
+      f.deps.changedFiles = async () => new Set(dirty ? ["billing/retention.ts"] : []);
+      f.deps.gitHead = async () => head;
+    }
     f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
-      expect(source.head).toBeUndefined();
+      expect(source.head).toBe(head);
       expect(source.worktreeDigest).toMatch(/^[a-f0-9]{64}$/);
       expect(beforeDispatch?.(0.02)).toBe(true);
       return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.01 };
@@ -1465,12 +1480,13 @@ describe("bounded committed-source scan", () => {
     const first = JSON.parse(String(f.out[0]));
     expect(first).toMatchObject({ status: "complete", costUsd: 0.02,
       coverage: { batches: { reviewed: 2, total: 2 }, pinnedWorktree: { digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } });
-    expect(first.coverage.pinnedWorktree).not.toHaveProperty("head");
+    expect(first.coverage.pinnedWorktree.head).toBe(head);
     await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
+    dirty = true;
     writeFileSync(join(dir, "billing", "retention.ts"), "export const retentionDays = 21;\n");
     await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
-    expect(f.err).toContainEqual(expect.stringContaining("original directory snapshot and review settings"));
+    expect(f.err).toContainEqual(expect.stringContaining(nested ? "original committed-source review settings" : "original directory snapshot and review settings"));
     expect(f.out).toHaveLength(2);
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
 

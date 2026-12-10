@@ -18,7 +18,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { fitsPinnedInferenceSource, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
+import { fitsPinnedInferenceSource, isGitSubdirectory, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
@@ -83,7 +83,10 @@ export async function selectPinnedBatchSource(
     : options.diff && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
   const pinnedBatchEligible = eligiblePinnedBatches(options, steering, eligible && Boolean((!options.diff || pinnedBase)
     && (deps.runPiSourceScan || options.engineUrl || options.computer)));
-  const worktreeBatch = pinnedBatchEligible && changedCount !== 0 && !options.diff ? await captureWorktreeBatch(folder, scope, options, changedCount === undefined) : undefined;
+  const captureLocal = pinnedBatchEligible && !workbenchSource && !options.diff
+    && !options.engineUrl && !options.computer && options.batches !== "off";
+  const worktreeBatch = captureLocal && (changedCount !== 0 || await isGitSubdirectory(folder))
+    ? await captureWorktreeBatch(folder, scope, options, changedCount === undefined) : undefined;
   const preferPinnedBatches = pinnedBatchEligible
     && Boolean(changedCount === 0 || workbenchSource || worktreeBatch || (allowUnrelatedDiffChanges && pinnedBase));
   return { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches };
