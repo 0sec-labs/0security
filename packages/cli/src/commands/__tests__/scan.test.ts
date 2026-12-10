@@ -1282,7 +1282,7 @@ describe("bounded committed-source scan", () => {
     const target = join(folder(), "engine-only");
     const f = fakes(finishedSnapshot(), []);
     let calls = 0;
-    const capabilities = new Set(["source-review-remote-diff-v1", "source-review-remote-revision-v1", "source-review-remote-multipass-v1"]);
+    const capabilities = new Set(["source-review-remote-diff-v1", "source-review-remote-revision-v1", "source-review-remote-multipass-v1", "source-review-remote-multipass-budget-v1"]);
     Object.assign(f.client, { supportsCapability: async (id: string) => capabilities.has(id) });
     f.client.request.mockImplementation(async (method, path, body) => {
       f.requests.push([method, path, body]);
@@ -1302,9 +1302,11 @@ describe("bounded committed-source scan", () => {
     await runScan(target, options({ computer: "attached", dbPath, prepass: "off", skill: "pr-diff-review", diff: "HEAD^",
       passes: "2", budget: "0.1" }), f.deps);
     const starts = f.requests.filter(([, path]) => path.endsWith("/source-review/start"));
+    const groupId = (starts[0]?.[2] as { remoteMultipassId?: string } | undefined)?.remoteMultipassId;
+    expect(groupId).toMatch(/^[a-f0-9]{32}$/);
     expect(starts.map(([, , body]) => body)).toEqual([
-      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1 }),
-      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1, remoteExpectedRevision: { head, base } }),
+      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1, remoteMultipassId: groupId }),
+      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1, remoteMultipassId: groupId, remoteExpectedRevision: { head, base } }),
     ]);
     expect(f.requests.filter(([, path]) => path === "/api/console/sessions").map(([, , body]) => body))
       .toEqual([expect.objectContaining({ costCeilingUsd: 0.05 }), expect.objectContaining({ costCeilingUsd: 0.05 })]);

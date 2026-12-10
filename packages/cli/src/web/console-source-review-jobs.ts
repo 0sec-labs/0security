@@ -92,6 +92,9 @@ function reserve(dbPath: string | undefined, id: string, prepared: Prepared): Pi
       if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
       const files = prepared.source.files;
       const batch = prepared.batchBudget;
+      if (batch?.multipassBinding && !ledger.bindAttachedMultipassBudget(batch.key, batch.multipassBinding)) {
+        throw new ConsoleGatewayError("The remote multipass budget is already bound to another selection or budget.", 403);
+      }
       const budget = batch ? Math.min(prepared.budget, batch.capUsd - ledger.attachedBatchExposureUsd(batch.key)) : prepared.budget;
       if (budget < prepared.receipt.maximumCostUsd) throw new NoReviewReservation();
       const scan = ledger.createScan({ attachedSessionId: id, attachedSelectionKey: prepared.selectionKey, attachedBatchKey: batch?.key, folder: prepared.workspacePath, label: "Committed source review",
@@ -225,6 +228,9 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   let claim: PinnedSourceClaim | null;
   try { claim = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
   catch (error) {
+    if (error instanceof ConsoleGatewayError && error.statusCode === 403) {
+      return { version: 1, state: "blocked", sessionId: managed.id, error: error.message };
+    }
     if (!(error instanceof NoReviewReservation)) throw error;
     if (!Number.isFinite(prepared.batchBudget?.capUsd)) return ineligible;
     return { version: 1, state: "blocked", sessionId: managed.id, error: "The engine's central policy batch budget is exhausted or reserved." };

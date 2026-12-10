@@ -3,6 +3,7 @@ import { UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { DEFAULT_RETRIES } from "../scan-batches.js";
 import { ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_EMPTY_PR_PLAN_CAPABILITY } from "../remote-batch-plan.js";
 import { checkRulesScanners } from "../scan-rules.js";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { homeStateDir, parseScannerList } from "@0/engine/shared";
@@ -22,7 +23,7 @@ import { loadTierMap } from "../scan-tiers.js";
 import { resolveTriageModel } from "../triage-model.js";
 import { loadGlobalSettings, loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_MULTIPASS_CAPABILITY, REMOTE_REVISION_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_MULTIPASS_BUDGET_CAPABILITY, REMOTE_MULTIPASS_CAPABILITY, REMOTE_REVISION_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import { resumeStandalonePiReview, saveAttachedPiReviewGroup } from "./scan-pi-flow.js";
 import type { PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -64,7 +65,6 @@ export async function scanRemoteWorkspace(
   }
   const passes = Number(options.passes);
   const multipass = passes > 1;
-  if (multipass && options.centralPolicyDigest) throw new UsageError("Remote multipass review requires a shared signed-policy budget.");
   if (options.useEngineRules) {
     try { checkRulesScanners(options.scanner, options.prepass); }
     catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
@@ -99,6 +99,11 @@ export async function scanRemoteWorkspace(
     if (multipass && (!await client.supportsCapability?.(REMOTE_MULTIPASS_CAPABILITY)
       || !await client.supportsCapability?.(REMOTE_REVISION_CAPABILITY))) {
       throw new UsageError("The selected engine lacks revision-bound remote multipass support.");
+    }
+    const multipassId = multipass && await client.supportsCapability?.(REMOTE_MULTIPASS_BUDGET_CAPABILITY)
+      ? randomBytes(16).toString("hex") : undefined;
+    if (multipass && options.centralPolicyDigest && !multipassId) {
+      throw new UsageError("The selected engine lacks shared signed-policy multipass budgets.");
     }
     if (options.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       throw new UsageError("The selected engine cannot confirm the CLI's signed central policy.");
@@ -165,7 +170,7 @@ export async function scanRemoteWorkspace(
         tryAttachedSourceReview(client, sessionId, { deps, deadline, interrupt }, budget / passes, {
           centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups,
           hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups),
-          remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext, ...(multipass ? { multipassBudgetUsd: budget } : {}), expectedRevision },
+          remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext, ...(multipass ? { multipassBudgetUsd: budget, multipassId } : {}), expectedRevision },
           remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
           ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
         });

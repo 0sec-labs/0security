@@ -217,19 +217,26 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("shares one signed policy cap across sessions and releases only metered reservations", async () => {
-    const { managed, request, fetch } = fixture({ costCeilingUsd: 0.1 });
+  it.each([false, true])("shares one signed policy cap across sessions and releases only metered reservations (multipass=%s)", async multipass => {
+    const { managed, request, fetch, workspacePath } = fixture({ costCeilingUsd: 0.1 });
     const host = jobHost();
     host.options.homeDir = dirname(host.options.dbPath!);
     stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1 } });
     const sibling = (id: string) => ({ ...managed, id });
     const first = sibling("batch-first");
     const second = sibling("batch-second");
-    const input = { ...request, attachedBatchMember: true, attachedBatchId: "scan-1234abcd" };
+    host.options.sourceReviewWorkspace = workspacePath;
+    const input = multipass
+      ? { version: 1, remoteWorkspace: true, remoteExpectedRevision: { head: request.head }, remoteMultipassBudgetUsd: 0.1, remoteMultipassId: "a".repeat(32) }
+      : { ...request, attachedBatchMember: true, attachedBatchId: "scan-1234abcd" };
     const response = Promise.withResolvers<Response>();
     fetch.mockReturnValueOnce(response.promise);
     try {
       expect(await startConsoleSourceReview(host, first, input)).toMatchObject({ state: "running" });
+      if (multipass) {
+        expect(await startConsoleSourceReview(host, second, { ...input, remoteMultipassBudgetUsd: 0.2 }))
+          .toMatchObject({ state: "blocked", error: expect.stringContaining("already bound") });
+      }
       expect(await startConsoleSourceReview(host, second, input)).toMatchObject({
         state: "blocked", error: expect.stringContaining("central policy batch budget"),
       });

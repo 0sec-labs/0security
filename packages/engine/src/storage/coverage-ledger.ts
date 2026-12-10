@@ -174,6 +174,10 @@ export class CoverageLedger {
           scanId TEXT PRIMARY KEY REFERENCES coverage_scans(id),
           groupId TEXT NOT NULL REFERENCES coverage_pi_groups(id)
         );
+        CREATE TABLE IF NOT EXISTS coverage_pi_budget_bindings (
+          budgetKey TEXT PRIMARY KEY,
+          selectionKey TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS coverage_pi_group_engines (
           groupId TEXT PRIMARY KEY REFERENCES coverage_pi_groups(id),
           folder TEXT NOT NULL,
@@ -263,7 +267,14 @@ export class CoverageLedger {
     });
   }
 
-  /** Read inside the same write transaction that creates the next attached batch reservation. */
+  /** Bind the requested source and cap in the reservation transaction. */
+  bindAttachedMultipassBudget(budgetKey: string, selectionKey: string): boolean {
+    this.#db.prepare("INSERT OR IGNORE INTO coverage_pi_budget_bindings(budgetKey, selectionKey) VALUES (?, ?)").run(budgetKey, selectionKey);
+    const row = this.#db.prepare("SELECT selectionKey FROM coverage_pi_budget_bindings WHERE budgetKey = ?").get(budgetKey) as Row;
+    return row["selectionKey"] === selectionKey;
+  }
+
+  /** Read inside the same write transaction that creates the next attached review reservation. */
   attachedBatchExposureUsd(batchKey: string): number {
     const row = this.#db.prepare(`
       SELECT COALESCE(SUM(scan.spentUsd), 0) + COALESCE(SUM((
