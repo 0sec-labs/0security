@@ -84,6 +84,6 @@ describe("run-scoped local storage", () => {
       findings: [{ id: "f-1" }],
       complete: true,
     });
-    expect(statSync(reportPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(reportPath).mode & 0o777).toBe(0o600);
   });
 });

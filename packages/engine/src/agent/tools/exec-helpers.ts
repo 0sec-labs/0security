@@ -1,6 +1,8 @@
 // Subprocess execution helpers: bash wallclock ceiling, install hints and edit-card metadata.
 // Extracted verbatim from ../tools.ts; the public API is re-exported there.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import type { ToolResultMeta } from "../types.js";
 import { BASH_TIMEOUT_MS, resolveLimit } from "../../shared/limits.js";
 import { trackExecutionResourceSpawn } from "../../shared/execution-resource-registry.js";
@@ -52,6 +54,18 @@ const redactOutcome = (o: BashOutcome, secrets: readonly string[] | undefined): 
 };
 
 /**
+ * The shell the bash tool runs. POSIX hosts use /bin/bash. Windows has no /bin/bash, so use the Git for Windows
+ * bash (a bash on PATH that is not the WSL launcher in System32), else plain `bash` and let spawn report if it is missing.
+ */
+export function defaultBashFile(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string {
+  if (platform !== "win32") return "/bin/bash";
+  const roots = [env["ProgramFiles"], env["ProgramW6432"], env["ProgramFiles(x86)"]].filter((v): v is string => !!v);
+  const fromGit = roots.flatMap(root => [join(root, "Git", "bin", "bash.exe"), join(root, "Git", "usr", "bin", "bash.exe")]);
+  const fromPath = (env["PATH"] ?? env["Path"] ?? "").split(delimiter).filter(Boolean).filter(dir => !/[\\/]system32$/i.test(dir)).map(dir => join(dir, "bash.exe"));
+  return [...fromGit, ...fromPath].find(exists) ?? "bash";
+}
+
+/**
  * Run a shell command with a hard wallclock ceiling. The child is its own
  * process group leader (`detached: true`); on timeout we signal the entire
  * group so any forked grandchildren (`python3 -c '…'`, `curl`, etc.) die
@@ -69,11 +83,12 @@ export async function runBashWithWallclock(
   return new Promise((resolvePromise) => {
     let child;
     try {
-      child = trackExecutionResourceSpawn(() => spawn(opts.spawn?.file ?? "/bin/bash", opts.spawn ? [...opts.spawn.args] : ["-c", command], {
+      child = trackExecutionResourceSpawn(() => spawn(opts.spawn?.file ?? defaultBashFile(), opts.spawn ? [...opts.spawn.args] : ["-c", command], {
         env: opts.env,
         cwd: opts.cwd,
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
+        windowsHide: true,
       }), true);
     } catch (err) {
       resolvePromise({
@@ -112,6 +127,11 @@ export async function runBashWithWallclock(
     const killGroup = (signal: NodeJS.Signals) => {
       const pid = child.pid;
       if (typeof pid !== "number") return;
+      // Windows has no process groups to signal: taskkill /T ends the shell and every descendant.
+      if (process.platform === "win32") {
+        try { spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000 }); } catch { /* already gone */ }
+        return;
+      }
       // Negative pid targets the process group (because we spawned detached).
       try {
         process.kill(-pid, signal);

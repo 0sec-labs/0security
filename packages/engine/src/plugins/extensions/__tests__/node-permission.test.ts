@@ -85,6 +85,8 @@ describe("launchers that start node", () => {
   const plan = (argv: string[], envVars: Record<string, string> = {}) => planSandbox({ decl: decl(), extensionDir: ext, workspace: null, argv, interpreters: ["node"], env: { PATH: path.dirname(nodePath), ...envVars }, cwd: tmp, label: "MCP server s of extension x" }, { env: {}, status: noOs, nodeSupport: supported });
   type Row = { name: string; argv: string[]; env?: Record<string, string>; outcome: "applied" | "unsandboxed" | "refused"; reason?: RegExp; childEnv?: Record<string, string | undefined> };
   const ENV = "/usr/bin/env";
+  // env -S reads backslashes as escapes, so a Windows path inside a split string is written with forward slashes.
+  const nodeS = nodePath.replace(/\\/g, "/"); const scriptS = script.replace(/\\/g, "/");
   const rows: Row[] = [
     { name: "node directly", argv: [nodePath, script], outcome: "applied" },
     { name: "env node", argv: [ENV, nodePath, script], outcome: "applied" },
@@ -99,9 +101,9 @@ describe("launchers that start node", () => {
     { name: "env --unset=NAME", argv: [ENV, "--unset=SECRET", nodePath, script], env: { SECRET: "s" }, outcome: "applied", childEnv: { SECRET: undefined } },
     { name: "env --", argv: [ENV, "--", nodePath, script], outcome: "applied" },
     { name: "env -iu bundle", argv: [ENV, "-iuX", "K=1", nodePath, script], outcome: "applied", childEnv: { K: "1" } },
-    { name: "env -S split string", argv: [ENV, "-S", `${nodePath} ${script}`], outcome: "applied" },
-    { name: "env -S with quoting", argv: [ENV, "-S", `K='a b' "${nodePath}" "${script}"`], outcome: "applied", childEnv: { K: "a b" } },
-    { name: "env -S attached", argv: [ENV, `-S${nodePath} ${script}`], outcome: "applied" },
+    { name: "env -S split string", argv: [ENV, "-S", `${nodeS} ${scriptS}`], outcome: "applied" },
+    { name: "env -S with quoting", argv: [ENV, "-S", `K='a b' "${nodeS}" "${scriptS}"`], outcome: "applied", childEnv: { K: "a b" } },
+    { name: "env -S attached", argv: [ENV, `-S${nodeS} ${scriptS}`], outcome: "applied" },
     { name: "env nested in env", argv: [ENV, "A=1", ENV, "B=2", nodePath, script], outcome: "applied", childEnv: { A: "1", B: "2" } },
     { name: "PATH assignment picks node", argv: [ENV, `PATH=${path.dirname(nodePath)}`, "node", script], env: { PATH: "/nonexistent" }, outcome: "applied" },
     { name: "env running a non-node program", argv: [ENV, "FOO=1", "/bin/sh", "x.sh"], outcome: "unsandboxed" },
@@ -109,12 +111,12 @@ describe("launchers that start node", () => {
     { name: "env --chdir", argv: [ENV, "--chdir=/", nodePath, script], outcome: "refused", reason: /not understood/ },
     { name: "env -0", argv: [ENV, "-0", nodePath, script], outcome: "refused", reason: /not understood/ },
     { name: "env with no program", argv: [ENV, "A=1"], outcome: "refused", reason: /no program/ },
-    { name: "env -S with a variable", argv: [ENV, "-S", nodePath + " ${X}"], outcome: "refused", reason: /\$ variable/ },
-    { name: "env -S with an open quote", argv: [ENV, "-S", `${nodePath} "${script}`], outcome: "refused", reason: /not closed/ },
-    { name: "env -S with the c escape", argv: [ENV, "-S", nodePath + " \\c " + script], outcome: "refused", reason: /escape \\c/ },
-    { name: "env -S with a comment", argv: [ENV, "-S", `${nodePath} #x`], outcome: "refused", reason: /comment/ },
+    { name: "env -S with a variable", argv: [ENV, "-S", nodeS + " ${X}"], outcome: "refused", reason: /\$ variable/ },
+    { name: "env -S with an open quote", argv: [ENV, "-S", `${nodeS} "${scriptS}`], outcome: "refused", reason: /not closed/ },
+    { name: "env -S with the c escape", argv: [ENV, "-S", nodeS + " \\c " + scriptS], outcome: "refused", reason: /escape \\c/ },
+    { name: "env -S with a comment", argv: [ENV, "-S", `${nodeS} #x`], outcome: "refused", reason: /comment/ },
     { name: "env -u with no name", argv: [ENV, "-u"], outcome: "refused", reason: /needs a value/ },
-    { name: "env -S widening flag", argv: [ENV, "-S", `${nodePath} --allow-fs-read=* ${script}`], outcome: "refused", reason: /would change node's permissions/ },
+    { name: "env -S widening flag", argv: [ENV, "-S", `${nodeS} --allow-fs-read=* ${scriptS}`], outcome: "refused", reason: /would change node's permissions/ },
     { name: "env assignment widening NODE_OPTIONS", argv: [ENV, "NODE_OPTIONS=--allow-fs-write=*", nodePath, script], outcome: "refused", reason: /would change node's permissions/ },
     { name: "env assignment with --no-permission", argv: [ENV, "NODE_OPTIONS=--max-old-space-size=64 --no-permission", nodePath, script], outcome: "refused", reason: /--no-permission/ },
     { name: "env assignment with quoted flag", argv: [ENV, 'NODE_OPTIONS="--allow-child-process"', nodePath, script], outcome: "refused", reason: /would change/ },
@@ -124,7 +126,7 @@ describe("launchers that start node", () => {
     { name: "env -i then a bare node name (PATH unset, found nowhere we can see)", argv: [ENV, "-i", "nosuchprogram-xyz", script], outcome: "refused", reason: /not found in PATH/ },
     { name: "env -u PATH then a bare name", argv: [ENV, "-u", "PATH", "nosuchprogram-xyz", script], outcome: "refused", reason: /not found in PATH/ },
     { name: "env with a relative PATH entry", argv: [ENV, "PATH=bin", "node", script], outcome: "refused", reason: /relative or empty entry/ },
-    { name: "env with an empty PATH entry", argv: [ENV, `PATH=${path.dirname(nodePath)}:`, "node", script], outcome: "refused", reason: /relative or empty entry/ },
+    { name: "env with an empty PATH entry", argv: [ENV, `PATH=${path.dirname(nodePath)}${path.delimiter}`, "node", script], outcome: "refused", reason: /relative or empty entry/ },
     { name: "env with a program that is not found", argv: [ENV, "nosuchprogram-xyz", script], outcome: "refused", reason: /not found in PATH/ },
     { name: "cmd /c", argv: ["C:\\Windows\\System32\\cmd.exe", "/c", "node x"], outcome: "refused", reason: /cmd runs a command syntax/ },
     { name: "powershell -Command", argv: ["/usr/bin/pwsh", "-Command", "node x"], outcome: "refused", reason: /pwsh runs a command syntax/ },
@@ -172,9 +174,9 @@ describe("launchers that start node", () => {
     expect(p.kind).toBe("sandboxed");
     if (p.kind !== "sandboxed") return;
     p.cleanup();
-    expect(p.file).toBe(nodePath);
+    expect(path.normalize(p.file)).toBe(nodePath); // env -S rows give forward slashes on Windows
     expect(p.args[0]).toBe("--permission");
-    expect(p.args.at(-1)).toBe(script);
+    expect(path.normalize(p.args.at(-1)!)).toBe(script);
     expect(p.args).not.toContain(ENV);
     for (const [k, v] of Object.entries(row.childEnv ?? {})) expect(p.env[k]).toBe(v);
   });

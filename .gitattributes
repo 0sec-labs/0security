@@ -7,5 +7,12 @@ packages/engine/src/agent/skills/skills.generated.ts text eol=lf
 # Embedded built-in inventory matchers: keep the generated file and its YAML source LF.
 packages/engine/src/inventory/matchers.yaml text eol=lf
 packages/engine/src/inventory/matchers.generated.ts text eol=lf
+
+# Golden files compared byte-for-byte with generated output (LF), so a Windows checkout with
+# core.autocrlf=true does not turn them into CRLF and fail the comparison.
+packages/engine/src/findings-events/__golden__/** text eol=lf
+docs/src/content/docs/redteam-generators.md text eol=lf
+docs/src/content/docs/redteam-strategies.md text eol=lf
+
 # Evidence test vectors are hashed byte for byte: never rewrite line endings.
 spec/evidence-v1/** -text

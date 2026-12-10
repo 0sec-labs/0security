@@ -23,13 +23,16 @@ const REHYDRATE_ENV = "ZERO_FEATURE_JOURNAL_REHYDRATE";
 
 let tmpHome: string;
 let savedHome: string | undefined;
+let savedProfile: string | undefined; // os.homedir() reads USERPROFILE on Windows
 let savedRehydrate: string | undefined;
 
 beforeEach(() => {
   tmpHome = mkdtempSync(join(tmpdir(), "0-seed-home-"));
   savedHome = process.env.HOME;
   savedRehydrate = process.env[REHYDRATE_ENV];
+  savedProfile = process.env.USERPROFILE;
   process.env.HOME = tmpHome;
+  process.env.USERPROFILE = tmpHome;
   // Default the flag OFF for every test; tests that exercise ON set it.
   delete process.env[REHYDRATE_ENV];
 });
@@ -38,6 +41,8 @@ afterEach(() => {
   rmSync(tmpHome, { recursive: true, force: true });
   if (savedHome === undefined) delete process.env.HOME;
   else process.env.HOME = savedHome;
+  if (savedProfile === undefined) delete process.env.USERPROFILE;
+  else process.env.USERPROFILE = savedProfile;
   if (savedRehydrate === undefined) delete process.env[REHYDRATE_ENV];
   else process.env[REHYDRATE_ENV] = savedRehydrate;
 });
