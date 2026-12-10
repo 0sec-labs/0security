@@ -414,7 +414,8 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt: stored.startedAt, completedAt: stored.completedAt,
       budgetUsd: Number(options.budget), costUsd: 0, tokens: 0, failed: status === "failed",
-      interrupted: status === "interrupted", timedOut: status === "timed_out", budgetExhausted: status === "budget_exhausted",
+      interrupted: status === "interrupted", timedOut: status === "timed_out" || (status === "partial" && scan.status === "timed_out"),
+      budgetExhausted: status === "budget_exhausted" || stored.costCeilingExceeded === true,
       allowPartial: options.allowPartial, sourceReview: stored.sourceReview, fileCoverage: stored.fileCoverage, error: stored.error,
       savedKnownSummary: stored.known,
       summary: `Recovered standalone Pi scan ${scan.id} from its saved receipt.`,

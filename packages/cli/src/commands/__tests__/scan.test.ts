@@ -199,6 +199,28 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each(["timeout", "budget"] as const)("preserves a recovered standalone %s stop under the current partial policy", async stop => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: [], costUsd: 0.02,
+        ...(stop === "timeout" ? { timedOut: true } : { budgetExhausted: true }) };
+    });
+    await runScan(dir, options({ dbPath, prepass: "off", allowPartial: true }), f.deps);
+    expect(JSON.parse(String(f.out[0])).status).toBe("partial");
+    expect(process.exitCode ?? 0).toBe(0);
+
+    await runScan(dir, options({ dbPath, resume: "latest", batches: "auto" }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({
+      status: stop === "timeout" ? "timed_out" : "budget_exhausted", costUsd: 0, spentUsd: 0.02,
+    });
+    expect(process.exitCode).toBe(3);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("distinguishes committed files from worktree snapshots (unrelated edits=%s)", async unrelated => {
     const { dir, head, dbPath } = committed(1);
     const dirtyPath = unrelated ? "route-0.js" : "app.js";
