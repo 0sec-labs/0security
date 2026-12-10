@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConsoleSession, eventBus, type ConsoleSession, type ConsoleTurnOutcome, type NativeMessage } from "@0/engine";
 import { osecDB, SecurityWorkflowStore } from "@0/engine/storage";
-import { estimateCost } from "@0/engine/shared";
+import { estimateCost, registerModelPricing } from "@0/engine/shared";
 import { ConsoleGateway, ConsoleGatewayError, CONSOLE_CANCELLATION_TIMEOUT_MS, type ConsoleGatewaySessionFactoryInput } from "./console-gateway.js";
 import { SkillsStore } from "./skills.js";
 import { loadSession, saveSession } from "../state/session-store.js";
@@ -1261,7 +1261,9 @@ describe("ConsoleGateway isolated execution boundaries", () => {
   });
 
   it("prices engine-routed planner usage through the session's runtime identity", async () => {
-    const { instance } = isolatedGateway("z-ai/glm-5.3-flash");
+    // A synthetic routed id: never depend on a real model's tariff (upstream retires and reprices them).
+    registerModelPricing("fixture-routed-planner", { input: 1.5, output: 6 });
+    const { instance } = isolatedGateway("z-ai/fixture-routed-planner");
     isolated.localFactory.mockImplementation((input: ConsoleGatewaySessionFactoryInput): ConsoleSession => {
       const base = engine(input);
       return { ...base, async send(text, callbacks, options) {
@@ -1275,7 +1277,8 @@ describe("ConsoleGateway isolated execution boundaries", () => {
     const chat = instance.create({});
     await instance.send(chat.id, "Price this turn."); await idle(instance, chat.id);
     expect(instance.get(chat.id).usage).toMatchObject({ inputTokens: 1_500, outputTokens: 150, costUnavailable: false, costKind: "estimated" });
-    expect(instance.get(chat.id).usage.costUsd).toBeCloseTo(estimateCost({ inputTokens: 1_500, outputTokens: 150 }, "z-ai/glm-5.3-flash"), 12);
+    expect(instance.get(chat.id).usage.costUsd).toBeCloseTo(estimateCost({ inputTokens: 1_500, outputTokens: 150 }, "z-ai/fixture-routed-planner"), 12);
+    expect(instance.get(chat.id).usage.costUsd).toBeCloseTo((1_500 * 1.5 + 150 * 6) / 1e6, 12);
   });
 
   it("rejects a VM model/account change after history without changing the grant or transcript", async () => {

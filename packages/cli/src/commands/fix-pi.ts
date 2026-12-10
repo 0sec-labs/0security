@@ -3,7 +3,7 @@ import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promis
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import { createNativeApiRuntime, isIaCYamlPath, isGitHubWorkflowPath, isReviewableGitHubWorkflow, isRecoverableOutputCap, isReviewableIaCYaml, MAX_IAC_YAML_BYTES, type NativeRuntimeResult } from "@0/engine";
-import { getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/shared";
+import { ensurePricingCatalogue, getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/shared";
 import type { FixDeps, FindingToFix } from "./fix.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
@@ -348,6 +348,7 @@ export async function inferPiFix(
   if (provider && resolvedModel && !isConnectionModelEnabled(provider, resolvedModel, input.model)) {
     return refused("That model is turned off for this connection.");
   }
+  await ensurePricingCatalogue();
   if (!connection || (input.provider && provider !== input.provider) || !hasKnownPricing(model)
       || !supportsBoundedPiOutputCap(provider, wire, runtime)
       || typeof outputLimit !== "number" || !Number.isSafeInteger(outputLimit) || outputLimit <= 0

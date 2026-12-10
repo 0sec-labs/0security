@@ -1,5 +1,7 @@
+import { catalogueRates, looseSpellings, pricingCatalogueModelIds } from "./pricing-catalogue.js";
 import { OSS_PRICING } from "./pricing.oss.generated.js";
 
+export { ensurePricingCatalogue, pricingCatalogueLoaded } from "./pricing-catalogue.js";
 export { discoverAndRegisterPricing, resetPricingDiscovery, setPricingDiscoveryFetch } from "./pricing-discovery.js";
 export type { PricingDiscoveryFetch } from "./pricing-discovery.js";
 
@@ -27,136 +29,124 @@ export interface ModelTokenUsage {
   usage: TokenUsageForPricing;
 }
 
-export const PRICING_SNAPSHOT_DATE = "2026-09-29";
+/** Date the bundled fallback tables (the LiteLLM feed and the manual residue) were last reconciled. */
+export const PRICING_SNAPSHOT_DATE = "2026-12-10";
 
 /**
- * The IRREDUCIBLE manual residue: models no public pricing feed (LiteLLM, and by
- * extension ccusage / tokencost) carries — open-weight-hosted (glm-*, llama-4-*,
- * mistral-*), the newest Anthropic tiers, and vendor-specific aliases. These are
- * the ONLY prices a human touches; everything else auto-syncs from OSS via
- * `scripts/sync-pricing.ts --write` into pricing.oss.generated.ts.
+ * Price sources, in precedence order. The first one that knows a model wins; nothing is summed
+ * or averaged, and an id that none of them knows is unpriced (`hasKnownPricing` false).
+ *
+ *   1. the pi-ai model catalogue bundled with the runtime (pricing-catalogue.ts; offline, lazy)
+ *   2. OSS_PRICING, generated from the LiteLLM feed by scripts/sync-pricing.ts
+ *   3. rates registered at runtime (registerModelPricing: the opt-in OpenRouter discovery, the
+ *      cached Models.dev sync, Together model discovery)
+ *   4. MANUAL_PRICING below
+ *
+ * Each id spelling is tried against all four before the next spelling (see lookupRates).
+ * Registration refuses ids that sources 1, 2 or 4 already price, so 3 never shadows them.
+ * pricing.test.ts fails when a manual entry duplicates or contradicts the catalogue or the feed.
+ */
+
+/**
+ * The manual residue: ids that no public catalogue carries, plus retired ids we keep pricing.
+ * Every group says why it is manual. Delete an entry as soon as the catalogue or the feed covers
+ * it; the drift guard in pricing.test.ts says which.
  */
 export const MANUAL_PRICING: Record<string, ModelRates> = {
-  // Anthropic (versioned; LiteLLM keys use different suffixes → keep manual)
-  "claude-opus-4-7": { input: 5.00, output: 25.00, cachedInput: 0.50 },
-  "claude-opus-4-6": { input: 15.00, output: 75.00, cachedInput: 1.50 },
-  "claude-sonnet-4-6": { input: 3.00, output: 15.00, cachedInput: 0.30 },
-  // Sonnet 5.5: Anthropic spells it with a hyphen, OpenRouter with a dot (ids are not normalized).
-  "claude-sonnet-5-5": { input: 2.00, output: 10.00, cachedInput: 0.10, cacheWrite: 2.50 },
-  "claude-sonnet-5.5": { input: 2.00, output: 10.00, cachedInput: 0.10, cacheWrite: 2.50 },
-  "claude-haiku-4-5": { input: 0.80, output: 4.00, cachedInput: 0.08 },
-  // Older Claude tiers, also the base for Amazon Bedrock ids (see bedrockPriceKey).
+  // Older Claude tiers that pi-ai's catalogue never listed or has retired. Users may still
+  // configure them, and they are the base for Amazon Bedrock ids (see bedrockPriceKey).
+  // claude-sonnet-4-5 is kept on purpose even where a catalogue release lists it, so it keeps
+  // pricing when an upgrade drops it; the drift guard only requires it to agree with the catalogue.
   "claude-sonnet-4-5": { input: 3.00, output: 15.00, cachedInput: 0.30 },
   "claude-sonnet-4": { input: 3.00, output: 15.00, cachedInput: 0.30 },
-  "claude-opus-4-5": { input: 5.00, output: 25.00, cachedInput: 0.50 },
   "claude-opus-4-1": { input: 15.00, output: 75.00, cachedInput: 1.50 },
-  // Amazon Nova on Bedrock (on-demand, us regions).
-  "nova-pro": { input: 0.80, output: 3.20 },
-  "nova-lite": { input: 0.06, output: 0.24 },
-  "nova-micro": { input: 0.035, output: 0.14 },
-  // OpenAI codex alias — mirrors gpt-5.5 (OSS feed has only the bare key)
+  // OpenAI codex alias: mirrors gpt-5.5; the catalogue only has gpt-5.3-codex.
   "gpt-5.5-codex": { input: 5.00, output: 30.00 },
-  // LiteLLM no longer carries this exact key; retain its last published rate.
+  // Retired from the catalogue and from the LiteLLM feed; retain the last published rate.
   "gemini-2.0-flash": { input: 0.10, output: 0.40, cachedInput: 0.025 },
-  // Meta (hosted) — not in the OSS feed
+  // Meta (hosted) and Mistral bare aliases: the catalogue lists only versioned or -latest ids.
   "llama-4-maverick": { input: 0.50, output: 0.77 },
   "llama-4-scout": { input: 0.20, output: 0.35 },
-  // Mistral — not in the OSS feed
   "mistral-large": { input: 2.00, output: 6.00 },
   "mistral-small": { input: 0.10, output: 0.30 },
-  // DeepSeek V4.1 Flash's stable API id (not yet in LiteLLM).
-  // https://api-docs.deepseek.com/quick_start/pricing — checked 2026-09-11.
-  // Peak rates: off-peak is half price; this table cannot express time tiers.
-  "deepseek-flash": { input: 0.30, output: 1.20, cachedInput: 0.006 },
-  // Z.AI GLM — OpenRouter passthrough rates for z-ai/glm-5.3-flash (2026-11-03):
-  // $0.0313/M input, $0.0846/M output, $0.03/M cached input (models endpoint).
-  // The bare id serves both the direct Z.AI API and the OpenRouter slug.
-  "glm-5.3-flash": { input: 0.0313, output: 0.0846, cachedInput: 0.03 },
-  "glm-5.3": { input: 1.40, output: 4.40, cachedInput: 0.26 },
-  "glm-5.2": { input: 1.40, output: 4.40, cachedInput: 0.26 },
+  // Older Z.AI GLM generations (the catalogue lists only the current ones).
   "glm-5.1": { input: 1.40, output: 4.40, cachedInput: 0.26 },
   "glm-4.5": { input: 0.60, output: 2.20, cachedInput: 0.11 },
-  // Moonshot Kimi K3 (open-weight, hosted) — not in the OSS feed; flat-rate
-  // coding-plan estimates (mirror the GLM manual-row style).
-  "k3": { input: 3.0, output: 15.0, cachedInput: 0.30 },
+  // Moonshot Kimi K3 1M-context variant id; the catalogue has k3 and k3-256k only.
   "k3[1m]": { input: 3.0, output: 15.0, cachedInput: 0.30 },
-  "kimi-for-coding": { input: 3.0, output: 15.0, cachedInput: 0.30 },
-  // Alibaba Model Studio Qwen — base PAYG list estimates, not Token Plan
-  // subscription charges. Models.dev's `alibaba` provider (checked 2026-09-11),
-  // not its zero-priced subscription rows: https://models.dev/api.json.
+  // Alibaba Model Studio Qwen: base PAYG list estimates, not Token Plan subscription charges.
+  // The catalogue's qwen rows are zero-priced Token Plan rows (treated as unpriced), so these
+  // stay manual. Models.dev's `alibaba` provider (checked 2026-09-11): https://models.dev/api.json.
   // Plus has a higher >256K input tier; this flat table cannot represent it.
   // Preview ids without published PAYG rates remain unpriced in the picker.
-  // deepseek-v4-flash-0731 (Token Plan credit lane) is NOT pinned here on
-  // purpose: AZURE_DEPLOYMENT_PRICE_ALIASES already resolves it to the
-  // DeepSeek-V4-Flash list rate ($0.19/$0.51), the defensible anchor for a
-  // credit-billed variant whose per-credit rate Alibaba does not publish.
+  // deepseek-v4-flash-0731 (Token Plan credit lane) is NOT pinned here on purpose:
+  // AZURE_DEPLOYMENT_PRICE_ALIASES already resolves it to the DeepSeek-V4-Flash list rate
+  // ($0.19/$0.51), the defensible anchor for a credit-billed variant whose per-credit rate
+  // Alibaba does not publish.
   "qwen3.8-max": { input: 2.00, output: 6.00, cachedInput: 0.25 },
   "qwen3.8-flash": { input: 0.15, output: 0.47, cachedInput: 0.016 },
   "qwen3.7-max": { input: 2.50, output: 7.50, cachedInput: 0.50 },
   "qwen3.7-plus": { input: 0.50, output: 3.00, cachedInput: 0.05 },
   "qwen3.6-plus": { input: 0.50, output: 3.00, cachedInput: 0.05 },
   "qwen3.6-flash": { input: 0.1875, output: 1.125 },
-  // OpenCode Zen free tier (https://opencode.ai/docs/zen/) — zero-rate gateway
-  // models; actual spend is $0 while the free period lasts.
+  // OpenCode Zen free tier (https://opencode.ai/docs/zen/): zero-rate gateway models whose
+  // spend is $0 while the free period lasts. The catalogue's zero rows are deliberately ignored
+  // (see pricing-catalogue.ts), so the zero is declared here, explicitly.
   "muse-spark-1.3-contributor-free": { input: 0, output: 0 },
   "mimo-v2.5-free": { input: 0, output: 0 },
   "ling-3.0-flash-fin-free": { input: 0, output: 0 },
   "big-pickle": { input: 0, output: 0 },
   "nemotron-3-ultra-free": { input: 0, output: 0 },
   "nemotron-3.5-lightning-free": { input: 0, output: 0 },
-  // xAI Grok (docs.x.ai/developers/pricing, checked 2026-08-22) — SHORT-CONTEXT
-  // rates only. xAI charges a second, higher tier once a request's prompt
-  // crosses 200k tokens (grok-4.6: $4.00/$12.00 vs the $2.00/$6.00 below;
-  // grok-4.3 likewise), and this schema has no way to express a
-  // context-length-dependent rate. Long agent loops DO cross that line — the
-  // native loop only compacts at 150k prompt tokens — so treat Grok spend on
-  // long transcripts as a FLOOR and reconcile against the xAI console.
-  "grok-4.7": { input: 2.00, output: 6.00 },
-  "grok-4.6": { input: 2.00, output: 6.00 },
-  "grok-4.5": { input: 2.00, output: 6.00 },
-  "grok-4.3": { input: 1.25, output: 2.50 },
-  // Azure Foundry deployment names (verified 2026-07-25) — exact aliases
-  // forwarded by the engine. DeepSeek/gpt-oss rates use the Azure-specific `azure_ai/*` LiteLLM feed
-  // entries (not the cheaper direct-provider rates). Kimi is Microsoft's
-  // published Global Standard price for K2.7 Code. GPT-5.6 SOL, Luna, and
-  // Terra use Microsoft's Global Standard short-context rates; Azure Cost
-  // Management remains authoritative for cache writes and long-context usage,
-  // which this schema cannot represent.
-  "DeepSeek-V4-Pro": { input: 1.74, output: 3.48 },
+  // Azure Foundry deployment names (verified 2026-07-25) that no catalogue row covers; they use
+  // the Azure-specific `azure_ai/*` list rates, not the cheaper direct-provider rates.
+  // Azure Cost Management remains authoritative for cache writes and long-context usage, which
+  // this schema cannot represent.
   "DeepSeek-V4-Flash": { input: 0.19, output: 0.51 },
   // Fireworks Priority list-rate estimate, not an Azure invoice.
   // The cache estimate remains rounded; don't substitute direct API pricing
   // for the separately metered Foundry deployment.
   "deepseek-v4.1-flash": { input: 0.375, output: 1.5, cachedInput: 0.008 },
-  "Kimi-K2.7-Code": { input: 0.95, output: 4.00, cachedInput: 0.19 },
   "gpt-oss-120b": { input: 0.15, output: 0.60 },
-  "gpt-5.6-sol": { input: 5.00, output: 30.00, cachedInput: 0.50 },
-  "gpt-5.6-luna": { input: 1.00, output: 6.00, cachedInput: 0.10 },
-  "gpt-5.6-terra": { input: 2.50, output: 15.00, cachedInput: 0.25 },
-  // Azure Global Standard short-context list estimate (2026-09-23).
-  // Hosted settlement separately meters cache writes and bounds input context.
-  "gpt-6-luna": { input: 0.10, output: 0.50, cachedInput: 0.01 },
+  // Rates getRates returns, with a warning, for a model no source knows.
   default: { input: 3.00, output: 15.00 },
 };
 
 /**
- * Effective price table = the auto-generated OSS rates (source of truth for every
- * model the feed covers) overlaid with the manual residue. OSS wins where it has
- * data, so refreshing the generated file is the only "maintenance" for those
- * models — no hand-typed rates. Run `pnpm --filter @0/engine sync-pricing`
- * to check drift, `--write` to refresh.
+ * Manual entries that a catalogue release may also carry, kept on purpose so the id keeps pricing
+ * when a later release drops it. The drift guard requires them to agree with the catalogue where it
+ * has them (instead of flagging them as redundant). Add an id here only for a model users can still
+ * configure that a catalogue has retired or is likely to.
+ */
+export const MANUAL_RETAINED_IDS: ReadonlySet<string> = new Set(["claude-sonnet-4-5"]);
+
+/**
+ * Static fallback table = the generated LiteLLM rates overlaid with the manual residue (the feed
+ * wins on a shared key). It is the part of the price table that needs no catalogue load, and it is
+ * what the model picker enumerates alongside `pricingCatalogueModelIds()`. Refresh the feed with
+ * `pnpm --filter @0/engine sync-pricing --write`.
  */
 export const MODEL_PRICING: Record<string, ModelRates> = {
   ...MANUAL_PRICING,
   ...OSS_PRICING,
 };
 
+/** Every model id with a known price: the static table plus the loaded catalogue's current ids. */
+export function pricedModelIds(): string[] {
+  const ids = new Set(Object.keys(MODEL_PRICING).filter((id) => id !== "default"));
+  const lower = new Set([...ids].map((id) => id.toLowerCase()));
+  for (const id of pricingCatalogueModelIds()) {
+    if (!lower.has(id.toLowerCase())) ids.add(id);
+  }
+  return [...ids];
+}
+
 const DISCOVERED_PRICING = new Map<string, Readonly<ModelRates>>();
 
 /** Add validated catalog estimates for new IDs without replacing bundled tariffs. */
 export function registerModelPricing(model: string, rates: ModelRates): boolean {
   if (!model || model !== model.trim() || /[\s\x00-\x1f\x7f]/.test(model) ||
-    Object.hasOwn(MODEL_PRICING, model) ||
+    Object.hasOwn(MODEL_PRICING, model) || catalogueRates(model) !== undefined ||
     !Number.isFinite(rates.input) || rates.input < 0 ||
     !Number.isFinite(rates.output) || rates.output < 0 ||
     (rates.cachedInput !== undefined && (!Number.isFinite(rates.cachedInput) || rates.cachedInput < 0)) ||
@@ -172,16 +162,16 @@ export function registerModelPricing(model: string, rates: ModelRates): boolean 
   return true;
 }
 
-// Azure's runtime model id is the operator deployment name. Accept casing
-// differences and Azure's version suffixes while keeping all other pricing
-// keys exact, so a deployment such as `DeepSeek-V4-Pro-2026-04-23` cannot
-// silently fall back to the generic $3/$15 rate.
+// Azure's runtime model id is the operator deployment name. Accept casing differences and Azure's
+// version suffixes ("-2026-04-23", "-global", ...) while keeping all other pricing keys exact, so a
+// deployment such as `DeepSeek-V4-Pro-2026-04-23` cannot silently fall back to the generic $3/$15
+// rate. Each base resolves to the key that prices it (a catalogue id or a manual entry).
 const AZURE_DEPLOYMENT_PRICE_ALIASES = new Map<string, string>([
-  ["deepseek-v4-pro", "DeepSeek-V4-Pro"],
+  ["deepseek-v4-pro", "deepseek-v4-pro"],
   ["deepseek-v4-flash", "DeepSeek-V4-Flash"],
   ["deepseek-v4.1-flash", "deepseek-v4.1-flash"],
   ["fw-deepseek-v4.1-flash", "deepseek-v4.1-flash"],
-  ["kimi-k2.7-code", "Kimi-K2.7-Code"],
+  ["kimi-k2.7-code", "kimi-k2.7-code"],
   ["gpt-oss-120b", "gpt-oss-120b"],
   ["gpt-5.6-sol", "gpt-5.6-sol"],
   ["gpt-5.6-luna", "gpt-5.6-luna"],
@@ -243,13 +233,36 @@ export function normalizeModel(model: string): string {
   return bedrockPriceKey(stages[stages.length - 1]);
 }
 
+/** Rates for exactly this key, from the first source that has it (see the source order above). */
+function lookupKey(key: string): ModelRates | undefined {
+  return catalogueRates(key) ??
+    (Object.hasOwn(OSS_PRICING, key) ? OSS_PRICING[key] : undefined) ??
+    DISCOVERED_PRICING.get(key) ??
+    (Object.hasOwn(MANUAL_PRICING, key) ? MANUAL_PRICING[key] : undefined);
+}
+
+/**
+ * Deterministic lookup. Spellings are tried most specific first: the raw id, each vendor-prefix
+ * stripped form, the fully normalized id, then an Azure deployment alias. Only when none matches
+ * exactly are the looser catalogue-style spellings tried (dated suffix removed, Claude dots
+ * written as hyphens), so an exact entry always beats a fuzzy one.
+ */
 function lookupRates(model?: string): ModelRates | undefined {
-  const key = model ? normalizeModel(model) : "";
-  const aliasKey = azureDeploymentPriceKey(key);
-  return (model && Object.hasOwn(MODEL_PRICING, model) ? MODEL_PRICING[model] : undefined) ??
-    (model ? DISCOVERED_PRICING.get(model) : undefined) ??
-    (Object.hasOwn(MODEL_PRICING, key) ? MODEL_PRICING[key] : undefined) ??
-    (aliasKey ? MODEL_PRICING[aliasKey] : undefined) ?? DISCOVERED_PRICING.get(key);
+  if (!model) return undefined;
+  const key = normalizeModel(model);
+  const spellings = new Set([...modelNormalizationStages(model), key]);
+  for (const spelling of spellings) {
+    const rates = lookupKey(spelling);
+    if (rates) return rates;
+  }
+  const alias = azureDeploymentPriceKey(key);
+  const aliased = alias ? lookupKey(alias) : undefined;
+  if (aliased) return aliased;
+  for (const variant of looseSpellings(key)) {
+    const rates = lookupKey(variant);
+    if (rates) return rates;
+  }
+  return undefined;
 }
 
 export function getRates(model?: string): ModelRates {

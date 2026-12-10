@@ -4,7 +4,7 @@ import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
 import { mkdtemp, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { hasKnownPricing, homeStateDir, modelProvider } from "@0/engine/shared";
+import { ensurePricingCatalogue, hasKnownPricing, homeStateDir, modelProvider } from "@0/engine/shared";
 import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage, SmolvmWorkbenchResult } from "@0/engine";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
@@ -273,6 +273,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();
   const routing = runtime.modelSelection();
+  await ensurePricingCatalogue();
   const triageModel = workbenchTriageGrant(workflowArguments, providerId, hostSettings);
   if (triageModel) (await import("./web/operator-services.js")).assertSelectionModelsEnabled({ providerId, model: triageModel });
   const route = runtime.workbenchBrokerRoute();

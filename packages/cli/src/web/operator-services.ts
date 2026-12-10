@@ -7,7 +7,7 @@ import { bedrockRegion, hasBedrockCredentialSignals, createNativeApiRuntime, isA
   TOOL_DEFINITIONS, getToolsForRole,
   listProjectReviewChecks, updateProjectReviewChecks,
   recommendModels, untrustedGitConfig, type NativeRuntime, type RuntimeConfig, type ReviewCheckMutation } from "@0/engine";
-import { VERSION, modelProvider, type ConsoleRuntimeSelection, type ConsoleRuntimeSnapshot } from "@0/engine/shared";
+import { VERSION, ensurePricingCatalogue, modelProvider, type ConsoleRuntimeSelection, type ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import {
   credentialEnvPatch, loadCredentials, accountEnvPatch, loadAccountStore, saveAccountStore,
   addAccount, removeAccount, logoutProvider, setActiveAccount, listAccounts,
@@ -569,6 +569,7 @@ export class WebOperatorServices {
         .catch(() => null).finally(() => { this.#catalogRefresh = undefined; });
     }
     const discovered = await this.#discoverModelsCached(env, ids, fresh);
+    await ensurePricingCatalogue();
     const metadata = new Map(buildFullModelCatalog().map(model => [`${model.provider}/${model.id}`, model]));
     const disabledByProvider = new Map<string, Set<string>>();
     const accountStore = loadAccountStore();

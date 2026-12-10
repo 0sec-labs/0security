@@ -1,5 +1,5 @@
 import { createNativeApiRuntime, normalizeModelForProvider, type NativeRuntimeResult } from "@0/engine";
-import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
+import { ensurePricingCatalogue, getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { PROVIDERS } from "../state/provider-status.js";
@@ -83,6 +83,8 @@ export async function runBoundedPiText(input: {
   });
   if (signal.aborted) return cancelledBeforeDispatch();
   if (uncappedSubscription(input.provider)) return undefined;
+  await ensurePricingCatalogue();
+  if (signal.aborted) return cancelledBeforeDispatch();
   const credentialEnvironment = input.environmentCredentialsOnly ? { ...process.env } : undefined;
   const runtime = createRuntime({
     type: "api", ...(input.model ? { model: input.model } : {}), timeout: input.timeoutMs, singleModel: true, autoRoute: false,

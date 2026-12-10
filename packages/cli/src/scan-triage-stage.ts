@@ -4,7 +4,7 @@
  */
 import type { PrePassLeads } from "@0/engine/shared";
 import { estimateCost, withCompletionCap } from "@0/engine";
-import { getRates, hasKnownPricing } from "@0/engine/shared";
+import { ensurePricingCatalogue, getRates, hasKnownPricing } from "@0/engine/shared";
 import { readWorkbenchCommittedText } from "./workbench-pinned-source.js";
 import { readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
 import type { BatchedSetup } from "./scan-batched.js";
@@ -99,6 +99,7 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
     if (active.outputTokenLimit === undefined) throw new Error("this provider route cannot enforce an output limit, so triage cannot bound its cost");
     // A routed id (openrouter/vendor/model) is priced by the router, not by the bare model's list price: refuse rather than guess.
     if (name.includes("/")) throw new Error(`the triage model "${name}" is reached through a router whose price is not known here, so triage cannot bound its cost`);
+    await ensurePricingCatalogue();
     if (!hasKnownPricing(name)) throw new Error(`no known price for the triage model "${name}", so triage cannot bound its cost`);
     const rates = getRates(name);
     const inputRate = Math.max(rates.input, rates.cacheWrite ?? 0);

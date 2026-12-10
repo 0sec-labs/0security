@@ -4,7 +4,7 @@ import { applyEngineSourcePolicy, attachedSourceBatchKey, resolveEngineBatchPoli
 import { engineCentralPolicyRequested } from "../central-policy/config.js";
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
-import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
+import { DEFAULT_SCANNERS, ensurePricingCatalogue, hasKnownPricing, modelProvider } from "@0/engine/shared";
 import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
@@ -167,6 +167,7 @@ export async function scoreConsoleSourceBatches(
   if (ids && units.length !== ids.size) throw new ConsoleGatewayError("The triage units do not match the engine plan.", 409);
   if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
   if (selectedModel) {
+    await ensurePricingCatalogue();
     const provider = runtime.resolvedProvider();
     const selectedProvider = modelProvider(selectedModel);
     if (!hasKnownPricing(selectedModel) || (selectedProvider !== provider

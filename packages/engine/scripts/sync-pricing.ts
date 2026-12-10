@@ -1,25 +1,30 @@
 /**
- * Keep our price table honest against the community-maintained OSS pricing feed
- * that ccusage / tokencost / openai-cost-calculator all consume under the hood:
- * LiteLLM's `model_prices_and_context_window.json`.
+ * Refresh the generated LiteLLM feed (src/shared/pricing.oss.generated.ts), the SECOND price source.
+ *
+ * Source order (see src/shared/pricing.ts): the pi-ai model catalogue bundled with the runtime comes
+ * first, then this feed, then rates registered at runtime, then the short MANUAL_PRICING residue.
+ * The feed stays as the fallback for ids the catalogue lacks or retires, so it is deliberately NOT
+ * trimmed to what the catalogue misses; a catalogue-covered id here is not redundancy, it is insurance.
  *
  * Two modes:
- *   (default)  drift report — our $/M vs OSS $/M per model, exit non-zero on drift.
+ *   (default)  drift report — our static $/M vs LiteLLM $/M per model (exit non-zero on feed drift),
+ *              plus a list of feed ids whose price differs from the catalogue (the catalogue wins).
  *   --write    regenerate `src/shared/pricing.oss.generated.ts` from the OSS feed for the
  *              CURATED models it covers (EXACT key match only — no fuzzy aliasing,
  *              so generated data is always trustworthy). Nobody hand-types a rate.
  *
  * Run: `pnpm --filter @0/engine sync-pricing`         (check drift)
- *      `pnpm --filter @0/engine sync-pricing --write` (refresh the table)
+ *      `pnpm --filter @0/engine sync-pricing --write` (refresh the feed)
  *
- * Models the OSS feed does NOT cover (glm-*, llama-4-*, mistral-*, newest Claude)
- * stay in MANUAL_PRICING in src/shared/pricing.ts — that residue is irreducible because
- * no public feed prices them.
+ * Models neither the catalogue nor the feed prices stay in MANUAL_PRICING in src/shared/pricing.ts;
+ * its drift guard (src/shared/pricing.test.ts) fails when an entry there becomes redundant.
  */
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { MODEL_PRICING, MANUAL_PRICING, PRICING_SNAPSHOT_DATE, type ModelRates } from "../src/shared/pricing.js";
+import { OSS_PRICING as OSS_PRICING_FOR_REPORT } from "../src/shared/pricing.oss.generated.js";
+import { catalogueRates, ensurePricingCatalogue } from "../src/shared/pricing-catalogue.js";
 
 const LITELLM_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -27,7 +32,8 @@ const LITELLM_URL =
 /**
  * Models we want auto-priced from OSS. Only EXACT LiteLLM key matches are used;
  * anything here the feed lacks simply isn't emitted (and should live in
- * MANUAL_PRICING instead). Add a model key here once the OSS feed carries it.
+ * MANUAL_PRICING instead). Add a model key here once the OSS feed carries it. The catalogue is
+ * consulted first at run time; this list is the fallback set.
  */
 const CURATED = [
   "gpt-6-astra", "gpt-6-sol", "gpt-6.1-sol", "gpt-6-luna",
@@ -88,7 +94,7 @@ async function writeGenerated(oss: Record<string, LiteLlmEntry>): Promise<void> 
   const banner =
     "// AUTO-GENERATED from the LiteLLM OSS pricing feed by scripts/sync-pricing.ts --write.\n" +
     "// DO NOT EDIT BY HAND. Refresh: pnpm --filter @0/engine sync-pricing --write\n" +
-    "// $ per 1M tokens. Models the feed lacks live in MANUAL_PRICING (src/shared/pricing.ts).\n";
+    "// $ per 1M tokens. Second source after the pi-ai catalogue; models neither carries live in MANUAL_PRICING (src/shared/pricing.ts).\n";
   const body =
     `export const OSS_PRICING: Record<string, { input: number; output: number; cachedInput?: number }> = {\n` +
     rows.join("\n") +
@@ -119,12 +125,20 @@ function driftReport(oss: Record<string, LiteLlmEntry>): number {
     );
   }
   process.stdout.write(rows.join("\n") + "\n\n");
+  const shadowed = Object.entries(OSS_PRICING_FOR_REPORT)
+    .filter(([key, rates]) => {
+      const cat = catalogueRates(key);
+      return cat !== undefined && (cat.input !== rates.input || cat.output !== rates.output);
+    })
+    .map(([key, rates]) => `${key} feed=${fmt(rates.input)}/${fmt(rates.output)} catalogue=${fmt(catalogueRates(key)!.input)}/${fmt(catalogueRates(key)!.output)}`);
+  if (shadowed.length) process.stdout.write(`Feed ids the bundled catalogue prices differently (the catalogue wins at run time):\n  ${shadowed.join("\n  ")}\n\n`);
   process.stdout.write(`Snapshot ${PRICING_SNAPSHOT_DATE}. ${drifted} non-manual model(s) drifted.\n`);
   if (drifted) process.stdout.write("→ Run with --write to regenerate the table, then commit.\n");
   return drifted;
 }
 
 async function main(): Promise<void> {
+  await ensurePricingCatalogue();
   const oss = await fetchOss();
   if (process.argv.includes("--write")) {
     await writeGenerated(oss);

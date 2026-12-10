@@ -18,6 +18,7 @@ import { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
 import { createShadowJournal, type ShadowJournal } from "../journal/shadow.js";
 import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
+import { ensurePricingCatalogue } from "../../shared/pricing-catalogue.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
 import { buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
@@ -53,6 +54,8 @@ export async function runNativeAgentLoop(
 }
 
 async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise<NativeAgentState> {
+  // Cost ceilings and ledgers price every turn synchronously; load the bundled price catalogue once, up front.
+  await ensurePricingCatalogue();
   const {
     config,
     runtime,

@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, expect, it, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import {
   type CatalogCache,
 } from "./model-catalog-sync.js";
 import { catalogExtras, buildFullModelCatalog, buildModelCatalog } from "./model-catalog.js";
-import { getRates, registerModelPricing } from "@0/engine/shared";
+import { ensurePricingCatalogue, getRates, modelProvider, pricedModelIds, registerModelPricing } from "@0/engine/shared";
 
 /** Minimal Models.dev-shaped payload: provider → { models: { id → {cost,limit} } }. */
 const MODELS_DEV_SAMPLE = {
@@ -204,6 +204,12 @@ describe("loadCatalogModels fallback order", () => {
 });
 
 describe("catalog merge (priced core + synced extras)", () => {
+  // The priced core includes the bundled catalogue, which loads lazily.
+  let pricedId = "";
+  beforeAll(async () => {
+    await ensurePricingCatalogue();
+    pricedId = pricedModelIds().sort().find((id) => /^[a-z0-9.-]+$/.test(id) && id === id.toLowerCase())!;
+  });
   let dir: string;
   let cachePath: string;
   beforeEach(() => {
@@ -220,7 +226,7 @@ describe("catalog merge (priced core + synced extras)", () => {
         fetchedAt: 0,
         source: "test",
         models: [
-          { id: "claude-opus-4-7", provider: "anthropic", input: 5, output: 25 }, // priced already
+          { id: pricedId, provider: modelProvider(pricedId), input: 5, output: 25 }, // priced already
           { id: "totally-new-model", provider: "acme", input: 1, output: 2 },
         ],
       }),
@@ -228,7 +234,7 @@ describe("catalog merge (priced core + synced extras)", () => {
     const extras = catalogExtras({ cachePath });
     const ids = extras.map((e) => e.id);
     expect(ids).toContain("totally-new-model");
-    expect(ids).not.toContain("claude-opus-4-7");
+    expect(ids).not.toContain(pricedId);
     expect(extras.find((e) => e.id === "totally-new-model")!.price).toBe("$1/2 per M");
   });
 

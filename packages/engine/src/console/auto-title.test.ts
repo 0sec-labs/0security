@@ -10,6 +10,11 @@ import {
   sanitizeGeneratedTitle,
   titleSystemPrompt,
 } from "./auto-title.js";
+import { registerFixtureModel } from "../shared/pricing-fixtures.js";
+
+// Synthetic priced models, so the cheapest-model choice never depends on a real tariff.
+const EXPENSIVE_MODEL = registerFixtureModel("fixture-title-expensive", { input: 5, output: 25 });
+const CHEAP_MODEL = registerFixtureModel("fixture-title-cheap", { input: 1, output: 5 });
 import type { NativeMessage, NativeRuntime, NativeRuntimeResult } from "../runtime/types.js";
 
 function reply(text: string, usage = { inputTokens: 120, outputTokens: 8 }): NativeRuntimeResult {
@@ -137,23 +142,23 @@ describe("generateConversationTitle", () => {
     const setReasoningEffort = vi.fn();
     const forked = Object.assign(fork.runtime, { setReasoningEffort });
     const parent = Object.assign(fakeRuntime(async () => reply("Expensive title")).runtime, {
-      resolvedModel: () => "claude-opus-4-5",
-      modelSelection: () => ({ agentModels: { explore: "claude-haiku-4-5" }, singleModel: false }),
+      resolvedModel: () => EXPENSIVE_MODEL,
+      modelSelection: () => ({ agentModels: { explore: CHEAP_MODEL }, singleModel: false }),
       forkForSubagent: vi.fn(async () => forked),
     });
-    expect(pickTitleModel(parent as never)).toBe("claude-haiku-4-5");
+    expect(pickTitleModel(parent as never)).toBe(CHEAP_MODEL);
     const result = await generateConversationTitle({ runtime: parent, userText: "Map the attack surface" });
     expect(result?.title).toBe("Cheap title");
-    expect(parent.forkForSubagent).toHaveBeenCalledWith(8000, { model: "claude-haiku-4-5" });
+    expect(parent.forkForSubagent).toHaveBeenCalledWith(8000, { model: CHEAP_MODEL });
     expect(setReasoningEffort).toHaveBeenCalledWith("low");
     expect(parent.executeNative).not.toHaveBeenCalled();
   });
 
   it("keeps the session model when singleModel is set", () => {
     const runtime = Object.assign(fakeRuntime(async () => reply("x")).runtime, {
-      resolvedModel: () => "claude-opus-4-5",
-      modelSelection: () => ({ agentModels: { explore: "claude-haiku-4-5" }, singleModel: true }),
+      resolvedModel: () => EXPENSIVE_MODEL,
+      modelSelection: () => ({ agentModels: { explore: CHEAP_MODEL }, singleModel: true }),
     });
-    expect(pickTitleModel(runtime as never)).toBe("claude-opus-4-5");
+    expect(pickTitleModel(runtime as never)).toBe(EXPENSIVE_MODEL);
   });
 });
