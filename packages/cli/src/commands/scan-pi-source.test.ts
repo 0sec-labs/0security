@@ -483,6 +483,21 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
     }
     const multipass = scenario === "multipass recovery";
     const dbPath = join(repo, "fixture.sqlite");
+    if (multipass) {
+      const { DatabaseSync } = await import("node:sqlite");
+      const legacy = new DatabaseSync(dbPath);
+      try {
+        legacy.exec(`
+          CREATE TABLE coverage_scans (
+            id TEXT PRIMARY KEY, folder TEXT NOT NULL, label TEXT NOT NULL, gitHead TEXT,
+            batchSize INTEGER NOT NULL, budgetUsd REAL NOT NULL, spentUsd REAL NOT NULL DEFAULT 0,
+            createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+          );
+          INSERT INTO coverage_scans (id, folder, label, batchSize, budgetUsd, spentUsd, createdAt, updatedAt)
+          VALUES ('legacy-review', '/old-checkout', 'Old review', 1, 1, 0.125, '2026-01-01', '2026-01-01');
+        `);
+      } finally { legacy.close(); }
+    }
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
       "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked || multipass ? "json" : "sarif",
       "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", dbPath,
@@ -519,6 +534,12 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
         passes: original.passes, sourceReview: original.sourceReview, findings: original.findings,
       });
       expect(requests).toHaveLength(2);
+      const { DatabaseSync } = await import("node:sqlite");
+      const upgraded = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        expect(upgraded.prepare("SELECT spentUsd, threadIds FROM coverage_scans WHERE id = ?").get("legacy-review"))
+          .toMatchObject({ spentUsd: 0.125, threadIds: null });
+      } finally { upgraded.close(); }
       expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
       return;
     }
