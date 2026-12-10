@@ -200,6 +200,8 @@ Migrations run on start and only go forward. To roll back, pin the previous tag 
 
 The Linux binaries need glibc 2.34 or newer. Tested on Ubuntu 22.04 and 24.04, Debian 12 and 13, and Amazon Linux 2023, on arm64 and x86_64 (foxguard is linked against an older glibc 2.28 image from v0.48.1, and the build fails if it needs anything above 2.34). Slim images need `curl` and `ca-certificates` installed first. On older or musl systems the installer removes the file and exits non-zero: use the container image.
 
+For standalone console workers on Linux, make sure `ps` is on the service account’s `PATH`. On Debian and Ubuntu, it comes from `procps`, which the 0security engine image already includes. The host uses `ps` to confirm process ownership before starting or stopping the worker.
+
 ## Verify a release
 
 Every release asset (binaries, `checksums.txt`, CycloneDX SBOM `0-sbom.cdx.json`) has a build-provenance attestation. With a logged-in [GitHub CLI](https://cli.github.com/):
