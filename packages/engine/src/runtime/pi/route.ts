@@ -172,8 +172,7 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
     return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "azure") {
-    // Same per-model upgrade PiAiRuntime applies: this deployment rejects function tools + reasoning on /chat/completions.
-    const api: PiApi = conn.wireApi === "responses" || (conn.wireApi === "chat_completions" && model.toLowerCase() === "gpt-5.6-sol") ? "openai-responses" : "openai-completions";
+    const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
     return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "anthropic") {
@@ -186,27 +185,23 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   if (provider === "openrouter") {
     return { zeroProvider: provider, piProvider: "openrouter", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openrouter! };
   }
-  // Same per-model upgrade PiAiRuntime applies: these models reject function tools + reasoning on /chat/completions.
-  const normalizedModel = model.toLowerCase();
-  const upgradeToResponses = conn.wireApi === "chat_completions" && provider === "openai"
-    && (normalizedModel === "gpt-5.6-luna" || /^gpt-(?:[6-9]|\d{2,})(?:[-.]|$)/.test(normalizedModel));
-  const api: PiApi = conn.wireApi === "responses" || upgradeToResponses ? "openai-responses" : "openai-completions";
+  const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
   if (provider === "openai") {
-    // pi's built-in `openai` provider only speaks the Responses API; chat-completions routes use the generic provider.
-    const canonical = api === "openai-responses" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl);
+    const canonicalBase = /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl);
+    const canonical = api === "openai-responses" && canonicalBase;
     // A non-canonical base URL (proxy, Ollama, vLLM, LM Studio) is an
     // OpenAI-compatible endpoint, not OpenAI: use the generic provider.
     return canonical
       ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openai! }
       : { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model,
-        label: /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl) ? LABELS.openai! : LABELS["openai-compat"]! };
+        label: canonicalBase ? LABELS.openai! : LABELS["openai-compat"]! };
   }
   // deepseek / together / gmi / others with a key speak chat-completions; xai honours an operator-selected Responses wire.
   return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
 }
 
-/** The per-model wire upgrade both clients apply: these deployments reject function tools plus reasoning on /chat/completions. */
-export function modelWire(provider: ApiProvider, wire: WireApi, model: string): WireApi {
+/** Responses is required for function tools plus reasoning on these models. */
+function modelWire<Wire extends string>(provider: ApiProvider, wire: Wire, model: string): Wire | "responses" {
   const name = model.toLowerCase();
   const upgrade = wire === "chat_completions" && ((provider === "azure" && name === "gpt-5.6-sol")
     || (provider === "openai" && (name === "gpt-5.6-luna" || /^gpt-(?:[6-9]|\d{2,})(?:[-.]|$)/.test(name))));

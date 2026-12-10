@@ -960,3 +960,5 @@ Before that cleanup, current packaged macOS and Linux ARM64 binaries completed t
 The retired HTTP client's uncalled Gemini transcript serializer and prompt-cache logger are removed. Route labels and provider diagnostics now take explicit inputs. Pi still owns Gemini transcript rendering and provider usage accounting. All 781 Pi and Entra tests and the engine build passed.
 
 Pi worker exports no longer forward retired Cline, Copilot, or legacy Gemini OAuth environment variables. Older bindings still restore their supported connection and metered response, and their next export drops the retired entries. The engine build and all 781 Pi and Entra tests passed.
+
+Direct Pi routes and workbench routes now share one model-specific rule for choosing Responses on OpenAI and Azure. This removes duplicate model lists and preserves the configured transport for other models. The engine build and 62 focused selection, fork, and workbench tests passed on the final implementation.
