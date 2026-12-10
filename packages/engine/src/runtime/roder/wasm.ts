@@ -16,7 +16,7 @@
  */
 import { existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { modelFetch } from "../providers/transport.js";
 import { RODER_WASM_PATH_ENV } from "./binary.js";
 import type {
@@ -136,6 +136,12 @@ export function loadRoderWasmCore(env: Readonly<NodeJS.ProcessEnv> = process.env
   const rawPath = findRoderWasmPath(env);
   if (!rawPath) return null;
 
+  if (!isAbsolute(rawPath)) {
+    throw new RoderWasmError(
+      "invalid_path",
+      `${RODER_WASM_PATH_ENV} must be an absolute path (got "${rawPath}")`,
+    );
+  }
   const resolvedPath = resolve(rawPath);
   const cached = wasmCache.get(resolvedPath);
   if (cached) return cached;
@@ -157,6 +163,19 @@ export function loadRoderWasmCore(env: Readonly<NodeJS.ProcessEnv> = process.env
       "missing_module",
       `${RODER_WASM_PATH_ENV} is not a file: ${resolvedPath}`,
     );
+  }
+
+  if (process.platform !== "win32") {
+    for (const target of [resolvedPath, dirname(resolvedPath)]) {
+      const st = statSync(target);
+      // World-writable (without the sticky bit on a directory) lets any local user swap the code we are about to execute.
+      if ((st.mode & 0o002) !== 0 && !(st.isDirectory() && (st.mode & 0o1000) !== 0)) {
+        throw new RoderWasmError(
+          "unsafe_path",
+          `${RODER_WASM_PATH_ENV} refused: ${target} is world-writable`,
+        );
+      }
+    }
   }
 
   const req = createRequire(import.meta.url);

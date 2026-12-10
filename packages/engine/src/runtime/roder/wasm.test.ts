@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +90,16 @@ describe("Roder WASM loader (wasm-bindgen --target nodejs contract)", () => {
 
     __resetRoderWasmCacheForTests();
     expect(loadRoderWasmCore({ ZERO_RODER_WASM_PATH: modPath })).not.toBeNull();
+  });
+
+  it("refuses relative and world-writable module paths", () => {
+    expect(() => loadRoderWasmCore({ ZERO_RODER_WASM_PATH: "rel/mod.cjs" })).toThrow(/absolute path/);
+    if (process.platform === "win32") return;
+    const dir = makeTempDir();
+    const modPath = join(dir, "open.cjs");
+    writeFileSync(modPath, "module.exports = {};");
+    chmodSync(modPath, 0o666);
+    expect(() => loadRoderWasmCore({ ZERO_RODER_WASM_PATH: modPath })).toThrow(/world-writable/);
   });
 
   it("throws typed RoderWasmError for missing files or incomplete exports", () => {

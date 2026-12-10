@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { RoderClient, RoderProcessExitError, type RoderInferRequest } from "./client.js";
+import { RoderClient, buildRoderChildEnv, RoderProcessExitError, type RoderInferRequest } from "./client.js";
 
 const tempDirs: string[] = [];
 
@@ -250,5 +250,33 @@ describe("RoderClient resilience and framing regression tests", () => {
     } finally {
       await client.shutdown();
     }
+  });
+
+  it("does not leak unrelated process.env secrets to the child (explicit allowlist)", async () => {
+    const bin = makeFakeServeBinary(`
+      process.stdin.once("data", (chunk) => {
+        const { id } = JSON.parse(chunk);
+        console.log(JSON.stringify({ id, type: "info_result", info: { keys: Object.keys(process.env) } }));
+      });
+    `);
+    process.env["RODER_TEST_UNRELATED_SECRET"] = "s3cret";
+    process.env["ANTHROPIC_API_KEY"] = "sk-test";
+    const client = new RoderClient(bin);
+    try {
+      const { keys } = (await client.info({ timeoutMs: 5000 })) as { keys: string[] };
+      expect(keys).not.toContain("RODER_TEST_UNRELATED_SECRET");
+      expect(keys).not.toContain("ANTHROPIC_API_KEY");
+      expect(keys).toContain("PATH");
+    } finally {
+      delete process.env["RODER_TEST_UNRELATED_SECRET"];
+      delete process.env["ANTHROPIC_API_KEY"];
+      await client.shutdown();
+    }
+  });
+
+  it("buildRoderChildEnv keeps locale and proxy variables only", () => {
+    expect(
+      buildRoderChildEnv({ PATH: "/bin", LC_ALL: "C", HTTPS_PROXY: "http://p", AWS_SECRET_ACCESS_KEY: "x" }),
+    ).toEqual({ PATH: "/bin", LC_ALL: "C", HTTPS_PROXY: "http://p" });
   });
 });

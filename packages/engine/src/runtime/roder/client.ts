@@ -11,6 +11,31 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolveRoderBinary } from "./binary.js";
 
+const CHILD_ENV_ALLOWLIST = [
+  "PATH", "HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "LANG", "LANGUAGE", "TZ", "TERM",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+  "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+  "SYSTEMROOT", "SystemRoot", "COMSPEC", "PATHEXT", "WINDIR",
+] as const;
+
+/**
+ * Explicit environment for the `roder-0sec` child. Only these variables plus
+ * locale (`LC_*`) are forwarded; the provider credential is NOT passed through
+ * the environment (it travels in the `infer` request on stdin).
+ */
+export function buildRoderChildEnv(source: Readonly<NodeJS.ProcessEnv> = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const key of CHILD_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (value !== undefined) out[key] = value;
+  }
+  for (const [key, value] of Object.entries(source)) {
+    if (key.startsWith("LC_") && value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
 export type RoderWireKind =
   | "anthropic-messages"
   | "openai-completions"
@@ -314,6 +339,7 @@ export class RoderClient {
     this.stderrTail = "";
 
     const child = spawn(this.binaryPath, ["serve"], {
+      env: buildRoderChildEnv(),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

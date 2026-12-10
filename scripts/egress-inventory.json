@@ -429,6 +429,17 @@
       "disable": "ZERO_EGRESS_PROXY=off turns the proxy off."
     },
     {
+      "id": "roder-binary-runtime",
+      "class": "operator",
+      "destinations": [
+        "whatever the operator-supplied roder-0sec binary contacts (not controlled by 0security)"
+      ],
+      "files": [],
+      "when": "Only with ZERO_RUNTIME=roder and ZERO_RODER_PATH set (experimental, off by default). The roder-0sec child process does its own HTTP, outside modelFetch, the proxy settings and egress policy, so no egress control of 0security applies to it. WASM mode (ZERO_RODER_WASM_PATH) keeps HTTP in modelFetch and adds no destination of its own.",
+      "sent": "The model request, including the provider credential that 0security hands the child on stdin. The child receives an allowlisted environment only (PATH, HOME, temp dirs, locale, proxy and CA variables).",
+      "disable": "Leave ZERO_RUNTIME unset (the default) or use pi-ai."
+    },
+    {
       "id": "agent-cli-bridge",
       "class": "local",
       "destinations": [
