@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diag } from "../../diagnostics/channel.js";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { PiAiRuntime } from "./runtime.js";
 import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
@@ -585,10 +586,18 @@ describe("chatgpt-codex", () => {
       ZERO_LLM_FALLBACK: "azure:dep-9", AZURE_OPENAI_AUTH: "entra",
       AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1", AZURE_OPENAI_WIRE_API: "responses",
     }));
-    const result = await runtime.executeNative("", [user("a")], []);
-    expect(result.error).toMatch(/usage_limit_reached: plan quota exhausted/);
-    expect(runtime.resolvedProvider()).toBe("chatgpt-codex");
-    expect(inference().map(call => call.url)).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
+    const warn = vi.spyOn(diag, "warn");
+    try {
+      const result = await runtime.executeNative("", [user("a")], []);
+      expect(result.error).toMatch(/usage_limit_reached: plan quota exhausted/);
+      expect(runtime.resolvedProvider()).toBe("chatgpt-codex");
+      expect(inference().map(call => call.url)).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
+      expect(warn).toHaveBeenCalledWith("failover_provider_skipped",
+        "ZERO_LLM_FALLBACK: skipping azure (invalid provider configuration)",
+        { provider: "azure", model: "dep-9", cause: "invalid_config" });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("fails over from azure to a codex entry using the captured OAuth credential", async () => {

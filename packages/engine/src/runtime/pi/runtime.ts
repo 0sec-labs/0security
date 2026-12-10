@@ -773,8 +773,13 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         // A ChatGPT Codex entry holds no key; its OAuth state is resolved from this runtime's environment.
         const credentials = entry.provider === "chatgpt-codex" ? { ...entry.credentials, auth: { kind: "codex" as const, state: resolveChatGptCodexAuthState(this.env) } } : entry.credentials;
         route = buildPiRoute(entry.provider, credentials, normalizeModelForProvider(entry.provider, entry.model), this.env);
-      } catch {
-        diag.warn("failover_provider_skipped", `ZERO_LLM_FALLBACK: skipping ${entry.provider} (not served by the pi-ai runtime)`, { provider: entry.provider, model: entry.model, cause: "unsupported-by-pi-ai" });
+      } catch (error) {
+        const cause = error instanceof PiRouteError ? error.diagnostics?.reason ?? "invalid_config" : "connection-setup-failed";
+        const message = cause === "missing_key" ? "credentials missing"
+          : cause === "invalid_config" ? "invalid provider configuration" : "connection setup failed";
+        diag.warn("failover_provider_skipped", `ZERO_LLM_FALLBACK: skipping ${entry.provider} (${message})`, {
+          provider: entry.provider, model: entry.model, cause,
+        });
         continue;
       }
       // The legacy client keeps the primary's effort across a failover; only the credentials and model change.
