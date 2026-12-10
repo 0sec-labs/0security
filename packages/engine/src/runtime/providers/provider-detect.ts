@@ -99,6 +99,18 @@ export const DEFAULT_PROVIDER_MODELS: Record<ApiProvider, string | undefined> = 
  */
 export const AUTO_MODEL_SENTINEL = "auto";
 
+function discoveredAzureConnection(apiKey: string, preferredModel: string | undefined, env: Readonly<NodeJS.ProcessEnv>) {
+  const config = parseCodexAzureConfig(env);
+  return {
+    provider: "azure" as const,
+    apiKey,
+    baseUrl: configuredAzureBaseUrl(env, apiKey, config.baseUrl) ?? "",
+    defaultModel: preferredModel ?? env.ZERO_MODEL ?? env.AZURE_OPENAI_MODEL ?? config.model ?? "",
+    wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", config.wireApi),
+    reasoningEffort: config.reasoningEffort,
+  };
+}
+
 /**
  * Explicit provider, API key, and reachable model choices win. Otherwise prefer
  * subscription credentials, then ambient BYOK keys.
@@ -249,19 +261,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     case "azure": {
       const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
       if (!azureKey) break;
-      const azureConfig = parseCodexAzureConfig(env);
-      return {
-        provider: "azure",
-        apiKey: azureKey,
-        baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl) ?? "",
-        defaultModel:
-          preferredModel ??
-          env.AZURE_OPENAI_MODEL ??
-          azureConfig.model ??
-          DEFAULT_OPENAI_MODEL,
-        wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
-        reasoningEffort: azureConfig.reasoningEffort,
-      };
+      return discoveredAzureConnection(azureKey, preferredModel, env);
     }
     // z-ai (GLM) and kimi (Moonshot) ride the Anthropic Messages wire (routed by
     // PiAiRuntime.isAnthropicWire — NOT by this `wireApi` field). The
@@ -373,15 +373,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
 
   const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
   if (azureKey) {
-    const azureConfig = parseCodexAzureConfig(env);
-    return {
-      provider: "azure",
-      apiKey: azureKey,
-      baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl) ?? "",
-      defaultModel: env.AZURE_OPENAI_MODEL ?? azureConfig.model ?? DEFAULT_OPENAI_MODEL,
-      wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
-      reasoningEffort: azureConfig.reasoningEffort,
-    };
+    return discoveredAzureConnection(azureKey, preferredModel, env);
   }
 
   const openaiKey = env.OPENAI_API_KEY;

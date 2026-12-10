@@ -16,7 +16,7 @@ import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { assertAzureEntraEndpoint, azureEntraEnabled, AZURE_ENTRA_PLACEHOLDER } from "../providers/azure-entra.js";
 import { detectProvider, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
-import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, parseCodexAzureConfig, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { getProviderConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
@@ -125,9 +125,7 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     throw new PiRouteError(`No API key resolved for provider "${provider}"`);
   }
   const requested = config.model ?? env["ZERO_MODEL"];
-  const model = provider === "azure"
-    ? requested ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model ?? ""
-    : normalizeModelForProvider(provider, requested ?? detected.defaultModel);
+  const model = normalizeModelForProvider(provider, requested ?? detected.defaultModel);
   const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
   return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model, env);
 }
