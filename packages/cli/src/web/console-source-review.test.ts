@@ -1239,10 +1239,11 @@ describe("durable server-owned bounded source review", () => {
     });
   });
 
-  it.each(["start only", "status responses", "cancel response", "report export", "denied export"])("returns the retained report after a connection loss (%s)", async mode => {
+  it.each(["start only", "status responses", "partial coverage", "cancel response", "report export", "denied export"])("returns the retained report after a connection loss (%s)", async mode => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
-    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const partial = mode === "partial coverage";
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: partial ? [] : ["review.ts"], findings: [] })));
     const cancellation = new AbortController();
     const request = vi.fn(async (method: string, path: string, body: unknown) => {
       if (path.endsWith("/start")) {
@@ -1278,13 +1279,14 @@ describe("durable server-owned bounded source review", () => {
       deadline: Date.now() + 60_000,
     }, 1, { signal: cancellation.signal });
     expect(result).toMatchObject({
-      ...(mode === "denied export" ? {} : { stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } } }),
+      ...(mode === "denied export" ? {} : { stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: partial ? 0 : 1 } } }),
       interrupted: mode === "cancel response", done: { failed: mode === "denied export",
         usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } },
     });
+    if (partial) expect(result?.stored).toMatchObject({ scanStatus: "partial", fileCoverage: { unopened: ["review.ts"] } });
     if (mode === "denied export") expect(result?.stored.sourceReview).toBeUndefined();
     const traffic = request.mock.calls.map(([method, path]) => `${method} ${path.split("/").at(-1)}`);
-    expect(traffic).toEqual(mode === "start only" || mode.endsWith("export") ? ["POST start", "POST status"]
+    expect(traffic).toEqual(mode === "start only" || partial || mode.endsWith("export") ? ["POST start", "POST status"]
       : mode === "cancel response" ? ["POST start", "POST cancel", "GET status"]
       : ["POST start", "POST status", "POST status", "GET status"]);
     expect(loadReport).toHaveBeenCalledTimes(mode === "report export" ? 2 : 1);

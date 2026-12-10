@@ -1091,3 +1091,5 @@ The combined CLI scan and Pi source regression run passed 310 cases with 15 arti
 All 112 local Action, workflow trigger, and release asset staging contract tests passed at `7a26dcadb`. The integration branch was absent from the remote when checked, so there is no hosted native result for that revision.
 
 Standalone attached Pi reviews now preserve a settled partial-coverage report and any validated findings. The CLI verifies the receipt and returns the partial status without counting the pass as complete. Batch members and policy reviews continue to require complete coverage. The CLI build, five focused engine-owned coverage cases, and 22 selected CLI cases passed.
+
+The attached client and gateway suites passed 148 cases with two skipped at `da0fa16b4`. The connection-loss regression now also routes a metered partial result from the gateway's persisted report through the real attached client adapter and verifies exactly one provider dispatch. All six connection-loss cases passed. A fresh macOS ARM64 executable passed the packaged standalone partial recovery and attached endpoint refusal cases.
