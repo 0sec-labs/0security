@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { type createNativeApiRuntime } from "@0/engine";
 import { proposePiFix, solePiFixSource } from "../fix-pi.js";
+import { proposeFixOnAttachedPi } from "../fix-remote-pi.js";
 
 const renameControl = vi.hoisted(() => ({ failTarget: "" }));
 vi.mock("node:fs/promises", async importOriginal => {
@@ -953,4 +954,26 @@ it.each(["operator cancellation", "deadline", "unresolved receipt"])("keeps atta
     ...(mode === "unresolved receipt" ? { costUnknown: true, error: expect.stringContaining("session fixture") } : { tokens: 240, costUsd: preview.costUsd }) });
   expect(result.proposal).toBeUndefined();
   expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+});
+
+it.each([true, false])("preserves attached remediation accounting after cleanup fails (saved receipt %s)", async measured => {
+  const input = await fixture();
+  const head = "a".repeat(40);
+  const payloadDigest = "b".repeat(64);
+  const proposal = { failed: true, timedOut: false, budgetExhausted: false, costUsd: 0.01, tokens: 240 };
+  const dispose = vi.fn(async () => { throw new Error("Relay close failed"); });
+  const request = vi.fn(async (_method: string, path: string) => {
+    if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+    if (measured && path.endsWith("/fix-status")) return {
+      state: "complete", workspace: input.folder, findingId: input.finding.id, head, payloadDigest, proposal,
+    };
+    if (path.endsWith("/configuration")) return {};
+    throw new Error("Engine connection lost");
+  });
+  const result = await proposeFixOnAttachedPi(async () => ({ request, dispose, supportsCapability: async () => true }),
+    input.folder, input, head, payloadDigest, new AbortController().signal);
+
+  expect(result).toMatchObject(measured ? proposal : { costUnknown: true, error: expect.stringContaining("session fixture") });
+  expect(request.mock.calls.filter(([, path]) => path.endsWith("/fix-proposal"))).toHaveLength(1);
+  expect(dispose).toHaveBeenCalledOnce();
 });
