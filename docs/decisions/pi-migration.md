@@ -36,6 +36,17 @@ bash scripts/smoke-packaged-pi.sh dist-bin/0-pi-qualification
 
 The provider smoke uses loopback fixtures. The packaged suite also checks defensive scheduling, scans, verification, remediation, and attached admission with synthetic provider responses. On Apple Silicon macOS it adds workbench checks. Record the built revision, OS and CPU, and whether the runner used emulation. A cross-build verifies compilation and still needs execution on the target platform.
 
+### Hosted native runners
+
+Once the integration revision is available on the remote, dispatch the release workflow in dry-run mode with the branch that contains the migration workflow and the exact commit to build.
+
+```sh
+gh workflow run release.yml --ref pi/current-main-port \
+  -f tag="$(git rev-parse HEAD)" -f dry_run=true
+```
+
+Check the build jobs for macOS ARM64, Linux x64, Linux ARM64, and Windows x64. Each job must pass both the standalone smoke and the packaged Pi checks. Record the run URL and checkout SHA with the results. The dry run stages artifacts without publishing them.
+
 ## Verification history
 
 A live GPT-6 Luna comparison of finding-only rounds in a broader worker catalog produced one finding in two turns with each scheduler. The baseline took 2.39 seconds and Pi took 2.77 seconds on the same retention fixture. A separate eight-run comparison used the same GPT-6 Luna transport, prompt, finding tool, and fixture data in both arms. The comparison disabled the two Pi scheduling gates in a temporary copy of the compiled worker for the baseline. Each scheduler ran twice on a 30-day retention setting with a 14-day policy and twice on a compliant 14-day setting, reversing the order on the second pass. Both schedulers persisted exactly one finding on each positive run and zero on each compliant run. The positive runs took three turns with mean elapsed times of 8.61 seconds on the baseline and 7.32 seconds on Pi. The compliant runs took one turn with means of 1.88 and 2.39 seconds. Across all four runs per arm, the baseline used 20,467 input and 1,866 output tokens. Pi used 20,175 input and 1,534 output tokens. These small fixture runs verify outcome parity for this policy and do not establish a general speed or quality difference.
@@ -1076,3 +1087,5 @@ The macOS ARM64 packaged gate passed all 221 selected cases on the executable bu
 The Linux ARM64 artifact from `c354c6050` also passed 11 packaged verification and 32 packaged remediation cases offline, for 58 passing scan, verification, and remediation cases on that build. The macOS ARM64 artifact from `e6b99eb40` passed all 18 loopback server-mode checks, covering readiness, authentication, session cookies, allowed hosts and origins, and API control-token enforcement.
 
 The combined CLI scan and Pi source regression run passed 310 cases with 15 artifact-dependent cases skipped. That run started at `e6b99eb40`; the 15 packaged cases were exercised separately on macOS ARM64 and Linux ARM64. The Linux ARM64 standalone binary from `c354c6050` also passed native worker bootstrap, confirmed exit, writable storage, and restored scoped reads and edits using six loopback provider requests in an offline container.
+
+All 112 local Action, workflow trigger, and release asset staging contract tests passed at `7a26dcadb`. The integration branch was absent from the remote when checked, so there is no hosted native result for that revision.
