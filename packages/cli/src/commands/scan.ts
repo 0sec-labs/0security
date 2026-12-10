@@ -1006,6 +1006,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       if (code !== 0) process.exitCode = code;
       return;
     }
+    if (bounded.fallbackReason) deps.err(`Using console PR review because ${bounded.fallbackReason}.`);
     // A skill that is not a source review method keeps one thread. When that costs the batches, the report says so.
     const unbatched = !batched && keepsOneThread(options.skill) && (options.batches ?? "auto") === "auto" && total === 1 && options.resume === undefined
       ? unbatchedNote({ folder: resolved.folder, skill: options.skill, batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), matchers: matcherFlags(options), ...(scope ? { scope } : {}) })

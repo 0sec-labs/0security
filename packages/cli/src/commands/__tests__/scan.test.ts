@@ -1294,6 +1294,7 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
     expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
     expect(f.client.request).toHaveBeenCalled();
+    expect(f.err.join("\n")).toMatch(/Using console PR review because .* could not be pinned/);
   });
 
   it.each([true, false])("follows up within a pinned local batch and retains coverage (metered=%s)", async metered => {

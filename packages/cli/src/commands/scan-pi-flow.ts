@@ -51,6 +51,7 @@ export async function emptyDiffScanOutcome(
 }
 
 interface PiSourceReview {
+  fallbackReason?: string;
   review?: { outcome: ScanOutcome; merged: ReturnType<typeof mergePasses>; report: ScanReport };
   prePass?: { result: PrePassLeads | undefined };
   interruptExitCode?: number;
@@ -85,7 +86,7 @@ export async function tryPiSourceReview(input: {
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
     ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined)
     ?? (input.eligible && input.directoryEligible ? await pinDirectorySource(resolved.folder, files) : undefined);
-  if (!pinned) return {};
+  if (!pinned) return prReview ? { fallbackReason: "the selected source could not be pinned to the PR head" } : {};
   const source = pinned;
   const snapshotDigest = source.head === undefined ? source.worktreeDigest : undefined;
   const sourceIdentity = snapshotDigest ? { snapshotDigest } : { gitHead: source.head };
@@ -93,7 +94,7 @@ export async function tryPiSourceReview(input: {
     && scope && source.files.length < scope.length);
   const prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
-  if (prReview && !prDiff) return {};
+  if (prReview && !prDiff) return { fallbackReason: "the selected diff could not be pinned to supported head lines" };
   const rules = options.rules?.length ? rulePackDigests(options.rules) : undefined;
   if (options.rules?.length && !rules) return {};
   const context = boundedSteeringContext(steering.context);
