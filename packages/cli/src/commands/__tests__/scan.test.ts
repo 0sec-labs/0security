@@ -1,5 +1,5 @@
 import { stringifySuppressions } from "@0/engine/shared";
-import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, osecDB } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { sourceReviewPathsDigest } from "../../source-review-selection.js";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
@@ -1025,6 +1025,31 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "partial", costUsd: null, costLowerBoundUsd: 0.02,
       sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: 1, failed: 1 }, counts: { total: 1 } });
     expect(process.exitCode ?? 0).toBe(allowPartial ? 0 : 3);
+  });
+
+  it("keeps multipass spend incomplete when saving a paid Pi receipt fails", async () => {
+    const { dir, head, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 15, inputTokens: 12, outputTokens: 3 };
+    });
+    const save = vi.spyOn(osecDB.prototype, "completeScan").mockImplementationOnce(() => {
+      throw new Error("Receipt storage unavailable.");
+    });
+    onTestFinished(() => { save.mockRestore(); });
+
+    await runScan(dir, options({ dbPath, prepass: "off", skill: "pr-diff-review", diff: base,
+      passes: "2", budget: "0.1" }), f.deps);
+
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "partial", costUsd: null, costLowerBoundUsd: 0.02,
+      passes: { requested: 2, completed: 1, failed: 1 } });
+    expect(process.exitCode).toBe(3);
   });
 
   it.each([false, true])("runs attached PR passes with separate budgets (unresolved second pass=%s)", async unresolved => {

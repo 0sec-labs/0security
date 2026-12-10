@@ -163,9 +163,10 @@ export async function tryPiSourceReview(input: {
     });
     const reviews = attempts.flatMap(attempt => attempt.review ? [attempt.review] : []);
     const prePass = attempts.find(attempt => attempt.prePass)?.prePass;
-    const passError = attempts.find(attempt => attempt.passError !== undefined)?.passError;
+    const errors = attempts.filter(attempt => "passError" in attempt);
+    const passError = errors[0]?.passError;
     if (!reviews.length) {
-      if (passError !== undefined) throw passError;
+      if (errors.length) throw passError;
       return { prePass };
     }
     const first = reviews[0]!;
@@ -175,8 +176,10 @@ export async function tryPiSourceReview(input: {
       return { input: totals.input + usage.inputTokens, output: totals.output + usage.outputTokens,
         cost: totals.cost + usage.costUsd, unmeasured: totals.unmeasured + usage.threads.unmeasured };
     }, { input: 0, output: 0, cost: 0, unmeasured: 0 });
-    const costComplete = measured.unmeasured === 0;
-    const tokensComplete = outcomes.every(outcome => outcome.usage!.tokensComplete);
+    // A pass can throw while saving its receipt, after the provider has already billed it.
+    const unmeasured = measured.unmeasured + errors.length;
+    const costComplete = unmeasured === 0;
+    const tokensComplete = errors.length === 0 && outcomes.every(outcome => outcome.usage!.tokensComplete);
     const completed = outcomes.filter(outcome => outcome.usage!.batches.reviewed === 1).length;
     const merged = mergePasses(reviews.map(review => review.merged), resolved.roots, { dedupe: options.dedupe !== false });
     const covered = reviews.reduce((best, review) => (review.outcome.sourceReview?.reviewed ?? 0) > (best.outcome.sourceReview?.reviewed ?? 0) ? review : best);
@@ -186,7 +189,7 @@ export async function tryPiSourceReview(input: {
       costUsd: costComplete ? measured.cost : undefined, tokens: tokensComplete ? measured.input + measured.output : undefined,
       usage: { costUsd: measured.cost, costComplete, inputTokens: measured.input, outputTokens: measured.output,
         tokensComplete, model: first.outcome.usage!.model, spentUsd: costComplete ? measured.cost : null,
-        threads: { total: outcomes.length, unmeasured: measured.unmeasured }, batches: { total: passes, reviewed: completed } },
+        threads: { total: outcomes.length + errors.length, unmeasured }, batches: { total: passes, reviewed: completed } },
       sourceReview: covered.outcome.sourceReview, fileCoverage: covered.outcome.fileCoverage,
       failed: completed === 0 && outcomes.every(pass => pass.failed), budgetExhausted: outcomes.some(pass => pass.budgetExhausted),
       interrupted: controller.signal.aborted, timedOut: outcomes.some(pass => pass.timedOut)
