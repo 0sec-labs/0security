@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
+import { isGitHubWorkflowPath } from "./github-workflow.js";
 import { isEntryPointKind, isSourceFileName, LINE_MATCHERS, PATH_MATCHERS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
 import { IsolatedRegex, type Outcome } from "./isolated-regex.js";
 import { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
@@ -148,7 +149,7 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
       if (!entry.isFile()) continue;
       if (options.only && !options.only.has(path)) continue;
       // A changed file is exempt from the generated/minified name filter (a change can smuggle code into app.min.js); size caps still apply.
-      if (!isSourceFileName(entry.name)) {
+      if (!isSourceFileName(entry.name) && !isGitHubWorkflowPath(path)) {
         if (options.only) summary.skipped.changedNotReviewed = [...(summary.skipped.changedNotReviewed ?? []), `${path}: changed but not reviewed: unsupported type`];
         continue;
       }

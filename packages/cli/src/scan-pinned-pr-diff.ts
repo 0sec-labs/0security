@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
-import { isInventorySourceFile, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
+import { isGitHubWorkflowPath, isInventorySourceFile, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, readPinnedCommitText, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 
 const exec = promisify(execFile);
@@ -16,8 +16,8 @@ export interface PinnedPrDiff {
 
 export function isReviewableDeletedPrPath(path: string): boolean {
   // A removed path cannot use head-side inventory. Apply source and directory exclusions here.
-  return isInventorySourceFile(basename(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
-    && path.split("/").every(part => part && !part.startsWith(".") && !/^(?:node_modules|vendor|dist|build|coverage)$/i.test(part));
+  return isGitHubWorkflowPath(path) || (isInventorySourceFile(basename(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
+    && path.split("/").every(part => part && !part.startsWith(".") && !/^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)));
 }
 
 export async function includeDeletedPrFiles(
