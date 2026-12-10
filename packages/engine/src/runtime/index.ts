@@ -20,12 +20,7 @@ export { CliNativeRuntime } from "./cli-native.js";
 export { PiAiRuntime } from "./pi/index.js";
 export { createNativeApiRuntime, runtimeFromPrivateWorkerBinding, ApiRuntime, isApiRuntime } from "./native-api.js";
 export type { ConsoleRuntime } from "./native-api.js";
-export {
-  RUNTIME_REGISTRY,
-  pickRuntimeForStage,
-  detectAvailableRuntimes,
-  getRuntimeInfo,
-} from "./registry.js";
+export { detectAvailableRuntimes } from "./registry.js";
 
 import type { RuntimeConfig, Runtime } from "./types.js";
 import { removedRuntimeMessage } from "../shared/removed-runtimes.js";

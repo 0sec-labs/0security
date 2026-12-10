@@ -68,7 +68,7 @@ The package provides multiple LLM runtime backends in `src/runtime/`:
 
 `createRuntime(config)` constructs the API or process runtime from
 `config.type`. Other exported adapters have their own constructors.
-`pickRuntimeForStage` and `detectAvailableRuntimes` are registry helpers.
+`detectAvailableRuntimes` checks whether the Claude and Codex subprocess binaries are installed.
 Provider metadata does not establish credentials or account access.
 
 ## Verification

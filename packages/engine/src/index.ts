@@ -26,7 +26,6 @@ export {
   runtimeFromPrivateWorkerBinding,
   ApiRuntime,
   isApiRuntime,
-  pickRuntimeForStage,
   detectAvailableRuntimes,
 } from "./runtime/index.js";
 export type {
