@@ -30,8 +30,9 @@ export function summarizeScanPasses(
   const firstError = results.map(result => (!result.budgetExhausted && !result.timedOut ? result.done.error : undefined)).find(Boolean);
   const partialFailure = results.map(result => result.failure).find(Boolean);
   const failure = scanFailure({ failed, changedError, budgetExhausted, timedOut, batchFailures: partialFailure ? [{ batch: 1, cause: partialFailure.cause, message: partialFailure.message }] : [], hardError: firstError });
+  const leadComplete = lead.stored.sourceReview ? completePinnedPass(lead) : !failed && !budgetExhausted && !timedOut;
   const usageReceipt = usageOf(results, lead.stored.sourceReview?.model ?? model, undefined,
-    pinnedPasses.length ? { reviewed: completedPasses, total } : { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 },
+    pinnedPasses.length ? { reviewed: completedPasses, total } : { reviewed: leadComplete ? 1 : 0, total: 1 },
     unreportedPasses === 0);
   usageReceipt.threads.total += unreportedPasses;
   usageReceipt.threads.unmeasured += unreportedPasses;

@@ -737,6 +737,27 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([false, true])("retains a metered coverage gap as partial only for standalone reviews (batch=%s)", async remoteBatch => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    fetch.mockImplementation(async () => reviewResponse(JSON.stringify({ reviewed: [], findings: [] })));
+    const request = { version: 1, head, paths: ["review.ts"], ...(remoteBatch ? { remoteBatch: true } : {}) };
+
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done?.state !== "complete") throw new Error("Missing settled report");
+    expect(done).toMatchObject({ files: 1, opened: 0, usage: { inputTokens: 12, outputTokens: 5 } });
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      scanStatus: remoteBatch ? "failed" : "partial",
+      sourceReview: { head, files: 1, reviewed: 0 },
+      fileCoverage: { unopened: ["review.ts"] },
+    });
+    expect(await startConsoleSourceReview(host, managed, request)).toEqual(done);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("reserves before inference, preserves the exact account, and settles report and coverage once", async () => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();

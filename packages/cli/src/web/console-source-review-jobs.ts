@@ -169,7 +169,8 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const covered = !cancelled && !result.error && cost > 0 && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
     const customLeads = prepared.prepass?.leads.filter(lead => lead.custom).map(lead =>
       ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
-    const findings = covered ? tagCustomFindings(result.findings, customLeads) : [];
+    const partial = prepared.retainPartialCoverage && result.coverageIncomplete === true && !cancelled;
+    const findings = covered || partial ? tagCustomFindings(result.findings, customLeads) : [];
     const completedAt = host.now().toISOString();
     const failure = !prepared.retryOnce && !covered && !cancelled && !result.timedOut && !result.budgetExhausted
       ? providerRetryFailure.safeParse(result.failure).data : undefined;
@@ -183,7 +184,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const target = `source:${prepared.workspacePath}`;
     const report = toScanReport({ target, threadId: claim.runId, startedAt, completedAt,
       budgetUsd: claim.budgetShareUsd, costUsd: cost, tokens: result.tokens,
-      failed: !covered && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
+      failed: !covered && !partial && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
       interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
       ...(terminal.error ? { error: terminal.error } : {}),
       sourceReview: { runner: "pi", model: result.model ?? prepared.receipt.model, head: prepared.source.head, ...(prepared.partialPr ? { partialPr: true } : {}), ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: files.length - unopened.length,

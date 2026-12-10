@@ -258,6 +258,7 @@ export async function prepareConsoleSourceReview(
   options: ReviewAdmission = {},
 ): Promise<{
   receipt: SourceReviewPreflight;
+  retainPartialCoverage: boolean;
   source: PinnedScanSource;
   prDiff?: PinnedPrDiff;
   prepass?: Awaited<ReturnType<typeof runPinnedPrepass>>;
@@ -471,8 +472,11 @@ export async function prepareConsoleSourceReview(
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
+  const retainPartialCoverage = !request.remoteBatch && !request.attachedBatchMember
+    && !request.policies?.length && !request.centralPolicyDigest && !request.enginePolicyDigest
+    && !request.attachedPolicyEnvelope && !engineCentralPolicyRequested(process.env);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr || (remoteDiff?.allowPartial && prDiff?.omittedPaths?.length ? true : undefined), prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request), batchBudget };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr || (remoteDiff?.allowPartial && prDiff?.omittedPaths?.length ? true : undefined), prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request), batchBudget, retainPartialCoverage };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

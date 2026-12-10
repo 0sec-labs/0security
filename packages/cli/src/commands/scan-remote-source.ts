@@ -370,7 +370,11 @@ export async function tryAttachedSourceReview(
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
-  const failed = !verifiedReport || report?.scanStatus === "failed" || report?.scanStatus === "partial";
+  const partial = report?.scanStatus === "partial";
+  const requiresCompleteCoverage = remoteBatch || attachedBatchMember || policies?.length
+    || centralPolicyDigest || enginePolicyDigest || attachedPolicyEnvelope;
+  const validPartial = partial && receipt && receipt.reviewed < receipt.files && !requiresCompleteCoverage;
+  const failed = !verifiedReport || report?.scanStatus === "failed" || (partial && !validPartial);
   const error = state?.state === "blocked" && state.error ? state.error
     : state?.state === "unresolved" && state.authenticationRejected
       ? "The selected provider rejected authentication. The request has no settled usage receipt."

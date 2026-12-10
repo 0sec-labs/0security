@@ -1245,7 +1245,8 @@ describe("bounded committed-source scan", () => {
     expect(resumeStandalonePiReview(checkout, resume)?.outcome.threadId).toBe(original.threadId);
   });
 
-  it.each(["full", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "unreviewable partial diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "unattested review", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "unreviewable partial diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+    const unattested = mode === "unattested review";
     const signed = mode === "signed severity";
     const centralPolicyDigest = "e".repeat(64);
     const target = join(folder(), "remote-only");
@@ -1288,10 +1289,10 @@ describe("bounded committed-source scan", () => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
       if (emptyDiff) return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base, ...(mode === "deletion-only diff" || emptyPartial ? { partialPr: true } : {}), ...(emptyPartial ? { fileCoverage: emptyCoverage } : {}) } } as never;
-      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
+      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: unattested ? 0 : 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions || signed ? [storedFinding] : []), ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"], unopenedCount: 1, rounds: { allowed: 1, used: 1 } } } : {}), sourceReview: { runner: "pi", head, ...(partial ? { partialPr: true } : {}), ...(scope ? { model: "engine-resolved-model" } : {}), ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    f.deps.loadReport = vi.fn(async () => ({ ...(unattested ? { scanStatus: "partial", fileCoverage: { inScope: 1, opened: 0, unopened: ["app.js"], unopenedCount: 1, rounds: { allowed: 0, used: 0 } } } : {}), ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions || signed ? [storedFinding] : []), ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"], unopenedCount: 1, rounds: { allowed: 1, used: 1 } } } : {}), sourceReview: { runner: "pi", head, ...(partial ? { partialPr: true } : {}), ...(scope ? { model: "engine-resolved-model" } : {}), ...(diff ? { base } : {}), files: 1, reviewed: unattested ? 0 : 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
     if (mode === "older engine hotspot follow-up") {
       await runScan(target, options({ computer: "attached", dbPath, prepass: "off", hotspotFollowUp: true, coverageRounds: "1" }), f.deps);
       expect(f.err).toContain("The selected engine or review method does not support Pi hotspot follow-ups.");
@@ -1300,6 +1301,7 @@ describe("bounded committed-source scan", () => {
     }
     await runScan(target, options({ computer: "attached", dbPath, ...(signed ? { centralPolicyDigest, centralGuard: (next: ScanOptions) => next, failOn: "high" } : {}), ...(hotspots ? { hotspotFollowUp: true, coverageRounds: "1" } : {}), ...(mode === "disabled hotspot follow-up" ? { hotspotFollowUp: true, coverageRounds: "0" } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(partial ? { allowPartial: true } : {}), ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     if (signed) expect(process.exitCode).toBe(1);
+    if (unattested) expect(process.exitCode).toBe(3);
     if (scope) {
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
         model: "engine-resolved-model", sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
@@ -1323,7 +1325,7 @@ describe("bounded committed-source scan", () => {
     if (emptyDiff) expect(process.exitCode ?? 0).toBe(mode === "deletion-only diff" ? 3 : 0);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
       ? { status: (mode === "deletion-only diff" || emptyPartial) ? "partial" : "complete", ...(emptyPartial ? { fileCoverage: emptyCoverage } : {}), threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" || emptyPartial ? { partialPr: true } : {}) } }
-      : { status: partial ? "partial" : "complete", threadId: reportId, tokens: 15, ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"] } } : {}), ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
+      : { status: partial || unattested ? "partial" : "complete", threadId: reportId, tokens: 15, ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"] } } : {}), ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
   });
 
 

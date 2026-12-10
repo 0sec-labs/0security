@@ -1089,3 +1089,5 @@ The Linux ARM64 artifact from `c354c6050` also passed 11 packaged verification a
 The combined CLI scan and Pi source regression run passed 310 cases with 15 artifact-dependent cases skipped. That run started at `e6b99eb40`; the 15 packaged cases were exercised separately on macOS ARM64 and Linux ARM64. The Linux ARM64 standalone binary from `c354c6050` also passed native worker bootstrap, confirmed exit, writable storage, and restored scoped reads and edits using six loopback provider requests in an offline container.
 
 All 112 local Action, workflow trigger, and release asset staging contract tests passed at `7a26dcadb`. The integration branch was absent from the remote when checked, so there is no hosted native result for that revision.
+
+Standalone attached Pi reviews now preserve a settled partial-coverage report and any validated findings. The CLI verifies the receipt and returns the partial status without counting the pass as complete. Batch members and policy reviews continue to require complete coverage. The CLI build, five focused engine-owned coverage cases, and 22 selected CLI cases passed.
