@@ -1352,7 +1352,10 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  it.each([false, true])("runs revision-bound engine-only Pi passes and recovers their report (ref moved=%s)", async moved => {
+  it.each(["complete", "moved", "partial first pass"])("runs revision-bound engine-only Pi passes and recovers their report (%s)", async mode => {
+    const moved = mode === "moved";
+    const partial = mode === "partial first pass";
+    const firstReportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const { head, base, dbPath } = committed();
     const target = join(folder(), "engine-only");
     const f = fakes(finishedSnapshot(), []);
@@ -1367,13 +1370,19 @@ describe("bounded committed-source scan", () => {
       const sessionId = path.split("/")[4]!;
       if (moved && sessionId === "remote-2") return { sourceReview: { version: 1, state: "blocked", sessionId,
         error: "The engine checkout does not match the expected remote source revision." } } as never;
-      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: 1,
-        reportId: sessionId === "remote-1" ? "0548c530-383d-4c4d-9875-2bf576cfa62e" : "0548c530-383d-4c4d-9875-2bf576cfa62f",
+      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: partial && sessionId === "remote-1" ? 0 : 1,
+        reportId: sessionId === "remote-1" ? firstReportId : "0548c530-383d-4c4d-9875-2bf576cfa62f",
         usage: { inputTokens: 12, outputTokens: 3, costUsd: 0.02 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]),
-      sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
-    }) as never);
+    f.deps.loadReport = vi.fn(async (_client, id) => {
+      const incomplete = partial && id === firstReportId;
+      return {
+        ...storedReport(incomplete ? [] : [storedFinding]),
+        ...(incomplete ? { scanStatus: "partial" } : {}),
+        sourceReview: { runner: "pi", head, base, files: 1, reviewed: incomplete ? 0 : 1 },
+        fileCoverage: { inScope: 1, opened: incomplete ? 0 : 1, unopened: incomplete ? ["app.js"] : [] },
+      } as never;
+    });
     await runScan(target, options({ computer: "attached", dbPath, prepass: "off", skill: "pr-diff-review", diff: "HEAD^",
       passes: "2", budget: "0.1" }), f.deps);
     const starts = f.requests.filter(([, path]) => path.endsWith("/source-review/start"));
@@ -1386,13 +1395,13 @@ describe("bounded committed-source scan", () => {
     expect(f.requests.filter(([, path]) => path === "/api/console/sessions").map(([, , body]) => body))
       .toEqual([expect.objectContaining({ costCeilingUsd: 0.05 }), expect.objectContaining({ costCeilingUsd: 0.05 })]);
     const original = JSON.parse(String(f.out[0]));
-    expect(original).toMatchObject({ status: moved ? "partial" : "complete", costUsd: moved ? 0.02 : 0.04,
-      passes: { requested: 2, completed: moved ? 1 : 2, failed: moved ? 1 : 0 }, sourceReview: { head, base, reviewed: 1 },
+    expect(original).toMatchObject({ status: moved || partial ? "partial" : "complete", threadId: firstReportId, costUsd: moved ? 0.02 : 0.04,
+      passes: { requested: 2, completed: moved || partial ? 1 : 2, failed: moved || partial ? 1 : 0 }, sourceReview: { head, base, reviewed: 1 }, fileCoverage: { opened: 1, unopened: [] },
     });
     const requestCount = f.requests.length;
     await runScan(target, options({ computer: "attached", dbPath, batches: "auto", resume: "latest" }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: original.status, passes: original.passes,
-      findings: original.findings, costUsd: 0, tokens: 0, spentUsd: original.costUsd });
+      findings: original.findings, sourceReview: original.sourceReview, fileCoverage: original.fileCoverage, costUsd: 0, tokens: 0, spentUsd: original.costUsd });
     expect(f.requests).toHaveLength(requestCount);
   });
 

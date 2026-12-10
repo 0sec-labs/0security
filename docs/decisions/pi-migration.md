@@ -1097,3 +1097,5 @@ The attached client and gateway suites passed 148 cases with two skipped at `da0
 Both x64 release targets cross-compiled from `1e60dc8d1`. The Linux artifact passed the release GLIBC guard with a highest referenced version of 2.17 against the supported limit of 2.34. The Windows artifact was identified as a PE32+ x64 console executable. Native execution on each platform remains a separate acceptance check.
 
 At `5cd7121e7`, the Pi runtime, Azure Entra, native loop, and console turn suites passed 1,209 tests across 36 files, with one skipped. The public docs build produced 47 pages. The generated CLI reference matched 237 registered commands, all 48 inventoried command-documentation files matched the CLI, and the documentation code-pointer check passed.
+
+Engine-only multi-pass reviews use the strongest verified pass for the report's source coverage and preserve the first receipt as the group identity. The regression starts with a metered zero-coverage pass, verifies that a later full pass supplies the displayed coverage, and recovers the same partial group without new requests. All four selected CLI tests, the CLI build, and the architecture guard passed.

@@ -16,6 +16,7 @@ import { readOnlyFiles } from "../inventory-options.js";
 import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
 import { trapInterrupts } from "../scan-interrupt.js";
+import { preferredPass } from "../scan-pass-summary.js";
 import { measuredTokens, usageOf } from "../scan-usage.js";
 import { scanTimeout } from "../scan-timeout.js";
 import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote-batch-run.js";
@@ -194,7 +195,8 @@ export async function scanRemoteWorkspace(
       }
     } else results.push(result);
     const merged = mergePasses(results.map(pass => pass.stored.findings), [target], { dedupe: options.dedupe !== false });
-    const { sourceReview, fileCoverage } = result.stored;
+    const lead = results.reduce(preferredPass);
+    const { sourceReview, fileCoverage } = lead.stored;
     const completed = results.filter(pass => !pass.done.failed && pass.stored.sourceReview
       && pass.stored.sourceReview.reviewed === pass.stored.sourceReview.files).length;
     const usage = usageOf(results, sourceReview?.model ?? "unknown", undefined, { reviewed: completed, total: passes }, unreported === 0);
@@ -207,7 +209,7 @@ export async function scanRemoteWorkspace(
       failed: results.every(pass => pass.done.failed), budgetExhausted: results.some(pass => pass.budgetExhausted),
       timedOut: results.some(pass => pass.timedOut), interrupted: interrupt.requested() || results.some(pass => pass.interrupted),
       ...(usage.costComplete ? { costUsd: usage.costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}),
-      ...(failedPass?.done.error ? { error: failedPass.done.error } : {}), ...(result.done.reply ? { summary: result.done.reply } : {}),
+      ...(failedPass?.done.error ? { error: failedPass.done.error } : {}), ...(lead.done.reply ? { summary: lead.done.reply } : {}),
       ...(multipass ? { passes: { requested: passes, completed, failed: passes - completed }, threadIds: results.map(pass => pass.threadId) } : {}),
       usage,
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
@@ -215,7 +217,7 @@ export async function scanRemoteWorkspace(
       ...reportPolicy,
       ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
-    const stored = { ...result.stored, findings: merged };
+    const stored = { ...lead.stored, findings: merged };
     if (multipass && sourceReview) saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored, deps.err);
     await writeReport(outcome, merged, stored, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);

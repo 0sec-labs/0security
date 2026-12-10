@@ -8,7 +8,7 @@ function completePinnedPass(result: PassResult): boolean {
     && !result.interrupted && !result.timedOut && !result.budgetExhausted);
 }
 
-function preferredPass(best: PassResult, result: PassResult): PassResult {
+export function preferredPass(best: PassResult, result: PassResult): PassResult {
   const verifiedDifference = Number(completePinnedPass(result)) - Number(completePinnedPass(best));
   const coverageDifference = (result.stored.sourceReview?.reviewed ?? 0) - (best.stored.sourceReview?.reviewed ?? 0);
   const findingDifference = result.stored.findings.length - best.stored.findings.length;
