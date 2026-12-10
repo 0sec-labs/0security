@@ -35,18 +35,25 @@ export async function canReviewDeletedPrPaths(folder: string, base: string, path
 }
 
 export async function includeDeletedPrFiles(
-  folder: string, ref: string, source: PinnedScanSource, allowUnrelatedChanges = false, selection?: readonly string[],
+  folder: string, ref: string, source: PinnedScanSource, allowUnrelatedChanges = false, options: { selection?: readonly string[]; allowPartial?: boolean } = {},
 ): Promise<PinnedScanSource> {
   const revision = await resolvePinnedSourceDiff(folder, ref, { onlyDeletions: true, allowUnrelatedChanges });
   if (!revision || revision.head !== source.head || revision.base !== source.base) return source;
-  const paths = selection ?? revision.paths;
+  const { selection, allowPartial } = options;
+  const candidates = selection ?? revision.paths;
+  const paths = allowPartial && !selection ? candidates.filter(isReviewableDeletedPrPath) : candidates;
   const removedPaths = new Set(revision.paths);
   if (!paths.length || source.files.length + paths.length > MAX_PINNED_SOURCE_FILES
     || paths.some(path => !removedPaths.has(path) || !isReviewableDeletedPrPath(path))) return source;
   try {
     const removed = await readPinnedCommitText(folder, revision.base, paths, MAX_PINNED_SOURCE_BYTES);
-    if (removed.size !== paths.length || paths.some(path => needsDeletedYamlClassification(path) && !isReviewableIaCYaml(removed.get(path)!))) return source;
-    const files = [...source.files, ...paths.map(path => ({ path, content: removed.get(path)!, baseRevision: revision.base }))];
+    const reviewable = paths.flatMap(path => {
+      const content = removed.get(path);
+      return content === undefined || (needsDeletedYamlClassification(path) && !isReviewableIaCYaml(content))
+        ? [] : [{ path, content, baseRevision: revision.base }];
+    });
+    if (reviewable.length !== paths.length && (!allowPartial || selection)) return source;
+    const files = [...source.files, ...reviewable];
     return fitsPinnedInferenceSource(files) ? { ...source, files } : source;
   } catch {
     return source;

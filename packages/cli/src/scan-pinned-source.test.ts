@@ -38,6 +38,28 @@ it.each(["Pod", "Secret"])("classifies a deleted Kubernetes %s using pinned base
   }
 });
 
+it("captures eligible base-side files in an opted-in partial deletion review", async () => {
+  const { folder, write, commit, git } = repo();
+  const content = "export const retentionDays = 14;\n";
+  write("policy.ts", content);
+  write("secret.yaml", "apiVersion: v1\nkind: Secret\nmetadata: { name: fixture }\n");
+  write("release.unreviewed", "Release notes.\n");
+  const base = commit();
+  git("rm", "policy.ts", "secret.yaml", "release.unreviewed");
+  const head = commit();
+  const source = { head, base, files: [] };
+  expect(await includeDeletedPrFiles(folder, base, source)).toEqual(source);
+  expect(await includeDeletedPrFiles(folder, base, source, false, {
+    selection: ["policy.ts", "secret.yaml"], allowPartial: true,
+  })).toEqual(source);
+  const captured = await includeDeletedPrFiles(folder, base, source, false, { allowPartial: true });
+  expect(captured.files).toEqual([{ path: "policy.ts", content, baseRevision: base }]);
+  expect(await pinPrDiff(folder, captured, { allowSubset: true })).toMatchObject({
+    base, head, omittedPaths: ["release.unreviewed", "secret.yaml"],
+    files: [{ path: "policy.ts", baseLines: [[1, 1]] }],
+  });
+});
+
 describe("pinScanSource", () => {
   it("pins exact head and base and reads only requested committed paths", async () => {
     const { folder, write, commit } = repo();

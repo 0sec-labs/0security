@@ -1578,6 +1578,37 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])("retains a base-side citation for a partial PR (mirrored %s)", async mirrored => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "private.yaml"), "apiVersion: v1\nkind: Secret\nmetadata: { name: fixture }\n");
+    git("add", "private.yaml");
+    git("commit", "-m", "add fixture");
+    const base = git("rev-parse", "HEAD");
+    git("rm", "review.ts", "private.yaml");
+    git("commit", "-m", "remove fixtures");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const path = "review.ts";
+    const request = mirrored
+      ? { version: 1, head, base, paths: [path], deletedPaths: [path], partialPr: true }
+      : { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true, includeDeletions: true, allowPartial: true } };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: [path], findings: [{
+      path, line: 1, title: "Required control removed", description: "Restore the control.",
+      category: "security-misconfiguration", severity: "medium", confidence: 0.9, fixExplanation: "Restore the policy.",
+    }] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { head, base, partialPr: true, files: 1, reviewed: 1 },
+      fileCoverage: { inScope: 2, opened: 1, unopened: ["private.yaml"] },
+      findings: [{ reviewAnnotation: { path, startLine: 1, baseRevision: base } }],
+    });
+    expect(String(fetch.mock.lastCall?.[1]?.body)).not.toContain("private.yaml");
+  });
+
   it("reports zero coverage when all committed PR changes are deletions", async () => {
     const { managed, head: base, fetch, workspacePath, git } = fixture();
     git("rm", "review.ts");

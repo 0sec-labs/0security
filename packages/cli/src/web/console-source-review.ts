@@ -346,8 +346,8 @@ export async function prepareConsoleSourceReview(
       changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
     });
   const source = headSource && diff && remoteDiff?.includeDeletions
-    ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true)
-    : headSource && deletedPaths && base ? await includeDeletedPrFiles(workspacePath, base, headSource, true, deletedPaths) : headSource;
+    ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true, { allowPartial: remoteDiff.allowPartial })
+    : headSource && deletedPaths && base ? await includeDeletedPrFiles(workspacePath, base, headSource, true, { selection: deletedPaths }) : headSource;
   if (deletedPaths && source?.files.length !== requestedPaths?.length) throw notReady();
   if (emptyHead && !source?.files.length) {
     const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;

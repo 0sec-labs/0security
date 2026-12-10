@@ -81,9 +81,12 @@ export async function captureEmptyMirroredPr(
     || options.batches === "on" || (options.centralGuard && !options.centralPolicyDigest)) return;
   const revision = await resolvePinnedSourceDiff(folder, diff, { allChanges: true, allowUnrelatedChanges: true });
   if (!revision?.paths.length) return;
-  const source = await includeDeletedPrFiles(folder, revision.base, { head: revision.head, base: revision.base, files: [] }, true);
-  if (source.files.length !== revision.paths.length || !await pinPrDiff(folder, source)) return;
-  if (await (await openClient()).supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY)) return source;
+  const source = await includeDeletedPrFiles(folder, revision.base, { head: revision.head, base: revision.base, files: [] }, true, { allowPartial: options.allowPartial });
+  const partial = source.files.length !== revision.paths.length;
+  if ((partial && !options.allowPartial) || !await pinPrDiff(folder, source, { allowSubset: partial })) return;
+  const client = await openClient();
+  if (await client.supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY)
+      && (!partial || await client.supportsCapability?.(PARTIAL_PR_CAPABILITY))) return source;
 }
 
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
@@ -137,7 +140,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     if (ctx.emptyMirroredPr) return includeDeletions ? ctx.emptyMirroredPr : undefined;
     const source = await pinSelection(paths);
     if (!source || !source.base || !includeDeletions) return source;
-    return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges);
+    return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges, { allowPartial: ctx.options.allowPartial });
   };
   const selectionForDiff = async (source: PinnedScanSource, paths: readonly string[]): Promise<SourceSelection> => {
     const partial = pr && ((customMatchers && source.files.length < new Set(ctx.scope).size)

@@ -157,7 +157,7 @@ async function pinLocalBatchSource(
   const deleted = new Set(deletedPaths);
   const headFiles = files.filter(path => !deleted.has(path));
   const source = headFiles.length ? await pinScanSource(folder, headFiles, base, options) : { head, base, files: [] };
-  return source && includeDeletedPrFiles(folder, base, source, options.allowUnrelatedChanges, files.filter(path => deleted.has(path)));
+  return source && includeDeletedPrFiles(folder, base, source, options.allowUnrelatedChanges, { selection: files.filter(path => deleted.has(path)) });
 }
 
 /** The worker reserves only after runtime/pricing preflight, immediately before inference. */

@@ -87,7 +87,7 @@ export async function tryPiSourceReview(input: {
       : await resolvePinnedSourceDiff(resolved.folder, options.diff!, { onlyDeletions: true, allowUnrelatedChanges }).then(revision => revision?.paths.length
         ? { head: revision.head, base: revision.base, files: [] } : undefined);
     if (!snapshot || !allowDeleted) return snapshot;
-    const withDeleted = await includeDeletedPrFiles(resolved.folder, options.diff!, snapshot, allowUnrelatedChanges);
+    const withDeleted = await includeDeletedPrFiles(resolved.folder, options.diff!, snapshot, allowUnrelatedChanges, { allowPartial: options.allowPartial });
     return withDeleted.files.length ? withDeleted : undefined;
   };
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;

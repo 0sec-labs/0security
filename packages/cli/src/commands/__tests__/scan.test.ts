@@ -1377,20 +1377,24 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 } });
   });
 
-  it("reviews a deletion-only PR at its pinned base", async () => {
-    const { dir, dbPath, commit, head: base } = committed();
+  it.each([false, true])("reviews a deletion-only PR at its pinned base (partial %s)", async partial => {
+    const { dir, dbPath, commit, head: originalBase } = committed();
+    if (partial) writeFileSync(join(dir, "notes.unreviewed"), "Release notes.\n");
+    const base = partial ? commit() : originalBase;
+    if (partial) rmSync(join(dir, "notes.unreviewed"));
     rmSync(join(dir, "app.js"));
     const head = commit();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => [];
     f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.01, tokens: 50 }));
-    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath, allowPartial: partial }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
     expect(JSON.parse(String(f.out[0]))).toMatchObject({
-      costUsd: 0.01,
-      sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1 },
+      costUsd: 0.01, status: partial ? "partial" : "complete",
+      ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["notes.unreviewed"] } } : {}),
+      sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1, ...(partial ? { partialPr: true } : {}) },
     });
   });
 
