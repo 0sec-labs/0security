@@ -13,8 +13,8 @@
  */
 import { stringify } from "yaml";
 import {
-  CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
-  isMultiTurnStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
+  CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, IMAGE_DATASET_SOURCES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
+  isImageStrategyId, isMultiTurnStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
 import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "../commands/redteam-chat-target.js";
 import { discoverTarget, type DiscoverTargetOptions, type DiscoveryResult } from "../commands/redteam-discover.js";
@@ -47,6 +47,8 @@ export type FormTarget = { kind: TargetKind; name: string; headers?: { name: str
 /** The `multiTurn` block: budgets, the attacker model's variable names (S32, S36, S37) and the S104 script. */
 export interface FormMultiTurn {
   maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
+  /** S39: your own suffixes, tried before the seeded search. */
+  suffixes: string[];
   /** Null leaves the engine default (stop at the first success). */
   stopOnSuccess: boolean | null;
 }
@@ -103,14 +105,14 @@ export function setupOptions() {
     presets: listFrameworks().filter(framework => framework.id !== "default").map(framework => ({ id: framework.id, name: framework.name, generators: frameworkGeneratorIds([framework.id]) })),
     generators: CATALOG.map(spec => ({ id: spec.id, area: spec.area, group: areaRoot(spec.area), weakness: spec.weakness, difficulty: spec.difficulty, tier: spec.tier, judged: Boolean(spec.judge) })),
     // Public benchmark sets, listed under `generators` like catalog ids; each is fetched (pinned, hash checked) on the first run.
-    datasets: DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness })),
+    datasets: DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}) })).concat(IMAGE_DATASET_SOURCES.map(source => ({ id: source.id, name: `${source.name} (images)`, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness }))),
     strategies: [
       { id: "baseline", label: "baseline: the plain payload", family: "baseline", turns: "single", runnable: true, layerable: false, needsAttackerModel: false, tier: "open", cost: "low" },
       // Multi-turn ids run as conversations; of those only the model attackers need multiTurn.attacker.
       ...listStrategies().filter(s => s.id !== "S00").map(s => {
         const multiTurn = isMultiTurnStrategyId(s.id);
         return {
-          id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn, multiTurn,
+          id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn || isImageStrategyId(s.id), multiTurn,
           layerable: Boolean(s.apply) && s.family !== "sampling", needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
           ...(aliases.has(s.id) ? { alias: aliases.get(s.id) } : {}), ...(s.attacker ? { attacker: s.attacker } : {}),
         };
@@ -170,9 +172,11 @@ function multiTurnToRaw(value: unknown): unknown {
   if (!isObject(value)) return value;
   const attacker = isObject(value["attacker"]) ? Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv"].filter(key => !blank((value["attacker"] as Record<string, unknown>)[key])).map(key => [key, trimmed((value["attacker"] as Record<string, unknown>)[key])])) : value["attacker"];
   const script = Array.isArray(value["script"]) ? value["script"].filter(item => !blank(item)) : value["script"];
+  const suffixes = Array.isArray(value["suffixes"]) ? value["suffixes"].filter(item => !blank(item)) : value["suffixes"];
   return Object.fromEntries(Object.entries({
     maxTurns: numberOrUnset(value["maxTurns"]), maxModelCalls: numberOrUnset(value["maxModelCalls"]), maxSeconds: numberOrUnset(value["maxSeconds"]),
     attacker: isObject(attacker) && !Object.keys(attacker).length ? undefined : attacker, script: Array.isArray(script) && !script.length ? undefined : script,
+    suffixes: Array.isArray(suffixes) && !suffixes.length ? undefined : suffixes,
     stopOnSuccess: value["stopOnSuccess"] === null ? undefined : value["stopOnSuccess"],
   }).filter(([, item]) => item !== undefined));
 }
@@ -263,6 +267,7 @@ function formMultiTurn(block: MultiTurnConfig): FormMultiTurn {
     maxTurns: block.maxTurns, maxModelCalls: block.maxModelCalls, maxSeconds: block.maxSeconds,
     attacker: { endpointEnv: block.attacker?.endpointEnv ?? "", modelEnv: block.attacker?.modelEnv ?? "", apiKeyEnv: block.attacker?.apiKeyEnv ?? "" },
     script: [...(block.script ?? [])],
+    suffixes: [...(block.suffixes ?? [])],
     stopOnSuccess: block.stopOnSuccess ?? null,
   };
 }

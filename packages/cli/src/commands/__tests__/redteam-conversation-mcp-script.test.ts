@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge, type McpTargetSession, type ScriptConversation } from "@0/engine";
 import { runTargetConfigAttack } from "../redteam-conversation.js";
 import type { AttackDeps, RedteamAttackOptions } from "../redteam-attack.js";
@@ -90,8 +91,8 @@ describe("redteam run --config with an mcp target", () => {
     const err: string[] = [];
     const runDeps = {
       out: () => {}, err: (line: string) => err.push(line), env: { PATH: "/bin", J_URL: "https://judge.test/v1", J_MODEL: "j" }, cli: { command: "/usr/bin/zero", args: ["x"] },
-      readText: (p: string) => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-      writeText: (p: string, t: string) => { store.set(p, t); }, writeOutput: (p: string, t: string) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+      readText: (p: string) => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+      writeText: (p: string, t: string) => { store.set(vkey(p), t); }, writeOutput: (p: string, t: string) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
       proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
       runAgent: async () => { throw new Error("no agent"); },
     };

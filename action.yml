@@ -29,8 +29,14 @@ inputs:
   upload:
     description: "Upload the findings to GitHub code scanning. Needs the `security-events: write` permission."
     default: "true"
+  review-comments:
+    description: "scan and agent-config modes on a same-repository pull request: also post one review with an inline comment per new finding on a changed line (severity, title, fix). Model text is neutralised; the bot's earlier review is replaced. Needs the `pull-requests: write` permission."
+    default: "false"
+  review-comments-max:
+    description: "With review-comments: the most comments to post (1 to 50), most severe first."
+    default: "20"
   github-token:
-    description: Token used to upload to code scanning.
+    description: Token used to upload to code scanning and to post review comments.
     default: ${{ github.token }}
   findings-url:
     description: "URL of your shared findings server. With findings-key set, the findings are also pushed there (batched, retried, with a coverage record). Empty skips it."
@@ -222,6 +228,32 @@ runs:
           exit 0
         fi
         0 "$@"
+
+    - name: Review comments
+      if: ${{ inputs.review-comments == 'true' && (inputs.mode == 'scan' || inputs.mode == 'agent-config') && steps.scan.outputs.code != '2' && steps.scan.outputs.sarif != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SARIF: ${{ steps.scan.outputs.sarif }}
+        MAX: ${{ inputs.review-comments-max }}
+        TARGET: ${{ inputs.target }}
+        MODE: ${{ inputs.mode }}
+        SKILL: ${{ inputs.skill }}
+        PR: ${{ github.event.pull_request.number }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        # Same-repository pull_request events only: a fork or pull_request_target never gets a write token here.
+        if [ "${GITHUB_EVENT_NAME:-}" != pull_request ] || [ -z "$PR" ]; then echo "::notice::review-comments runs on pull_request events only; skipped."; exit 0; fi
+        if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then echo "::notice::Fork pull request: no review comments."; exit 0; fi
+        case "$MAX" in ""|*[!0-9]*) echo "::error::review-comments-max must be a whole number."; exit 1 ;; esac
+        if ! 0 findings review-comments --help 2>/dev/null | grep -q 'review-comments \[options\]'; then echo "::warning::review-comments needs a release that includes it; skipped."; exit 0; fi
+        # One review per mode and skill, so two scans of one pull request do not replace each other's comments.
+        key=${SKILL:-scan}; [ "$MODE" != agent-config ] || key=agent-config; key=${key//[^A-Za-z0-9._\/-]/_}; key=${key:0:64}
+        set -- findings review-comments "$SARIF" --repo "$GITHUB_REPOSITORY" --pr "$PR" --commit "$HEAD_SHA" --max "$MAX" --key "$key"
+        prefix=${TARGET#./}; prefix=${prefix%/}
+        [ -z "$prefix" ] || [ "$prefix" = . ] || set -- "$@" --path-prefix "$prefix"
+        0 "$@" || echo "::warning::Could not post the review comments; the findings are in code scanning."
 
     - name: Upload the SBOM
       if: ${{ inputs.mode == 'sbom' && steps.scan.outputs.sbom != '' && steps.scan.outputs.code != '2' }}

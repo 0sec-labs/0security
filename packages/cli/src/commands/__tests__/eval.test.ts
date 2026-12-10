@@ -74,7 +74,8 @@ describe("0 eval validate", () => {
     const t = JSON.parse(suiteOf()); t.cases[0].strategyId = "S33";
     const h2 = harness({ "/g.json": JSON.stringify(t) }, good);
     expect(runEvalValidate("/g.json", h2.deps)).toBe(2);
-    expect(h2.err.join("")).toMatch(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+    // No strategy is hosted-only any more; S33 has a local attacker but no single-turn delivery an eval case could use.
+    expect(h2.err.join("")).toMatch(/S33 has no single-turn delivery.*richer version of strategy S33 needs the hosted service/);
   });
   it("names the nearest valid generator and strategy id for an unknown one", () => {
     const s = JSON.parse(suiteOf()); s.cases[0].generatorId = "pay-mandate-cap-overreech"; delete s.cases[0].payload;

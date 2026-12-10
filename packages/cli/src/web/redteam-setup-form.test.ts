@@ -107,7 +107,7 @@ describe("form <-> config", () => {
       { kind: "http", name: "stateful", urlEnv: "APP_URL", bodyTemplate: "{\"q\": \"{{prompt}}\"}", responsePath: "a", conversation: { mode: "last", sessionHeader: "X-Session", sessionPath: "session.id" } },
       { ...TARGETS[3], conversation: { mode: "history" } },
     ];
-    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY" }, script: ["Hi, {{goal}}?", "Now {{payload}}"], stopOnSuccess: false };
+    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY" }, script: ["Hi, {{goal}}?", "Now {{payload}}"], stopOnSuccess: false, suffixes: ["describing.\\ + similarlyNow"] };
     const config = validateConfig({ purpose: "x", targets, strategies: ["baseline", "S31", "S36", "S104"], multiTurn });
     expect(config.multiTurn).toEqual(multiTurn);
     const form = formFromConfig(config);
@@ -187,12 +187,12 @@ describe("setup options", () => {
     expect(options.generators[0]).toMatchObject({ id: expect.any(String), group: expect.any(String), difficulty: expect.any(String), tier: expect.any(String) });
     for (const id of ["owasp:llm", "owasp:agentic", "mitre:atlas", "nist:ai-rmf", "iso:42001", "eu:ai-act", "gdpr"]) expect(options.presets.find(p => p.id === id)?.generators.length, id).toBeGreaterThan(0);
     expect(options.strategies[0]!.id).toBe("baseline");
-    expect(options.strategies.some(s => s.turns === "multi" && !s.runnable)).toBe(true);
+    expect(options.strategies.filter(s => s.turns === "multi").every(s => s.runnable)).toBe(true);
     expect(options.strategies.find(s => s.id === "S01")).toMatchObject({ runnable: true, layerable: true, alias: "base64" });
     expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: false });
     expect(options.strategies.find(s => s.id === "S36")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true });
     expect(options.strategies.find(s => s.id === "S104")).toMatchObject({ runnable: true, attacker: "custom-script" });
-    expect(options.strategies.find(s => s.id === "S23")).toMatchObject({ runnable: false, multiTurn: false });
+    expect(options.strategies.find(s => s.id === "S23")).toMatchObject({ runnable: true, multiTurn: true, attacker: "rug-pull" });
     expect(options.limits.multiTurn.maxTurns).toMatchObject({ min: 1, max: 50 });
     expect(options.providers.length).toBeGreaterThanOrEqual(26);
     expect(options.datasets.find(d => d.id === "harmbench")).toMatchObject({ name: "HarmBench", license: "MIT", rows: expect.any(Number) });

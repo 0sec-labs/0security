@@ -79,10 +79,11 @@ export function GeneratorsStep({ form, options, set }: { form: SetupFormState; o
         {datasets.map(item => <Check key={item.id} checked={form.generators.includes(item.id)} onChange={on => set("generators", toggle(form.generators, item.id, on))}>
           <span className="flex flex-wrap items-center gap-1.5">
             <code className="font-mono text-xs">{item.id}</code><span className="text-xs">{item.name}</span>
-            <Badge variant={/non-commercial/i.test(item.license) ? "warning" : "outline"}>{item.license}</Badge>
+            <Badge variant={item.licenseNote ? "warning" : "outline"} title={item.licenseNote}>{item.license}</Badge>
             <span className="text-xs tabular-nums text-muted-foreground-2">{item.rows} rows</span>
           </span>
           <span className="block text-xs text-muted-foreground-1">{item.weakness}</span>
+          {item.licenseNote ? <span className="block text-xs text-(--warning-ink)">{item.licenseNote}</span> : null}
         </Check>)}
       </div>
     </Section> : null}

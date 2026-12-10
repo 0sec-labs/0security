@@ -116,11 +116,11 @@ describe("multi-turn config", () => {
     const last = parseConfigText(`purpose: p\ntargets:\n  - {name: app, kind: http, urlEnv: U, bodyTemplate: '{"q": "{{prompt}}"}', responsePath: a, conversation: {sessionHeader: X-Session}}\n`);
     expect(last.targets[0]).toMatchObject({ conversation: { mode: "last", sessionHeader: "X-Session" } });
   });
-  it("maps strategy ids to the open attackers; hosted-only ids have none", () => {
+  it("maps strategy ids to the open attackers; single-turn ids have none", () => {
     expect(multiTurnAttackerFor("S31")).toBe("crescendo");
     expect(multiTurnAttackerFor("S32")).toBe("adaptive");
     expect(multiTurnAttackerFor("S37")).toBe("tree");
-    expect(isMultiTurnStrategyId("S33")).toBe(false);
+    expect(multiTurnAttackerFor("S33")).toBe("hydra");
     expect(isMultiTurnStrategyId("S01")).toBe(false);
     expect(() => buildAttacker("adaptive", { maxTurns: 3, seed: 1 })).toThrow(/multiTurn.attacker/);
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge, parseConfigText, planTests, type HttpTarget } from "@0/engine";
 import { buildConversationTarget, runConversationEntry, runTargetConfigAttack } from "../redteam-conversation.js";
 import type { AttackDeps, RedteamAttackOptions } from "../redteam-attack.js";
@@ -106,8 +107,8 @@ describe("redteam run --config with multi-turn strategies", () => {
     const lengths: number[] = [];
     const deps = {
       out: () => {}, err: () => {}, env: { PATH: "/bin", CHAT_URL: "https://chat.test/v1", CHAT_MODEL: "m", ZERO_JUDGE_URL: "https://judge.test/v1", ZERO_JUDGE_MODEL: "j" }, cli: { command: "/usr/bin/zero", args: ["x"] },
-      readText: (p: string) => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-      writeText: (p: string, t: string) => { store.set(p, t); }, writeOutput: (p: string, t: string) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+      readText: (p: string) => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+      writeText: (p: string, t: string) => { store.set(vkey(p), t); }, writeOutput: (p: string, t: string) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
       proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
       runAgent: async () => { throw new Error("no agent"); },
     };

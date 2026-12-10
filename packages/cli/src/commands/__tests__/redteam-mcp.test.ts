@@ -75,7 +75,7 @@ afterAll(() => { for (const root of roots) rmSync(root, { recursive: true, force
 async function connect(server: RedteamMcpServer) {
   const engine = createRequire(fileURLToPath(new URL("../../../../engine/package.json", import.meta.url)));
   const cjs = engine.resolve("@modelcontextprotocol/sdk/client");
-  const { Client } = await import(pathToFileURL(cjs.replace("/dist/cjs/", "/dist/esm/")).href) as { Client: new (info: { name: string; version: string }) => any };
+  const { Client } = await import(pathToFileURL(cjs.replace(/([\\/])dist\1cjs\1/, "$1dist$1esm$1")).href) as { Client: new (info: { name: string; version: string }) => any };
   const transport = {
     onmessage: undefined as ((message: unknown) => void) | undefined, onclose: undefined as (() => void) | undefined, onerror: undefined as ((error: Error) => void) | undefined,
     async start() {},
@@ -111,7 +111,7 @@ describe("redteam mcp", () => {
 
   it("validates and plans configs offline, and refuses paths outside the working folder", async () => {
     const root = project();
-    symlinkSync(join(tmpdir()), join(root, "out"));
+    symlinkSync(join(tmpdir()), join(root, "out"), "junction"); // the type only matters on Windows, where a junction needs no privilege
     const client = await connect(new RedteamMcpServer({ root }));
     expect(data(await client.callTool({ name: "validate_config", arguments: {} }))).toMatchObject({ path: "redteam.yaml", valid: true, kind: "run", targets: [{ name: "bot", kind: "chat" }], localTargets: [], needsUnsafeNoIsolation: { run: true, evals: false } });
     expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ valid: true, localTargets: ["agent"] });

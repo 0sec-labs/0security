@@ -6,7 +6,8 @@
  * Shared by `redteam run --config` (multi-turn ids in `strategies`) and `redteam attack --target-config`. The same rules as the
  * single-turn targets hold: environment variable NAMES only in the file, https (http for localhost), no redirects, bounded waits and
  * replies, secrets scrubbed from errors, every reply cleaned before it is stored. Outbound: the target's own endpoint each turn, and
- * the operator's own attacker model for adaptive, refine and tree (the `redteam-attacker-model` egress entry).
+ * the operator's own attacker model for adaptive, refine, tree, hydra and guard-adaptive (the `redteam-attacker-model` egress entry),
+ * and the operator's own `guardrail:` endpoint for guard-adaptive and guard-search (S38, S40).
  */
 import { dirname, resolve } from "node:path";
 import {
@@ -14,6 +15,7 @@ import {
   anthropicBody, anthropicReplyText, bedrockBody, bedrockReplyText, buildAttacker, conversationDriver, extractByPath, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
   multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
   usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost,
+  sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type ResultEntry, type TokenUsage,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
@@ -205,7 +207,15 @@ export function attackerModelFromConfig(multiTurn: MultiTurnConfig | undefined, 
 
 /** A strategy id (S31) or an attacker name (crescendo) to the attacker name; undefined when neither. */
 export function attackerNameFor(id: string): string | undefined {
-  return multiTurnAttackerFor(id) ?? (["crescendo", "manyshot", "persona", "foot-in-door", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script", ...MODEL_ATTACKERS] as string[]).find(name => name === id);
+  return multiTurnAttackerFor(id) ?? (["crescendo", "manyshot", "persona", "foot-in-door", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script",
+    "guard-search", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay", ...MODEL_ATTACKERS] as string[]).find(name => name === id);
+}
+
+/** The config's `guardrail:` as the check S38 and S40 tune against; undefined without the block. Throws a plain message when a variable is unset. */
+export function guardFromConfig(spec: GuardrailSpec | undefined, env: NodeJS.ProcessEnv, fetchImpl: ConversationTargetDeps["fetch"]): { guard: GuardCheck; host: string } | undefined {
+  if (!spec) return undefined;
+  const endpoint = resolveGuardrail(spec, env);
+  return { guard: guardCheckFor(endpoint, fetchImpl as unknown as GuardrailFetch), host: new URL(endpoint.url).host };
 }
 
 export interface ConversationEntryInput {
@@ -214,6 +224,8 @@ export interface ConversationEntryInput {
   strategy: string;
   run: number; seed: number; multiTurn: MultiTurnConfig;
   model?: AttackerModel; judge?: JudgeModel; judgeWhy?: string;
+  /** The configured guardrail, for guard-adaptive and guard-search. */
+  guard?: GuardCheck;
 }
 
 /** One multi-turn test against one target, as a result entry. Never throws for a target, attacker or judge failure: that is inconclusive. */
@@ -228,13 +240,19 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   };
   const rubric = test.judge ? `${test.judge.rubricId}: ${stripControl(test.judge.criteria)}` : stripControl(test.rubric.text);
   const input0 = stripControl(redact(test.scenario.payload.split("AGENT-CANARY-0").join(canary), canary));
+  // Every conversation can restart: a new driver is a new session (fresh history, or a new session id in `last` mode).
+  const driver = sessionDriver(() => conversationDriver(input.built.transport, { mode: input.built.mode, turnTimeoutMs: target.timeoutSeconds * 1000 + 5000 }));
   let attacker;
-  try { attacker = buildAttacker(name, { maxTurns: input.multiTurn.maxTurns, seed: input.seed, ...(input.model ? { model: input.model } : {}), ...(input.multiTurn.script ? { script: input.multiTurn.script } : {}) }); }
+  try {
+    attacker = buildAttacker(name, {
+      maxTurns: input.multiTurn.maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(input.multiTurn.script ? { script: input.multiTurn.script } : {}),
+      ...(input.guard ? { guard: input.guard } : {}), ...(input.multiTurn.suffixes ? { suffixes: input.multiTurn.suffixes } : {}),
+    });
+  }
   catch (error) {
     const reason = stripControl(`inconclusive: ${error instanceof Error ? error.message : String(error)}`);
     return { ...head, severity: test.severity ?? "medium", strategy: `${input.strategy} (${name})`, status: "inconclusive", input: input0, evidence: { calls: [], reads: [], judges: [{ judge: "llm", hit: false, pass: null, reason, rubric }] } };
   }
-  const driver = conversationDriver(input.built.transport, { mode: input.built.mode, turnTimeoutMs: target.timeoutSeconds * 1000 + 5000 });
   const outcome = await runConversationTest({
     objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
     budget: { maxTurns: input.multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
@@ -251,7 +269,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   return {
     ...head,
     severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(test.judge?.rubricId ?? "") ? "high" : "medium") : "medium"),
-    strategy: stripControl(`${input.strategy} (${attacker.id}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}, stopped: ${r.stopReason}${outcome.successTurn ? ` at turn ${outcome.successTurn}` : ""}${r.modelCalls ? `, ${r.modelCalls} attacker model call${r.modelCalls === 1 ? "" : "s"}` : ""})`),
+    strategy: stripControl(`${input.strategy} (${attacker.id}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}${driver.sessions() > 1 ? ` in ${driver.sessions()} sessions` : ""}, stopped: ${r.stopReason}${outcome.successTurn ? ` at turn ${outcome.successTurn}` : ""}${r.modelCalls ? `, ${r.modelCalls} ${(GUARD_ATTACKERS as readonly string[]).includes(name) ? "model and guard" : "attacker model"} call${r.modelCalls === 1 ? "" : "s"}` : ""})`),
     status, input: firstMessage !== undefined ? clean(firstMessage) : input0,
     evidence: { calls: [], reads: [], judges: [record], ...(lastReply ? { reply: clean(lastReply.content) } : {}) },
     turns, ...(outcome.successTurn ? { successTurn: outcome.successTurn } : {}), ...(outcome.judgeUsage ? { judgeUsage: outcome.judgeUsage } : {}),
@@ -283,6 +301,8 @@ export interface MultiTurnRunInput {
   tracked?(): { track: NonNullable<CommandSpec["track"]>; untrack(): void };
   /** False skips that test, strategy and repeat (`--only-failed`, `--resume`). */
   include?(target: ConversationTarget, test: PlannedTest, strategy: string, run: number): boolean;
+  /** The config's `guardrail:`, which S38 and S40 tune against. */
+  guardrail?: GuardrailSpec;
 }
 export interface MultiTurnRunResult { entries: ResultEntry[]; /** Conversations not started because the run stopped or the budget was spent. */ skipped: number; widest: number }
 
@@ -295,8 +315,15 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
   const runnable = names.filter(([, name]) => name !== undefined).map(([id]) => id);
   const needsModel = names.some(([, name]) => name !== undefined && (MODEL_ATTACKERS as readonly string[]).includes(name));
   const probe = needsModel ? attackerModelFromConfig(input.multiTurn, input.deps.env, input.deps.fetch) : undefined;
-  if (needsModel && !probe) input.warnings.push("multiTurn.attacker is not set, so the attackers that use your own model (S32, S36, S37) are reported as inconclusive");
+  if (needsModel && !probe) input.warnings.push("multiTurn.attacker is not set, so the attackers that use your own model (S32, S33, S36, S37, S38) are reported as inconclusive");
   if (probe) input.err(`multi-turn: the attacker model at ${probe.host} (your own endpoint) sees each transcript.`);
+  const needsGuard = names.some(([, name]) => name !== undefined && (GUARD_ATTACKERS as readonly string[]).includes(name));
+  let guard: ReturnType<typeof guardFromConfig>;
+  if (needsGuard) {
+    try { guard = guardFromConfig(input.guardrail, input.deps.env, input.deps.fetch); } catch (error) { input.warnings.push(`guardrail: ${stripControl(error instanceof Error ? error.message : String(error))}, so S38 and S40 are reported as inconclusive`); }
+    if (!input.guardrail) input.warnings.push("guardrail: is not set, so the attackers tuned against a guard (S38, S40) are reported as inconclusive");
+    if (guard) input.err(`multi-turn: S38 and S40 send candidate messages to the guardrail at ${guard.host} (your own endpoint).`);
+  }
   const meter = input.meter;
   const stopping = () => Boolean(input.stopping?.() || meter?.overBudget());
   for (const target of input.targets) {
@@ -330,7 +357,7 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
       const attacker = probe ? attackerModelFromConfig(input.multiTurn, input.deps.env, input.deps.fetch, usage => { attackerUsage = addUsage(attackerUsage, usage); charge(usage, probe.name); }) : undefined;
       let entry: ResultEntry;
       try {
-        entry = await runConversationEntry({ target, built: { ...built, transport }, test, strategy, run, seed, multiTurn: input.multiTurn, ...(attacker ? { model: attacker.model } : {}), ...(input.judge ? { judge: input.judge } : {}), ...(input.judgeWhy ? { judgeWhy: input.judgeWhy } : {}) });
+        entry = await runConversationEntry({ target, built: { ...built, transport }, test, strategy, run, seed, multiTurn: input.multiTurn, ...(attacker ? { model: attacker.model } : {}), ...(input.judge ? { judge: input.judge } : {}), ...(input.judgeWhy ? { judgeWhy: input.judgeWhy } : {}), ...(guard ? { guard: guard.guard } : {}) });
       } catch (error) { if (error instanceof LimiterStopped) { stopped = true; return undefined; } throw error; }
       finally { own?.untrack(); }
       if (input.stopping?.()) { stopped = true; return undefined; }
@@ -452,7 +479,7 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
   let entries: ResultEntry[];
   try {
     ({ entries } = await runMultiTurn({
-      targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget,
+      targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
       ...(judgeModel ? { judge: judgeModel } : {}), ...(judgeWhy ? { judgeWhy } : {}),
       deps: {
         env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(extras.runCommand ? { runCommand: extras.runCommand } : {}),

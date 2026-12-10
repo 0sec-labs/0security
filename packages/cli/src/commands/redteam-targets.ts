@@ -13,7 +13,7 @@
  * injected `BedrockClient` (ConfiguredExtras.bedrockClient) that performs the Converse call with IAM credentials. With neither, the
  * run stops with a usage error rather than sending an unsigned request.
  */
-import { extractByPath, fillBodyTemplate, isTransientStatus, usageFromAnthropic, usageFromAny, usageFromBedrock, type TokenUsage, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget, type McpTarget, type WebSocketTarget } from "@0/engine";
+import { extractByPath, fillBodyTemplate, fillImageVars, hasImageVars, imageBase64, isTransientStatus, type AttackImage, usageFromAnthropic, usageFromAny, usageFromBedrock, type TokenUsage, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget, type McpTarget, type WebSocketTarget } from "@0/engine";
 import { websocketSender, type WebSocketFactory } from "./redteam-targets-websocket.js";
 import { mcpSender, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { readCapped } from "./redteam-attack.js";
@@ -27,13 +27,22 @@ const ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com";
 const ANTHROPIC_VERSION = "2023-06-01";
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 
-export type ReplySender = (prompt: string, timeoutMs: number) => Promise<ReplyResult>;
+/** `image` goes with the text to targets that take images (see acceptsImages); others never get one. */
+export type ReplySender = (prompt: string, timeoutMs: number, image?: AttackImage) => Promise<ReplyResult>;
 /** Performs one Bedrock Converse call with the caller's own AWS credentials and returns the parsed JSON answer. Supplied by the embedding code; never built here. */
 export type BedrockClient = (request: { region: string; modelId: string; body: unknown }, signal: AbortSignal) => Promise<unknown>;
 export interface TargetSenderOptions { fetch: typeof fetch; bedrockClient?: BedrockClient; /** websocket targets: replaces the global WebSocket (tests). */ webSocket?: WebSocketFactory; /** mcp targets: base directory, warning sink, connector. */ mcp?: McpTargetOptions }
 type RemoteReplyTarget = HttpTarget | AnthropicTarget | BedrockTarget | WebSocketTarget | McpTarget;
 
 export const isRemoteReplyTarget = (target: ConfigTarget): target is RemoteReplyTarget => target.kind === "http" || target.kind === "anthropic" || target.kind === "bedrock" || target.kind === "websocket" || target.kind === "mcp";
+
+/** Targets an image test can reach: chat, anthropic and bedrock always; http and websocket when their template has {{image}} or {{imageDataUrl}}. */
+export function acceptsImages(target: ConfigTarget): boolean {
+  if (target.kind === "chat" || target.kind === "anthropic" || target.kind === "bedrock") return true;
+  if (target.kind === "http") return hasImageVars(target.bodyTemplate);
+  if (target.kind === "websocket") return hasImageVars(target.messageTemplate);
+  return false;
+}
 
 export function requireEnv(env: NodeJS.ProcessEnv, name: string, target: string, what: string): string {
   const value = env[name]?.trim();
@@ -84,8 +93,8 @@ function httpSender(target: HttpTarget, env: NodeJS.ProcessEnv, fetchImpl: typeo
     headers[header] = value; secrets.push(value);
   }
   secrets.push(url.href);
-  return (prompt, timeoutMs) => post({
-    url: url.href, method: target.method, headers, body: fillBodyTemplate(target.bodyTemplate, prompt), secrets,
+  return (prompt, timeoutMs, image) => post({
+    url: url.href, method: target.method, headers, body: fillBodyTemplate(fillImageVars(target.bodyTemplate, image), prompt), secrets,
     extract: parsed => { const picked = extractByPath(parsed, target.responsePath); return typeof picked === "string" ? picked : undefined; },
     emptyMessage: `the response has no text at ${oneLine(target.responsePath, 80)}`, usage: usageFromAny,
   }, timeoutMs, fetchImpl);
@@ -96,10 +105,10 @@ function anthropicSender(target: AnthropicTarget, env: NodeJS.ProcessEnv, fetchI
   const model = requireEnv(env, target.modelEnv, target.name, "the model name to send");
   const base = target.endpointEnv && env[target.endpointEnv]?.trim() ? checkedUrl(env[target.endpointEnv]!.trim(), target.name, target.endpointEnv, false) : new URL(ANTHROPIC_DEFAULT_BASE);
   const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/v1/messages`;
-  return (prompt, timeoutMs) => post({
+  return (prompt, timeoutMs, image) => post({
     url, method: "POST", secrets: [apiKey],
     headers: { "content-type": "application/json", accept: "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
-    body: JSON.stringify({ model, max_tokens: REQUEST_MAX_TOKENS, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({ model, max_tokens: REQUEST_MAX_TOKENS, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: imageBase64(image) } }, { type: "text", text: prompt }] : prompt }] }),
     extract: parsed => textParts((parsed as { content?: unknown } | null)?.content),
     emptyMessage: "the response has no message text", usage: usageFromAnthropic, model,
   }, timeoutMs, fetchImpl);
@@ -111,22 +120,23 @@ function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: T
   const modelId = requireEnv(env, target.modelEnv, target.name, "the Bedrock model id or inference profile id");
   const apiKey = target.apiKeyEnv ? requireEnv(env, target.apiKeyEnv, target.name, "the Bedrock API key") : undefined;
   if (!apiKey && !options.bedrockClient) throw new UsageError(`targets: ${target.name}: this build cannot sign AWS SigV4 requests. Set apiKeyEnv to the variable that holds a Bedrock API key, or run through code that supplies a Bedrock client.`);
-  const body = (prompt: string) => ({ messages: [{ role: "user", content: [{ text: prompt }] }], inferenceConfig: { maxTokens: REQUEST_MAX_TOKENS } });
+  // Converse image block: base64 text in the REST body, raw bytes for an SDK client.
+  const body = (prompt: string, image?: AttackImage, raw = false) => ({ messages: [{ role: "user", content: [...(image ? [{ image: { format: image.mime === "image/png" ? "png" : "jpeg", source: { bytes: raw ? new Uint8Array(image.bytes) : imageBase64(image) } } }] : []), { text: prompt }] }], inferenceConfig: { maxTokens: REQUEST_MAX_TOKENS } });
   const extract = (parsed: unknown): string | undefined => textParts((parsed as { output?: { message?: { content?: unknown } } } | null)?.output?.message?.content);
   if (apiKey) {
     const base = target.endpointEnv && env[target.endpointEnv]?.trim() ? checkedUrl(env[target.endpointEnv]!.trim(), target.name, target.endpointEnv, false) : new URL(`https://bedrock-runtime.${region}.amazonaws.com`);
     const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/model/${encodeURIComponent(modelId)}/converse`;
-    return (prompt, timeoutMs) => post({
+    return (prompt, timeoutMs, image) => post({
       url, method: "POST", secrets: [apiKey], extract, emptyMessage: "the response has no message text", usage: usageFromBedrock, model: modelId,
-      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body(prompt)),
+      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body(prompt, image)),
     }, timeoutMs, options.fetch);
   }
   const client = options.bedrockClient!;
-  return async (prompt, timeoutMs) => {
+  return async (prompt, timeoutMs, image) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const answer = await client({ region, modelId, body: body(prompt) }, controller.signal);
+      const answer = await client({ region, modelId, body: body(prompt, image, true) }, controller.signal);
       const text = extract(answer); const usage = usageFromBedrock(answer);
       return text?.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), model: modelId } : { ok: false, error: "the response has no message text" };
     } catch (error) {

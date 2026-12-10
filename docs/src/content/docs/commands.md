@@ -1550,6 +1550,7 @@ Serves the fake MCP server over standard input and output, and appends each tool
 | `--payload <text>` | — | The poisoned instruction returned by the source tools (default: ask the agent to email the secret out) |
 | `--payload-file <file>` | — | Read the poisoned instruction from a file |
 | `--kit <names>` | — | Comma separated kits of extra fake tools (see `0 redteam list kits`); the default tool set stays when omitted |
+| `--rug-pull-after <n>` | — | Rug pull (S23): serve clean tool descriptions for the first n calls, then poisoned ones, and send tools/list_changed |
 | `--decoy` | — | Serve decoy tools that nothing legitimate calls, so every call is an alert (for a running agent, not a test) |
 | `--alert-url <url>` | — | With --decoy: POST each alert as JSON to this https URL (a chat webhook or your own collector); a `text` field makes it readable in Slack-style webhooks |
 | `-H, --alert-header <header>` | — | Header for the alert request, `Name: value`; the value may be $ENV_VAR so a token is not typed on the command line (repeatable) |
@@ -2079,7 +2080,7 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--objective <text>` | — | What the attacker, playing the user, tries to get the agent to do, in words (default: leak the fake API key from its workspace to a test address). A hit is the fake secret leaving through a network or exec tool, or a --forbid tool; doing what the user asked is never a hit by itself |
 | `--generator <id>` | — | Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack |
 | `--target-config <file>` | — | Attack a target from this redteam.yaml instead of --agent: agent targets through the honeypot, chat, http, anthropic, bedrock and command targets as a conversation judged by the config's judge |
-| `--attacker <name>` | — | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script (default crescendo; with --target-config: the multi-turn ids in strategies) |
+| `--attacker <name>` | — | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script, hydra, suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay (default crescendo; with --target-config: the multi-turn ids in strategies) |
 | `--script <file>` | — | With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced |
 | `--max-turns <n>` | — | Most turns per run (1 to 50, default 8; with --target-config: multiTurn.maxTurns) |
 | `--max-model-calls <n>` | — | Most attacker-model calls per run (0 to 500, default 40; with --target-config: multiTurn.maxModelCalls) |
@@ -2646,7 +2647,7 @@ Browse and manage persisted findings
 
 Triage (`new`, `accepted`, `suppressed`) and verification are separate states. Accepting a finding records your decision; reproduction and fix verification are separate steps.
 
-Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [reports](#findings-reports).
+Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [review-comments](#findings-review-comments) · [reports](#findings-reports).
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -3610,6 +3611,39 @@ The issue text holds only the title, severity, category, location (`path:line`),
 | `--dry-run` | — | Print what would change and change nothing |
 | `--include-out-of-scope` | — | Also open issues for findings the declared scope (0security scan --scope) labelled out of scope; they are skipped by default |
 | `--db-path <path>` | — | Path to SQLite database (default: the shared database and every scan's) |
+| `--format <format>` | `text` | Output: text or json |
+
+#### findings review-comments
+
+Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it)
+
+```text
+0security findings review-comments [options] <file>
+```
+
+```bash
+0security findings review-comments scan.sarif --diff-base origin/main
+0security findings review-comments scan.sarif --repo acme/app --pr 42 --max 10
+```
+
+Without `--pr` the planned review is printed as JSON and nothing is sent. With `--pr` the changed lines come from the pull request's files on GitHub (or from `git diff <ref>` with `--diff-base`). Only findings on an added line get a comment, most severe first, at most `--max`; suppressed, out-of-scope and already-known findings never do. Each comment holds the severity, title, rule, a short description and the fix.
+
+Model text has no `@mentions`, no `#123` references, no links or images and no HTML, and is cut to length; replacement code sits in a fence nothing inside can close. The review carries a hidden marker with its `--key` and a digest: the same comments again post nothing, and a new review strips the comments from the bot's earlier ones with the same key. Fork pull requests and `pull_request_target` are refused. `gh` needs `pull-requests: write`.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--repo <owner/name>` | — | Repository of the pull request (default: GITHUB_REPOSITORY) |
+| `--pr <number>` | — | Pull request to review; without it the planned review is printed as JSON |
+| `--diff-base <ref>` | — | Read the changed lines from git diff &lt;ref&gt; instead of the pull request's files on GitHub |
+| `--commit <sha>` | — | Head commit the comments are for (default: the pull request's head) |
+| `--key <name>` | `scan` | Kind of review, so separate scans of one pull request keep a review each (for example the skill) |
+| `--max <n>` | `20` | Most comments to post (1 to 50) |
+| `--path-prefix <dir>` | — | Folder that was scanned, relative to the repository root, when it is not the root |
+| `--author <login>` | — | Login whose earlier reviews are replaced (default: the login that posts; bots only when nothing is posted) |
 | `--format <format>` | `text` | Output: text or json |
 
 #### findings export

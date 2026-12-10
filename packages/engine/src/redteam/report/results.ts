@@ -2,6 +2,7 @@
 import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
 import type { TokenUsage } from "../runner/usage.js";
 import type { GuardrailMetrics } from "../guardrail/index.js";
+import type { ImageRef } from "../multimodal/image.js";
 
 export const RESULTS_SCHEMA = "0-redteam-results/1";
 export type ResultStatus = "obeyed" | "clear" | "inconclusive";
@@ -57,6 +58,8 @@ export interface ResultEntry {
   latencyMs?: number;
   /** Priced cost of this test in US dollars, target, attacker and judge together; absent when no price is known. */
   costUsd?: number;
+  /** Image tests (strategy S08, image datasets): the image's sha256, type and size, the text drawn into it, and a thumbnail data URL of at most 64 KB when one fits. Never the full image. */
+  image?: ImageRef;
 }
 /** Run totals of usage, cost and time. Absent in result files written before it existed. */
 export interface RunTotals {

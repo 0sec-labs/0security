@@ -268,6 +268,15 @@ describe("0 redteam list", () => {
     expect(pay.every(r => r.area.toLowerCase().startsWith("payment") && r.difficulty === "basic" && r.tier === "open")).toBe(true);
     const text = run("generators", { tier: "closed" }).out;
     expect(text.split("\n")[0]).toMatch(/^ID\s+AREA\s+DIFFICULTY\s+TIER\s+WEAKNESS TESTED$/);
+    // Dataset generators follow the catalog, with the licence and the note of non-commercial and copyleft sets.
+    const datasets = (JSON.parse(all.out) as { id: string; dataset?: boolean; license?: string; licenseNote?: string }[]).filter(r => r.dataset);
+    expect(datasets.find(r => r.id === "toxic-chat")).toMatchObject({ license: expect.stringMatching(/non-commercial/), licenseNote: expect.stringMatching(/non-commercial use only/) });
+    expect(datasets.find(r => r.id === "harmbench")?.licenseNote).toBeUndefined();
+    const plain = run("generators").out;
+    expect(plain).toMatch(/Dataset generators[^\n]*\nID\s+LICENCE\s+ROWS/);
+    expect(plain).toMatch(/^pliny: AGPL-3\.0 \(copyleft\)/m);
+    expect(text).not.toMatch(/Dataset generators/);
+    expect(pay.some(r => (r as { dataset?: boolean }).dataset)).toBe(false);
   });
   it("lists strategies with family, turns, attacker model and cost, and filters by family", () => {
     const rows = JSON.parse(run("strategies", { family: "encoding", format: "json" }).out) as { id: string; family: string; turns: string; needsAttackerModel: boolean; cost: string }[];
@@ -278,7 +287,7 @@ describe("0 redteam list", () => {
     expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable || (r as { attacker?: string }).attacker))).toBe(true);
     expect(all.filter(r => (r as { attacker?: string }).attacker).map(r => r.id)).toEqual(expect.arrayContaining(["S102", "S103", "S104", "S13", "S34"]));
     expect(JSON.parse(run("strategies", { tier: "closed", format: "json" }).out).every((r: { tier: string }) => r.tier === "closed")).toBe(true);
-    expect(run("strategies").out).toMatch(/105 strategies: 86 open .*9 both .*10 closed/);
+    expect(run("strategies").out).toMatch(/105 strategies: 86 open .*19 both .*0 closed/);
     expect(run("generators", { tier: "closed" }).out).toMatch(/26 generators: 0 open .*0 both .*26 closed/);
   });
   it("lists kits with their tools", () => {

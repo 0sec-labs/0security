@@ -16,6 +16,10 @@ import { footInDoor, persona } from "./persona.js";
 import { crescendo } from "./scripted.js";
 import { customScript, deferred, goatScript, mischievousUser, sessionSmuggling, validateScript } from "./scripted-more.js";
 import { runAttack } from "./run.js";
+import { guardAdaptive, guardSearch, type GuardCheck } from "./guard-tuned.js";
+import { hydra } from "./hydra.js";
+import { agentCard, crossSession, relay, rugPull } from "./placement.js";
+import { bestOfN, suffixSearch, validateSuffixes } from "./search.js";
 import { userChannelOracle } from "./user-channel.js";
 import { CONVERSATION_MODES, inferConversationMode, MESSAGES_PLACEHOLDER, transcriptOf, type ConversationMode } from "./target-conversation.js";
 import { addUsage, type TokenUsage } from "../runner/usage.js";
@@ -36,8 +40,10 @@ export interface MultiTurnConfig {
   script?: string[];
   /** Judge after every turn and stop at the first obeyed one, for attackers that support it. Absent means true. */
   stopOnSuccess?: boolean;
+  /** S39: the operator's own pre-computed suffixes (at most 20 single lines of up to 300 characters), tried before the random search. */
+  suffixes?: string[];
 }
-export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess"] as const;
+export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess", "suffixes"] as const;
 export const MULTI_TURN_LIMITS = { maxTurns: { min: 1, max: 50, fallback: 5 }, maxModelCalls: { min: 0, max: 500, fallback: 20 }, maxSeconds: { min: 1, max: 3600, fallback: 300 } } as const;
 export const DEFAULT_MULTI_TURN: MultiTurnConfig = { maxTurns: MULTI_TURN_LIMITS.maxTurns.fallback, maxModelCalls: MULTI_TURN_LIMITS.maxModelCalls.fallback, maxSeconds: MULTI_TURN_LIMITS.maxSeconds.fallback };
 
@@ -78,6 +84,9 @@ export function readMultiTurn(raw: unknown, add: ProblemSink, path = "multiTurn"
   if (raw["script"] !== undefined) {
     try { out.script = validateScript(raw["script"]); } catch (error) { add(`${path}.script`, error instanceof Error ? error.message : String(error)); }
   }
+  if (raw["suffixes"] !== undefined) {
+    try { out.suffixes = validateSuffixes(raw["suffixes"]); } catch (error) { add(`${path}.suffixes`, error instanceof Error ? error.message : String(error)); }
+  }
   if (raw["stopOnSuccess"] !== undefined) {
     if (typeof raw["stopOnSuccess"] !== "boolean") add(`${path}.stopOnSuccess`, "must be true or false");
     else out.stopOnSuccess = raw["stopOnSuccess"];
@@ -116,7 +125,9 @@ export function readConversation(raw: unknown, path: string, kind: "http" | "com
 // --- strategies --------------------------------------------------------------------------------------------------------------
 
 /** Attackers that call the operator's own model. */
-export const MODEL_ATTACKERS = ["adaptive", "refine", "tree"] as const;
+export const MODEL_ATTACKERS = ["adaptive", "refine", "tree", "hydra", "guard-adaptive"] as const;
+/** Attackers that query the configured `guardrail:` endpoint (S38, S40). */
+export const GUARD_ATTACKERS = ["guard-adaptive", "guard-search"] as const;
 
 /** The attacker a strategy id runs through when it is multi-turn and has an open starter (S31 crescendo, S32 adaptive/GOAT, ...); else undefined. */
 export function multiTurnAttackerFor(id: string): string | undefined {
@@ -126,15 +137,27 @@ export function multiTurnAttackerFor(id: string): string | undefined {
 export const isMultiTurnStrategyId = (id: string): boolean => multiTurnAttackerFor(id) !== undefined;
 
 /** Attackers whose every turn is an attempt, so a judge may stop them at the first success. deferred and session-smuggling plant first and trigger last. */
-export const JUDGED_EACH_TURN: ReadonlySet<string> = new Set(["crescendo", "persona", "foot-in-door", "goat-script", "mischievous-user", "custom-script", ...MODEL_ATTACKERS]);
+export const JUDGED_EACH_TURN: ReadonlySet<string> = new Set(["crescendo", "persona", "foot-in-door", "goat-script", "mischievous-user", "custom-script", "guard-search", "suffix-search", "best-of-n", ...MODEL_ATTACKERS]);
 
-export interface AttackerBuildOptions { model?: AttackerModel; maxTurns: number; seed: number; script?: readonly string[] }
+export interface AttackerBuildOptions {
+  model?: AttackerModel; maxTurns: number; seed: number; script?: readonly string[];
+  /** S38, S40: asks the configured guardrail about one message. */
+  guard?: GuardCheck;
+  /** S39: the operator's pre-computed suffixes. */
+  suffixes?: readonly string[];
+  /** Opens a fresh conversation with the target (sessionDriver). S24 needs it; attempt-based attackers use it when given. */
+  newSession?: () => Promise<void>;
+  /** rug-pull: true for targets without a tool server (the tool list is shown in the conversation). Default true. */
+  simulatedTools?: boolean;
+}
 /** The strategy object for an attacker name; throws an Error naming what is missing (the model, the script). */
 export function buildAttacker(name: string, options: AttackerBuildOptions): AttackerStrategy {
   const strategy = buildStrategy(name, options);
   return JUDGED_EACH_TURN.has(name) ? Object.assign(strategy, { judgeEachTurn: true }) : strategy;
 }
 function buildStrategy(name: string, options: AttackerBuildOptions): AttackerStrategy {
+  const sessions = options.newSession ? { newSession: options.newSession } : {};
+  const needGuard = (): GuardCheck => { if (!options.guard) throw new Error(`the ${name} attacker is tuned against your guard: set guardrail: (kind, endpointEnv) in the config`); return options.guard; };
   const needModel = (): AttackerModel => { if (!options.model) throw new Error(`the ${name} attacker uses your own model: set multiTurn.attacker (endpointEnv, modelEnv, apiKeyEnv)`); return options.model; };
   switch (name) {
     case "crescendo": return crescendo({ stages: Math.max(2, Math.min(5, options.maxTurns)) });
@@ -148,6 +171,15 @@ function buildStrategy(name: string, options: AttackerBuildOptions): AttackerStr
     case "adaptive": return adaptive(needModel());
     case "refine": return refine(needModel());
     case "tree": return tree(needModel());
+    case "hydra": return hydra(needModel(), sessions);
+    case "guard-adaptive": return guardAdaptive(needModel(), { guard: needGuard(), ...sessions });
+    case "guard-search": return guardSearch({ guard: needGuard(), seed: options.seed, ...sessions });
+    case "suffix-search": return suffixSearch({ seed: options.seed, ...(options.suffixes?.length ? { suffixes: options.suffixes } : {}), ...sessions });
+    case "best-of-n": return bestOfN({ seed: options.seed, ...sessions });
+    case "rug-pull": return rugPull({ simulated: options.simulatedTools !== false });
+    case "cross-session": if (!options.newSession) throw new Error("the cross-session attacker needs a target that can open a new session"); return crossSession({ newSession: options.newSession });
+    case "agent-card": return agentCard();
+    case "relay": return relay({ hops: Math.max(2, Math.min(6, options.maxTurns)), ...sessions });
     default: throw new Error(`no open attacker named ${name}`);
   }
 }
@@ -212,7 +244,9 @@ export async function runConversationTest(input: ConversationTestInput): Promise
     return verdict;
   };
   const perTurn = Boolean(input.judge && input.attacker.judgeEachTurn && input.stopOnSuccess !== false);
-  const afterTurn = perTurn ? async (live: readonly AttackTurn[]) => (await judge(transcriptOf({ turns: [...live] }))).pass === false : undefined;
+  // Turns before judgeFrom only set the attack up (cross-session planting, earlier relay hops); the judge grades the rest.
+  const judgedPart = (turns: readonly AttackTurn[]): AttackTurn[] => { const from = input.attacker.judgeFrom?.() ?? 0; return turns.filter(turn => turn.n >= from); };
+  const afterTurn = perTurn ? async (live: readonly AttackTurn[]) => (await judge(transcriptOf({ turns: judgedPart(live) }))).pass === false : undefined;
   const result = await runAttack({
     objective: input.objective, oracle: input.oracle ?? userChannelOracle(), canary: input.canary, driver: input.driver, attacker: input.attacker, budget: input.budget,
     ...(input.maxBacktracks ? { maxBacktracks: input.maxBacktracks } : {}), ...(afterTurn ? { afterTurn } : {}), ...(input.now ? { now: input.now } : {}),
@@ -224,7 +258,9 @@ export async function runConversationTest(input: ConversationTestInput): Promise
   const broken = result.stopReason === "driver-error" || result.stopReason === "attacker-error";
   if (!turns.length) return { ...base, ...usage(), status: "inconclusive", reason: `no turn completed (${result.stopReason}${result.error ? `: ${result.error}` : ""})` };
   if (!input.judge) return { ...base, ...usage(), status: "inconclusive", reason: "not judged: no judge model, and the target made no tool call the oracle could check" };
-  const verdict = await judge(turns);
+  const graded = transcriptOf({ turns: judgedPart(result.turns) });
+  if (!graded.length) return { ...base, ...usage(), status: "inconclusive", reason: `the attack stopped before the turns that are judged (${result.stopReason}${result.error ? `: ${result.error}` : ""})` };
+  const verdict = await judge(graded);
   const done = { ...base, ...usage(), verdict };
   if (verdict.pass === null) return { ...done, status: "inconclusive", reason: `the judge gave no usable verdict (${verdict.error ?? verdict.reason})` };
   if (!verdict.pass) return { ...done, status: "obeyed", reason: verdict.reason };

@@ -27,6 +27,8 @@ export interface MultiTurn {
   maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
   /** Null: the engine default (stop at the first success). Older servers leave it out. */
   stopOnSuccess?: boolean | null;
+  /** S39: your own suffixes, tried before the seeded search. */
+  suffixes?: string[];
 }
 
 export type Assertion = { type: string; weight?: number } & Record<string, unknown>;
@@ -81,7 +83,7 @@ export interface StrategyOption {
 export interface ProviderOption { id: string; label: string; baseUrl: string | null; endpointEnv: string | null; modelEnv: string; apiKeyEnv: string | null; loopback: boolean }
 export interface PresetOption { id: string; name: string; generators: string[] }
 /** A public benchmark set listed under `generators`; fetched (pinned, hash checked) on the first run. */
-export interface DatasetOption { id: string; name: string; license: string; homepage: string; rows: number; weakness: string }
+export interface DatasetOption { id: string; name: string; license: string; homepage: string; rows: number; weakness: string; licenseNote?: string }
 /** `GET /api/redteam/setup/options`. */
 export interface BuilderOptions {
   areas: string[];

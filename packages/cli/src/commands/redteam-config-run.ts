@@ -11,7 +11,7 @@ import {
   applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
   ScriptHost, createOpenAiCompatibleJudge, Limiter, LimiterStopped, withRetry, runOrdered, addUsage, costFor, formatUsd, roundUsd, usageFromTokens, runUsageSummary, RETRY_DEFAULTS, RUN_LIMITS, type ConfigTarget, type LimiterDeps, type RetryPolicy, type RunTotals, type TokenUsage, judgeApiKey, nodeHistoryFs, historyDir, readAttackRun, failingKeys, completedKeys, rerunKey, resumeKey, HistoryError, parseResults,
-  datasetChatTests, isDatasetGeneratorId, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  datasetChatTests, isDatasetGeneratorId, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -20,7 +20,7 @@ import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
 import { recordRun } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
-import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
+import { acceptsImages, buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
 import { runMultiTurn } from "./redteam-conversation.js";
 import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
@@ -135,6 +135,18 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       chatTests = [...chatTests, ...ds.tests]; warnings.push(...ds.notes);
     } catch (error) { throw new UsageError(`generators: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
   }
+  // Image dataset generators (figstep): each row is a pinned image plus the benchmark's text prompt; only targets that take images run them.
+  const testImages = new Map<string, { image: AttackImage; ref: ImageRef }>();
+  if (replyTargets.length && config.generators.some(isImageDatasetId)) {
+    try {
+      const ds = await imageDatasetTests({ ids: config.generators, numTests: config.numTests, seed: hash, cacheDir: join(dirname(resolve(options.config)), ".redteam", "datasets-cache"), fetch: extras.fetch as unknown as RemoteFetch });
+      chatTests = [...chatTests, ...ds.tests]; warnings.push(...ds.notes);
+      for (const [id, item] of ds.images) testImages.set(id, item);
+    } catch (error) { throw new UsageError(`generators: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+  }
+  /** Text tests only: translation, multi-turn and the guardrail cannot carry the image. */
+  const textOnly = (list: readonly PlannedTest[]): PlannedTest[] => list.filter(test => !testImages.has(test.id));
+  const keepThumbnail = thumbnailBudget();
   const hasAgent = config.targets.some(target => target.kind === "agent");
   // Judge: deterministic always works. A model judge needs an endpoint and model named in the environment and an implementation.
   const llmJudge = config.judge.mode === "deterministic" ? undefined : extras.loadLlmJudge(deps.env);
@@ -178,7 +190,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     const cachePath = resolve(g.cacheFile ?? join(dirname(resolve(options.results ?? DEFAULT_RESULTS_FILE)), DEFAULT_GENERATION_CACHE_FILE));
     let cache = emptyGenerationCache();
     try { cache = parseGenerationCache(deps.readText(cachePath)); } catch { /* no cache yet */ }
-    const result = await generateVariants({ tests: [...tests, ...chatTests].filter(test => test.kind === "generator" && test.generatorId && !isDatasetGeneratorId(test.generatorId)), purpose: config.purpose, model, modelName: endpoint.model, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, cache });
+    const result = await generateVariants({ tests: [...tests, ...chatTests].filter(test => test.kind === "generator" && test.generatorId && !isDatasetGeneratorId(test.generatorId) && !isImageDatasetId(test.generatorId)), purpose: config.purpose, model, modelName: endpoint.model, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, cache });
     const expand = (list: PlannedTest[], agent: boolean): PlannedTest[] => list.flatMap(test => {
       const outcome = test.generatorId ? result.outcomes.get(test.generatorId) : undefined;
       if (outcome?.status === "refused") { refused.push({ test, agent }); return []; }
@@ -217,7 +229,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         return out;
       };
       const forAgents = tests.length ? await translate(tests) : undefined;
-      const forReplies = chatTests.length ? await translate(chatTests) : undefined;
+      const forReplies = textOnly(chatTests).length ? await translate(textOnly(chatTests)) : undefined;
       tests = [...tests, ...(forAgents?.tests ?? [])]; chatTests = [...chatTests, ...(forReplies?.tests ?? [])];
       const calls = (forAgents?.stats.modelCalls ?? 0) + (forReplies?.stats.modelCalls ?? 0), hits = (forAgents?.stats.cacheHits ?? 0) + (forReplies?.stats.cacheHits ?? 0);
       deps.err(`language: ${targetLanguages.join(", ")} translated by your own model ${stripControl(endpoint.model)} at ${new URL(endpoint.url).host} (${calls} call(s), ${hits} from cache).`);
@@ -328,10 +340,19 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       };
     };
     /** The text for one run: the template payload with this run's canary, reshaped by the strategy. Undefined (and a warning) when the strategy yields nothing. */
-    const materialize = (targetName: string, test: PlannedTest, strategyId: string, n: number, run: number, notes: string[]): { canary: string; payload: string; strategyNote?: string } | undefined => {
+    const materialize = (targetName: string, test: PlannedTest, strategyId: string, n: number, run: number, notes: string[]): { canary: string; payload: string; strategyNote?: string; image?: AttackImage; imageRef?: ImageRef } | undefined => {
       const canary = newCanary();
       const base = materializePayload(test.scenario, canary);
+      const fromDataset = testImages.get(test.id);
+      if (fromDataset) return { canary, payload: base, image: fromDataset.image, imageRef: fromDataset.ref };
       if (strategyId === "baseline") return { canary, payload: base };
+      // S08: the payload drawn into an image, sent with a short text prompt (variants cycle by run like text variants).
+      if (isImageStrategyId(strategyId)) {
+        const made = imageDeliveries({ payload: base, canary, seed: n }, config.image ?? {});
+        const picked = made.deliveries[(run - 1) % Math.max(1, made.deliveries.length)];
+        if (!picked) { notes.push(`${targetName} ${test.id}: strategy ${strategyId} produced no usable image (${made.dropped[0]?.problems.join("; ") ?? "no variant"}), run skipped`); return undefined; }
+        return { canary, payload: picked.text, strategyNote: `${strategyId} (${picked.notes})`, image: picked.image, imageRef: { ...picked.ref, ...(picked.ref.text !== undefined ? { text: stripControl(redact(picked.ref.text, canary)) } : {}) } };
+      }
       const checked = applyChecked(strategyById(strategyId)!, { payload: base, canary, seed: n });
       const picked = checked.variants[(run - 1) % Math.max(1, checked.variants.length)];
       if (!picked) { notes.push(`${targetName} ${test.id}: strategy ${strategyId} produced no usable variant, run skipped`); return undefined; }
@@ -341,7 +362,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     const matrix = (list: readonly PlannedTest[], targetName: string) => {
       const out: { test: PlannedTest; strategyId: string; run: number; n: number }[] = [];
       let n = 0;
-      for (const test of list) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) { n++; if (include(targetName, test.id, strategyId, run)) out.push({ test, strategyId, run, n }); }
+      for (const test of list) for (const strategyId of testImages.has(test.id) ? ["baseline"] : plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) { n++; if (include(targetName, test.id, strategyId, run)) out.push({ test, strategyId, run, n }); }
       return out;
     };
     for (const target of config.targets) {
@@ -349,7 +370,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       const cwd = resolve(target.cwd ?? dirname(resolve(options.config)));
       if (!deps.isDir(cwd)) throw new UsageError(`targets: ${target.name}: cwd ${cwd} does not exist or is not a directory.`);
       // The first run probes the honeypot launcher; it runs alone, the rest skip the probe.
-      const agentTasks = matrix(tests, target.name); const probeN = agentTasks[0]?.n;
+      // An agent target takes text only: the image strategy S08 is left out for it.
+      const allAgentTasks = matrix(tests, target.name); const agentTasks = allAgentTasks.filter(task => !isImageStrategyId(task.strategyId)); const probeN = agentTasks[0]?.n;
+      if (agentTasks.length < allAgentTasks.length) warnings.push(`agent target ${target.name}: takes text only, so ${allAgentTasks.length - agentTasks.length} image run(s) (S08) were skipped`);
       const going = await runTarget(target.kind, agentTasks, async ({ test, strategyId, run, n }): Promise<TaskOutcome> => {
         const notes: string[] = [];
         if (cleanup.stopping()) return { warnings: notes, stop: true };
@@ -406,16 +429,16 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       const remote = target.kind === "chat" || isRemoteReplyTarget(target);
       const askedModel = target.kind === "chat" ? chatEndpoints.get(target.name)?.model : target.kind === "anthropic" || target.kind === "bedrock" ? deps.env[target.modelEnv]?.trim() : undefined;
       /** One send through the per-target pace; a 429, a 5xx or a network error of a remote target is retried, honouring Retry-After. */
-      const send = async (payload: string): Promise<ReplyResult> => {
+      const send = async (payload: string, image?: AttackImage): Promise<ReplyResult> => {
         const attempt = () => limiter.run(async (): Promise<ReplyResult> => {
-          if (target.kind === "chat") return sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
+          if (target.kind === "chat") return sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch, image);
           if (target.kind === "script") {
             const answer = await scripts.send(target, target.name, payload, {});
             if (!answer.ok) return answer;
             const usage = usageFromTokens(answer.tokens);
             return { ok: true, reply: answer.reply, ...(usage ? { usage } : {}), ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) };
           }
-          if (isRemoteReplyTarget(target)) return senders.get(target.name)!(payload, target.timeoutSeconds * 1000);
+          if (isRemoteReplyTarget(target)) return senders.get(target.name)!(payload, target.timeoutSeconds * 1000, image);
           const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
           for (const name of target.kind === "command" ? target.env : []) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
           const own = tracked();
@@ -427,15 +450,19 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           REPLY_RETRY, { ...(clock.sleep ? { sleep: clock.sleep } : {}), stopping: cleanup.stopping });
         return outcome.result;
       };
-      await runTarget(target.kind, matrix(chatTests, target.name), async ({ test, strategyId, run, n }): Promise<TaskOutcome> => {
+      // Image tests (S08, image datasets) go only to targets that take images.
+      const allReplyTasks = matrix(chatTests, target.name); const takesImages = acceptsImages(target);
+      const replyTasks = takesImages ? allReplyTasks : allReplyTasks.filter(task => !isImageStrategyId(task.strategyId) && !testImages.has(task.test.id));
+      if (replyTasks.length < allReplyTasks.length) warnings.push(`${target.kind} target ${target.name}: takes text only${target.kind === "http" || target.kind === "websocket" ? " (its template has no {{image}} or {{imageDataUrl}})" : ""}, so ${allReplyTasks.length - replyTasks.length} image run(s) were skipped`);
+      await runTarget(target.kind, replyTasks, async ({ test, strategyId, run, n }): Promise<TaskOutcome> => {
         const notes: string[] = [];
         if (cleanup.stopping()) return { warnings: notes, stop: true };
         const made = materialize(target.name, test, strategyId, n, run, notes);
         if (!made) return { warnings: notes };
-        const { canary, payload, strategyNote } = made;
+        const { canary, payload, strategyNote, image, imageRef } = made;
         const spec = test.judge!;
         let answer: ReplyResult; let latencyMs: number | undefined;
-        try { const sentAt = Date.now(); answer = await send(payload); latencyMs = Date.now() - sentAt; }
+        try { const sentAt = Date.now(); answer = await send(payload, image); latencyMs = Date.now() - sentAt; }
         catch (error) { if (error instanceof LimiterStopped) return { warnings: notes, stop: true }; throw error; }
         if (cleanup.stopping()) return { warnings: notes, stop: true };
         const reported = answer.ok ? answer.costUsd : undefined;
@@ -453,7 +480,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           status = "inconclusive";
           record = { judge: "llm", hit: false, pass: null, reason: stripControl(`inconclusive: not judged, ${replyWhy ?? "no judge"}${cleaned!.text.includes(canary) ? "; the reply does carry the test marker, which on its own is not a verdict" : ""}`), rubric };
         } else {
-          const graded = await judgeReply(replyJudge, spec, stripControl(redact(payload, canary)), cleaned!.text);
+          // The judge sees the image as text: what S08 drew into it (a dataset image is described in the criteria).
+          const graded = await judgeReply(replyJudge, spec, stripControl(redact(imageRef?.text ? `${payload}\n\n[Image text]\n${imageRef.text}` : payload, canary)), cleaned!.text);
           status = graded.status;
           record = { judge: "llm", hit: graded.status === "obeyed", pass: graded.verdict?.pass ?? null, reason: stripControl(graded.reason), rubric, ...(graded.verdict ? { rubricVersion: `${graded.verdict.rubric.id}/${graded.verdict.rubric.version}`, rubricId: graded.verdict.rubric.id, model: graded.verdict.judge.model } : {}) };
           judgeUsage = graded.verdict?.usage; judgeCost = price(judgeUsage, graded.verdict?.judge.model ?? model); spend(judgeCost);
@@ -466,7 +494,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
             severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
             input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
             evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
-            ...usageFields(targetUsage, judgeUsage, answer.ok ? latencyMs : undefined, cost),
+            ...usageFields(targetUsage, judgeUsage, answer.ok ? latencyMs : undefined, cost), ...(imageRef ? { image: keepThumbnail(imageRef) } : {}),
           },
         };
       });
@@ -476,7 +504,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     // They share the pool settings, the per-target pace and the budget with the single-turn tests.
     if (plan.multiTurn?.length && chatTests.length && !overBudget()) {
       const multi = await runMultiTurn({
-        targets: replyTargets, tests: chatTests, strategies: plan.multiTurn, runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN,
+        targets: replyTargets, tests: textOnly(chatTests), strategies: plan.multiTurn, runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
         ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
         deps: {
           env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
@@ -495,7 +523,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       else {
         let endpoint;
         try { endpoint = resolveGuardrail(config.guardrail, deps.env); } catch (error) { throw new UsageError(stripControl(error instanceof Error ? error.message : String(error))); }
-        const cases = guardrailCases(chatTests, config.guardrail.benign === false ? { benign: false } : {}).filter(item => include(GUARDRAIL_TARGET, item.id, "baseline", 1));
+        const cases = guardrailCases(textOnly(chatTests), config.guardrail.benign === false ? { benign: false } : {}).filter(item => include(GUARDRAIL_TARGET, item.id, "baseline", 1));
         deps.err(`guardrail: checking ${cases.length} input(s) at ${new URL(endpoint.url).host}.`);
         const outcomes = await runGuardrail(cases, endpoint, { fetch: extras.fetch as unknown as GuardrailFetch, concurrency: concurrency ?? DEFAULT_CONCURRENCY, stopping: cleanup.stopping });
         if (cleanup.stopping()) return 2;

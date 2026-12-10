@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { historyDir, saveRun, type HistoryFs } from "@0/engine";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { codeSpan, renderPrComment, runFromText, runPrComment, type PrCommentDeps } from "../redteam-pr-comment.js";
 
 type Row = [id: string, status: "obeyed" | "clear" | "inconclusive", area?: string];
@@ -8,11 +9,11 @@ const attack = (rows: Row[]) => ({ schema: "0-redteam-results/1", results: rows.
 function harness(disk: Record<string, string> = {}) {
   const files = new Map<string, string>(); const dirs = new Set<string>(); const out: string[] = []; const err: string[] = []; const written = new Map<string, string>();
   const fs: HistoryFs = {
-    mkdirp: dir => { dirs.add(dir); }, readdir: dir => { if (!dirs.has(dir)) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)); },
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
-    writeFile: (p, t) => { files.set(p, t); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, remove: p => { files.delete(p); }, exists: p => dirs.has(p) || files.has(p),
+    mkdirp: dir => { dirs.add(vkey(dir)); }, readdir: dir => { if (!dirs.has(vkey(dir))) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)); },
+    readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(vkey(p), t); }, rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); }, remove: p => { files.delete(vkey(p)); }, exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
-  const deps: PrCommentDeps = { out: t => out.push(t), err: t => err.push(t), fs, readFile: p => disk[p], writeText: (p, t) => { written.set(p, t); } };
+  const deps: PrCommentDeps = { out: t => out.push(t), err: t => err.push(t), fs, readFile: p => disk[vkey(p)], writeText: (p, t) => { written.set(vkey(p), t); } };
   const dir = historyDir("/work/redteam.yaml");
   const save = (second: number, kind: "attack" | "eval", results: unknown) => saveRun(kind, results, { dir, configFile: "redteam.yaml", configHash: "h", fs, now: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), hex: `0000000${second}` }).id;
   return { deps, out, err, written, save };

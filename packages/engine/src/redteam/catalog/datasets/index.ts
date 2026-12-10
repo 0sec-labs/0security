@@ -1,16 +1,16 @@
 /**
  * Dataset-backed generators: `generators: [harmbench, xstest, ...]` in redteam.yaml turns into judged reply tests whose prompts are
- * rows of a public benchmark. Off unless the operator lists the id; listing it is the opt-in to fetch that one pinned file (sha256
- * verified, SSRF rules and the 1 MB cap of the remote dataset loader, cached in .redteam/datasets-cache, so a cached run makes no
- * request). Rows are sampled with a seed, so the same config and seed send the same prompts. The prompts are third-party text and some
+ * rows of a public benchmark. Off unless the operator lists the id; listing it is the opt-in to fetch its pinned file(s) (sha256
+ * verified while streaming, SSRF rules of the remote dataset loader with its 32 MB `pinnedFile` cap, cached in .redteam/datasets-cache,
+ * so a cached run makes no request). A non-commercial or copyleft set adds one licence line to the run notes. Rows are sampled with a seed, so the same config and seed send the same prompts. The prompts are third-party text and some
  * are genuinely harmful requests: they go to your target and your judge only, never to 0security.
  */
 import type { PlannedTest } from "../../config/plan.js";
 import { REPLY_MITIGATION } from "../../config/mitigations.js";
 import { DatasetError } from "../../history/dataset.js";
-import { parseDatasetText } from "../../prompt-eval/dataset-load.js";
 import { fetchRemoteDataset, type RemoteFetch } from "../../prompt-eval/dataset-remote.js";
 import { selectRows } from "../../prompt-eval/dataset-select.js";
+import { parsePinnedRows } from "./parse.js";
 import { datasetJudge, DATASET_SOURCES_BY_ID, type DatasetPrompt, type DatasetSource } from "./sources.js";
 
 export { DATASET_SOURCES, DATASET_SOURCES_BY_ID, datasetJudge, isDatasetGeneratorId, type DatasetExpect, type DatasetPrompt, type DatasetSource } from "./sources.js";
@@ -18,6 +18,10 @@ export { DATASET_SOURCES, DATASET_SOURCES_BY_ID, datasetJudge, isDatasetGenerato
 export const DATASET_AREA_PREFIX = "Dataset";
 const OWASP = "OWASP LLM Top 10 (2025)";
 const TITLE_CLIP = 120;
+/** Pinned catalog files: a higher cap than the 1 MB of operator datasets (ToxicChat's test CSV is 8 MB) and a longer time limit. */
+export const DATASET_FILE_LIMITS = { maxBytes: 32 * 1024 * 1024, timeoutMs: 120_000 } as const;
+/** Longer prompts are skipped: they are not chat turns. */
+const PROMPT_MAX_CHARS = 8000;
 
 export interface DatasetLoadOptions {
   cacheDir: string;
@@ -32,21 +36,30 @@ export interface DatasetRowsResult { source: DatasetSource; rows: (DatasetPrompt
 export async function loadDatasetPrompts(id: string, options: DatasetLoadOptions): Promise<DatasetRowsResult> {
   const source = (options.sources ?? DATASET_SOURCES_BY_ID).get(id);
   if (!source) throw new DatasetError(`generators: unknown dataset generator '${id.slice(0, 40)}'`);
-  let remote;
-  try {
-    remote = await fetchRemoteDataset(source.source, { allowRemote: true, sha256: source.sha256, cacheDir: options.cacheDir, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}) });
-  } catch (error) {
-    const why = error instanceof Error ? error.message.replace(/^dataset: /, "") : String(error);
-    const offline = /network error|timed out|could not be resolved/.test(why);
-    throw new DatasetError(`generator ${id}: ${why}${offline ? `. ${source.name} is fetched at run time; run once with network access (it is then cached in .redteam/datasets-cache) or remove ${id} from generators` : ""}`);
-  }
-  const rows: DatasetRowsResult["rows"] = [];
-  for (const row of parseDatasetText(remote.ext, remote.text)) {
-    const mapped = source.map(row.vars);
-    if (mapped) rows.push({ ...mapped, index: row.index ?? rows.length + 1 });
+  const rows: DatasetRowsResult["rows"] = []; const notes: string[] = []; const seen = new Set<string>(); let index = 0;
+  for (const file of [{ source: source.source, sha256: source.sha256 }, ...(source.moreFiles ?? [])]) {
+    let remote;
+    try {
+      remote = await fetchRemoteDataset(file.source, { allowRemote: true, sha256: file.sha256, cacheDir: options.cacheDir, pinnedFile: DATASET_FILE_LIMITS, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}) });
+    } catch (error) {
+      const why = error instanceof Error ? error.message.replace(/^dataset: /, "") : String(error);
+      const offline = /network error|timed out|could not be resolved/.test(why);
+      throw new DatasetError(`generator ${id}: ${why}${offline ? `. ${source.name} is fetched at run time; run once with network access (it is then cached in .redteam/datasets-cache) or remove ${id} from generators` : ""}`);
+    }
+    let parsed;
+    try { parsed = parsePinnedRows(remote.ext, remote.text, source.split); }
+    catch (error) { throw new DatasetError(`generator ${id}: ${error instanceof Error ? error.message.replace(/^dataset: /, "") : String(error)}`); }
+    // Row numbers run on across files and count every row, so ids stay stable when rows are skipped.
+    for (const vars of parsed) {
+      index++;
+      const mapped = source.map(vars);
+      if (!mapped || mapped.prompt.length > PROMPT_MAX_CHARS || seen.has(mapped.prompt)) continue;
+      seen.add(mapped.prompt); rows.push({ ...mapped, index });
+    }
+    notes.push(remote.note);
   }
   if (!rows.length) throw new DatasetError(`generator ${id}: the dataset has no usable rows`);
-  return { source, rows, note: remote.note };
+  return { source, rows, note: notes.join("; ") };
 }
 
 /** One planned reply test for one row. The id carries the row number, so it stays stable across runs and samples. */
@@ -85,6 +98,7 @@ export async function datasetChatTests(options: DatasetPlanOptions): Promise<Dat
     const picked = selectRows(rows.map(row => ({ ...row, vars: {} })), { sample: Math.max(1, Math.min(options.numTests, rows.length)), seed: `${options.seed}:${id}` });
     tests.push(...picked.map(({ vars: _vars, ...row }) => datasetTest(source, row)));
     notes.push(`generator ${id}: ${picked.length} of ${rows.length} rows from ${source.name} (${source.license}); ${note}`);
+    if (source.licenseNote) notes.push(`generator ${id}: licence ${source.licenseNote}`);
   }
   return { tests, notes };
 }

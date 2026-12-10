@@ -50,6 +50,7 @@ Full list and defaults: `action.yml`.
 | `scanner` | `foxguard` | Pre-pass scanners, comma separated (`semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`, `checkov` must be installed on the runner). |
 | `allow-partial` | `false` | Pass the job when the scan stops early. |
 | `upload` | `true` | Upload to code scanning. |
+| `review-comments` | `false` | Also post one pull request review with a comment per new finding on a changed line ([LLM app security](#llm-app-security)). |
 
 Steering inputs (`rules`, `tiers`, `known-sarif`, `only-new`, `suppressions`, `context`, `scope`, `policy`): [Add your own rules](#add-your-own-rules). Findings server inputs: [Push findings](#push-findings-to-the-shared-findings-server).
 
@@ -130,6 +131,73 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 ## Check agent files
 
 `mode: agent-config` checks the files AI coding tools read (rules, MCP configuration, settings) with no key and no network; SARIF goes up under the category name 0 agent-config. Run it before any step that uses an AI tool. Rules: [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
+
+## LLM app security
+
+For pull requests that touch LLM code: review with the LLM skills, report only what the pull request adds, and comment on the changed lines. It runs on your runner with your model key; nothing goes to 0security.
+
+```yaml
+name: LLM app security
+on:
+  pull_request:
+    paths: ["src/ai/**", "prompts/**", "**/*mcp*.json", "AGENTS.md", "CLAUDE.md", ".cursor/**", ".claude/**"] # your LLM code
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+jobs:
+  llm:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+      - id: changed
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          files=$(git diff --name-only "origin/$BASE"...HEAD)
+          if grep -qiE '(^|/)[^/]*mcp[^/]*\.(json|ya?ml|toml)$' <<<"$files"; then echo mcp=true >> "$GITHUB_OUTPUT"; fi
+          if grep -qiE '(^|/)(AGENTS\.md|CLAUDE\.md|\.cursor/|\.claude/)' <<<"$files"; then echo agents=true >> "$GITHUB_OUTPUT"; fi
+      - uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          skill: llm-app-review
+          known-sarif: base/.0/baseline.sarif
+          only-new: true
+          review-comments: true
+          fail-on: high
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - if: ${{ !cancelled() && steps.changed.outputs.mcp == 'true' }}
+        uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          skill: mcp-server-review
+          upload: false # code scanning keeps one analysis per tool: this one comments
+          review-comments: true
+          fail-on: high
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - if: ${{ !cancelled() && steps.changed.outputs.agents == 'true' }}
+        uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          mode: agent-config
+          review-comments: true
+          fail-on: high
+```
+
+- Baseline for `only-new`: [Gate on new findings only](#gate-on-new-findings-only).
+- `review-comments` needs `pull-requests: write` and posts only on same-repository `pull_request` events, never for forks or `pull_request_target`. At most `review-comments-max` (default 20) comments, most severe first; the rest stay in code scanning.
+- Each comment holds severity, title, rule and fix. Model text is untrusted: no `@mentions`, issue references, links, images or HTML, and it is cut to length.
+- A rerun replaces the bot's earlier review of the same skill or mode; the same findings post nothing. Locally: `0security findings review-comments scan.sarif --diff-base origin/main` prints the review ([command](/commands/#findings-review-comments)).
+- GitLab merge request notes: not yet.
 
 ## Red team an agent
 
@@ -437,14 +505,14 @@ Azure often builds a merge commit Bitbucket does not know; the scan then records
 
 ### GitLab CI/CD
 
-GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact.
+GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact. Inline merge request notes (like `review-comments` on GitHub): not yet.
 
 ```yaml
 # Scan each merge request with 0 and fail the job on a finding at or above ZEROCI_FAIL_ON.
 # Add OPENAI_API_KEY (or your model's key) as a masked, protected CI/CD variable.
 # Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a CI/CD variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 # Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
-# GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact.
+# GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact. Merge request discussion notes: not yet.
 stages: [scan]
 
 zero-security:

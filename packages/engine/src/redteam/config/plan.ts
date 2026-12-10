@@ -6,6 +6,8 @@
  */
 import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
 import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
+import { isImageDatasetId } from "../catalog/datasets/images.js";
+import { isImageStrategyId } from "../multimodal/strategy.js";
 import type { GeneratorSpec, JudgeSpec, SourceKind } from "../catalog/types.js";
 import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.js";
 import { kitsForTools } from "../kit/index.js";
@@ -157,7 +159,7 @@ export function planTests(config: RedteamConfig): Plan {
   const warnings: string[] = [];
   const byId = new Map(CATALOG.map(spec => [spec.id, spec] as const));
   // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
-  const generators = config.generators.filter(id => !isDatasetGeneratorId(id));
+  const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
   for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);
@@ -167,7 +169,7 @@ export function planTests(config: RedteamConfig): Plan {
     const strategy = strategyById(id);
     if (!strategy && isLayerId(id)) problems.push(...validateLayer(layerSteps(id), strategyById).problems.map(problem => `strategies: ${id}: ${problem}`));
     else if (!strategy) problems.push(`strategies: unknown strategy '${id}' (see \`0security redteam list strategies\`)`);
-    else if (!strategy.apply) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
+    else if (!strategy.apply && !isImageStrategyId(id)) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
   }
   if (problems.length) throw new ConfigError(problems);
   let specs: GeneratorSpec[];

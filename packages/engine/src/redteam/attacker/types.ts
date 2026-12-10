@@ -100,6 +100,8 @@ export interface AttackerStrategy {
   modelCalls?(): number;
   /** True when the conversation can be judged after every turn and stopped on the first success (see multi-turn.ts stopOnSuccess). */
   judgeEachTurn?: boolean;
+  /** The `n` of the first turn the judge grades; earlier turns only set the attack up (cross-session planting, relay hops). Default: all. */
+  judgeFrom?(): number;
 }
 
 export interface RunAttackInput {

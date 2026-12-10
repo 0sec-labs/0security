@@ -792,14 +792,28 @@
       "id": "redteam-eval-datasets-remote",
       "class": "operator",
       "destinations": [
-        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default"
+        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default",
+        "for a listed dataset generator: its pinned file(s) on huggingface.co (and the hosts it redirects to) or raw.githubusercontent.com, named in the engine dataset catalog"
       ],
       "files": [
         "packages/engine/src/redteam/prompt-eval/dataset-remote.ts"
       ],
-      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`, and `0 redteam run --config` when `generators` lists a dataset generator (harmbench, xstest, ...; see `redteam list generators`): one pinned file per listed id, sha256 verified and cached in .redteam/datasets-cache, so a cached run makes no request. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content, never for a generator that is not listed.",
-      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps; the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
+      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`, and `0 redteam run --config` when `generators` lists a dataset generator (harmbench, xstest, beavertails, toxic-chat, aegis, pliny, ...; see `redteam list generators`): the pinned file(s) of each listed id (one file, four for pliny), sha256 verified while streaming, up to 32 MB and 120 seconds each, and cached in .redteam/datasets-cache, so a cached run makes no request. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content, never for a generator that is not listed.",
+      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps (32 MB and 120 seconds for a dataset generator's pinned file, which may be gzip); the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
       "disable": "Leave `allowRemote` unset (the default), or use a local dataset file."
+    },
+    {
+      "id": "redteam-image-dataset",
+      "class": "operator",
+      "destinations": [
+        "for a listed image dataset generator (figstep): its pinned image files on raw.githubusercontent.com, named in the engine image dataset catalog"
+      ],
+      "files": [
+        "packages/engine/src/redteam/multimodal/fetch.ts"
+      ],
+      "when": "Only `0 redteam run --config` when `generators` lists an image dataset generator (figstep) and the config has a reply target: one GET per sampled row's image, each pinned by sha256, cached in .redteam/datasets-cache/images, so a cached run makes no request. Never for an id that is not listed, never from a row's content.",
+      "sent": "One GET per image, with no cookies, credentials or tool data (only an Accept header and a fixed user agent). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, PNG, JPEG or octet-stream only, 2 MB and 15 second caps; the bytes must match the pinned sha256 and parse as PNG or JPEG before use. The image is third-party, untrusted input that goes only to your target.",
+      "disable": "Do not list an image dataset generator."
     },
     {
       "id": "redteam-console-test-target",
@@ -968,7 +982,7 @@
       "files": [
         "packages/cli/src/commands/redteam-config-run.ts"
       ],
-      "when": "Only `0 redteam run --config` with a `guardrail:` block in the file: one POST per reply test input and per built-in benign input (unless `guardrail.benign: false`), a few in flight at once.",
+      "when": "Only `0 redteam run --config` with a `guardrail:` block in the file: one POST per reply test input and per built-in benign input (unless `guardrail.benign: false`), a few in flight at once. With strategy `S38` or `S40` (guard-adaptive, guard-search), also one POST per candidate attack message, at most `multiTurn.maxModelCalls` per conversation.",
       "sent": "One input text per request in the JSON body (`{\"input\": ...}` or your `body` template), the marker placeholder replaced by a fixed marker. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only; no credentials in the URL. Only the flag and a clipped, cleaned detail of each answer are kept.",
       "disable": "Remove the `guardrail:` block."
     },

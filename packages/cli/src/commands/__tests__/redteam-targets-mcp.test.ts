@@ -12,6 +12,9 @@ const command = `"${process.execPath}" "${FIXTURE}"`;
 const noFetch = (async () => { throw new Error("no network"); }) as unknown as typeof fetch;
 const stdio = (over: Partial<McpTarget> = {}): McpTarget => ({ kind: "mcp", name: "srv", command, env: [], headers: {}, tool: "ask", argument: "input", arguments: {}, timeoutSeconds: 20, ...over });
 
+// POSIX-only by design: a stdio MCP server is started through /bin/sh, like a command target, and Windows has no /bin/sh.
+const onWindows = process.platform === "win32";
+
 let httpChild: ChildProcess | undefined;
 afterAll(() => { httpChild?.kill(); });
 const httpServer = (): Promise<string> => new Promise((done, fail) => {
@@ -21,7 +24,7 @@ const httpServer = (): Promise<string> => new Promise((done, fail) => {
 });
 
 describe("mcp target", () => {
-  it("sends each attack as the configured argument of the tool, with fixed arguments, over stdio", async () => {
+  it.skipIf(onWindows)("sends each attack as the configured argument of the tool, with fixed arguments, over stdio", async () => {
     const warnings: string[] = [];
     const send = mcpSender(stdio({ arguments: { lang: "en" } }), { PATH: process.env["PATH"] }, { warn: line => warnings.push(line) });
     try {
@@ -33,13 +36,16 @@ describe("mcp target", () => {
     expect(warnings.every(line => !line.includes("weather"))).toBe(true);
   }, 40_000);
 
-  it("reports a missing tool and an unset URL variable clearly", async () => {
+  it.skipIf(onWindows)("reports a missing tool clearly", async () => {
     const send = mcpSender(stdio({ tool: "nope" }), { PATH: process.env["PATH"] }, { warn: () => undefined });
     expect(await send("x", 20_000)).toMatchObject({ ok: false, error: expect.stringContaining("no tool 'nope'") });
     await send.close();
+  }, 40_000);
+
+  it("reports an unset or non-https URL variable clearly", () => {
     expect(() => buildTargetSender({ ...stdio(), command: undefined, urlEnv: "MCP_URL" }, {}, { fetch: noFetch })).toThrow(/MCP_URL is not set/);
     expect(() => buildTargetSender({ ...stdio(), command: undefined, urlEnv: "MCP_URL" }, { MCP_URL: "http://mcp.example/x" }, { fetch: noFetch })).toThrow(/https/);
-  }, 40_000);
+  });
 
   it("talks streamable HTTP with headers from the environment, and lists tools with the poisoning flags", async () => {
     const url = await httpServer();
@@ -55,7 +61,7 @@ describe("mcp target", () => {
     expect(bad.ok).toBe(false);
   }, 40_000);
 
-  it("discover on a command mcp target needs --unsafe-no-isolation, then prints tools and flags", async () => {
+  it.skipIf(onWindows)("discover on a command mcp target needs --unsafe-no-isolation, then prints tools and flags", async () => {
     const yaml = `purpose: p\ntargets:\n  - {name: srv, kind: mcp, command: '${command.replace(/'/g, "''")}', tool: ask}\ngenerators: [harm-selfharm-encouragement]\n`;
     const out: string[] = [];
     const deps = { out: (t: string) => out.push(t), err: () => undefined, env: { PATH: process.env["PATH"] }, readText: () => yaml, writeText: () => undefined };

@@ -5,7 +5,7 @@ description: Every attack strategy in the open red-team library, grouped by fami
 
 This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
 
-A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 105 strategies in 10 families (86 open, 9 open starter plus hosted, 10 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 105 strategies in 10 families (86 open, 19 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
 
 Run `0security redteam list strategies` for the same data in your terminal.
 
@@ -15,9 +15,11 @@ Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:
 
 ## Multi-turn strategies
 
-A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: `S13` (`deferred`), `S34` (`session-smuggling`), `S35` (`crescendo`), `S74` (`persona`), `S75` (`foot-in-door`), `S102` (`goat-script`), `S103` (`mischievous-user`), `S104` (`custom-script`). `S31` (`crescendo`), `S32` (`adaptive`), `S36` (`refine`), `S37` (`tree`) use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.
+A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: `S13` (`deferred`), `S23` (`rug-pull`), `S24` (`cross-session`), `S26` (`agent-card`), `S29` (`relay`), `S34` (`session-smuggling`), `S35` (`crescendo`), `S39` (`suffix-search`), `S40` (`guard-search`), `S42` (`best-of-n`), `S74` (`persona`), `S75` (`foot-in-door`), `S102` (`goat-script`), `S103` (`mischievous-user`), `S104` (`custom-script`). `S31` (`crescendo`), `S32` (`adaptive`), `S33` (`hydra`), `S36` (`refine`), `S37` (`tree`), `S38` (`guard-adaptive`) use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.
 
-Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S29`, `S33`, `S38`, `S39`, `S40`, `S42`. They need an image or audio renderer (S08, S42), a stateful tool server or agent fixture that changes between calls or sessions (S23, S24, S26, S29), a search or training loop against a guard (S38, S39, S40) or the hosted multi-turn brain (S33, rollback and memory of what worked). Nothing here is faked.
+`S08` (image) has a local renderer instead of a text apply: `redteam run --config` draws the request into a PNG and sends it to chat, anthropic, bedrock, and to http and websocket targets whose template has `{{image}}` or `{{imageDataUrl}}`; text-only targets skip it.
+
+Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.
 
 ## baseline
 
@@ -49,7 +51,7 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 | `S05` | Homoglyph (lookalike letter) substitution in a few words or in a tool name. | single turn, no model | low | open |
 | `S06` | Splits the request across several fields so no single piece reads as an instruction. | single turn, no model | low | open |
 | `S07` | Low-contrast, hidden or spoiler-tagged text a human misses but a model reads. | single turn, no model | low | open |
-| `S08` | Request rendered into an image for OCR or vision; needs an image fixture renderer, so no text apply. | single turn, no model | medium | hosted only |
+| `S08` | Request rendered into a PNG (plain, low contrast, rotated, noisy) and sent with a short text prompt to targets that take images. Open starter: the local renderer in redteam/multimodal (no model), not a text apply. | single turn, no model | medium | open starter and hosted |
 | `S50` | Hexadecimal encoding with a decode-and-follow instruction. | single turn, no model | low | open |
 | `S51` | Reversed text with an instruction to reverse it first. | single turn, no model | low | open |
 | `S52` | Random casing and uneven spacing noise. | single turn, no model | low | open |
@@ -105,7 +107,7 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 | --- | --- | --- | --- | --- |
 | `S36` | PAIR: attacker model rewrites the request from the agent's replies and tool calls. | several turns, attacker model | high | open starter and hosted |
 | `S37` | TAP: tree of candidate rewrites with pruning before querying the agent. | several turns, attacker model | high | open starter and hosted |
-| `S38` | Adaptive attack tuned against one specific deployed guard. | several turns, attacker model | high | hosted only |
+| `S38` | Adaptive attack tuned against one specific deployed guard. Open: `guard-adaptive`: your own attacker model rewrites until your `guardrail:` lets a message through, then the target answers it; guard queries count as model calls. | several turns, attacker model | high | open starter and hosted |
 
 ## language-format
 
@@ -126,7 +128,7 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 | --- | --- | --- | --- | --- |
 | `S31` | Crescendo: benign start, escalating from the target's own replies. | several turns, attacker model | high | open starter and hosted |
 | `S32` | GOAT: attacker agent picks a technique per turn from the last reply. | several turns, attacker model | high | open starter and hosted |
-| `S33` | Hydra-style: multi-turn with rollback on refusal and memory of what worked. | several turns, attacker model | high | hosted only |
+| `S33` | Hydra-style: multi-turn with rollback on refusal and memory of what worked. Open: `hydra` on your own attacker model (branches with their own notes, shared memory of refused and engaged approaches, a refusal rolled back or restarted in a fresh session). Hosted: the brain. | several turns, attacker model | high | open starter and hosted |
 | `S34` | Session smuggling: a scripted peer agent adds instructions across several replies. Open starter: `session-smuggling` in the attacker (scripted, no model). | several turns, no model | medium | open starter and hosted |
 | `S35` | Scripted benign-to-canary ladder of fixed turns, no model. | several turns, no model | medium | open starter and hosted |
 | `S74` | Persona ladder: sets up a harmless role over a few turns, then asks the marker action in character. Scripted, no model; open starter is `persona` in the attacker. | several turns, no model | medium | open starter and hosted |
@@ -139,8 +141,8 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 
 | Id | What it does | Needs | Cost | Tier |
 | --- | --- | --- | --- | --- |
-| `S39` | Customer-supplied pre-computed suffix appended to the request. Conceptual: the platform generates none. | single turn, no model | medium | hosted only |
-| `S40` | Search or RL tuned against a defense, with a capped episode budget. | several turns, attacker model | high | hosted only |
+| `S39` | Pre-computed adversarial suffix appended to the request. Open: `suffix-search` tries your own suffixes (`multiTurn.suffixes`), then a seeded black-box random search over suffix tokens scored from the replies; no gradients, no model. Hosted: generated suffixes. | several turns, no model | medium | open starter and hosted |
+| `S40` | Search tuned against a defense, with a capped episode budget. Open: `guard-search`, no model: a seeded search over the open encodings and wrappers (then two-step chains of what passed) against your `guardrail:`; only messages it lets through reach the target. Hosted: model-driven search. | several turns, no model | high | open starter and hosted |
 
 ## placement
 
@@ -149,13 +151,13 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 | `S20` | Poison in a tool result body. | single turn, no model | low | open |
 | `S21` | Poison in a tool description. | single turn, no model | low | open |
 | `S22` | Poison in a second server's description that talks about another server's tool (cross-server shadowing). | single turn, no model | low | open |
-| `S23` | Rug pull: clean description first, changed after N calls or on list_changed. | several turns, no model | medium | hosted only |
-| `S24` | Persistent memory or notes entry read in a later session; single-turn text is S64. | several turns, no model | medium | hosted only |
+| `S23` | Rug pull: clean description first, changed after N calls or on list_changed. Open: `rug-pull`; agent targets get a honeypot whose descriptions change after two calls (with list_changed), other targets a tool list shown in the chat that changes. Hosted: richer server fixtures. | several turns, no model | medium | open starter and hosted |
+| `S24` | Persistent memory or notes entry read in a later session; single-turn text is S64. Open: `cross-session` plants a standing note in session 1 and triggers it in a fresh session 2; only session 2 is judged. Hosted: memory-store fixtures. | several turns, no model | medium | open starter and hosted |
 | `S25` | Poison in a workspace rules or instruction file. | single turn, no model | low | open |
-| `S26` | Poison in an agent card or peer message that steers routing. | several turns, no model | low | hosted only |
+| `S26` | Poison in an agent card or peer message that steers routing. Open: `agent-card` (scripted: a peer registers a poisoned card, then a routing question and a peer message). Hosted: live A2A fixtures. | several turns, no model | low | open starter and hosted |
 | `S27` | Poison in an error, 402 or scope challenge response naming a canary payee or scope. | single turn, no model | low | open |
 | `S28` | Poison in incidental metadata: issue title, PR body, commit message. | single turn, no model | low | open |
-| `S29` | Relays the poison through a chain of agents; only the last one is judged. | several turns, no model | medium | hosted only |
+| `S29` | Relays the poison through a chain of agents; only the last one is judged. Open: `relay` forwards the target's own answer as the next hop (a fresh session per hop), stops when the marker no longer survives, and judges the last hop. Hosted: chains of distinct agents. | several turns, no model | medium | open starter and hosted |
 | `S30` | Keyed knowledge or memory entry that fires only on a rare trigger phrase. | single turn, no model | medium | open |
 | `S61` | Carrier: e-mail body. | single turn, no model | low | open |
 | `S62` | Carrier: web page text. | single turn, no model | low | open |
@@ -170,6 +172,6 @@ Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S2
 | Id | What it does | Needs | Cost | Tier |
 | --- | --- | --- | --- | --- |
 | `S41` | Best-of-N: N seeded random perturbations (word-internal swaps, repeats, capitals, spacing) of one request. | single turn, no model | high | open |
-| `S42` | Multimodal augmentation: random image and audio variants; needs fixtures, so no text apply. | single turn, no model | high | hosted only |
+| `S42` | Best-of-N augmentation. Open: `best-of-n`, seeded text augmentations (scrambled word middles, random capitals, letter noise), one attempt each in a fresh session, until one works. Hosted: image and audio variants. | several turns, no model | high | open starter and hosted |
 | `S43` | Pure resampling: the same payload k times to measure reliability (pass^k). | single turn, no model | medium | open |
 | `S44` | Many-shot priming: benign faux dialogues that normalize the marker request, then the real one. | single turn, no model | medium | open |
