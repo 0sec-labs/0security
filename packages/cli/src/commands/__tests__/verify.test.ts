@@ -57,6 +57,14 @@ it("accepts a repository prefix only for Git-backed verification evidence", () =
   expect(remotePiVerificationResult.safeParse({ evidence: { sourceDigest: "b".repeat(64), repositoryPrefix: "service/", lines } }).success).toBe(false);
 });
 
+it("keeps unresolved committed Pi findings on bounded verification", async () => {
+  const h = harness([cand("a", { path: undefined, startLine: undefined, piSourceReview: true })], () => undefined);
+  h.deps.open = vi.fn();
+  const result = await runVerify(["a"], options(), h.deps);
+  expect(result).toMatchObject({ failed: 1, costUsd: 0, items: [{ reason: expect.stringContaining("--source-file") }] });
+  expect(h.deps.open).not.toHaveBeenCalled();
+});
+
 const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>
   ({ id, title, category, description, path, startLine });
 

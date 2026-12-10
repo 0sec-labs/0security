@@ -48,7 +48,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
   scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
-  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true; sourceFolder?: string;
+  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true; sourceFolder?: string; piSourceReview?: true;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
   live?: FindingLiveVerification;
@@ -169,7 +169,8 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
           triage: String(row.triageStatus ?? "new"), timestamp: Number(row.timestamp ?? 0),
           ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...("endLine" in annotation && typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
           ...(!recorded && annotation ? { recoveredImportCitation: true as const } : {}),
-          ...(source?.relativePaths && source.folder ? { sourceFolder: source.folder } : {}),
+          ...(source ? { piSourceReview: true as const } : {}),
+          ...(source?.folder && (source.relativePaths || !annotation?.path) ? { sourceFolder: source.folder } : {}),
           ...(impact ? { impact } : {}),
           ...(verification ? { verification } : {}),
           ...(rootCause ? { rootCause } : {}),
@@ -318,7 +319,7 @@ export function groupFindings(findings: VerifyCandidate[], size: number): Verify
   const groups: VerifyCandidate[][] = [];
   const open = new Map<string, VerifyCandidate[]>();
   for (const c of findings) {
-    const key = c.path && size > 1 ? `${c.sourceFolder ?? ""}\0${c.path}` : undefined;
+    const key = c.path && size > 1 ? `${c.sourceFolder ?? ""}\0${Boolean(c.piSourceReview)}\0${c.path}` : undefined;
     const group = key ? open.get(key) : undefined;
     if (group && group.length < size) { group.push(c); continue; }
     const fresh = [c];
@@ -540,7 +541,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const localPi = !preset && !attached ? deps.piVerify : undefined;
   const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy || options.sourceFile);
   if (!options.dryRun && !options.signal?.aborted && !localPi && !requirePi && !attached
-      && groups.some(group => group.every(candidate => !candidate.sourceFolder))) await getClient();
+      && groups.some(group => group.every(candidate => !candidate.piSourceReview && !candidate.sourceFolder))) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     const folder = folderFor(group[0]!);
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
@@ -562,8 +563,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     });
     if (pi) return pi;
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
-    if (options.sourceFile || group.some(candidate => candidate.sourceFolder)) {
-      return { tokens: 0, costUsd: 0, error: "The selected source could not be pinned for bounded Pi verification." };
+    if (options.sourceFile || group.some(candidate => candidate.piSourceReview || candidate.sourceFolder)) {
+      return { tokens: 0, costUsd: 0, error: "The selected source could not be pinned for bounded Pi verification. Check --folder or use --source-file for an uncited finding." };
     }
     if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
     return runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
