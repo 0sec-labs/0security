@@ -924,3 +924,5 @@ Standalone workbench asset lookup now handles Bun virtual module URLs before dec
 The workbench regression that creates and commits 2,001 source files passed in isolation after timing out in a combined run. That case now has a 120-second test timeout to cover the real filesystem and Git workload. Its original manifest refusal and explicit-file admission assertions remain in place. The complete assets, pinned-source, and console protocol rerun passed all 23 tests in 49 seconds.
 
 Direct Entra source-review regression coverage includes a DeepSeek stream that reports token counts but closes without the required terminal marker. The durable job remains unresolved with usage unavailable, and reopening it issues no credential or inference request. All six focused Chat Completions cases passed.
+
+A direct Entra console review cancelled while its managed identity request was pending returned an unresolved, cancelled receipt. Reopening it after the credential resolved returned the same state. The focused regression passed and observed a single credential request and zero inference requests.

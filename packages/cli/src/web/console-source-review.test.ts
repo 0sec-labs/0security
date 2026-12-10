@@ -559,7 +559,7 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["canonical", "cancelled", "custom host", "unqualified model", "Azure Entra", "Azure Entra without terminal marker"] as const)("admits bounded Chat Completions only for the qualified route (%s)", async mode => {
+  it.each(["canonical", "cancelled", "custom host", "unqualified model", "Azure Entra", "Azure Entra without terminal marker", "Azure Entra cancelled during authentication"] as const)("admits bounded Chat Completions only for the qualified route (%s)", async mode => {
     const entra = mode.startsWith("Azure Entra");
     const terminated = mode !== "Azure Entra without terminal marker";
     const azureBase = "https://fixture.cognitiveservices.azure.com/openai/v1";
@@ -576,6 +576,22 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
     if (!qualified) return;
     const host = jobHost();
+    if (mode === "Azure Entra cancelled during authentication") {
+      const credential = Promise.withResolvers<Response>();
+      fetch.mockReturnValueOnce(credential.promise);
+      try {
+        expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+        expect(String(fetch.mock.calls[0]?.[0])).toContain("169.254.169.254");
+        expect(consoleSourceReviewStatus(host, managed, { version: 1 }, true)).toMatchObject({ cancelled: true });
+        await managed.turn;
+      } finally {
+        credential.resolve(Response.json({ access_token: "fixture-entra-token", expires_in: 3600 }));
+      }
+      expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "unresolved", cancelled: true });
+      expect(fetch).toHaveBeenCalledOnce();
+      return;
+    }
     if (mode === "cancelled") {
       const stream = new ReadableStream<Uint8Array>({});
       fetch.mockResolvedValueOnce(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
