@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Finding } from "@0/engine/shared";
 import { buildAllDrafts, buildReportDraft, readFactsFile, REPORT_STAGES, runReportDraft, type DraftContext, type ReportDraftDeps } from "../findings-report-draft.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })));
@@ -92,7 +93,7 @@ describe("report drafts", () => {
 describe("report-draft input", () => {
   const deps = (written: Record<string, string> = {}): ReportDraftDeps & { out_: string[]; err_: string[] } => {
     const out_: string[] = []; const err_: string[] = [];
-    return { out_, err_, out: t => out_.push(t), err: t => err_.push(t), write: (p, t) => { written[p] = t; }, load: () => ({ finding: finding() }), now: () => new Date("2026-11-21T00:00:00Z"), version: "1" };
+    return { out_, err_, out: t => out_.push(t), err: t => err_.push(t), write: (p, t) => { written[vkey(p)] = t; }, load: () => ({ finding: finding() }), now: () => new Date("2026-11-21T00:00:00Z"), version: "1" };
   };
   it("rejects an unknown stage and writes a file when asked", () => {
     expect(() => runReportDraft("f", { stage: "weekly" }, deps())).toThrow("--stage must be one of");

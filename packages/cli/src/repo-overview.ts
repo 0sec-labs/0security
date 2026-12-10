@@ -15,7 +15,7 @@ import { untrustedGitConfig } from "@0/engine";
 import type { SteeringFile } from "@0/engine/shared";
 import { folderPathProblem, readFolderFile } from "./folder-files.js";
 
-export const OVERVIEW_PATH = join(".0", "overview.md");
+export const OVERVIEW_PATH = ".0/overview.md";
 export const OVERVIEW_HEADINGS = ["Stack and languages", "Entry points", "Auth helpers and middleware", "Trust boundaries", "Internal-only routes", "Data stores"];
 /** The file is meant to be read in a minute; longer than this is flagged, not rejected. */
 export const OVERVIEW_MAX_LINES = 60;

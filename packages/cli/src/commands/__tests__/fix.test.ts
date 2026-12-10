@@ -20,6 +20,7 @@ import {
 import type { FixPolicy } from "@0/engine/shared";
 import type { LoadedFixPolicy } from "../fix-policy.js";
 import type { StoredVariant, VariantStore } from "../variants.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const finding: FindingToFix = { id: "f-1234567890ab", fingerprint: "sarif-x:abc", title: "SQL injection in search", severity: "high", category: "sql-injection", tool: "foxguard", description: "d", path: "src/db.ts", startLine: 10 };
 
@@ -414,7 +415,7 @@ describe("0 findings fix records its outcome for export-fixes", () => {
       const seeded = h.requests.find(([, path, body]) => path.endsWith("/messages") && String((body as { text?: string }).text).includes("<seed>"));
       expect(String((seeded![2] as { text: string }).text)).toContain("a shared query helper");
       // The fix thread, the rescan and the hunt all ran in the fix work tree, not the user's checkout.
-      expect(h.requests.filter(([method, , body]) => method === "PATCH" && (body as { workspacePath?: string }).workspacePath === "/tmp/x/tree")).toHaveLength(3);
+      expect(h.requests.filter(([method, , body]) => method === "PATCH" && vkey(String((body as { workspacePath?: string }).workspacePath)) === "/tmp/x/tree")).toHaveLength(3);
     });
 
     it("clamps each follow-up to the remaining total and reports all receipts", async () => {

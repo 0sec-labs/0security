@@ -45,7 +45,7 @@ afterEach(() => {
 
 describe("feedbackFilePath", () => {
   it("lives under the operator's own 0 directory", () => {
-    expect(feedbackFilePath("/home/op")).toBe("/home/op/.0/feedback.md");
+    expect(feedbackFilePath("/home/op")).toBe(join("/home/op", ".0", "feedback.md"));
   });
 });
 

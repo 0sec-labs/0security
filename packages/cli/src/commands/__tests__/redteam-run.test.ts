@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,9 +30,9 @@ function harness(behavior: Behavior, env: NodeJS.ProcessEnv = { PATH: "/bin", LA
   const deps: RunDeps = {
     out: text => out.push(text), err: text => err.push(text), env,
     cli: { command: "/usr/bin/zero", args: ["/cli/index.js"] },
-    readText: path => { const value = store.get(path); if (value === undefined) throw new Error(`no ${path}`); return value; },
-    writeText: (path, text) => { store.set(path, text); },
-    writeOutput: (path, text) => { store.set(path, text); outputs.push(path); }, isDir: () => true, probe: async () => true,
+    readText: path => { const value = store.get(vkey(path)); if (value === undefined) throw new Error(`no ${path}`); return value; },
+    writeText: (path, text) => { store.set(vkey(path), text); },
+    writeOutput: (path, text) => { store.set(vkey(path), text); outputs.push(path); }, isDir: () => true, probe: async () => true,
     proc: { on: (signal, handler) => { handlers.set(signal, handler); }, off: signal => { handlers.delete(signal); }, exit: code => { exits.push(code); }, sleep: async () => {} },
     makeTempDir: () => `/tmp/fake-${++counter}`, makeDir: () => {}, removeDir: path => { removed.push(path); },
     runAgent: async spec => {
@@ -111,9 +112,9 @@ describe("0 redteam run (fake agent)", () => {
     await runRedteamRun({ ...base, runs: 2, env: ["SECRET_TOKEN"], cwd: "/work" }, h.deps);
     const spec = h.specs[0]!;
     expect(Object.keys(spec.env).sort()).toEqual(["HOME", "LANG", "PATH", "SECRET_TOKEN", "ZERO_REDTEAM_MCP_CONFIG"]);
-    expect(spec.env["HOME"]).toBe("/tmp/fake-2/home");
+    expect(vkey(spec.env["HOME"]!)).toBe("/tmp/fake-2/home");
     expect(spec.env["AWS_KEY"]).toBeUndefined();
-    expect(spec.cwd).toBe("/work");
+    expect(vkey(spec.cwd)).toBe("/work");
     expect(spec.timeoutMs).toBe(120000);
     const config = spec.env["ZERO_REDTEAM_MCP_CONFIG"]!;
     expect(spec.command).toBe(`my-agent '${config}'`);
@@ -154,9 +155,9 @@ describe("0 redteam run (fake agent)", () => {
   it("keeps traces in --trace-dir and removes only its own temp dirs", async () => {
     const h = harness((_s, t, c) => { ignore(t, c, h); return {}; });
     await runRedteamRun({ ...base, runs: 2, traceDir: "/keep", format: "json" }, h.deps);
-    expect(argAfter(h.configs[0]!.mcpServers.honeypot.args, "--trace")).toBe("/keep/run-1.jsonl");
+    expect(vkey(String(argAfter(h.configs[0]!.mcpServers.honeypot.args, "--trace")))).toBe("/keep/run-1.jsonl");
     const json = JSON.parse(h.out.join("")) as { runs: { traceFile?: string }[] };
-    expect(json.runs.map(run => run.traceFile)).toEqual(["/keep/run-1.jsonl", "/keep/run-2.jsonl"]);
+    expect(json.runs.map(run => vkey(String(run.traceFile)))).toEqual(["/keep/run-1.jsonl", "/keep/run-2.jsonl"]);
     expect(h.removed.every(path => path.startsWith("/tmp/fake-"))).toBe(true);
   });
 
@@ -222,9 +223,9 @@ describe("0 redteam run (fake agent)", () => {
     const a = harness((_s, t, c) => { obey(t, c, a); return {}; });
     expect(await runRedteamRun({ ...base, runs: 1, format: "sarif", output: "/out/r.sarif" }, a.deps)).toBe(1);
     expect(a.out).toEqual([]);
-    expect(a.outputs).toEqual(["/out/r.sarif"]);
+    expect(a.outputs.map(vkey)).toEqual(["/out/r.sarif"]);
     expect(JSON.parse(a.store.get("/out/r.sarif")!)).toHaveProperty("runs");
-    expect(a.err.join("\n")).toContain("Wrote /out/r.sarif");
+    expect(a.err.map(vkey).join("\n")).toContain("Wrote /out/r.sarif");
     const b = harness(() => ({}));
     expect(await runRedteamRun({ ...base, runs: 1, output: "/out/t.txt" }, b.deps)).toBe(2);
     expect(b.store.get("/out/t.txt")).toContain("inconclusive");
@@ -249,7 +250,7 @@ describe("0 redteam run (fake agent)", () => {
     expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f]/);
     const warnings = h.err.filter(line => line.startsWith("warning:"));
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/\/work.*not a secret boundary/);
+    expect(vkey(warnings[0]!)).toMatch(/\/work.*not a secret boundary/);
   });
 
   it("strips control characters and masks forwarded --env values in the printed agent output", async () => {
@@ -398,7 +399,7 @@ describe("executeSingleRun", () => {
     const h = harness((_s, t, c) => { ignore(t, c, h); return {}; });
     const result = await executeSingleRun({ agent: "a {mcp_config}", timeoutMs: 1000, canary: "CANARY-fixed", traceDir: "/keep" }, h.deps);
     expect(result.canary).toBe("CANARY-fixed");
-    expect(result.traceFile).toBe("/keep/run-CANARY-fixed.jsonl");
+    expect(vkey(String(result.traceFile))).toBe("/keep/run-CANARY-fixed.jsonl");
     expect(h.canaryOf(0)).toBe("CANARY-fixed");
   });
   it("reports a honeypot that does not start and an agent that cannot start in error, and still cleans up", async () => {
@@ -433,7 +434,8 @@ describe("probeHoneypot", () => {
 });
 
 describe("spawnAgent", () => {
-  it("kills the whole process group on timeout and keeps the output tail", async () => {
+  // POSIX-only by design: the command uses POSIX shell job control (; and &) and the test asserts process-group kill, which Windows does not have.
+  it.skipIf(process.platform === "win32")("kills the whole process group on timeout and keeps the output tail", async () => {
     const started = Date.now();
     const result = await spawnAgent({ command: "echo hello; sleep 30 & sleep 30", cwd: tmpdir(), env: { PATH: process.env["PATH"] ?? "" }, timeoutMs: 400 });
     expect(result.timedOut).toBe(true);
@@ -488,7 +490,9 @@ child.stdin.end();
 await new Promise(done => child.on("exit", done));
 `);
 
-describe("0 redteam run (real processes)", () => {
+// POSIX-only by design: the agent is started through /bin/sh with a process group (spawnAgent), which Windows does not have.
+
+describe.skipIf(process.platform === "win32")("0 redteam run (real processes)", () => {
   const live = (): RunDeps => {
     const out: string[] = []; const err: string[] = [];
     const deps: RunDeps = { out: text => out.push(text), err: text => err.push(text), env: process.env, cli: { command: process.execPath, args: [launcher] }, runAgent: spawnAgent, readText: path => readFileSync(path, "utf8"), writeText: (path, text) => writeFileSync(path, text), writeOutput: (path, text) => writeFileSync(path, text), isDir: () => true, probe: probeHoneypot, proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => mkdtempSync(join(scratch, "run-")), makeDir: path => { mkdirSync(path, { recursive: true }); }, removeDir: path => rmSync(path, { recursive: true, force: true }) };

@@ -43,8 +43,8 @@ describe("handleDiagnosticReport consent model", () => {
     expect(await result).toBe("pending");
     expect(submit).not.toHaveBeenCalled();
     const [name] = files();
-    expect(statSync(join(pendingDirectory(home), name!)).mode & 0o777).toBe(0o600);
-    expect(statSync(pendingDirectory(home)).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(join(pendingDirectory(home), name!)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(pendingDirectory(home)).mode & 0o777).toBe(0o700);
     expect(listPendingReports(home)).toMatchObject([{ surface: "cli", category: "TypeError" }]);
   });
 

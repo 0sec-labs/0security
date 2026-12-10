@@ -48,8 +48,8 @@ describe("secure local engine discovery", () => {
     const paths = fixture(); const input = descriptor(paths.workspace); const peer = await server(input);
     const unregister = registerLocalEngine({ ...input, url: peer.url }, paths.dbPath, paths); cleanup.push(unregister);
     const path = localEngineDescriptorPath(paths.dbPath, paths.homeDir);
-    expect(lstatSync(path).mode & 0o777).toBe(0o600);
-    expect(lstatSync(dirname(path)).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(lstatSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(lstatSync(dirname(path)).mode & 0o777).toBe(0o700);
     const before = process.env.LOCAL_ENGINE_DISCOVERY_TOKEN;
     const runtime = await connectLocalEngine(paths); expect(runtime).not.toBeNull(); cleanup.push(runtime!.dispose);
     expect(await runtime!.listTemplates()).toEqual([{ id: "engine-owned" }]);
@@ -87,7 +87,8 @@ describe("secure local engine discovery", () => {
     writeFileSync(path, JSON.stringify({ ...original, nonce: "00000000-0000-4000-8000-000000000000" }));
     unregister(); expect(existsSync(path)).toBe(true);
   });
-  it("rejects symlinks, public permissions and oversized secret descriptors", async () => {
+  // POSIX-only by design: needs symlinks and permission bits, which Windows does not offer to an unprivileged runner.
+  it.skipIf(process.platform === "win32")("rejects symlinks, public permissions and oversized secret descriptors", async () => {
     const paths = fixture(); registerLocalEngine(descriptor(paths.workspace), paths.dbPath, paths);
     const path = localEngineDescriptorPath(paths.dbPath, paths.homeDir);
     const real = `${path}.real`; writeFileSync(real, readFileSync(path), { mode: 0o600 }); unlinkSync(path); symlinkSync(real, path);

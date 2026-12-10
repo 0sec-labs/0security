@@ -200,7 +200,7 @@ describe("access secret", () => {
     const first = resolveAccessSecret({ stateDir: dir });
     expect(first.generated).toBe(true);
     expect(first.token.length).toBeGreaterThanOrEqual(32);
-    expect(statSync(first.path!).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(first.path!).mode & 0o777).toBe(0o600);
     const second = resolveAccessSecret({ stateDir: dir });
     expect(second).toMatchObject({ generated: false, token: first.token });
     expect(readFileSync(first.path!, "utf8").trim()).toBe(first.token);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge } from "@0/engine";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
@@ -34,8 +35,8 @@ function harness(text: string, env: NodeJS.ProcessEnv = ENV) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env, cli: { command: "x", args: [] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent"); },
@@ -180,7 +181,7 @@ describe("redteam evals datasets", () => {
         - {type: contains, value: "30 days"}`;
   it("expands a case into one cell per dataset row", withCsv("q\nrefund after 30 days?\ncan I return a gift?\n", async dir => {
     const h = harness(config("", "judge: deterministic", cases));
-    h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
+    h.store.set(vkey(`${dir}/redteam.yaml`), h.store.get("/work/redteam.yaml")!);
     const code = await runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json", target: "bot-a" }, h.deps, extras(fakeFetch([])));
     expect(code).toBe(0);
     const r = results(h) as unknown as { cells: { case: string }[]; warnings: string[] };
@@ -189,7 +190,7 @@ describe("redteam evals datasets", () => {
   }));
   it("a missing or escaping dataset is a usage error naming the problem", withCsv("q\nx\n", async dir => {
     const h = harness(config("", "judge: deterministic", cases.replace("questions.csv", "missing.csv")));
-    h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
+    h.store.set(vkey(`${dir}/redteam.yaml`), h.store.get("/work/redteam.yaml")!);
     await expect(runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json" }, h.deps, extras(fakeFetch([])))).rejects.toThrow(UsageError);
   }));
 
@@ -250,13 +251,13 @@ function memHistoryFs(): HistoryFs & { files: Map<string, string> } {
   const files = new Map<string, string>(); const dirs = new Set<string>();
   return {
     files,
-    mkdirp: dir => { dirs.add(dir); },
-    readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
-    writeFile: (p, t) => { files.set(p, t); },
-    rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); },
-    remove: p => { files.delete(p); },
-    exists: p => dirs.has(p) || files.has(p),
+    mkdirp: dir => { dirs.add(vkey(dir)); },
+    readdir: dir => [...files.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)),
+    readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(vkey(p), t); },
+    rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); },
+    remove: p => { files.delete(vkey(p)); },
+    exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
 }
 

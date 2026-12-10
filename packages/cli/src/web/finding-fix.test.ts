@@ -10,7 +10,7 @@ const findingFixInfo = (...[fingerprint, findingId, scope, state, readChecks]: P
   readFixInfo(fingerprint, findingId, scope, state, readChecks ?? (async () => ({ status: "unavailable", checkedAt: "2026-11-25T00:00:00Z" })));
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "0-finding-fix-")); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
 const run = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
 function repoWithFix(content = "fixed\n"): void {

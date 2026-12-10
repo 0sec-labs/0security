@@ -177,7 +177,8 @@ describe("maybeLoadCodexAuth", () => {
     expect(threw).toBe(false);
     // Running as root defeats the permission bit, so only assert the env is
     // untouched when the chmod actually denied us.
-    if (process.getuid?.() !== 0) {
+    // Windows has no POSIX permission bits, so chmod 000 never denies the read there.
+    if (process.getuid?.() !== 0 && process.platform !== "win32") {
       expect(e["ZERO_CHATGPT_ACCESS_TOKEN"]).toBeUndefined();
     }
   });

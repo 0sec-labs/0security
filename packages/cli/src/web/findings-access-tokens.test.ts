@@ -20,7 +20,7 @@ it("reveals random credentials only at creation and persists only private hashes
   const persisted = readFileSync(path, "utf8");
   expect(persisted).not.toContain(created.token);
   expect(JSON.parse(persisted).tokens[0].tokenHash).toMatch(/^[a-f0-9]{64}$/);
-  expect(statSync(path).mode & 0o777).toBe(0o600);
+  if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(store.list()).toEqual([created.credential]);
   expect(JSON.stringify(store.list())).not.toContain("tokenHash");
   expect(JSON.stringify(store.list())).not.toContain(created.token);

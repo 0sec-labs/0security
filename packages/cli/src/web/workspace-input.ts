@@ -1,6 +1,7 @@
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDangerousLocalRoot } from "@0/engine";
 import { classifyFolderError, permissionMessageFor, probeFolderReadable, protectedFolderName } from "./workspace-access.js";
 import { folderChecks } from "./workspace-folder-check.js";
@@ -14,7 +15,9 @@ export function normalizeWorkspaceInput(raw: string, home = homedir()): string {
   let value = raw.trim();
   if (value.length > 1 && /^(["']).*\1$/.test(value)) value = value.slice(1, -1).trim();
   if (value.startsWith("file://")) {
-    try { value = decodeURIComponent(new URL(value).pathname); } catch { /* keep the typed text */ }
+    try { value = fileURLToPath(value); } catch {
+      try { value = decodeURIComponent(new URL(value).pathname); } catch { /* keep the typed text */ }
+    }
   }
   if (value === "~") return home;
   if (value.startsWith("~/")) return resolve(home, value.slice(2));

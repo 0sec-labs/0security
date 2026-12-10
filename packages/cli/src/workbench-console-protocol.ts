@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, lstatSync, readSync, realpathSync } from "node:fs";
 import type { ConsoleSessionConfig, ConsoleSessionCheckpoint } from "@0/engine";
@@ -75,7 +75,8 @@ export class WorkbenchFrameReader {
 }
 export function guestWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
-    const normalized = resolve(path);
+    // The guest is Linux whatever the host is, so its paths are normalised with POSIX rules.
+    const normalized = posix.resolve(path);
     if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
     return normalized;
   }
@@ -86,9 +87,9 @@ export function guestWorkspacePath(path: string, workspace: string): string {
 }
 export function hostWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
-    const normalized = resolve(path);
+    const normalized = posix.resolve(path);
     if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
-    return resolve(workspace, relative("/workspace", normalized));
+    return resolve(workspace, posix.relative("/workspace", normalized));
   }
   throw new Error("Guest local scope is outside the granted workspace");
 }

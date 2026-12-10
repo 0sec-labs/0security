@@ -31,8 +31,8 @@ describe("public chat export", () => {
       expect(result.text).not.toContain("SECRET");
       expect(result.text).toContain("Message 0 — 日本語");
       expect(result.text).toContain("Message 119 — 日本語");
-      expect(statSync(dirname(result.path)).mode & 0o777).toBe(0o700);
-      expect(statSync(result.path).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") expect(statSync(dirname(result.path)).mode & 0o777).toBe(0o700);
+      if (process.platform !== "win32") expect(statSync(result.path).mode & 0o777).toBe(0o600);
     } finally { rmSync(dirname(result.path), { recursive: true }); }
   });
 

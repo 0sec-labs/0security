@@ -114,7 +114,9 @@ describe("0 web --server-mode", () => {
     expect(Number(locked.headers["retry-after"])).toBeGreaterThan(0);
   });
 
-  it("drains on SIGTERM and exits 0", async () => {
+  // POSIX-only by design: Windows has no SIGTERM, so kill() ends the process abruptly with a null exit code.
+
+  it.skipIf(process.platform === "win32")("drains on SIGTERM and exits 0", async () => {
     const started = Date.now();
     server.child.kill("SIGTERM");
     expect(await server.exited).toBe(0);

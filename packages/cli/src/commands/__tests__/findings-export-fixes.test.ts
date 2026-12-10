@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFixReport, renderFixReportMarkdown, runExportFixes, type ExportFixesDeps } from "../findings-export-fixes.js";
 import { recordStandaloneFix, type BurndownState } from "../burndown.js";
 import type { Host, PullRequestState } from "../../host/index.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const key = (repo: string, fp: string) => `${repo}\u0000${fp}`;
 const state: BurndownState = {
@@ -36,7 +37,7 @@ function deps(extra: { states?: Record<string, PullRequestState | Error>; asked?
   void SECRET_EVIDENCE;
   return {
     store: { load: () => state, save: () => { throw new Error("export must not write state"); } },
-    lookup: () => lookup, host: () => host, repoRoot: async dir => dir, now: () => new Date("2026-06-01T00:00:00.000Z"),
+    lookup: () => lookup, host: () => host, repoRoot: async dir => vkey(dir), now: () => new Date("2026-06-01T00:00:00.000Z"),
     out: text => { extra.out?.push(text); }, err: () => {},
     writeReport: (dir, files) => { extra.written?.push({ dir, names: files.map(f => f.name), text: files.map(f => f.text).join("\n") }); },
   };

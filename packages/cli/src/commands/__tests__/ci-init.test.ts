@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { ACTION_PIN } from "../ci-init-pin.js";
@@ -64,7 +63,7 @@ describe("the workflow template", () => {
   });
   it("passes the repository's own workflow hardening checks", async () => {
     const script = new URL("../../../../../scripts/check-workflow-triggers.mjs", import.meta.url);
-    const { checkWorkflows } = await import(/* @vite-ignore */ pathToFileURL(script.pathname).href) as { checkWorkflows(files: Record<string, string>): string[] };
+    const { checkWorkflows } = await import(/* @vite-ignore */ script.href) as { checkWorkflows(files: Record<string, string>): string[] };
     expect(checkWorkflows({ "0security.yml": text })).toEqual([]);
   });
 });
