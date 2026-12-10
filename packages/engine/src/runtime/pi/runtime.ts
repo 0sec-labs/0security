@@ -266,7 +266,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       }
       return getProviderConfigurationDiagnostics({
         apiKey: this.route.apiKey || (this.route.auth ? "oauth" : ""), provider, providerLabel: this.route.label,
-        env: this.env, baseUrl: this.route.rawBaseUrl, config: this.config,
+        baseUrl: this.route.rawBaseUrl, model: this.route.model,
       });
     }
     if (this.fixedModel || (this.route && this.route.apiKey.length > 0)) {

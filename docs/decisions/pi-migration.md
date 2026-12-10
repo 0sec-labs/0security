@@ -988,3 +988,5 @@ Azure provider discovery and fallback now share endpoint resolution. Explicit En
 Automatic Azure key discovery now requires a configured endpoint. It no longer supplies the public OpenAI URL when Azure configuration is incomplete. Pi rejects that route before inference and uses the shared diagnostics to report any missing deployment setting. The engine build and all 863 Pi and provider tests passed.
 
 Azure preflight checks now use the endpoint captured by Pi. A worker restored from a checkpoint can report valid Azure configuration after the Codex configuration file that supplied the original endpoint has been removed. The engine build and all 865 Pi and provider tests passed.
+
+Pi now checks the Azure deployment at route creation, alongside the endpoint. A configured endpoint with no deployment is reported as unavailable and cannot dispatch inference under a guessed default. Restored workers use the deployment already recorded in their checkpoint. The regression verified that an incomplete route made no provider request. The engine build and all 866 Pi and provider tests passed.

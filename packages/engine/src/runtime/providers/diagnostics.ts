@@ -1,5 +1,4 @@
-import { type RuntimeConfig } from "../types.js";
-import { type ApiProvider, parseCodexAzureConfig } from "./provider-config.js";
+import { type ApiProvider } from "./provider-config.js";
 import { type ApiRuntimeDiagnostics } from "./provider-detect.js";
 
 /** Plain-data input for the diagnostics helpers: the fields they read, never the runtime. */
@@ -7,9 +6,8 @@ interface ProviderDiagnosticsInput {
   apiKey: string;
   provider: ApiProvider;
   providerLabel: string;
-  env: Readonly<NodeJS.ProcessEnv>;
   baseUrl: string;
-  config: RuntimeConfig;
+  model?: string;
 }
 
 /** Friendly provider name for error messages. */
@@ -76,12 +74,7 @@ export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsIn
   }
 
   const hasConfiguredBaseUrl = !!input.baseUrl.trim();
-  const hasConfiguredModel = !!(
-    input.config.model ||
-    input.env["ZERO_MODEL"] ||
-    input.env.AZURE_OPENAI_MODEL ||
-    parseCodexAzureConfig(input.env).model
-  );
+  const hasConfiguredModel = !!input.model?.trim();
 
   const missing: string[] = [];
   if (!hasConfiguredBaseUrl) {

@@ -267,6 +267,22 @@ describe("provider selection (PiAiRuntime)", () => {
       expect(diagnostics.fatalError).toContain("AZURE_OPENAI_MODEL");
     });
 
+    it("rejects an Azure endpoint without an explicit deployment before inference", async () => {
+      process.env.AZURE_OPENAI_API_KEY = "fixture-azure-key";
+      process.env.AZURE_OPENAI_BASE_URL = "https://fixture.openai.azure.com/openai/v1";
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const runtime = make();
+      expect(runtime.getConfigurationDiagnostics()).toMatchObject({
+        valid: false, reason: "invalid_config", fatalError: expect.stringContaining("AZURE_OPENAI_MODEL"),
+      });
+      expect(await runtime.isAvailable()).toBe(false);
+      const result = await runtime.executeNative("system", [user("hello")], []);
+      expect(result.stopReason).toBe("error");
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it("accepts Azure config when base URL and model are provided via env", () => {
       process.env.AZURE_OPENAI_API_KEY = "azure-key-123";
       process.env.AZURE_OPENAI_BASE_URL = "https://example-resource.openai.azure.com/openai/v1";
