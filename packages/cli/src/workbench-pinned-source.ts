@@ -53,6 +53,17 @@ export async function captureWorkbenchSource(
     const index = flags.findLastIndex(arg => arg === name || arg.startsWith(name + "="));
     return index < 0 ? undefined : flags[index] === name ? flags[index + 1] : flags[index]!.slice(name.length + 1);
   };
+  const explicitSource = options.sourceVerification ? option("--source-file") : undefined;
+  if (explicitSource !== undefined) {
+    if (explicitSource.length > 1024 || /[\\\x00-\x1f\x7f]/u.test(explicitSource)
+      || explicitSource.split("/").some(part => !part || part === "." || part === "..")) return;
+    const head = await cleanPinnedHead(folder);
+    if (!head) return;
+    const source = await readPinnedCommitText(folder, head, [explicitSource], MAX_PINNED_SINGLE_FILE_BYTES).catch(() => undefined);
+    const content = source?.get(explicitSource);
+    if (content === undefined || await cleanPinnedHead(folder) !== head) return;
+    return { head, files: [{ path: explicitSource, digest: digest(content), bytes: Buffer.byteLength(content) }] };
+  }
   const ref = option("--diff");
   const skill = option("--skill") ?? "scan";
   if (!["scan", "review", "policy-check", "pr-diff-review"].includes(skill)) return;

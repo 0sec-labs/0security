@@ -209,8 +209,16 @@ it("pins named proxy and build configuration for advisory verification", async (
     expect((await captureWorkbenchSource(folder))?.files.map(file => file.path)).toEqual(["httpd.conf", "pom.xml"]);
     const manifest = await captureWorkbenchSource(folder, [], { sourceVerification: true });
     expect(manifest?.files.map(file => file.path)).toEqual(["httpd.conf", "pom.xml"]);
+    for (let i = 0; i < 2001; i++) writeFileSync(join(folder, `module-${i}.ts`), "export {};\n");
+    git("add", ".");
+    git("commit", "-qm", "unrelated source inventory");
+    expect(await captureWorkbenchSource(folder, [], { sourceVerification: true })).toBeUndefined();
+    const explicit = await captureWorkbenchSource(folder, ["--source-file=httpd.conf"], { sourceVerification: true });
+    expect(explicit?.head).toBe(git("rev-parse", "HEAD"));
+    expect(explicit?.files.map(file => file.path)).toEqual(["httpd.conf"]);
+    expect(await captureWorkbenchSource(folder, ["--source-file", "../httpd.conf"], { sourceVerification: true })).toBeUndefined();
     vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);
-    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "httpd.conf" ? apache : JSON.stringify(manifest));
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "httpd.conf" ? apache : JSON.stringify(explicit));
     const revision = { head: git("rev-parse", "HEAD") };
     expect(readWorkbenchCommittedText("/workspace", revision, ["httpd.conf"], 1024)).toEqual(new Map([["httpd.conf", apache]]));
     expect(() => readWorkbenchCommittedText("/workspace", revision, ["unrelated.conf"], 1024)).toThrow();
