@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { MODEL_PRICING, modelProvider } from "@0/engine/shared";
+import { ensurePricingCatalogue, modelProvider, pricedModelIds } from "@0/engine/shared";
 
 import { buildModelCatalog, formatModelPrice, modelSelectorItems } from "./model-catalog.js";
 
-const SOME_MODEL = "gpt-5.5";
+// The picker lists the bundled catalogue, which loads lazily; take a listed id from it rather than hardcoding a real model.
+await ensurePricingCatalogue();
+const SOME_MODEL = pricedModelIds().sort().find((id) => id.startsWith("gpt-")) ?? pricedModelIds().sort()[0]!;
 
 describe("formatModelPrice", () => {
   it("renders input/output dollars per million", () => {
@@ -28,7 +30,7 @@ describe("buildModelCatalog", () => {
     const catalog = buildModelCatalog();
     expect(catalog.length).toBeGreaterThan(0);
     // Every priced model except the synthetic fallback row is offered.
-    expect(catalog).toHaveLength(Object.keys(MODEL_PRICING).length - 1);
+    expect(catalog).toHaveLength(pricedModelIds().length);
     expect(catalog.some((model) => model.id === "default")).toBe(false);
   });
 

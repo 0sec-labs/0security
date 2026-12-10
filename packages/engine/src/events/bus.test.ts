@@ -20,6 +20,12 @@ import {
   type EventType,
 } from "./bus.js";
 import { splitCost, modelProvider } from "../agent/cost.js";
+import { registerFixtureModel } from "../shared/pricing-fixtures.js";
+
+// Synthetic priced models: the `claude-` prefix makes modelProvider() report anthropic, and no real tariff is hardcoded.
+const HAIKU = registerFixtureModel("claude-fixture-small", { input: 0.8, output: 4 });
+const OPUS = registerFixtureModel("claude-fixture-large", { input: 5, output: 25 });
+const SONNET = registerFixtureModel("claude-fixture-medium", { input: 3, output: 15, cachedInput: 0.3 });
 
 describe("eventBus.emit('scan_completed', …) cost fields", () => {
   beforeEach(() => {
@@ -39,7 +45,7 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
     });
 
     const breakdown: CostBreakdownEntry[] = [
-      { provider: "anthropic", model: "claude-opus-4-7", cost_in: 0.18, cost_out: 0.20, cost_cache_read: 0.04 },
+      { provider: "anthropic", model: OPUS, cost_in: 0.18, cost_out: 0.20, cost_cache_read: 0.04 },
     ];
     const payload: ScanCompletedPayload = {
       exit_reason: "completed",
@@ -94,22 +100,22 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
     // Opus ($5.00/$25.00 per 1M).
     const haikuSplit = splitCost(
       { inputTokens: 100_000, outputTokens: 20_000 },
-      "claude-haiku-4-5",
+      HAIKU,
     );
     const opusSplit = splitCost(
       { inputTokens: 1_000_000, outputTokens: 200_000 },
-      "claude-opus-4-7",
+      OPUS,
     );
     const breakdown: CostBreakdownEntry[] = [
       {
-        provider: modelProvider("claude-haiku-4-5"),
-        model: "claude-haiku-4-5",
+        provider: modelProvider(HAIKU),
+        model: HAIKU,
         cost_in: haikuSplit.cost_in,
         cost_out: haikuSplit.cost_out,
       },
       {
-        provider: modelProvider("claude-opus-4-7"),
-        model: "claude-opus-4-7",
+        provider: modelProvider(OPUS),
+        model: OPUS,
         cost_in: opusSplit.cost_in,
         cost_out: opusSplit.cost_out,
       },
@@ -135,8 +141,8 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
     expect(got.cost_usd).toBeCloseTo(10.16, 5);
     expect(got.cost_breakdown).toHaveLength(2);
     expect(got.cost_breakdown![0]!.provider).toBe("anthropic");
-    expect(got.cost_breakdown![0]!.model).toBe("claude-haiku-4-5");
-    expect(got.cost_breakdown![1]!.model).toBe("claude-opus-4-7");
+    expect(got.cost_breakdown![0]!.model).toBe(HAIKU);
+    expect(got.cost_breakdown![1]!.model).toBe(OPUS);
     expect(got.cost_per_flag).toBeCloseTo(10.16 / 2, 5);
   });
 
@@ -153,7 +159,7 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
       findings: 0,
       cost_usd: 0.42,
       cost_breakdown: [
-        { provider: "anthropic", model: "claude-opus-4-7", cost_in: 0.21, cost_out: 0.21 },
+        { provider: "anthropic", model: OPUS, cost_in: 0.21, cost_out: 0.21 },
       ],
       // cost_per_flag intentionally absent — the producer (agentic-scanner)
       // is responsible for omitting it when flagsExtracted == 0; the bus
@@ -205,7 +211,7 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
     // Uncached: 400k * $3 = $1.20. Cached: 600k * $0.30 = $0.18.
     const split = splitCost(
       { inputTokens: 1_000_000, outputTokens: 0, cachedInputTokens: 600_000 },
-      "claude-sonnet-4-6",
+      SONNET,
     );
     eventBus.emit("scan_completed", {
       exit_reason: "completed",
@@ -214,7 +220,7 @@ describe("eventBus.emit('scan_completed', …) cost fields", () => {
       cost_breakdown: [
         {
           provider: "anthropic",
-          model: "claude-sonnet-4-6",
+          model: SONNET,
           cost_in: split.cost_in,
           cost_out: split.cost_out,
           cost_cache_read: split.cost_cache_read,

@@ -47,6 +47,7 @@ import type { PrivateWorkerRuntimeBinding } from "../providers/worker-binding.js
 import { completionTokenLimit } from "../providers/usage-parsing.js";
 import { QuotaExhaustedError, composeCallAbort, llmStreamMaxAttempts, providerRefusalOf, withRetryListener } from "../providers/retry.js";
 import { providerRefusalMessage } from "../../shared/provider-refusal.js";
+import { ensurePricingCatalogue } from "../../shared/pricing-catalogue.js";
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "../providers/fallback.js";
 import { isLocalAdmissionFailure, type RequestAdmission } from "../request-admission.js";
 import { diag } from "../../diagnostics/channel.js";
@@ -619,6 +620,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   private async getModels(): Promise<Models> {
     if (this.models) return this.models;
     this.modelsPromise ??= (async () => {
+      // The runtime prices usage from tokens (see the zero-cost fallback model below), so the price catalogue must be loaded before the first request.
+      await ensurePricingCatalogue();
       const { createModels } = await import("@earendil-works/pi-ai");
       const models = createModels();
       const [{ anthropicProvider }, { openaiProvider }, { googleProvider }, { openrouterProvider }] = await Promise.all([

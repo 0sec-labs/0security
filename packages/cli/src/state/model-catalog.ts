@@ -6,7 +6,7 @@
  * allowlist for inference, and public rows never establish account entitlement.
  */
 
-import { MODEL_PRICING, getRates, hasKnownPricing, modelProvider } from "@0/engine/shared";
+import { getRates, hasKnownPricing, modelProvider, pricedModelIds } from "@0/engine/shared";
 
 import type { SelectorItem } from "./selector.js";
 import { loadCatalogModels, METERED_CATALOG_PROVIDERS, type CatalogSyncOptions } from "./model-catalog-sync.js";
@@ -17,13 +17,6 @@ export interface CatalogModel {
   /** "$5/30 per M", or "free" when both rates are zero. */
   price: string;
 }
-
-/**
- * `default` is the fallback rate row for unrecognised models, not a model an
- * operator can select — offering it would set the engine to a model id that
- * no provider answers to.
- */
-const NON_MODEL_PRICING_KEYS = new Set(["default"]);
 
 /** Byte-order compare: locale-independent so the menu order never shifts. */
 function compareStrings(a: string, b: string): number {
@@ -53,9 +46,9 @@ export function bedrockPriceLabel(id: string): string {
   return formatModelPrice(rates.input, rates.output);
 }
 
+/** `pricedModelIds()` leaves out the `default` fallback row: it is not a model an operator can select. */
 export function buildModelCatalog(currentModel?: string): CatalogModel[] {
-  const models = Object.keys(MODEL_PRICING)
-    .filter((id) => !NON_MODEL_PRICING_KEYS.has(id))
+  const models = pricedModelIds()
     .map((id) => {
       const provider = modelProvider(id);
       const rates = getRates(Object.hasOwn(METERED_CATALOG_PROVIDERS, provider) ? `${provider}/${id}` : id);
@@ -104,7 +97,7 @@ function compareCatalogRows(currentModel?: string) {
  * prices remain unknown; subscription-plan zeroes are not free API tariffs.
  */
 export function catalogExtras(opts: CatalogSyncOptions = {}): CatalogModel[] {
-  const priced = new Set(Object.keys(MODEL_PRICING).map((k) => k.toLowerCase()));
+  const priced = new Set(pricedModelIds().map((k) => k.toLowerCase()));
   const out: CatalogModel[] = [];
   for (const m of loadCatalogModels(opts).models) {
     // Skip only the priced core's own rows (same id, same provider).
