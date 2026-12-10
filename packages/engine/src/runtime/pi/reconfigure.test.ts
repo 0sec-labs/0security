@@ -45,6 +45,20 @@ it("keeps a restored worker sealed across reconnect and reconfiguration", async 
   expect(seen).toMatchObject([{ url: "https://explicit.fixture/v1/chat/completions", authorization: "Bearer fixture-explicit-key" }]);
 });
 
+it("preserves the live connection when an Azure Entra replacement endpoint is invalid", () => {
+  const azure = { ...environment(), AZURE_OPENAI_AUTH: "entra",
+    AZURE_OPENAI_BASE_URL: "https://fixture.openai.azure.com/openai/v1", AZURE_OPENAI_MODEL: "fixture-deployment" };
+  const runtime = new PiAiRuntime({ type: "api", provider: "azure", timeout: 1000, env: azure });
+  expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+  const identity = runtime.connectionIdentity();
+  const invalid = { ...azure, AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1" };
+
+  expect(() => runtime.refreshConnection(invalid)).toThrow(/Entra ID sign-in/);
+  expect(() => runtime.reconfigure({ env: invalid })).toThrow(/Entra ID sign-in/);
+  expect(runtime.connectionIdentity()).toBe(identity);
+  expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+});
+
 it("requires an explicit Codex credential source when reconfiguring a restored worker", () => {
   const home = mkdtempSync(join(tmpdir(), "pi-worker-home-"));
   try {

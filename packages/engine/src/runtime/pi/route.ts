@@ -14,6 +14,7 @@
  */
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
+import { assertAzureEntraEndpoint, azureEntraEnabled, AZURE_ENTRA_PLACEHOLDER } from "../providers/azure-entra.js";
 import { detectProvider, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, parseCodexAzureConfig, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { getProviderConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
@@ -128,7 +129,16 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     ? requested ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model ?? ""
     : normalizeModelForProvider(provider, requested ?? detected.defaultModel);
   const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
-  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
+  const route = buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
+  if (provider === "azure" && (azureEntraEnabled(env) || detected.apiKey === AZURE_ENTRA_PLACEHOLDER)) {
+    try {
+      assertAzureEntraEndpoint(route.rawBaseUrl);
+    } catch (error) {
+      const fatalError = error instanceof Error ? error.message : String(error);
+      throw new PiRouteError(fatalError, { valid: false, provider, providerLabel: route.label, reason: "invalid_config", fatalError });
+    }
+  }
+  return route;
 }
 
 export interface PiConnection { apiKey: string; baseUrl: string; wireApi: string; auth?: PiRouteAuth; reasoningEffort?: string }

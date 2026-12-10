@@ -389,6 +389,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   workbenchCredentialResolver(): (signal?: AbortSignal) => Promise<{ accessToken: string; accountId?: string }> {
     const route = this.route;
+    if (!route && this.routeError instanceof PiRouteError && this.routeError.diagnostics?.provider === "azure") throw this.routeError;
     const auth = route?.auth;
     // A relay owns no credential to broker onward.
     if (auth?.kind === "grant") throw new Error(auth.proxy ? "Host workbench credential broker requires a captured provider credential" : route!.zeroProvider === "chatgpt-codex"
