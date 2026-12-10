@@ -61,7 +61,7 @@ import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
-import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
+import { AUTH_ROUTE_PROVIDERS, providerAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
 import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
@@ -332,7 +332,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (route.auth?.kind === "codex") return this.codexModelCatalog(signal);
     const { discoverProviderModels } = await import("../provider-model-discovery.js");
     // Azure discovers with the same key or Entra bearer that inference uses.
-    const headers: Record<string, string> = route.zeroProvider === "azure" ? await legacyAuthHeaders(route, this.env, () => this.entraTokens(), signal) : route.piProvider === "anthropic"
+    const headers: Record<string, string> = route.zeroProvider === "azure" ? await providerAuthHeaders(route, this.env, () => this.entraTokens(), signal) : route.piProvider === "anthropic"
       ? { "x-api-key": route.apiKey, "anthropic-version": "2023-06-01" }
       : route.piProvider === "google" ? { "x-goog-api-key": route.apiKey } : { Authorization: `Bearer ${route.apiKey}` };
     return discoverProviderModels({ provider: route.zeroProvider as ApiProvider, baseUrl: route.rawBaseUrl, headers, signal,

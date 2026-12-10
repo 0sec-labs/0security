@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webPentestPrompt } from "../../agent/prompts.js";
 import { PiAiRuntime } from "./runtime.js";
-import { anthropicThinkingField, wireView, type WireSource } from "../providers/wire-shape.js";
+import { anthropicThinkingField, isAnthropicWire, isOpenAICompat, type WireSource } from "../providers/wire-shape.js";
 import { installStreamFetch, messagesSse, type StreamReply } from "./stream-fixtures.js";
 import type { NativeMessage, RuntimeConfig } from "../types.js";
 
@@ -99,9 +99,9 @@ describe("routing guard: z-ai and kimi never fall onto the OpenAI wire", () => {
   const source = (provider: WireSource["provider"], model: string): WireSource => ({ provider, model, apiKey: "wire-guard-key", baseUrl: "https://x.invalid", wireApi: "chat_completions" });
 
   it.each([["z-ai", "glm-5.2"], ["kimi", "k3"]] as const)("%s is Anthropic wire, not isOpenAICompat, despite its inert chat_completions wireApi", (provider, model) => {
-    const view = wireView(source(provider, model));
-    expect(view.isOpenAICompat).toBe(false);
-    expect(view.isAnthropicWire).toBe(true);
+    const route = source(provider, model);
+    expect(isOpenAICompat(route)).toBe(false);
+    expect(isAnthropicWire(route)).toBe(true);
   });
 
   it.each([["z-ai", () => zai()], ["kimi", () => kimi()]] as const)("%s requests /v1/messages with x-api-key on the wire", async (_name, config) => {
@@ -116,7 +116,7 @@ describe("routing guard: z-ai and kimi never fall onto the OpenAI wire", () => {
 
 describe("anthropicThinkingField()", () => {
   const field = (provider: WireSource["provider"], model = "glm-5.3"): Record<string, unknown> =>
-    anthropicThinkingField.call(wireView({ provider, model, apiKey: "test-key", baseUrl: "https://x.invalid", wireApi: "anthropic_messages" }));
+    anthropicThinkingField({ provider, model, apiKey: "test-key", baseUrl: "https://x.invalid", wireApi: "anthropic_messages" });
 
   it("maps the default legacy budget to GLM-5.3 low reasoning effort", () => {
     expect(field("z-ai")).toEqual({ thinking: { type: "enabled" }, reasoning_effort: "low" });

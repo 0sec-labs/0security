@@ -8,7 +8,7 @@ import { VERSION } from "../../shared/index.js";
 import { features } from "../../config/features.js";
 import { isOpenCodeGoEndpoint } from "../opencode-go.js";
 import { providerSupportsPromptCache } from "../prompt-cache.js";
-import { anthropicThinkingField, wireView, type WireSource } from "../providers/wire-shape.js";
+import { anthropicThinkingField, type WireSource } from "../providers/wire-shape.js";
 import type { ApiProvider, WireApi } from "../providers/provider-config.js";
 import { createChatJsonFetch, createGoogleJsonFetch, createMessagesJsonFetch } from "./json-wire.js";
 import type { PiRoute } from "./route.js";
@@ -76,7 +76,7 @@ export function planJsonWire(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan
   if (route.api === "anthropic-messages") {
     const promptCache = features.promptCache && providerSupportsPromptCache(provider);
     return {
-      baseFetch: createMessagesJsonFetch({ ...common, system: ctx.system, thinking: anthropicThinkingField.call(wireView(source)), promptCache }),
+      baseFetch: createMessagesJsonFetch({ ...common, system: ctx.system, thinking: anthropicThinkingField(source), promptCache }),
       transformsBody: true, retainsReasoning: false, options: { cacheRetention: "none" },
     };
   }

@@ -10,7 +10,7 @@
  * Retry, admission, quota and failover stay in the policy fetch above this layer; non-2xx replies pass through
  * untouched so those policies see the real status.
  */
-import { buildHeaders, buildUrl, maxTokensParamKeyFor, wireView, type WireSource } from "../providers/wire-shape.js";
+import { buildHeaders, buildUrl, maxTokensParamKeyFor, type WireSource } from "../providers/wire-shape.js";
 import { planMessageBreakpoints, withCacheControl } from "../prompt-cache.js";
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -49,12 +49,12 @@ function sse(frames: Array<[string | undefined, unknown]>, status: number): Resp
 }
 
 async function headersFor(options: JsonWireOptions, signal?: AbortSignal): Promise<Record<string, string>> {
-  const headers = { ...buildHeaders.call(wireView(options.source)), ...options.extraHeaders };
+  const headers = { ...buildHeaders(options.source), ...options.extraHeaders };
   return options.resolveHeaders ? options.resolveHeaders(headers, signal) : headers;
 }
 
 async function dispatch(options: JsonWireOptions, init: RequestInit, body: Record<string, unknown>): Promise<Response> {
-  const url = new URL(buildUrl.call(wireView(options.source)));
+  const url = new URL(buildUrl(options.source));
   const request: RequestInit = {
     method: "POST", signal: init.signal, redirect: "error",
     headers: { ...(await headersFor(options, init.signal ?? undefined)) },
