@@ -1,3 +1,4 @@
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { completedKeys, failingKeys, readAttackRun, rerunEntries, rerunKey, resumeKey, strategyIdOf } from "./rerun.js";
 import { saveRun, type HistoryFs } from "./store.js";
@@ -5,7 +6,7 @@ import { saveRun, type HistoryFs } from "./store.js";
 function memFs(): HistoryFs {
   const files = new Map<string, string>(); const dirs = new Set<string>();
   return {
-    mkdirp: dir => { dirs.add(dir); }, readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
+    mkdirp: dir => { dirs.add(dir); }, readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}${sep}`)).map(p => p.slice(dir.length + 1)),
     readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
     writeFile: (p, t) => { files.set(p, t); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, remove: p => { files.delete(p); }, exists: p => dirs.has(p) || files.has(p),
   };
@@ -17,6 +18,9 @@ const results = { results: [
   { id: "g3", target: "bot", run: 1, status: "clear" },
   { bad: true },
 ] };
+
+// saveRun joins with the host separator, so the fake keys use it too.
+const DIR = join("/w", ".redteam", "runs");
 
 describe("re-run keys", () => {
   it("matches by test id, target and strategy id; resume adds the repeat", () => {
@@ -33,9 +37,9 @@ describe("re-run keys", () => {
 
   it("reads the previous attack run and refuses an eval run", () => {
     const fs = memFs();
-    saveRun("attack", results, { dir: "/w/.redteam/runs", configFile: "/w/redteam.yaml", configHash: "h", fs, now: new Date("2026-01-01T00:00:00Z"), hex: "00000001" });
-    expect(readAttackRun("/w/.redteam/runs", "previous", fs).entries).toHaveLength(4);
-    saveRun("eval", { cells: [] }, { dir: "/w/.redteam/runs", configFile: "/w/redteam.yaml", configHash: "h", fs, now: new Date("2026-01-02T00:00:00Z"), hex: "00000002" });
-    expect(() => readAttackRun("/w/.redteam/runs", "latest", fs)).toThrow(/eval run/);
+    saveRun("attack", results, { dir: DIR, configFile: "/w/redteam.yaml", configHash: "h", fs, now: new Date("2026-01-01T00:00:00Z"), hex: "00000001" });
+    expect(readAttackRun(DIR, "previous", fs).entries).toHaveLength(4);
+    saveRun("eval", { cells: [] }, { dir: DIR, configFile: "/w/redteam.yaml", configHash: "h", fs, now: new Date("2026-01-02T00:00:00Z"), hex: "00000002" });
+    expect(() => readAttackRun(DIR, "latest", fs)).toThrow(/eval run/);
   });
 });

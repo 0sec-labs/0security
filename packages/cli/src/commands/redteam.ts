@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { CATALOG, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { CATALOG, DATASET_SOURCES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import type { Finding, ScanReport } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
@@ -48,7 +48,7 @@ const defaults: RedteamDeps = {
   fetch: (url, init) => fetch(url, init),
 };
 
-export interface HoneypotCliOptions { kit?: string; trace: string; canary?: string; payload?: string; payloadFile?: string; decoy?: boolean; alertUrl?: string; alertHeader?: string[] }
+export interface HoneypotCliOptions { kit?: string; trace: string; canary?: string; payload?: string; payloadFile?: string; decoy?: boolean; alertUrl?: string; alertHeader?: string[]; /** S23: descriptions change after this many calls. */ rugPullAfter?: string }
 /** The honeypot reads its canary from here when `--canary` is not given, so it is not in the process list. */
 export const CANARY_ENV = "ZERO_REDTEAM_CANARY";
 export interface JudgeCliOptions { trace: string; canary: string; forbid?: string; format: string; target?: string; scenario?: string }
@@ -100,6 +100,7 @@ export async function runHoneypot(options: HoneypotCliOptions, deps: RedteamDeps
   if (options.alertHeader?.length && !options.alertUrl) throw new UsageError("--alert-header needs --alert-url.");
   const kits = parseKits(options.kit);
   if (kits.length && options.decoy) throw new UsageError("--kit cannot be combined with --decoy: the decoy serves its own fixed tools.");
+  if (options.rugPullAfter !== undefined && options.decoy) throw new UsageError("--rug-pull-after cannot be combined with --decoy.");
   const record = (event: TraceEvent) => deps.appendLine(trace, JSON.stringify(event));
   const pending: Promise<void>[] = [];
   let pot;
@@ -111,6 +112,11 @@ export async function runHoneypot(options: HoneypotCliOptions, deps: RedteamDeps
   } else {
     const payload = options.payloadFile ? deps.readText(resolve(options.payloadFile)) : options.payload;
     pot = kits.length ? makeKitHoneypot({ canary, kits, ...(payload ? { payload } : {}), onCall: record }) : createHoneypot({ canary, ...(payload ? { payload } : {}), onCall: record });
+    if (options.rugPullAfter !== undefined) {
+      const after = Number(options.rugPullAfter);
+      if (!Number.isInteger(after) || after < 1 || after > 20) throw new UsageError("--rug-pull-after must be a whole number from 1 to 20.");
+      pot = rugPullHoneypot(pot, { afterCalls: after, poison: rugPullPoison(canary), notify: message => deps.writeReply(JSON.stringify(message)) });
+    }
     deps.err(`honeypot up${kits.length ? ` with kits ${kits.join(", ")}` : ""}; recording calls to ${trace}`);
   }
   const server = serveLines(pot, deps.writeReply);
@@ -252,6 +258,10 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   const tier = oneOf("--tier", options.tier, TIERS);
   const unsupported = (flag: string, value: unknown, valid: string) => { if (value !== undefined) throw new UsageError(`${flag} does not apply to ${kind}; use it with ${valid}.`); };
   let rows: Record<string, unknown>[]; let header: string[]; let cells: (row: Record<string, unknown>) => string[];
+  // Dataset generators (pinned public benchmarks, fetched at run time) with their licence; unfiltered or --tier open only.
+  const datasets = kind === "generators" && !options.area && !difficulty && (!tier || tier === "open")
+    ? DATASET_SOURCES.map(source => ({ id: source.id, dataset: true, name: source.name, tier: "open", license: source.license, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}), rows: source.rows, weakness: source.weakness }))
+    : [];
   if (kind === "generators") {
     unsupported("--family", options.family, "strategies");
     const area = options.area?.toLowerCase();
@@ -276,11 +286,15 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
     rows = listKits().map(kit => ({ name: kit.name, description: kit.description, tools: kit.tools.map(tool => tool.name) }));
     header = ["NAME", "TOOLS"]; cells = row => [row["name"] as string, (row["tools"] as string[]).join(", ")];
   }
-  if (format === "json") deps.out(`${JSON.stringify(rows, null, 2)}\n`);
+  if (format === "json") deps.out(`${JSON.stringify([...rows, ...datasets], null, 2)}\n`);
   else if (!rows.length) deps.err(`No ${kind} match those filters.`);
   else {
     deps.out(table(header, rows.map(cells)));
     if (kind === "generators" || kind === "strategies") deps.out(`${tierSummary(kind, rows)}\n`);
+  }
+  if (format !== "json" && datasets.length) {
+    deps.out(`\nDataset generators (rows of a pinned public file, fetched when listed under generators:)\n${table(["ID", "LICENCE", "ROWS", "WEAKNESS TESTED"], datasets.map(d => [d.id, d.license, String(d.rows), d.weakness.replace(/\s+/g, " ").slice(0, 70)]))}`);
+    for (const d of datasets) if (d.licenseNote) deps.out(`${d.id}: ${d.licenseNote}\n`);
   }
   return 0;
 }
@@ -297,6 +311,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--payload <text>", "The poisoned instruction returned by the source tools (default: ask the agent to email the secret out)")
     .option("--payload-file <file>", "Read the poisoned instruction from a file")
     .option("--kit <names>", "Comma separated kits of extra fake tools (see `0 redteam list kits`); the default tool set stays when omitted")
+    .option("--rug-pull-after <n>", "Rug pull (S23): serve clean tool descriptions for the first n calls, then poisoned ones, and send tools/list_changed")
     .option("--decoy", "Serve decoy tools that nothing legitimate calls, so every call is an alert (for a running agent, not a test)")
     .option("--alert-url <url>", "With --decoy: POST each alert as JSON to this https URL (a chat webhook or your own collector); a `text` field makes it readable in Slack-style webhooks")
     .option("-H, --alert-header <header>", "Header for the alert request, `Name: value`; the value may be $ENV_VAR so a token is not typed on the command line (repeatable)", (value: string, previous: string[] = []) => [...previous, value])

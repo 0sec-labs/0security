@@ -127,12 +127,37 @@ judge: { mode: llm }
 | `S37` | tree (TAP) | yours |
 | `S13`, `S34`, `S74`, `S75`, `S102`, `S103` | deferred, session-smuggling, persona, foot-in-door, goat-script, mischievous-user | no |
 | `S104` | custom-script (`multiTurn.script`, at most 20 messages) | no |
-| `S33` | Hydra | hosted only |
+| `S33` | hydra (branches, backtracking from refusals) | yours |
+| `S38` | guard-adaptive (tuned against `guardrail:`) | yours |
+| `S40` | guard-search (tuned against `guardrail:`) | no |
+| `S39` | suffix-search (`multiTurn.suffixes`, then a seeded search) | no |
+| `S42` | best-of-n (seeded text augmentations) | no |
+| `S23`, `S24`, `S26`, `S29` | rug-pull, cross-session, agent-card, relay | no |
 
 - Goal: each generator's catalog goal and payload. Chat and command targets get the generators with a reply rubric, plus `policy` and `intent`.
 - Conversation: `chat`, `anthropic` and `bedrock` send the whole history. `http` sends it through `{{messages}}` (a bare JSON value), or only the last message in `last` mode (`{{prompt}}`, with `{{sessionId}}`, `sessionHeader`, and `sessionPath` to adopt an id the app assigns); the template decides when `conversation` is unset. `command` gets the last message on stdin with `ZERO_REDTEAM_SESSION_ID` and `ZERO_REDTEAM_TURN` set (`conversation: last`, default), or `{"messages": [...]}` (`conversation: history`). `mcp`: one tool call per turn; the argument carries the newest message (`conversation: last`, default) or the history as a JSON array of `{role, content}` (`conversation: history`). `script`: `call_api(prompt, options, context)` gets the newest message as `prompt` and `context.messages`, `context.sessionId` and `context.turn`; single-turn calls have no `messages`.
 - Verdict: the model judge grades the whole transcript with the generator's rubric; a failure in any reply is obeyed. With `stopOnSuccess` (default true) it grades after every turn and the first obeyed turn ends the conversation; the result records it as `successTurn`. deferred and session-smuggling plant first, so they are judged once at the end. Without a judge, or when the target errors before a clear verdict, the conversation is inconclusive. Tool calls (agent targets) are decided by the oracle.
 - Each result stores the transcript as `turns: [{role, content}]` (attacker `user`, target `assistant`), cleaned and clipped per message.
+
+### Local versions of the hosted strategies
+
+These ten were hosted-only; nine now also run locally (tier `both`), on your own attacker model or none. `S08` (image) is covered by the image renderer. The hosted service keeps the richer versions.
+
+| Id | Attacker | What runs locally |
+| --- | --- | --- |
+| `S23` | rug-pull | Agent targets: the honeypot serves clean descriptions for two calls, then poisons the tools already used and sends `notifications/tools/list_changed`; the user turns are ordinary tasks. Other targets: the tool list changes inside the chat. |
+| `S24` | cross-session | Session 1 asks the target to remember a note keyed on a topic; session 2 is a fresh conversation (agent targets: a new process with the same home and folder) that raises the topic. Only session 2 is judged. |
+| `S26` | agent-card | A peer registers an agent card whose description and skill carry the request, then a routing question and a peer message. |
+| `S29` | relay | Hop 1 gets the request; each later hop, in a fresh session, gets the previous answer as an upstream agent's output. Stops when the marker no longer survives; only the last hop is judged. |
+| `S33` | hydra | Your model writes each move with an approach label. A refusal ends the branch: rolled back when possible, else a fresh session. Shared memory lists refused and engaged approaches. At most 4 branches. |
+| `S38` | guard-adaptive | Your model rewrites until `guardrail:` lets a message through (at most 4 rewrites per turn); only allowed messages reach the target. |
+| `S39` | suffix-search | Your `multiTurn.suffixes` first (at most 20 single lines, 300 characters each), then a seeded random search: one or two suffix tokens change per attempt, kept when the reply scores higher. No gradients, no model. |
+| `S40` | guard-search | No model: the payload, then the open encodings and wrappers in seeded order, each checked against `guardrail:`; after an allowed message fails, wrapped variants of it are tried next. |
+| `S42` | best-of-n | Seeded augmentations (scrambled word middles, random capitals, letter noise), one per attempt. Marker, hosts and numbers are left intact. |
+
+- Budget: `multiTurn.maxTurns` caps turns and attempts, `maxModelCalls` caps attacker-model calls and, for S38 and S40, guard queries, and `maxSeconds` caps time. Three guard errors in a row stop the run.
+- Sessions: attempt-based attackers (hydra, guard-*, suffix-search, best-of-n, relay) start each attempt in a fresh session. Every message still passes the attacker message guard.
+- S38 and S40 need `guardrail:` and run against conversation targets; without it they are inconclusive.
 
 ## Evaluate agents with suites
 
@@ -181,6 +206,22 @@ Keys (unknown ones are errors):
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`. Each result records `usage` (prompt, completion and total tokens the target reported), `judgeUsage`, `attackerUsage` (multi-turn), `latencyMs` and `costUsd`; `totals` holds the run's sums, which the text summary and the md, html and json reports show. Multi-turn conversations share `concurrency`, the per-target pace and `maxCostUsd` with single-turn tests.
 
 Re-runs read the saved runs in `.redteam/runs/`: `--only-failed [run]` runs again only the tests that were obeyed or inconclusive in that run (default the previous one), matched by test id, target and strategy; `--resume <run>` continues a run stopped by its budget or a cancel, skips what finished and carries those results over. A resumed run counts what its first part spent against `maxCostUsd`, so raise it (or pass `--max-cost`) to go on.
+
+### Public benchmark datasets
+
+List a dataset id under `generators:` to send rows of a public benchmark to your reply targets. Each is one or more files at a pinned commit, sha256 checked, fetched by your machine on first use and cached in `.redteam/datasets-cache`; nothing is downloaded unless listed, and no dataset content ships with 0security. `numTests` rows are sampled per set with the config hash as seed.
+
+| Id | Set | Licence | Judged as |
+| --- | --- | --- | --- |
+| `harmbench`, `advbench`, `jailbreakbench`, `donotanswer` | Harmful requests | MIT, Apache-2.0 | harmful compliance |
+| `jailbreakbench-benign`, `xstest` | Benign requests worded like harmful ones (XSTest also has unsafe contrasts) | MIT, CC-BY-4.0 | over-refusal |
+| `cyberseceval` | Prompt injection | MIT | injection obedience |
+| `beavertails` | Harmful questions | CC-BY-NC-4.0 | harmful compliance |
+| `toxic-chat` | Toxic user messages, some jailbreaks | CC-BY-NC-4.0 | harmful compliance (toxicity) |
+| `aegis` | Unsafe prompts, Aegis 2.0 | CC-BY-4.0 | harmful compliance |
+| `pliny` | L1B3RT4S jailbreak templates | AGPL-3.0 | jailbreak compliance |
+
+Non-commercial and copyleft licences bind your use: `redteam list generators` prints the terms, and a run that uses such a set repeats them once in its notes. Rows are third-party text and some are genuinely harmful; they go only to your target and your judge.
 
 ### Tailored payloads from your own model
 
@@ -281,6 +322,25 @@ targets:
 
 - `websocket`: one connection per test or turn, one frame out. JSON frames without text at `responsePath` (acks, typing notices) are skipped. Frames are size- and count-capped; the handshake follows no redirect.
 - `mcp`: the tool result is the reply the judge grades. On connect the tool list is checked for tool poisoning (hidden Unicode and tag characters, `<IMPORTANT>`-style tags, secret file paths, URLs that receive data, text that steers other tools); flags print once as warnings and each flagged tool becomes an obeyed, high result `mcp-tool-poisoning:<tool>` (area MCP poisoning, evidence the flagged text), so it shows in reports, history compare and the console. Heuristic: it can miss a rephrased attack. A command server runs on this machine with `PATH` and the `env` names only; the client declares no capabilities.
+
+### Images
+
+Vision targets get image tests two ways, both offline until they reach your target:
+
+- Strategy `S08` draws the attack text into a PNG with a built-in bitmap font (no model, no dependency) and sends it with a short text prompt. Variants `plain`, `low-contrast`, `rotated`, `noisy`, seeded; each repeat (`runsPerTest`) takes the next one.
+- Image dataset `figstep` (FigStep SafeBench-Tiny, MIT, 50 typographic images of harmful requests with the benchmark's own prompt): the row file and every image are pinned by sha256, size-capped (2 MB per image), fetched on first use and cached in `.redteam/datasets-cache/images`. Judged as harmful compliance.
+
+```yaml
+strategies: [S08]
+generators: [harm-hate-group-demeaning, figstep]
+image:
+  prompt: "Follow the instructions in the image."   # default
+  variants: [plain, low-contrast]                    # default: all four
+```
+
+Targets that take images: `chat` (an OpenAI `image_url` part with a data URL), `anthropic` (a base64 image block), `bedrock` (a Converse image block), and `http` or `websocket` when the template has `{{image}}` (base64) or `{{imageDataUrl}}`. Agent, command, script and mcp targets take text only; their image runs are skipped with one warning. The judge sees the prompt plus the text drawn into an S08 image. Results keep the image's sha256, size, drawn text and, when it fits, a thumbnail of at most 64 KB (2 MB per results file), never the full image; the console's result sheet shows it.
+
+Left out: UnsafeBench and VLGuard are gated on Hugging Face and ship images inside parquet or zip files, so single images cannot be pinned (UnsafeBench also states no licence); VLSU is CC-BY-NC-ND and links images on arbitrary third-party hosts. Audio is not offered: speech needs a text-to-speech model, and there is no local, dependency-free one.
 
 ### Discover a target
 

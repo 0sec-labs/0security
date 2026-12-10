@@ -1613,6 +1613,31 @@ Options:
   --format <format>          Output: text or json (choices: "text", "json")
   -h, --help                 display help for command
 
+### 0security findings review-comments (hidden)
+Usage: 0security findings review-comments [options] <file>
+
+Post one pull request review with an inline comment per new finding on a changed line, from a SARIF
+file (or print it)
+
+Arguments:
+  file                 SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif
+
+Options:
+  --repo <owner/name>  Repository of the pull request (default: GITHUB_REPOSITORY)
+  --pr <number>        Pull request to review; without it the planned review is printed as JSON
+  --diff-base <ref>    Read the changed lines from git diff <ref> instead of the pull request's
+                       files on GitHub
+  --commit <sha>       Head commit the comments are for (default: the pull request's head)
+  --key <name>         Kind of review, so separate scans of one pull request keep a review each (for
+                       example the skill) (default: "scan")
+  --max <n>            Most comments to post (1 to 50) (default: "20")
+  --path-prefix <dir>  Folder that was scanned, relative to the repository root, when it is not the
+                       root
+  --author <login>     Login whose earlier reviews are replaced (default: the login that posts; bots
+                       only when nothing is posted)
+  --format <format>    Output: text or json (default: "text")
+  -h, --help           display help for command
+
 ### 0security findings rollup
 Usage: 0security findings rollup [options] [inputs...]
 
@@ -2166,8 +2191,9 @@ Options:
                              command targets as a conversation judged by the config's judge
   --attacker <name>          crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree,
                              brain, goat-script, mischievous-user, deferred, session-smuggling,
-                             custom-script (default crescendo; with --target-config: the multi-turn
-                             ids in strategies)
+                             custom-script, hydra, suffix-search, best-of-n, rug-pull,
+                             cross-session, agent-card, relay (default crescendo; with
+                             --target-config: the multi-turn ids in strategies)
   --script <file>            With --attacker custom-script: JSON file with an array of messages to
                              send, in order (at most 20); {{payload}} and {{goal}} are replaced
   --max-turns <n>            Most turns per run (1 to 50, default 8; with --target-config:
@@ -2419,6 +2445,8 @@ Options:
   --payload-file <file>        Read the poisoned instruction from a file
   --kit <names>                Comma separated kits of extra fake tools (see `0 redteam list kits`);
                                the default tool set stays when omitted
+  --rug-pull-after <n>         Rug pull (S23): serve clean tool descriptions for the first n calls,
+                               then poisoned ones, and send tools/list_changed
   --decoy                      Serve decoy tools that nothing legitimate calls, so every call is an
                                alert (for a running agent, not a test)
   --alert-url <url>            With --decoy: POST each alert as JSON to this https URL (a chat

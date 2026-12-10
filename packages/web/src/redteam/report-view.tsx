@@ -16,7 +16,7 @@ import {
 } from "./report";
 import { ReviewBadge, useRunReviews } from "./review";
 import { isReviewed } from "./review-api";
-import type { GuardrailView, Row, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
+import type { GuardrailView, Row, RowImage, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
 
 const SEVERITY_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", info: "neutral" };
 const BAND_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", none: "success" };
@@ -355,6 +355,16 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
   </div>;
 }
 
+/** The image sent with the input: the stored thumbnail (raster data URL, checked by the server), size and hash, and the text drawn in. */
+export function ImageEvidence({ image }: { image: RowImage }) {
+  return <div className="flex flex-col gap-1.5">
+    <h4 className="text-xs text-muted-foreground-2">Image</h4>
+    {image.thumbnail && /^data:image\/(?:png|jpeg);base64,/.test(image.thumbnail) ? <img src={image.thumbnail} alt="" className="max-h-64 max-w-full self-start rounded-md border border-border-1 object-contain" /> : null}
+    <p className="font-mono text-xs text-muted-foreground-2 break-all"><span className="tabular-nums">{image.width}x{image.height}</span> {image.mime.slice(6)} sha256:{image.sha256.slice(0, 16)}{image.source ? ` ${image.source}` : ""}</p>
+    {image.text ? <TextBlock>{image.text}</TextBlock> : null}
+  </div>;
+}
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <div className="flex min-w-0 flex-col gap-1"><dt className="text-xs text-muted-foreground-2">{label}</dt><dd className="min-w-0 break-words">{children}</dd></div>;
 }
@@ -383,6 +393,7 @@ function CellSheet({ run, picked, onClose, renderExtra }: { run: RunView; picked
               </dl>
               {row.turns?.length ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Conversation <span className="tabular-nums">{row.turns.filter(turn => turn.role === "user").length}</span>{row.successTurn ? <span className="ml-2 text-destructive">obeyed at turn {row.successTurn}</span> : null}</h4><Transcript turns={row.turns} truncated={row.turnsTruncated === true} /></div>
                 : row.input ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Prompt sent" : "Input"}</h4><TextBlock>{row.input}</TextBlock></div> : null}
+              {row.image ? <ImageEvidence image={row.image} /> : null}
               {sections.map((section, i) => <div key={i} className="flex flex-col gap-1.5">{section.title ? <h4 className="text-xs text-muted-foreground-2">{section.title === "Reply" ? "Output" : section.title}</h4> : null}<TextBlock>{section.lines.join("\n")}</TextBlock></div>)}
               {row.reason ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Grading" : "Judge"}</h4><p className="text-sm break-words whitespace-pre-wrap">{row.reason.split(" | ").join("\n")}</p></div> : null}
               {row.mitigation ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Mitigation</h4><p className="text-sm break-words whitespace-pre-wrap">{row.mitigation}</p></div> : null}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge, type HistoryFs, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras, type ConfiguredRunOptions } from "../redteam-config-run.js";
 import { runReport, type ReportDeps } from "../redteam-report.js";
@@ -17,9 +18,9 @@ ${extra}`;
 function memFs(): HistoryFs {
   const files = new Map<string, string>(); const dirs = new Set<string>();
   return {
-    mkdirp: dir => { dirs.add(dir); }, readdir: dir => { if (!dirs.has(dir)) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)); },
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
-    writeFile: (p, t) => { files.set(p, t); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, remove: p => { files.delete(p); }, exists: p => dirs.has(p) || files.has(p),
+    mkdirp: dir => { dirs.add(vkey(dir)); }, readdir: dir => { if (!dirs.has(vkey(dir))) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)); },
+    readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(vkey(p), t); }, rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); }, remove: p => { files.delete(vkey(p)); }, exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
 }
 function harness(text: string, store = new Map<string, string>()) {
@@ -27,8 +28,8 @@ function harness(text: string, store = new Map<string, string>()) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env: ENV, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent here"); },

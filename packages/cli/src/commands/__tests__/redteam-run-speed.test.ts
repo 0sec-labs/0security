@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras, type ConfiguredRunOptions } from "../redteam-config-run.js";
 import type { RunDeps } from "../redteam-run.js";
@@ -19,8 +20,8 @@ function harness(text: string) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env: ENV, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent here"); },

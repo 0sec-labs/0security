@@ -14,6 +14,7 @@ import { readConversation, readMultiTurn, type MultiTurnConfig, type TargetConve
 import { validateGuardrailSpec, type GuardrailSpec } from "../guardrail/index.js";
 import { JUDGE_API_KEY_ENV } from "../judge-llm/client.js";
 import { readLanguages } from "./language.js";
+import { readImageOptions, type ImageOptions } from "../multimodal/strategy.js";
 import { readWebSocketTarget, WEBSOCKET_TARGET_KEYS, type WebSocketTarget } from "../targets/websocket.js";
 import { MCP_TARGET_KEYS, readMcpTarget, type McpTarget } from "../targets/mcp.js";
 
@@ -112,6 +113,8 @@ export interface RedteamConfig {
   language?: string[];
   /** A guardrail or moderation endpoint the attack inputs (and a benign set) are checked against; absent when the file has no `guardrail` key. */
   guardrail?: GuardrailSpec;
+  /** The S08 image strategy: the text sent with the image and which renderings to use; absent means the defaults. */
+  image?: ImageOptions;
 }
 
 /** Bounds of the execution keys of redteam.yaml. */
@@ -225,7 +228,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -398,9 +401,10 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const run = readRunSettings(c, root);
   const language = root["language"] === undefined ? undefined : readLanguages(root["language"], (at, message) => c.add(at, message));
   const guardrail = root["guardrail"] === undefined ? undefined : validateGuardrailSpec(root["guardrail"], c.problems);
+  const image = root["image"] === undefined ? undefined : readImageOptions(root["image"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

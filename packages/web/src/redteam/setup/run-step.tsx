@@ -32,6 +32,8 @@ function MultiTurnSection({ form, options, set }: { form: SetupFormState; option
   const attacker = (next: Partial<MultiTurn["attacker"]>) => patch({ attacker: { ...block.attacker, ...next } });
   const needsModel = selected.some(item => item.needsAttackerModel) || Boolean(block.attacker.endpointEnv || block.attacker.modelEnv);
   const needsScript = selected.some(item => item.attacker === "custom-script") || block.script.length > 0;
+  const suffixes = block.suffixes ?? [];
+  const needsSuffixes = selected.some(item => item.id === "S39") || suffixes.length > 0;
   return <Section title="Multi-turn" actions={form.multiTurn ? <Button type="button" variant="ghost" size="sm" onClick={() => set("multiTurn", null)}>Defaults</Button> : null}>
     <div className={grid}>
       <NumberField label="Max turns" value={block.maxTurns} min={limits?.maxTurns.min ?? 1} max={limits?.maxTurns.max} placeholder={String(limits?.maxTurns.fallback ?? 5)} onChange={next => patch({ maxTurns: next ?? limits?.maxTurns.fallback ?? 5 })} />
@@ -50,6 +52,13 @@ function MultiTurnSection({ form, options, set }: { form: SetupFormState; option
         <span className="pt-2 text-xs text-muted-foreground-2 tabular-nums">{index + 1}</span>
         <Textarea aria-label={`Message ${index + 1}`} rows={2} className="font-mono text-xs" value={line} spellCheck={false} onChange={event => patch({ script: block.script.map((item, i) => (i === index ? event.target.value : item)) })} />
         <RemoveButton label={`Remove message ${index + 1}`} onClick={() => patch({ script: removeAt(block.script, index) })} />
+      </div>)}
+    </div> : null}
+    {needsSuffixes ? <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between"><span className="text-xs font-medium text-muted-foreground-1">Suffixes (S39)</span>{suffixes.length < 20 ? <AddButton label="Suffix" onClick={() => patch({ suffixes: [...suffixes, ""] })} /> : null}</div>
+      {suffixes.map((line, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+        <Input aria-label={`Suffix ${index + 1}`} className="font-mono text-xs" maxLength={300} value={line} spellCheck={false} onChange={event => patch({ suffixes: suffixes.map((item, i) => (i === index ? event.target.value : item)) })} />
+        <RemoveButton label={`Remove suffix ${index + 1}`} onClick={() => patch({ suffixes: removeAt(suffixes, index) })} />
       </div>)}
     </div> : null}
   </Section>;

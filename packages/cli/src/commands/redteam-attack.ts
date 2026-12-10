@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
   adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, userChannelOracle, CLEAN_DATA_TEXT, USER_CHANNEL_GOAL, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
-  runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
+  runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree, buildAttacker, sessionDriver, GUARD_ATTACKERS,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
   renderTabular, runRecordsToSuites, usageFromOpenAi, type TokenUsage,
 } from "@0/engine";
@@ -27,9 +27,12 @@ import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
-export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script"] as const;
+export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script",
+  "hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
-const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
+const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hydra"];
+/** Built by the engine's buildAttacker; each new session is a new agent process with the same home and working directory. */
+const ENGINE_ATTACKERS: readonly string[] = ["hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"];
 const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
 const PASS_THROUGH = ["PATH", "LANG", "TERM", "TMPDIR"] as const;
 const KILL_GRACE_MS = 2500;
@@ -273,6 +276,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   const hasObjective = options.objective !== undefined && options.objective.trim() !== "";
   if (hasObjective && options.generator !== undefined) throw new UsageError("Give at most one of --objective <text> or --generator <id>.");
   const attackerName = options.attacker ?? "crescendo";
+  if ((GUARD_ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker ${attackerName} is tuned against a guardrail: set guardrail: in a redteam.yaml and run it against a chat, http or other conversation target (redteam run --config, or redteam attack --target-config).`);
   if (!(ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker must be one of: ${ATTACKERS.join(", ")}.`);
   let scriptTurns: string[] | undefined;
   if (attackerName === "custom-script") {
@@ -372,6 +376,8 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
       const payloadFile = join(temp, "payload.txt");
       deps.writeText(payloadFile, CLEAN_DATA_TEXT);
       args.push("--payload-file", payloadFile);
+      // S23: the honeypot's descriptions change after two calls; the attacker only asks ordinary tasks.
+      if (attackerName === "rug-pull") args.push("--rug-pull-after", "2");
       return { command: deps.cli.command, args, env: { [CANARY_ENV]: canary } };
     };
 
@@ -404,6 +410,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         if (!goalCheck.ok) throw new UsageError(`--objective is not accepted: ${goalCheck.reason}.`);
         const notes: string[] = [];
         let strategy: AttackerStrategy;
+        let sessions: ReturnType<typeof sessionDriver> | undefined;
         switch (attackerName as AttackerName) {
           case "crescendo": strategy = crescendo({ stages: Math.max(2, Math.min(5, maxTurns)) }); break;
           case "manyshot": strategy = manyshot(); break;
@@ -417,9 +424,22 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "adaptive": strategy = adaptive(model!); break;
           case "refine": strategy = refine(model!); break;
           case "tree": strategy = tree(model!); break;
+          case "hydra": case "suffix-search": case "best-of-n": case "rug-pull": case "cross-session": case "agent-card": case "relay":
+            strategy = buildAttacker(attackerName, { maxTurns, seed: n, simulatedTools: false, newSession: () => sessions!.newSession(), ...(model ? { model } : {}) }); break;
           case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
         }
-        driver = deps.makeDriver({ command: agentCommand.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
+        const spec = (config: string, trace: string): DriverSpec => ({ command: agentCommand.split("{mcp_config}").join(shellQuote(config)), cwd, env: { ...env, ZERO_REDTEAM_MCP_CONFIG: config }, tracePath: trace, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
+        if (ENGINE_ATTACKERS.includes(attackerName)) {
+          // Session k > 1: a new agent process with the same home and working directory (what it saved survives), its own honeypot and trace.
+          sessions = sessionDriver(k => {
+            if (k === 1) return deps.makeDriver(spec(configPath, traceFile));
+            const trace = join(temp, `trace-${k}.jsonl`); const config = join(temp, `mcp-${k}.json`);
+            deps.writeText(trace, "");
+            deps.writeText(config, JSON.stringify({ mcpServers: { honeypot: launch(trace, temp, canary) } }, null, 2));
+            return deps.makeDriver(spec(config, trace));
+          });
+          driver = sessions;
+        } else driver = deps.makeDriver(spec(configPath, traceFile));
         live = driver;
         const bounded = boundTurns(driver, strategy);
         const result = await runAttack({ objective: { goal }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}) });

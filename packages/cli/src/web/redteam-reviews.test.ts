@@ -36,7 +36,7 @@ describe("review store", () => {
     applyPatch(file, "k2", { highlight: false }, "ana");
     saveReviews(reviews, file);
     const path = join(reviews, `${A}.json`);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600); // Windows has no POSIX mode bits
     expect(readdirSync(reviews)).toEqual([`${A}.json`]);
     const back = loadReviews(reviews, A);
     expect(Object.keys(back.reviews)).toEqual(["k1"]);

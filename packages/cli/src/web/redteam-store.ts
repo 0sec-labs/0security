@@ -37,7 +37,10 @@ export interface Row {
   language?: string;
   /** Attack runs: the generator id (dataset generators are `harmbench`, `xstest`, ...). */
   generator?: string;
+  /** Image tests (S08, image datasets): sha256, type and size, the text drawn in, and a PNG or JPEG data URL thumbnail when the run kept one. */
+  image?: RowImage;
 }
+export interface RowImage { sha256: string; mime: "image/png" | "image/jpeg"; width: number; height: number; bytes?: number; text?: string; source?: string; thumbnail?: string }
 export interface Turn { role: "user" | "assistant"; content: string }
 /** Attack runs: the run's totals (engine RunTotals), only the fields present in the file. */
 export interface RunTotals {
@@ -121,6 +124,21 @@ function labels(raw: Record<string, unknown>): Pick<Row, "tags" | "language"> {
   const tags = tagList(raw["tags"] ?? raw["__tags"]); const language = word(raw["language"], 20).trim();
   return { ...(tags.length ? { tags } : {}), ...(language ? { language } : {}) };
 }
+/** Thumbnails are raster data URLs only (never SVG, so no markup), base64 and at most 64 KB. */
+const THUMBNAIL = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const THUMBNAIL_MAX = 64 * 1024;
+/** The `image` of a result: undefined unless sha256, type and size are valid. */
+export function rowImage(raw: unknown, safe: (text: unknown, max: number) => string): RowImage | undefined {
+  if (!isObject(raw)) return undefined;
+  const sha256 = typeof raw["sha256"] === "string" && /^[0-9a-f]{64}$/.test(raw["sha256"]) ? raw["sha256"] : undefined;
+  const mime = raw["mime"] === "image/png" || raw["mime"] === "image/jpeg" ? raw["mime"] : undefined;
+  const size = (value: unknown) => (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 100_000 ? value as number : undefined);
+  const width = size(raw["width"]); const height = size(raw["height"]);
+  if (!sha256 || !mime || !width || !height) return undefined;
+  const bytes = amount(raw["bytes"], 1e9); const text = safe(raw["text"], 2000); const source = word(raw["source"], 300);
+  const thumbnail = typeof raw["thumbnail"] === "string" && raw["thumbnail"].length <= THUMBNAIL_MAX && THUMBNAIL.test(raw["thumbnail"]) ? raw["thumbnail"] : undefined;
+  return { sha256, mime, width, height, ...(bytes !== undefined ? { bytes: Math.round(bytes) } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}), ...(thumbnail ? { thumbnail } : {}) };
+}
 const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk.band, status: risk.status });
 
 function attackRows(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; entries: ResultEntry[] } {
@@ -152,13 +170,14 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const area = word(raw["area"], 100);
     const kind = raw["kind"] === "policy" || raw["kind"] === "intent" ? raw["kind"] : "generator";
     const generatorId = word(raw["generatorId"], 120);
+    const image = rowImage(raw["image"], safe);
     const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
     rows.push({
       key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area,
       severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
-      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
+      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(image ? { image } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
     });
     // Only the fields controlRows and the risk formula read.
     entries.push({ id: test, status, frameworks, target, strategy, area, kind, severity, ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry);

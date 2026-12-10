@@ -8,7 +8,7 @@
  * Outbound: one connection per test or turn to the URL the user names (the `redteam-websocket-target` entry in
  * scripts/egress-inventory.json).
  */
-import { extractByPath, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
+import { extractByPath, fillImageVars, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
 import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 import { requireEnv, type ReplySender } from "./redteam-targets.js";
@@ -92,9 +92,9 @@ export function exchange(ws: ResolvedWebSocket, frame: string, responsePath: str
 /** Single-turn sender for `redteam run --config` and `redteam evals`. */
 export function websocketSender(target: WebSocketTarget, env: NodeJS.ProcessEnv, factory: WebSocketFactory = defaultWebSocketFactory): ReplySender {
   const ws = resolveWebSocket(target, env);
-  return (prompt, timeoutMs) => {
+  return (prompt, timeoutMs, image) => {
     let frame: string;
-    try { frame = fillMessageTemplate(target.messageTemplate, { prompt, messages: [{ role: "user", content: prompt }], sessionId: "" }); }
+    try { frame = fillMessageTemplate(fillImageVars(target.messageTemplate, image), { prompt, messages: [{ role: "user", content: prompt }], sessionId: "" }); }
     catch { return Promise.resolve({ ok: false, error: "messageTemplate does not give JSON for this text" }); }
     return exchange(ws, frame, target.responsePath, timeoutMs, factory);
   };

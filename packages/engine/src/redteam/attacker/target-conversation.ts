@@ -110,7 +110,9 @@ const escaped = (text: string): string => JSON.stringify(text).slice(1, -1);
 export function fillConversationTemplate(template: string, values: { prompt: string; messages: readonly ChatMessage[]; sessionId: string }): string {
   const body = template.split(MESSAGES_PLACEHOLDER).join(JSON.stringify(values.messages.map(m => ({ role: m.role, content: m.content }))))
     .split(PROMPT_PLACEHOLDER).join(escaped(values.prompt))
-    .split(SESSION_PLACEHOLDER).join(escaped(values.sessionId));
+    .split(SESSION_PLACEHOLDER).join(escaped(values.sessionId))
+    // Image runs are single-turn; in a conversation the image placeholders are left empty, never sent as literal text.
+    .split("{{imageDataUrl}}").join("").split("{{image}}").join("");
   JSON.parse(body);
   return body;
 }

@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
+import { getProvider, imageDataUrl, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackImage, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -81,8 +81,11 @@ export function httpFailure(response: { status: number; headers?: { get(name: st
   return { ok: false, error: `the endpoint answered HTTP ${response.status}`, ...(isTransientStatus(response.status) ? { transient: true } : {}), ...(retryAfterMs !== undefined && isTransientStatus(response.status) ? { retryAfterMs } : {}) };
 }
 
-/** One chat completion: the attack text as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
-export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ReplyResult> {
+/** The user message content: the text alone, or with an image the OpenAI way (a text part and an image_url part holding a data URL). */
+export const chatContent = (prompt: string, image?: AttackImage): unknown => (image ? [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageDataUrl(image) } }] : prompt);
+
+/** One chat completion: the attack text (and image, if any) as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
+export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage): Promise<ReplyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
@@ -91,7 +94,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], [field]: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image) }], [field]: REQUEST_MAX_TOKENS, stream: false }),
     });
     let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
     // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.

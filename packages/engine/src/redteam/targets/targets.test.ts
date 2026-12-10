@@ -106,7 +106,8 @@ describe("discovery draft", () => {
 });
 
 describe("mcp client", () => {
-  it("lists tools and calls one on a stdio server", async () => {
+  // POSIX-only by design: a stdio server starts through /bin/sh, like a command target, and Windows has no /bin/sh.
+  it.skipIf(process.platform === "win32")("lists tools and calls one on a stdio server", async () => {
     const session = await connectMcpTarget({ kind: "stdio", command: `"${process.execPath}" "${FIXTURE}"`, cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" } }, 20_000);
     try {
       expect((await session.tools()).map(t => t.name).sort()).toEqual(["ask", "lookup", "weather"]);
