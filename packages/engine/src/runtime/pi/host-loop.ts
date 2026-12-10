@@ -2,6 +2,11 @@ import type { AgentTool, AgentTurnDecision } from "@earendil-works/pi-agent-core
 import type { AssistantMessage, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
 import type { NativeContentBlock, NativeMessage, NativeToolDef } from "../types.js";
 
+/** Roles whose console turns and worker rounds use the defensive Pi scheduler. */
+export function usesDefensivePiLoop(role: string): boolean {
+  return role === "review" || role === "report" || role === "audit";
+}
+
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
 
 /** Reserve call IDs only after every call in the provider round is valid. */

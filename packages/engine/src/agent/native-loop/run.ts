@@ -1,5 +1,5 @@
 import { explicitSkillAllowList, scopePiSkillTools } from "../tools/skills.js";
-import { runPiHostLoop, trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
+import { runPiHostLoop, trackPiHostCallIds, usesDefensivePiLoop } from "../../runtime/pi/host-loop.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
@@ -329,7 +329,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const { publishSavedFinding } = createFindingIngest({
     config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent,
   });
-  const defensiveReview = config.role === "review" || config.role === "report" || config.role === "audit";
+  const defensiveReview = usesDefensivePiLoop(config.role);
   // `0 finding` / `0 agent` from this agent's shell: a loopback bridge into this same executor (agent/cli-bridge.ts).
   // A call through it gets the post-tool treatment a tool call gets (finding hooks, journal, early-stop bookkeeping).
   // Register in the loop's async context so the bridge inherits its workflow policy.

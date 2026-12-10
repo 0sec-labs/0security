@@ -1,8 +1,8 @@
-import { trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
+import { trackPiHostCallIds, usesDefensivePiLoop } from "../../runtime/pi/host-loop.js";
 import { isPiConsoleWorkspaceCall, violatesWorkspaceToolSelection } from "../../agent/tools/workspace-arguments.js";
 import { runMixedConsoleRounds, runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
-import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, scopePiReviewSkillTools } from "./pi-review-history.js";
+import { createPiReviewCatalog, dispatchPiReviewTool, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, scopePiReviewSkillTools } from "./pi-review-history.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, getWorkflowAuditExecutionPolicy, workflowPhasePrompt, snapshotWorkerPolicy, intersectWorkerPolicies, workerPolicySchema, type WorkerPolicy } from "../../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -55,7 +55,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
   const scanId = cp?.scanId ?? config.scanId ?? `console-${randomUUID()}`;
   let workspaceRoot = cp?.workspaceRoot ?? resolve(config.workspaceRoot ?? process.cwd());
   const role: AgentRole = config.analysisOnly ? "report" : cp?.role ?? config.role ?? "audit";
-  const defensiveReview = isDefensiveConsoleRole(role);
+  const defensiveReview = usesDefensivePiLoop(role);
   let workerPolicy = intersectWorkerPolicies(cp?.workerPolicy, config.workerPolicy);
   let webSearchEnabled = config.webSearchEnabled ?? cp?.webSearchEnabled ?? features.webSearch;
   // Ask-first is the global setting, not a mode. An older "standard" value passed here still asks.

@@ -1,7 +1,7 @@
 import { runPiHostTool } from "../../runtime/pi/host-tool.js";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentTurnDecision } from "@earendil-works/pi-agent-core";
-import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
+import { runPiHostLoop, usesDefensivePiLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { explicitSkillAllowList, scopePiSkillTools, validPiSkillLoad } from "../../agent/tools/skills.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
@@ -46,10 +46,6 @@ export function scopePiReviewSkillTools(tools: NativeToolDef[], config: ConsoleS
   return scopePiSkillTools(tools, explicitSkillAllowList(config.skillDiscoveryOptions));
 }
 
-export function isDefensiveConsoleRole(role: AgentRole): boolean {
-  return role === "review" || role === "report" || role === "audit";
-}
-
 function isSkillDiscoveryOnly(config: ConsoleSessionConfig): boolean {
   const tool = config.tools?.find(candidate => candidate.name === "load_skill");
   return !!tool && Object.keys(tool.parameters).length === 0 && !tool.required?.length;
@@ -76,7 +72,7 @@ export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): 
 
 export function hasScopedReviewTools(config: ConsoleSessionConfig, role: AgentRole, webSearchEnabled: boolean,
   tools: readonly ToolDefinition[] | undefined = config.tools): boolean {
-  return isDefensiveConsoleRole(role)
+  return usesDefensivePiLoop(role)
     && tools !== undefined && tools.every(tool =>
       (tool.name === "web_search" && !webSearchEnabled) || isScopedReviewTool(tool.name, config))
     && !config.workflowAuthoring && (!config.workflowLifecycle || config.workflowLifecycle.readOnly === true)
