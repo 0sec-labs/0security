@@ -224,7 +224,7 @@ The default shell executor runs on your host, not in a firewall, container or VM
 
 ## Cost estimates
 
-0 estimates model cost per thread from a bundled rate table; an unknown price is unknown, not zero.
+0 estimates model cost per thread from bundled rate tables; an unknown price is unknown, not zero. The first table that knows a model wins: the model catalogue shipped with the runtime, then a generated copy of the public LiteLLM price list, then rates added at run time (the opt-in OpenRouter lookup and the cached Models.dev sync), then a short hand-kept list of models no public catalogue prices (older Claude tiers, Qwen pay-as-you-go rates, free-tier gateway models). All of it is offline except the opt-in lookup. Rates are flat: a higher long-context tier is not modelled, so treat spend on very long prompts as a floor.
 
 Gateway prices can differ from direct-provider prices, subscription routes have their own allowances, and failed or cancelled requests can use capacity without usage reaching the CLI. Check your invoice.
 

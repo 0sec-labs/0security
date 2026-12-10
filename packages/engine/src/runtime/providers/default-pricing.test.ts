@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_PROVIDER_MODELS } from "./provider-detect.js";
-import { estimateCost, hasKnownPricing } from "../../shared/pricing.js";
+import { ensurePricingCatalogue, estimateCost, hasKnownPricing } from "../../shared/pricing.js";
+
+// Defaults resolve against the bundled model catalogue, which loads lazily.
+beforeAll(async () => { await ensurePricingCatalogue(); });
 
 // A default model with no price makes the per-run cost ceiling unenforceable, so every default we
 // ship for a metered provider must resolve to a price.
@@ -36,7 +39,9 @@ describe("Amazon Bedrock ids are priced as the wrapped model", () => {
     for (const model of [BEDROCK_DEFAULT_MODEL, "eu.anthropic.claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5"]) {
       expect(bedrockPriceKey(model)).toBe("claude-sonnet-5-5");
       expect(hasKnownPricing(`bedrock/${model}`)).toBe(true);
-      expect(getRates(`bedrock/${model}`)).toMatchObject({ input: 2, output: 10 });
+      // Priced as the bare wrapped model, whatever source (catalogue, feed or manual) prices it.
+      expect(getRates(`bedrock/${model}`)).toEqual(getRates("claude-sonnet-5-5"));
+      expect(getRates(`bedrock/${model}`)).not.toEqual(getRates("never-heard-of-this-model"));
     }
   });
 });
