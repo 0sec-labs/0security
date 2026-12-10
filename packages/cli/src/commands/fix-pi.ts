@@ -172,13 +172,28 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
   if (start !== undefined && (end === undefined || !Number.isSafeInteger(end) || end < start || end > lines.length)) {
     return unspent("The finding line range is outside the committed source.");
   }
-  const earliest = start === undefined ? 1 : Math.max(1, start - 8);
-  const latest = end === undefined ? lines.length : Math.min(lines.length, end + 8);
+  let earliest = start === undefined ? 1 : Math.max(1, start - 8);
+  let latest = end === undefined ? lines.length : Math.min(lines.length, end + 8);
   const numberLines = (source: readonly string[], offset = 0) =>
     source.map((text, index) => `${offset + index + 1}: ${text}`).join("\n");
   const primaryLimit = start === undefined ? MAX_PINNED_SOURCE_BYTES : MAX_SOURCE_BYTES;
   let numberedSource = primary.sourceBytes.length <= primaryLimit ? numberLines(lines) : undefined;
-  if (start !== undefined && (numberedSource === undefined || Buffer.byteLength(numberedSource) > MAX_SOURCE_BYTES)) {
+  if (start !== undefined && end !== undefined && (numberedSource === undefined || Buffer.byteLength(numberedSource) > MAX_SOURCE_BYTES)) {
+    const lowerBound = earliest;
+    const upperBound = latest;
+    earliest = start;
+    latest = end;
+    let remainingBytes = MAX_SOURCE_BYTES - Buffer.byteLength(numberLines(lines.slice(start - 1, end), start - 1));
+    // Keep the whole citation and add only contiguous context that fits.
+    while (remainingBytes > 0) {
+      const before = earliest > lowerBound ? Buffer.byteLength(`${earliest - 1}: ${lines[earliest - 2]}\n`) : Infinity;
+      const after = latest < upperBound ? Buffer.byteLength(`${latest + 1}: ${lines[latest]}\n`) : Infinity;
+      const next = Math.min(before, after);
+      if (next > remainingBytes) break;
+      if (before <= after) earliest--;
+      else latest++;
+      remainingBytes -= next;
+    }
     numberedSource = numberLines(lines.slice(earliest - 1, latest), earliest - 1);
   }
   if (numberedSource === undefined || Buffer.byteLength(numberedSource) > primaryLimit) {

@@ -406,8 +406,21 @@ it("counts numbered extra files against the shared source limit before dispatch"
   expect(factory).not.toHaveBeenCalled();
 });
 
-it("declines a large finding window before model dispatch", async () => {
-  const input = await fixture("large.js", false, false, original + "//" + "x".repeat(25 * 1024));
+it.each([false, true])("bounds a fix beside an oversized neighboring line (edit reaches omitted line %s)", async reachesOmittedLine => {
+  const tail = "// OUTSIDE_FIX_CONTEXT_" + "x".repeat(25 * 1024) + "\n";
+  const input = await fixture("large.js", false, false, original + tail);
+  const { factory, executeNative } = runtime({ ...proposal, endLine: reachesOmittedLine ? 3 : 2 });
+  await expect(proposePiFix(input, factory)).resolves.toMatchObject({ failed: reachesOmittedLine, tokens: 240 });
+  const request = JSON.stringify((executeNative.mock.calls[0] as unknown[])[1]);
+  expect(request).toContain("2: console.log(info.apiToken);");
+  expect(request).not.toContain("OUTSIDE_FIX_CONTEXT_");
+  const file = readFileSync(join(input.folder, "large.js"), "utf8");
+  expect(file).toBe((reachesOmittedLine ? original : original.replace("console.log(info.apiToken);", proposal.replacement)) + tail);
+});
+
+it("declines an oversized citation before model dispatch", async () => {
+  const source = original.replace("console.log(info.apiToken);", "console.log(info.apiToken); //" + "x".repeat(25 * 1024));
+  const input = await fixture("large.js", false, false, source);
   const { factory } = runtime();
   await expect(proposePiFix(input, factory)).resolves.toMatchObject({ failed: true, error: expect.stringContaining("source window around the finding") });
   expect(factory).not.toHaveBeenCalled();
