@@ -24,6 +24,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps a restored worker sealed across reconnect and reconfiguration", async () => {
+  const primary = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {
+    ...environment(), OPENAI_API_KEY: "fixture-captured-key", OPENAI_BASE_URL: "https://captured.fixture/v1", OPENAI_WIRE_API: "chat_completions",
+  } });
+  const worker = PiAiRuntime.fromPrivateWorkerBinding(primary.exportPrivateWorkerBinding());
+  const identity = worker.connectionIdentity();
+  vi.stubEnv("OPENAI_API_KEY", "fixture-ambient-key");
+  vi.stubEnv("OPENAI_BASE_URL", "https://ambient.fixture/v1");
+  expect(() => worker.refreshConnection({})).toThrow(/no configured credentials/);
+  expect(() => worker.reconfigure({ provider: "openai", env: {} })).toThrow(/no configured credentials/);
+  expect(worker.connectionIdentity()).toBe(identity);
+
+  const seen = recordWire();
+  worker.refreshConnection({ OPENAI_API_KEY: "fixture-explicit-key", OPENAI_BASE_URL: "https://explicit.fixture/v1", OPENAI_WIRE_API: "chat_completions" });
+  expect(await worker.executeNative("", messages, [])).toMatchObject({ stopReason: "end_turn" });
+  expect(seen).toMatchObject([{ url: "https://explicit.fixture/v1/chat/completions", authorization: "Bearer fixture-explicit-key" }]);
+});
+
 it("binds the host workbench credential closure to the selected account across ambient and runtime switches", async () => {
   vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-broker-ambient-b");
   vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "broker-account-b");

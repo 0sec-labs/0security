@@ -117,6 +117,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   private config: RuntimeConfig;
   private env: Readonly<NodeJS.ProcessEnv>;
+  private readonly sealedEnv: boolean;
   private route?: PiRoute;
   private routeError?: Error;
   private fixedModel?: Model<Api>;
@@ -139,7 +140,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   constructor(config: RuntimeConfig, options: PiAiRuntimeOptions = {}) {
     assertAccessProgramConfig(config);
     this.config = { ...config, ...(config.agentModels ? { agentModels: Object.freeze({ ...config.agentModels }) } : {}) };
-    this.env = piEnv(config, options.sealedEnv === true);
+    this.sealedEnv = options.sealedEnv === true;
+    this.env = piEnv(config, this.sealedEnv);
     this.models = options.models;
     this.fixedModel = options.model;
     this.requestOptions = options.requestOptions ?? {};
@@ -364,7 +366,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       ...this.config, apiKey: undefined, provider: (this.route?.zeroProvider ?? this.config.provider) as RuntimeConfig["provider"],
       model: this.resolvedModel(), env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)),
     };
-    const nextEnv = piEnv(merged, false);
+    const nextEnv = piEnv(merged, this.sealedEnv);
     const route = resolvePiRoute(merged, nextEnv);
     this.config = merged; this.env = nextEnv; this.route = route; this.routeError = undefined;
     this.fallbackChain = this.fallbackFor(route, nextEnv);
@@ -376,7 +378,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** In-place move to a granted transport: the selection is validated against the grant before any state changes. */
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
     const next: RuntimeConfig = { ...this.config, apiKey: undefined, env: {}, providerTransport: transport, provider: transport.provider, model: selection.model ?? this.resolvedModel(), ...selection };
-    const env = piEnv(next, false);
+    const env = piEnv(next, this.sealedEnv);
     const route = resolvePiRoute(next, env);
     this.config = { ...next, ...(next.agentModels ? { agentModels: Object.freeze({ ...next.agentModels }) } : {}) };
     this.env = env; this.route = route; this.routeError = undefined; this.fixedModel = undefined;
@@ -582,7 +584,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         model: sel.model ?? (providerChanged ? undefined : next.model),
         ...(sel.env !== undefined ? { env: sel.env as Record<string, string> } : {}),
       };
-      const env = piEnv(merged, false);
+      const env = piEnv(merged, this.sealedEnv);
       const route = resolvePiRoute(merged, env); // throws before any state changes
       this.config = merged; this.env = env; this.route = route; this.routeError = undefined; this.fixedModel = undefined;
       // A new connection starts from its own configured effort; a session override belongs to the old one.
