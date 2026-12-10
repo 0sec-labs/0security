@@ -1125,19 +1125,20 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode).toBe(3);
   });
 
-  it.each(["complete", "shared PR", "shared full", "partial", "unresolved", "exception"] as const)("runs attached PR passes with separate budgets (second pass=%s)", async second => {
+  it.each(["complete", "shared PR", "shared full", "shared diff", "partial", "unresolved", "exception"] as const)("runs attached PR passes with separate budgets (second pass=%s)", async second => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     const reportIds = ["0548c530-383d-4c4d-9875-2bf576cfa62e", "0548c530-383d-4c4d-9875-2bf576cfa62f"];
     let created = 0;
-    const shared = second === "shared PR" || second === "shared full";
+    const shared = second === "shared PR" || second === "shared full" || second === "shared diff";
+    const plainDiff = second === "shared diff";
     const full = second === "shared full";
     const selectedBase = full ? undefined : base;
     const complete = shared || second === "complete";
     f.deps.gitHead = async () => head;
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["app.js"];
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === (full ? "source-review-v1" : "source-review-pr-v1") || (shared && id === "source-review-remote-multipass-budget-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === (full ? "source-review-v1" : plainDiff ? "source-review-committed-diff-v1" : "source-review-pr-v1") || (shared && id === "source-review-remote-multipass-budget-v1") });
     f.client.request.mockImplementation(async (method, path, body) => {
       f.requests.push([method, path, body]);
       if (path === "/api/console/sessions") return { session: { id: `pass-${++created}` } };
@@ -1161,12 +1162,12 @@ describe("bounded committed-source scan", () => {
       } as never);
     });
     await runScan(dir, options({ computer: "attached", localModel: true, dbPath, prepass: "off", batches: "off",
-      skill: full ? "review" : "pr-diff-review", diff: selectedBase, passes: "2", budget: "0.1" }), f.deps);
+      skill: full || plainDiff ? "review" : "pr-diff-review", diff: selectedBase, passes: "2", budget: "0.1" }), f.deps);
     expect(f.requests.filter(([, path]) => path === "/api/console/sessions").map(([, , body]) => body))
       .toEqual([expect.objectContaining({ costCeilingUsd: 0.05 }), expect.objectContaining({ costCeilingUsd: 0.05 })]);
     const starts = f.requests.filter(([, path]) => path.endsWith("/source-review/start")).map(([, , body]) => body);
     const firstStart = starts[0] as { remoteMultipassId?: string };
-    const selection = { head, ...(selectedBase ? { base: selectedBase } : {}), paths: ["app.js"],
+    const selection = { head, ...(selectedBase ? { base: selectedBase } : {}), paths: ["app.js"], ...(plainDiff ? { committedDiff: true } : {}),
       ...(shared ? { remoteMultipassId: firstStart.remoteMultipassId, remoteMultipassBudgetUsd: 0.1 } : {}),
     };
     expect(starts).toEqual([expect.objectContaining(selection), expect.objectContaining(selection)]);
