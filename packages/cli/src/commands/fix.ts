@@ -55,6 +55,7 @@ export interface CheckResult { command: string; code: number; output: string; /*
 export interface FindingToFix extends FixPromptFinding {
   fingerprint: string;
   scanTarget?: string;
+  scanRelativePath?: true;
   fixExplanation?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
@@ -104,19 +105,43 @@ function recordedScanPath(target: string | undefined, repo: string, tree: string
 }
 
 async function scanRelativeFixSource(finding: FindingToFix, repo: string, tree: string, git: FixDeps["git"]) {
-  if (!finding.path || isAbsolute(finding.path) || !supportsPiSourceFix(finding)) return;
+  if (!finding.path) return;
+  if (isAbsolute(finding.path) || !supportsPiSourceFix(finding)) {
+    if (finding.scanRelativePath) throw new UsageError("The source path in the recorded Pi scan folder is unsupported.");
+    return;
+  }
   const scanPath = recordedScanPath(finding.scanTarget, repo, tree);
-  if (!scanPath?.directory || !scanPath.path) return;
+  if (!scanPath?.directory) {
+    if (finding.scanRelativePath) throw new UsageError("The recorded Pi scan folder is unavailable inside this fix worktree.");
+    return;
+  }
+  if (!scanPath.path) return;
   const path = `${scanPath.path}/${finding.path}`;
-  if (!supportsPiSourceFix({ ...finding, path })) return;
+  if (!supportsPiSourceFix({ ...finding, path })) {
+    if (finding.scanRelativePath) throw new UsageError("The source path in the recorded Pi scan folder is unsupported.");
+    return;
+  }
   const head = (await git(tree, ["rev-parse", "--verify", "HEAD"])).trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return;
   const lookup = (literalPath: string) => git(tree, ["--literal-pathspecs", "ls-tree", "-z", head, "--", literalPath]);
-  // Existing repository-relative citations take precedence over older scan-relative paths.
-  if (await lookup(finding.path)) return;
+  // Only historical findings can use an ambiguous repository-relative citation.
+  if (!finding.scanRelativePath && await lookup(finding.path)) return;
   const entry = await lookup(path);
   const blob = /^100(?:644|755) blob [a-f0-9]{40,64}\t/.exec(entry);
   if (blob && entry.slice(blob[0].length) === `${path}\0`) return { path, head };
+  if (finding.scanRelativePath) throw new UsageError("The cited file is missing from the recorded Pi scan folder.");
+}
+
+function recordedPiSnapshotFolder(summary: string | null | undefined): string | undefined {
+  if (!summary) return;
+  try {
+    const record = JSON.parse(summary);
+    if (record?.source !== "pi-committed-review" && record?.source !== "pi-committed-batch") return;
+    const source = record.originalReport?.sourceReview;
+    if (source?.runner !== "pi" || typeof source.head !== "string" || !FIX_OBJECT_ID.test(source.head)
+        || typeof source.worktreeDigest !== "string" || !/^[a-f0-9]{64}$/.test(source.worktreeDigest)) return;
+    if (typeof record.folder === "string" && isAbsolute(record.folder)) return record.folder;
+  } catch { /* Old scan summaries may not contain structured provenance. */ }
 }
 
 function resolveRow(rows: Array<Record<string, unknown>>, id: string): Record<string, unknown> {
@@ -174,13 +199,16 @@ const defaults: FixDeps = {
     try {
       const row = resolveRow(db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>, id);
       const annotation = db.getFindingReviewFields(String(row.id)).reviewAnnotation;
-      const scanTarget = typeof row.scanId === "string" ? db.getScan(row.scanId)?.target : undefined;
+      const scan = typeof row.scanId === "string" ? db.getScan(row.scanId) : undefined;
+      const snapshotFolder = recordedPiSnapshotFolder(scan?.summary);
+      const scanTarget = snapshotFolder ?? scan?.target;
       return {
         id: String(row.id), title: String(row.title), severity: String(row.severity), category: String(row.category),
         tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""),
         fingerprint: String(row.fingerprint ?? row.id),
         dbPath: resolveOsecDbPath(dbPath), scanId: String(row.scanId),
         ...(typeof scanTarget === "string" ? { scanTarget } : {}),
+        ...(snapshotFolder ? { scanRelativePath: true as const } : {}),
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
@@ -575,7 +603,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     let inferredSource: Awaited<ReturnType<typeof solePiFixSource>>;
     let usedScanFile = false;
     if (requirePi || deps.proposePiFix) {
-      inferredSource = await scanRelativeFixSource(finding, repo, tree, deps.git);
+      inferredSource = options.sourceFile ? undefined : await scanRelativeFixSource(finding, repo, tree, deps.git);
       if (inferredSource) {
         finding = { ...finding, path: inferredSource.path };
         deps.err("resolved the finding path inside its recorded scan directory");

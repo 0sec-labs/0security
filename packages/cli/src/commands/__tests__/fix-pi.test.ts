@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -546,7 +546,9 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const soleSource = profile === "sole source";
   const fileScanTarget = profile === "file scan target";
   const absentFromCheckout = profile === "directory absent from checkout";
-  const relativeFindingPath = profile === "directory-relative finding path";
+  const snapshotCollision = profile === "Pi subdirectory snapshot collision";
+  const relativeFindingPath = profile === "directory-relative finding path" || snapshotCollision;
+  const relativePath = sourcePath.split("/").at(-1)!;
   const directoryScanTarget = profile === "directory scan target" || absentFromCheckout;
   const unlocated = profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
   const capped = profile === "capped Responses";
@@ -561,7 +563,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     writeFileSync(join(repo, "README.md"), "Synthetic remediation fixture.\n");
   }
   writeFileSync(join(repo, sourcePath), prefix + source);
-  git("--literal-pathspecs", "add", "--", sourcePath, ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
+  if (snapshotCollision) writeFileSync(join(repo, relativePath), original);
+  git("--literal-pathspecs", "add", "--", sourcePath, ...(snapshotCollision ? [relativePath] : []), ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Add synthetic source");
   const sourceHead = git("rev-parse", "HEAD");
   if (absentFromCheckout) {
@@ -577,19 +580,22 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   });
   const db = new osecDB(dbPath);
   try {
-    db.createScan({ target: fileScanTarget ? join(repo, sourcePath) : (directoryScanTarget || relativeFindingPath) ? join(repo, dirname(sourcePath)) : repo, depth: "default", format: "json" }, "fixture-scan");
+    db.createScan({ target: fileScanTarget ? join(repo, sourcePath) : (directoryScanTarget || relativeFindingPath && !snapshotCollision) ? join(repo, dirname(sourcePath)) : snapshotCollision ? "service" : repo, depth: "default", format: "json" }, "fixture-scan");
     db.saveFinding("fixture-scan", {
       id: "fixture-finding", templateId: "review", title: workflow ? "Workflow token has broad write permissions" : container ? "Container runs as root" : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659" : manifest ? "Host networking enabled" : sql ? "Row-level security disabled" : apache ? "Apache directory listing enabled" : "Credential appears in logs",
       description: workflow ? "The workflow only reads repository content." : container ? "Use a non-root runtime user." : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659. Fixed in 1.10.0." : manifest ? "The workload uses the host network." : sql ? "The migration disables row-level security." : apache ? "Disable directory listing for /srv/www." : "Use the public name in the log.",
       severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
       ...(unlocated ? {} : { reviewAnnotation: {
         path: profile === "absolute finding path" ? join(git("rev-parse", "--show-toplevel"), sourcePath)
-          : relativeFindingPath ? sourcePath.split("/").at(-1)! : sourcePath,
+          : relativeFindingPath ? relativePath : sourcePath,
         startLine: findingLine,
       } }),
       evidence: { request: "synthetic fixture", response: "The logger receives a token field." },
     });
-    db.completeScan("fixture-scan", { totalAttacks: 0 });
+    db.completeScan("fixture-scan", snapshotCollision ? {
+      source: "pi-committed-review", folder: join(repo, dirname(sourcePath)),
+      originalReport: { sourceReview: { runner: "pi", head: sourceHead, worktreeDigest: "a".repeat(64) } },
+    } : { totalAttacks: 0 });
   } finally { db.close(); }
   const model = "gpt-4o-mini";
   const interrupted = profile === "interrupted proposal";
@@ -748,6 +754,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       expect(stderr).toContain("sole eligible committed source file from the finding’s scan directory");
       expect(git("diff", "--name-only", "-z", sourceHead, report.commit)).toBe(sourcePath + "\0");
     }
+    if (snapshotCollision) expect(git("show", report.branch + ":" + relativePath)).toBe(original.trimEnd());
     if (relativeFindingPath) {
       expect(stderr).toContain("resolved the finding path inside its recorded scan directory");
       expect(git("diff", "--name-only", "-z", sourceHead, report.commit)).toBe(sourcePath + "\0");
