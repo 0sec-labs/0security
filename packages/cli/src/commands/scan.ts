@@ -24,7 +24,7 @@ import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } f
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { withDatabaseIntegrity } from "../scan-integrity.js";
-import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
+import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, measuredTokens, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS, runHotspotFollowUp, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
 import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, MAX_COVERAGE_ROUNDS, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
@@ -67,7 +67,7 @@ import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { supportsAttachedPrDeletionBatches } from "./scan-pi-attached-batch.js";
 import { captureEmptyMirroredPr, eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { emptyDiffScanOutcome, resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
-import { waitForThread } from "./scan-wait.js";
+import { stoppedBeforeDispatch, waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { concurrencyText } from "../scan-eta.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
@@ -349,18 +349,6 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
 }
 
 export interface PassContext { omittedPrPaths?: readonly string[]; emptyMirroredPr?: PinnedScanSource; deletedPaths?: readonly string[]; remoteOnly?: boolean; engineRulesDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: import("../remote-batch-plan.js").EngineReportPolicy; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: ReviewSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
-/** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
-function measuredTokens(results: readonly PassResult[]): number | undefined {
-  if (!results.length) return undefined;
-  let total = 0;
-  for (const result of results) {
-    const { inputTokens, outputTokens } = result.done.usage;
-    if (typeof inputTokens !== "number" || typeof outputTokens !== "number" || !Number.isFinite(inputTokens) || !Number.isFinite(outputTokens) || inputTokens < 0 || outputTokens < 0) return undefined;
-    total += inputTokens + outputTokens;
-  }
-  return total;
-}
-
 export interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
 
 const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES); const retryInput = (options: ScanOptions): { retries?: number } => options.retries === undefined ? {} : { retries: Number(options.retries) }; // runBatches applies the default itself
@@ -402,14 +390,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     const interrupted = ctx.interrupt?.requested() === true;
     if (interrupted || Date.now() >= limit) {
       await client.request("POST", `${path}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
-      const expected = extra.files ?? ctx.scopeFiles;
-      const batchTimedOut = !interrupted && batchDeadline < deadline;
-      return {
-        threadId: id, done: { ...finishedThread({}), usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } },
-        stored: emptyStoredReport(deps.now().toISOString()), budgetExhausted: false,
-        timedOut: !interrupted && !batchTimedOut, batchTimedOut, ...(interrupted ? { interrupted: true } : {}),
-        costUsd: 0, toolCalls: "", files: { expected, unopened: expected, rounds: 0 }, children: [],
-      };
+      return stoppedBeforeDispatch(id, deps.now().toISOString(), extra.files ?? ctx.scopeFiles, interrupted, batchDeadline < deadline);
     }
     if (ctx.emptyMirroredPr) throw new Error("The attached engine did not admit the pinned deletion-only PR review.");
     if (options.localModel) throw new Error("The attached engine did not admit a bounded Pi review on the local model relay.");

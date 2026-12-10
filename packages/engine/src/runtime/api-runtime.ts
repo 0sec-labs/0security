@@ -27,8 +27,8 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   readonly type = "api" as const;
   readonly #impl: PiAiRuntime;
 
-  constructor(config: RuntimeConfig | { impl: PiAiRuntime }, wrapped?: { impl: PiAiRuntime }) {
-    this.#impl = wrapped?.impl ?? ("impl" in config ? config.impl : new PiAiRuntime(config));
+  constructor(config: RuntimeConfig | { impl: PiAiRuntime }) {
+    this.#impl = "impl" in config ? config.impl : new PiAiRuntime(config);
     // Opt-in trace (no secrets).
     if (process.env["ZERO_RUNTIME_TRACE"] === "1") process.stderr.write(`[runtime] implementation=pi-ai provider=${this.#impl.resolvedProvider() ?? "?"} model=${this.#impl.resolvedModel() ?? "?"}\n`);
   }

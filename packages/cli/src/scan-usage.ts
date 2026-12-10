@@ -6,6 +6,18 @@ interface ThreadUsage { costUsd?: number | undefined; done: { usage: { inputToke
 
 const measured = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
+/** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
+export function measuredTokens(results: readonly ThreadUsage[]): number | undefined {
+  if (!results.length) return undefined;
+  let total = 0;
+  for (const result of results) {
+    const { inputTokens, outputTokens } = result.done.usage;
+    if (!measured(inputTokens) || !measured(outputTokens)) return undefined;
+    total += inputTokens + outputTokens;
+  }
+  return total;
+}
+
 /** What the threads of a scan used: sums of what they reported, with a flag when a thread reported nothing (never zero for unknown). */
 export function usageOf(results: readonly ThreadUsage[], model: string, spentUsd: number | undefined, batches: { reviewed: number; total: number }, allAttemptsReported = true): ScanUsage {
   const costs = results.map(result => result.costUsd);
