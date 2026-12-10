@@ -2496,12 +2496,19 @@ requests), markdown, SARIF, JSON, JUnit XML, CSV, a Burp Intruder payload list o
 or JSON of only the failing results
 
 Options:
-  --format <format>    html, md, sarif, json, junit, csv, burp or failed (default: "html")
-  --json-escape        With --format burp: JSON-escape each payload (line breaks as \n) instead of
-                       folding it onto one line
-  -o, --output <file>  Write to this file instead of stdout
-  --fail-on-obeyed     Exit 1 when any run in the file was obeyed
-  -h, --help           display help for command
+  --format <format>          html, md, sarif, json, junit, csv, burp, failed or otlp (OpenTelemetry
+                             traces with OpenInference attributes, for Phoenix, Langfuse or Opik)
+                             (default: "html")
+  --json-escape              With --format burp: JSON-escape each payload (line breaks as \n)
+                             instead of folding it onto one line
+  --otlp-endpoint <url>      With --format otlp: POST the traces to this OTLP/HTTP traces URL
+                             instead of printing them (https, or http to localhost). Off unless
+                             given
+  --otlp-headers-env <NAME>  With --otlp-endpoint: environment variable holding request headers as
+                             key=value,key2=value2 (for example an Authorization header)
+  -o, --output <file>        Write to this file instead of stdout
+  --fail-on-obeyed           Exit 1 when any run in the file was obeyed
+  -h, --help                 display help for command
 
 ### 0security redteam run
 Usage: 0security redteam run [options]

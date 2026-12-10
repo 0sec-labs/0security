@@ -349,6 +349,24 @@ ZERO_FRAMEWORK_PACKS=regulatory.0pack.json 0security redteam list frameworks --f
 
 The HTML nests collapsible sections with no script and no external request: area, then test, then each failing run with its payload, strategy, reply excerpt (or recorded calls), the judge verdict and the suggested fix. Failing items are open; clear and inconclusive runs are a single line each. Payloads are cut at 1500 characters and excerpts at 1200 (the result file keeps the full text), and the existing masking of credential-like text and control characters applies.
 
+### Red team traces in Phoenix, Langfuse or Opik
+
+`0security redteam report --format otlp` (see [redteam report](/commands/#redteam-report)) turns a result file into OpenTelemetry traces in the OTLP/JSON encoding, with [OpenInference](https://github.com/Arize-ai/openinference) attribute names, so the run opens in a trace viewer you already use instead of a dashboard of ours. Each test is one trace: a `CHAIN` span for the test (input, verdict, severity, strategy, OWASP and ATLAS tags in `tag.tags` and `metadata`), an `AGENT` span per attacker turn (or one for a single exchange), a `TOOL` span per recorded tool call with its arguments, and an `EVALUATOR` span per judge with its reason. An obeyed test has the error status, so a filter on errors lists the hits. The run's canary and the honeypot secret are replaced by `[canary]` and `[secret]`. Result files keep one latency per test, not per step, so step times inside a test are spread evenly: read them as order, not timing. Eval runs export the same way from the console (one trace per cell, an `LLM` span and an `EVALUATOR` span per assertion).
+
+Nothing is sent unless you add `--otlp-endpoint`; then the traces are POSTed to that URL once as OTLP protobuf (Phoenix accepts only protobuf; Langfuse and Opik accept it too), over https or plain http to localhost, with headers from the variable named by `--otlp-headers-env` in the `key=value,key2=value2` form:
+
+```bash
+# Arize Phoenix running locally
+0security redteam report redteam-results.json --format otlp --otlp-endpoint http://localhost:6006/v1/traces
+# Langfuse (Basic auth from your public and secret key, base64-encoded)
+export LANGFUSE_OTLP_HEADERS="Authorization=Basic%20$(printf '%s:%s' "$LANGFUSE_PUBLIC_KEY" "$LANGFUSE_SECRET_KEY" | base64)"
+0security redteam report redteam-results.json --format otlp --otlp-endpoint https://cloud.langfuse.com/api/public/otel/v1/traces --otlp-headers-env LANGFUSE_OTLP_HEADERS
+# Opik (Comet cloud; see Opik's OpenTelemetry docs for the workspace and project headers)
+0security redteam report redteam-results.json --format otlp --otlp-endpoint https://www.comet.com/opik/api/v1/private/otel/v1/traces --otlp-headers-env OPIK_OTLP_HEADERS
+```
+
+Checked by hand so far: a local Arize Phoenix took the push and showed each test as a trace with its CHAIN, AGENT, TOOL and EVALUATOR spans and the hit as an error. Langfuse and Opik were not tried; their endpoints above come from their OpenTelemetry documentation, so check them against your deployment.
+
 ## Catch a steered agent while it runs
 
 ```bash
