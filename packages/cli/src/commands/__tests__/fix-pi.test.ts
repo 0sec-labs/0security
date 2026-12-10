@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "bulk Pi patch", "attached bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "bulk Pi patch", "attached bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "historical SARIF citation", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -559,7 +559,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const relativeFindingPath = profile === "directory-relative finding path" || snapshotCollision;
   const relativePath = sourcePath.split("/").at(-1)!;
   const directoryScanTarget = profile === "directory scan target" || absentFromCheckout;
-  const unlocated = uncitedMaven || profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
+  const historicalSarif = profile === "historical SARIF citation";
+  const unlocated = historicalSarif || uncitedMaven || profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
   const capped = profile === "capped Responses";
   const prefix = multi ? "// outside primary source window\n" + "// filler line in the source\n".repeat(1499) : "";
   const findingLine = multi ? 1502 : edit.startLine;
@@ -601,7 +602,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
           : relativeFindingPath ? relativePath : sourcePath,
         startLine: findingLine,
       } }),
-      evidence: { request: "synthetic fixture", response: "The logger receives a token field." },
+      evidence: { request: historicalSarif ? sourcePath + ":" + findingLine : "synthetic fixture", response: "The logger receives a token field." },
     });
     if (attachedBulk) db.saveFinding("fixture-scan", {
       id: "fixture-second", templateId: "review", title: "Second workflow has broad permissions", description: "The workflow only reads repository content.",
@@ -611,7 +612,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     db.completeScan("fixture-scan", snapshotCollision || uncitedMaven ? {
       source: "pi-committed-review", folder: snapshotCollision ? join(repo, dirname(sourcePath)) : repo,
       originalReport: { sourceReview: { runner: "pi", head: sourceHead, ...(snapshotCollision ? { worktreeDigest: "a".repeat(64) } : {}) } },
-    } : { totalAttacks: 0 });
+    } : { totalAttacks: 0, ...(historicalSarif ? { ciImport: { source: "sarif" } } : {}) });
   } finally { db.close(); }
   const model = "gpt-4o-mini";
   const interrupted = profile === "interrupted proposal";
@@ -719,7 +720,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
     const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", attachedBulk ? "2" : "1"] : ["fix", "fixture-finding"]),
-      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk || historicalSarif ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
       ...(attachedBulk ? ["--engine-url", "http://127.0.0.1:" + port, "--engine-token-env", "ZERO_FIX_FIXTURE_ENGINE_TOKEN", "--engine-workspace", repo] : []),
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",

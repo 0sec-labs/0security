@@ -58,6 +58,7 @@ export interface FindingToFix extends FixPromptFinding {
   scanTarget?: string;
   scanRelativePath?: true;
   piSourceReview?: true;
+  sarifCitation?: Pick<FindingToFix, "path" | "startLine">;
   fixExplanation?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
@@ -149,6 +150,18 @@ function recordedPiSourceReview(summary: string | null | undefined): { folder?: 
   } catch { /* Old scan summaries may not contain structured provenance. */ }
 }
 
+function storedSarifCitation(summary: string | null | undefined, evidence: unknown): { path: string; startLine?: number } | undefined {
+  if (!summary || typeof evidence !== "string" || evidence.length > 320) return;
+  let provenance;
+  try { provenance = JSON.parse(summary)?.ciImport; }
+  catch { return; }
+  if (provenance?.source !== "sarif" && !(provenance?.source === "findings-server" && provenance.format === "sarif")) return;
+  const match = /^([^:\r\n]+)(?::([1-9][0-9]*))?$/.exec(evidence);
+  if (!match || isAbsolute(match[1]!)) return;
+  const citation = { path: match[1]!, ...(match[2] ? { startLine: Number(match[2]) } : {}) };
+  if (supportsPiSourceFix(citation)) return citation;
+}
+
 function resolveRow(rows: Array<Record<string, unknown>>, id: string): Record<string, unknown> {
   try {
     const row = resolveFindingId(rows as Array<{ id: string } & Record<string, unknown>>, id);
@@ -206,6 +219,7 @@ const defaults: FixDeps = {
       const annotation = db.getFindingReviewFields(String(row.id)).reviewAnnotation;
       const scan = typeof row.scanId === "string" ? db.getScan(row.scanId) : undefined;
       const sourceReview = recordedPiSourceReview(scan?.summary);
+      const sarifCitation = annotation ? undefined : storedSarifCitation(scan?.summary, row.evidenceRequest);
       const scanTarget = sourceReview?.folder ?? scan?.target;
       return {
         id: String(row.id), title: String(row.title), severity: String(row.severity), category: String(row.category),
@@ -218,6 +232,7 @@ const defaults: FixDeps = {
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
+        ...(sarifCitation ? { sarifCitation } : {}),
         ...(typeof row.evidenceResponse === "string" && row.evidenceResponse ? { snippet: row.evidenceResponse } : {}),
       };
     } finally { db.close(); }
@@ -500,7 +515,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const requirePi = attached || Boolean(workbenchFix) || options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
     const storedFinding = deps.loadFinding(id, options.dbPath);
     if (options.sourceFile && storedFinding.path) throw new UsageError("--source-file is for findings without a recorded source path.");
-    let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile } : storedFinding;
+    let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile }
+      : storedFinding.sarifCitation ? { ...storedFinding, ...storedFinding.sarifCitation } : storedFinding;
     const remember = async (outcome: FixOutcome): Promise<void> => {
       try { await deps.record?.({ repo, fingerprint: finding.fingerprint, outcome }); } catch (error) { deps.err(`warning: could not record this fix for export-fixes (${error instanceof Error ? error.message.split("\n")[0]!.slice(0, 120) : "unknown error"})`); }
     };

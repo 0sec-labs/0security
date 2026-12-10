@@ -43,7 +43,7 @@ function supportsPath(path: string): boolean {
     && (isGitHubWorkflowPath(path) || path.split("/").every(part => part && !part.startsWith(".")));
 }
 
-export function supportsPiSourceFix(finding: FindingToFix): boolean {
+export function supportsPiSourceFix(finding: Pick<FindingToFix, "path" | "startLine" | "endLine">): boolean {
   return Boolean(finding.path && supportsPath(finding.path) && (finding.startLine === undefined
       ? finding.endLine === undefined
       : Number.isSafeInteger(finding.startLine) && finding.startLine > 0));
