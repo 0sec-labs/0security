@@ -131,6 +131,7 @@ describe("remote execution / local provider relay", () => {
     for (const cap of [{ max_completion_tokens: 25 }, { max_tokens: 1 }, { max_output_tokens: 1 }]) {
       expect(() => broker.request(grant.id, sessionId, { provider: "openai", model, body: JSON.stringify({ ...body, ...cap }) }, undefined, 24)).toThrow(/bounded output allowance/);
     }
+    expect(() => broker.request(grant.id, sessionId, { provider: "openai", model, body: JSON.stringify({ ...body, n: 2 }) }, undefined, 24)).toThrow(/Invalid granted Chat Completions/);
     if (cancelled) {
       abort.abort();
       expect(await pending).toMatchObject({ cancelled: true });

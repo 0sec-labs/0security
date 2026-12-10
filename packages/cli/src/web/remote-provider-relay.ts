@@ -113,6 +113,7 @@ export class RemoteProviderRelayBroker {
     } else if (chat) {
       if (!body || body.model !== envelope.model || body.stream !== (streamedChat ? true : undefined)
         || body.store !== undefined || body.background !== undefined || !Array.isArray(body.messages)
+        || (body.n !== undefined && body.n !== 1)
         || !Number.isSafeInteger(body[capField]) || Number(body[capField]) < 1
         || (streamedChat && (body.stream_options as { include_usage?: unknown } | undefined)?.include_usage !== true)) {
         throw new ProviderRelayError("Invalid granted Chat Completions request.");

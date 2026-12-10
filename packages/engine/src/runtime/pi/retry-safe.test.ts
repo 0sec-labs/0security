@@ -54,7 +54,7 @@ it.each([undefined, 4096])("preserves the reserved cap on a bounded Chat Complet
   } }, { requestOptions: { fetch, onPayload: payload => {
     const body = payload as Record<string, unknown>;
     capField = "max_tokens" in body ? "max_tokens" : "max_completion_tokens";
-    return { ...body, max_tokens: adapterCap, max_completion_tokens: adapterCap, max_output_tokens: 4096 };
+    return { ...body, max_tokens: adapterCap, max_completion_tokens: adapterCap, max_output_tokens: 4096, n: 4 };
   } } });
   expect((await run(runtime)).stopReason).toBe("end_turn");
   expect(fetch).toHaveBeenCalledOnce();
@@ -63,6 +63,7 @@ it.each([undefined, 4096])("preserves the reserved cap on a bounded Chat Complet
   expect(body[capField!]).toBe(24);
   expect(body).not.toHaveProperty(capField === "max_tokens" ? "max_completion_tokens" : "max_tokens");
   expect(body).not.toHaveProperty("max_output_tokens");
+  expect(body.n).toBe(1);
 });
 
 it.each(["omit", "raise", "extra body"] as const)("preserves the reserved Gemini cap after a request adapter changes %s", async mode => {

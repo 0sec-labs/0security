@@ -120,7 +120,7 @@ export function boundedAnthropicMessagesPayload(payload: unknown, maxTokens: num
 export function boundedChatPayload(payload: unknown, maxTokens: number, field: "max_tokens" | "max_completion_tokens") {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
   const { max_tokens: _legacyCap, max_output_tokens: _responsesCap, max_completion_tokens: _chatCap, ...fields } = payload as Record<string, unknown>;
-  return { ...fields, [field]: maxTokens };
+  return { ...fields, ...(fields.n === undefined ? {} : { n: 1 }), [field]: maxTokens };
 }
 
 /** Send exactly one bounded Chat Completions limit and request streamed usage. */
