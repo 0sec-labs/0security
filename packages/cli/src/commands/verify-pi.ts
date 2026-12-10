@@ -61,8 +61,11 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const indexArgs = ["--literal-pathspecs", "ls-files", "-v", "-z", ...checkedPaths];
   const unchangedIndex = (flags: Buffer) => flags.toString("utf8").split("\0").every(entry => !entry || entry.startsWith("H "));
   const clean = async () => !(await git(statusArgs)).length && unchangedIndex(await git(indexArgs));
+  const prefixBefore = () => git(["rev-parse", "--show-prefix"]).then(value => value.toString("utf8"));
   const head = await headBefore();
-  if (!COMMIT.test(head) || (await git(["rev-parse", "--show-prefix"])).toString().trim() || !await clean()) return undefined;
+  const gitPrefix = await prefixBefore();
+  if (!COMMIT.test(head) || (apply && gitPrefix.trim()) || !await clean()) return undefined;
+  const isCurrent = async () => await prefixBefore() === gitPrefix && await clean() && await headBefore() === head;
   const authorized = new Set(paths);
   const includeConfiguration = apply && paths.some(path => isIaCYamlPath(path) || isContainerOrProxyConfig(path) || isJavaBuildFile(path));
   const tree = (await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", head, "--", ...(apply ? [] : paths)])).toString("utf8");
@@ -87,16 +90,16 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     files.set(path, new TextDecoder("utf8", { fatal: true }).decode(bytes));
   }
   const evidence = encodeVerificationSource(files, claims, apply);
-  if (!evidence || !await clean() || await headBefore() !== head) return undefined;
+  if (!evidence || !await isCurrent()) return undefined;
   const applyCurrent = apply ? () => {
     if (signal.aborted) return false;
     try {
       const sync = (args: string[]) => execFileSync("git", gitArgs(args), { env, timeout: 2_000, maxBuffer: MAX_APPLY_SOURCE_BYTES + 1 });
-      return !sync(statusArgs).length && unchangedIndex(sync(indexArgs))
+      return !sync(["rev-parse", "--show-prefix"]).toString().trim() && !sync(statusArgs).length && unchangedIndex(sync(indexArgs))
         && sync(["rev-parse", "--verify", "HEAD^{commit}"]).toString("ascii").trim() === head;
     } catch { return false; }
   } : undefined;
-  return { head, ...evidence, applyCurrent, async isCurrent() { return await clean() && await headBefore() === head; } };
+  return { head, ...evidence, applyCurrent, isCurrent };
 }
 
 function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: readonly VerifyPromptFinding[], apply: boolean) {

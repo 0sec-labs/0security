@@ -198,16 +198,18 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
   const directory = kind === "directory";
+  const subdirectory = kind === "subdirectory";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
-  const repo = join(root, "repo");
-  mkdirSync(repo);
+  const checkout = join(root, "repo");
+  const repo = subdirectory ? join(checkout, "service") : checkout;
+  mkdirSync(repo, { recursive: true });
   try {
-    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test",
+    const git = (...args: string[]) => execFileSync("git", ["-C", checkout, "-c", "user.name=Test",
       "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
     if (!directory) git("init", "-q");
     const path = excerpt ? "déploy config.ts" : apache ? "httpd.conf" : "settings.ts";
@@ -217,8 +219,10 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
     const setting = apache ? "Options -Indexes" : "export const retentionDays = 20;";
     writeFileSync(join(repo, path), padding + setting + "\n");
     if (!directory) {
-      git("add", path);
+      if (subdirectory) writeFileSync(join(checkout, "outside.ts"), "// SIBLING_FIXTURE\n");
+      git("add", subdirectory ? "." : path);
       git("commit", "-qm", "Settings");
+      if (subdirectory) writeFileSync(join(checkout, "outside.ts"), "// DIRTY_SIBLING_FIXTURE\n");
     }
     const sourceIdentity = directory
       ? { sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/) }
@@ -269,7 +273,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       const port = (server.address() as { port: number }).port;
       const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
-        "--no-variants", "--model", model, "--format", "json", ...(directory ? ["--apply"] : []),
+        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory ? ["--apply"] : []),
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,
@@ -278,13 +282,14 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
-      if (directory) {
-      expect(JSON.parse(stdout).applied).toBe(0);
+      if (directory || subdirectory) expect(JSON.parse(stdout).applied).toBe(0);
+    if (directory) {
       expect(JSON.parse(stdout).items[0]).not.toHaveProperty("sourceHead");
     }
     expect(requests).toHaveLength(1);
       expect(requests[0]).toContain(`${line}: ${setting}`);
       expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
+    expect(requests[0]).not.toContain("SIBLING_FIXTURE");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
       // Node terminates the Windows child directly when sent SIGINT.
       if (process.platform !== "win32") {
