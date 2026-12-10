@@ -393,6 +393,7 @@ export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedO
   calls: string;
   waited: TWaited;
   finished: (snapshot: Json) => { failed: boolean; claimBlocked: boolean; usage: Json; reply?: string };
+  canDispatch: () => boolean;
   send: (text: string) => Promise<unknown>;
   wait: () => Promise<TWaited>;
   transcript: (snapshot: Json) => Promise<string>;
@@ -413,7 +414,7 @@ export async function runHotspotFollowUp<TWaited extends { snapshot: Json; timed
   const prompt = !before.failed && !before.claimBlocked && hasBudget && Date.now() + ROUND_MIN_SECONDS * 1000 <= opts.limit
     ? hotspotFollowUpText(opts.folder, opts.expected, opts.calls, before.reply)
     : undefined;
-  if (!prompt) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
+  if (!prompt || !opts.canDispatch()) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
   opts.err(`thread ${opts.threadId}: asking for targeted hotspot inspection (follow-up round 1 of ${opts.allowed})`);
   try {
     await opts.send(prompt);

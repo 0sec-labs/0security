@@ -463,7 +463,9 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     if (left < Math.max(ROUND_BUDGET_FLOOR_USD, budget * ROUND_BUDGET_SHARE, lastRoundCost * 1.5)) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little of the $${Number(budget.toFixed(4))} budget is left`); break; }
     if (Date.now() + ROUND_MIN_SECONDS * 1000 > limit) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little time is left`); break; }
     deps.err(`thread ${id}: opened ${expected.length - unopened.length} of ${expected.length} source files; asking it to open the other ${unopened.length} (follow-up round ${rounds + 1} of ${allowed})`);
-    try { await client.request("POST", `${path}/messages`, { text: followUpText(unopened, 40, options.hotspotFollowUp ? riskyFunctionsByFile(resolved.folder, unopened.slice(0, 40)) : undefined) }); }
+    const prompt = followUpText(unopened, 40, options.hotspotFollowUp ? riskyFunctionsByFile(resolved.folder, unopened.slice(0, 40)) : undefined);
+    if (!canDispatch()) break;
+    try { await client.request("POST", `${path}/messages`, { text: prompt }); }
     catch (error) { deps.err(`could not send the follow-up to thread ${id}: ${error instanceof Error ? error.message : String(error)}`); break; }
     waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
     rounds++;
@@ -480,7 +482,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     // A model that opens nothing twice in a row is not going to; stop asking.
     if (stalled >= 2) break;
   }
-  ({ waited, rounds, calls } = await runHotspotFollowUp({ enabled: options.hotspotFollowUp === true, threadId: id, folder: resolved.folder, expected, unopenedCount: unopened.length, rounds, allowed, budget, limit, calls, waited, finished: finishedThread, send: text => client.request("POST", `${path}/messages`, { text }), wait: () => waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true), transcript, err: deps.err }));
+  ({ waited, rounds, calls } = await runHotspotFollowUp({ enabled: options.hotspotFollowUp === true, threadId: id, folder: resolved.folder, expected, unopenedCount: unopened.length, rounds, allowed, budget, limit, calls, waited, finished: finishedThread, canDispatch, send: text => client.request("POST", `${path}/messages`, { text }), wait: () => waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true), transcript, err: deps.err }));
   const { snapshot, timedOut, unsettled } = waited;
   const done = finishedThread(snapshot);
   if (unsettled) done.usage = { costUnavailable: true };
