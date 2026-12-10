@@ -71,7 +71,7 @@ import { listSiwcModels } from "../siwc-connection.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, type ApiProvider } from "../providers/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, retainResponsesCompaction, toPiContext, type PiTargetIdentity } from "./convert.js";
-import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
+import { PiRouteError, buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
 
 export interface PiAiRuntimeOptions {
   /** Test seam / advanced: a prepared pi `Models` collection. Default: built lazily from built-in providers. */
@@ -272,6 +272,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (this.fixedModel || (this.route && this.route.apiKey.length > 0)) {
       return { valid: true, provider: (this.resolvedProvider() as ApiProvider), providerLabel: this.route?.label ?? "pi-ai" };
     }
+    if (this.routeError instanceof PiRouteError && this.routeError.diagnostics) return { ...this.routeError.diagnostics };
     const message = this.routeError?.message ?? "pi-ai runtime has no usable provider route";
     return {
       valid: false,

@@ -275,7 +275,8 @@ describe("provider selection (PiAiRuntime)", () => {
 
       const runtime = make();
       expect(runtime.getConfigurationDiagnostics()).toMatchObject({
-        valid: false, reason: "invalid_config", fatalError: expect.stringContaining("AZURE_OPENAI_MODEL"),
+        valid: false, provider: "azure", providerLabel: "Azure OpenAI", reason: "invalid_config",
+        fatalError: expect.stringContaining("AZURE_OPENAI_MODEL"),
       });
       expect(await runtime.isAvailable()).toBe(false);
       const result = await runtime.executeNative("system", [user("hello")], []);

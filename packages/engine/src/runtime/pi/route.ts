@@ -14,7 +14,7 @@
  */
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
-import { detectProvider } from "../providers/provider-detect.js";
+import { detectProvider, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, parseCodexAzureConfig, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { getProviderConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
@@ -57,6 +57,10 @@ const OPENAI_COMPAT_LABEL = "OpenAI-compatible";
 
 export class PiRouteError extends Error {
   override readonly name = "PiRouteError";
+
+  constructor(message: string, readonly diagnostics?: ApiRuntimeDiagnostics) {
+    super(message);
+  }
 }
 
 /**
@@ -117,7 +121,7 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
       baseUrl: detected.baseUrl,
       model: config.model ?? env["ZERO_MODEL"] ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model,
     });
-    if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError);
+    if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError, diagnostics);
   }
   let auth: PiRouteAuth | undefined;
   if (provider === "chatgpt-codex") {
