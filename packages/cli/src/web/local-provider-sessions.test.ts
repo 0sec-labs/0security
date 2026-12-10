@@ -25,6 +25,20 @@ describe("trusted local provider session orchestration", () => {
     expect(JSON.stringify(result)).not.toContain("grant-0");
     await f.service.dispose();
   });
+  it("deletes a newly created review session if the relay service was disposed during creation", async () => {
+    const f = fixture();
+    f.registry.request.mockImplementationOnce(async () => {
+      await f.service.dispose();
+      return Response.json({ session: { id: "chat" } });
+    });
+    f.registry.request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(f.service.create("remote", { role: "review" })).rejects.toMatchObject({ name: "AbortError" });
+    expect(f.relays[0]?.start).not.toHaveBeenCalled();
+    expect(f.relays[0]?.close).toHaveBeenCalledOnce();
+    expect(f.registry.request).toHaveBeenNthCalledWith(2, "remote", "/api/console/sessions/chat/delete",
+      expect.objectContaining({ method: "POST", signal: expect.objectContaining({ aborted: false }) }));
+  });
+
   it("grants the extra model only to the scoring session, including concurrent creation", async () => {
     const f = fixture();
     f.registry.request.mockResolvedValueOnce(Response.json({ session: { id: "plan" } }));

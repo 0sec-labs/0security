@@ -34,16 +34,26 @@ export class LocalProviderSessions {
     if (this.sessions.size + this.creating >= 32) throw new LocalProviderSessionError("Close a local model connection before creating another remote conversation.", 429);
     this.creating++;
     let relay: Relay | undefined;
+    let createdId: string | undefined;
     try {
       relay = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection: parsed.data.runtime, ...(additionalModel ? { additionalModel } : {}), signal: this.signal() });
       const session = await this.request(backendId, "/api/console/sessions", "POST", { ...parsed.data, runtime: { ...parsed.data.runtime, providerId: relay.info.providerId, model: relay.info.model }, modelSource: { kind: "local", grantId: relay.grant.id } });
-      this.signal().throwIfAborted();
       const key = this.key(backendId, session.id);
       if (this.sessions.has(key)) throw new LocalProviderSessionError("The host reused an existing conversation ID.", 409);
+      createdId = session.id;
+      this.signal().throwIfAborted();
       relay.start(session.id);
       this.sessions.set(key, { owner: ownerId, relay, selection: parsed.data.runtime ?? {}, configuring: false });
       return { session };
-    } catch (error) { await relay?.close(); throw error; }
+    } catch (error) {
+      await Promise.allSettled([
+        relay?.close(),
+        createdId && this.options.registry.request(backendId, `/api/console/sessions/${encodeURIComponent(createdId)}/delete`, {
+          method: "POST", body: {}, signal: AbortSignal.timeout(2000),
+        }).then(response => response.body?.cancel()),
+      ]);
+      throw error;
+    }
     finally { this.creating--; }
   }
   async configure(backendId: string, sessionId: string, runtime: unknown, ownerId = "local"): Promise<{ session: DesktopConsoleSession }> {
