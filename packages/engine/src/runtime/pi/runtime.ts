@@ -67,7 +67,7 @@ import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWor
 import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, type ApiProvider } from "../providers/provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, retainResponsesCompaction, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { PiRouteError, buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
@@ -337,7 +337,20 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (this.relay) return [this.relay.transport.provider];
     const out: ApiProvider[] = [];
     for (const provider of Object.keys(DEFAULT_PROVIDER_MODELS) as ApiProvider[]) {
-      if (resolveFailoverProvider(provider, DEFAULT_PROVIDER_MODELS[provider] || "probe", this.env)) out.push(provider);
+      if (provider === "azure") {
+        if (this.route?.zeroProvider === "azure") {
+          out.push(provider);
+          continue;
+        }
+        const model = this.env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(this.env).model;
+        if (!model) continue;
+        const connection = resolveFailoverProvider(provider, model, this.env);
+        if (!connection) continue;
+        try { buildPiRoute(provider, connection, model, this.env); } catch { continue; }
+        out.push(provider);
+      } else if (resolveFailoverProvider(provider, DEFAULT_PROVIDER_MODELS[provider] || "probe", this.env)) {
+        out.push(provider);
+      }
     }
     return out;
   }
