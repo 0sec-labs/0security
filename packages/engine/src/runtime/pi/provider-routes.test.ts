@@ -18,7 +18,7 @@ import type { SiwcConnection } from "../siwc-connection.js";
 import type { NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
 
 interface Call { url: string; method: string; headers: Headers; body: Record<string, any> | undefined }
-type Reply = (call: Call) => Response;
+type Reply = (call: Call) => Response | Promise<Response>;
 
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
@@ -339,6 +339,30 @@ describe("azure entra", () => {
       expect(inference().map((c) => c.headers.get("authorization")), impl).toEqual(["Bearer entra-token-1", "Bearer entra-token-2"]);
       expect(inference().every((c) => !c.headers.has("api-key")), impl).toBe(true);
     }
+  });
+
+  it.each([routes[2]!, routes[3]!])("cancels while waiting for Entra credentials and reuses the connection: $name", async (selected) => {
+    const controller = new AbortController();
+    const credentialStarted = Promise.withResolvers<void>();
+    const credential = Promise.withResolvers<Response>();
+    credentialReplies = [() => {
+      credentialStarted.resolve();
+      return credential.promise;
+    }];
+    installFetch([textReply("follow-up")(selected)]);
+    const runtime = new PiAiRuntime(selected.config());
+    const cancelled = runtime.executeNative("", [user("first")], [], undefined, controller.signal);
+    await credentialStarted.promise;
+    controller.abort();
+    expect(await cancelled).toMatchObject({ cancelled: true });
+    expect(inference()).toHaveLength(0);
+
+    credential.resolve(entraReply(calls[0]!));
+    const next = await runtime.executeNative("", [user("second")], []);
+    expect(next).toMatchObject({ content: [{ type: "text", text: "follow-up" }], usage: { inputTokens: 12, outputTokens: 5 } });
+    expect(calls.filter(isCredentialCall)).toHaveLength(1);
+    expect(inference()).toHaveLength(1);
+    expect(inference()[0]?.headers.get("authorization")).toBe("Bearer entra-token-1");
   });
 
   it("uses the captured Entra marker without an inherited authentication switch", async () => {
@@ -703,10 +727,10 @@ describe("plan catalog and cancellation", () => {
     for (const impl of implNames) {
       const controller = new AbortController();
       // The request hangs until the operator aborts, as a real fetch would reject on the signal.
-      installFetch([(() => new Promise<Response>((_, reject) => {
+      installFetch([() => new Promise<Response>((_, reject) => {
         queueMicrotask(() => controller.abort());
         controller.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-      })) as unknown as Reply]);
+      })]);
       const result = await impls[impl](route.config()).executeNative("", [user("a")], [], undefined, controller.signal);
       expect(result.cancelled, `${impl} ${route.name}`).toBe(true);
       expect(inference(), impl).toHaveLength(1);
