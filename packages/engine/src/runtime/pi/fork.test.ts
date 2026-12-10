@@ -51,6 +51,17 @@ describe("isolated child runtimes", () => {
     expect(results.map(result => result.content)).toEqual([[{ type: "text", text: "azure accepted" }], [{ type: "text", text: "openai accepted" }]]);
   });
 
+  it("keeps the configured wire when a host adopts an older checkpoint", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });
+    const binding = parent.exportPrivateWorkerBinding();
+    expect(() => parent.applyPrivateWorkerBinding({ ...binding, connectionWireApi: "responses" })).toThrow(/checkpoint does not match/);
+    delete binding.connectionWireApi;
+    parent.applyPrivateWorkerBinding(binding);
+    expect(parent.resolvedWireApi()).toBe("responses");
+    expect((await parent.forkForSubagent(1000, { model: "gpt-4o-mini" })).resolvedWireApi()).toBe("chat_completions");
+  });
+
   it("keeps child failures on the parent account while preserving the root's configured fallback", async () => {
     vi.stubEnv("ZERO_LLM_429_MAX_RETRIES", "0");
     const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "primary", timeout: 1000, env: { ...environment(), OPENAI_API_KEY: "primary-key", OPENAI_BASE_URL: "https://primary.fixture/v1", "ZERO_LLM_FALLBACK": "deepseek:secondary", DEEPSEEK_API_KEY: "secondary-key", DEEPSEEK_BASE_URL: "https://secondary.fixture/v1" } });

@@ -495,13 +495,18 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Apply a checkpoint only to the same live account/selection (host verifies its epoch first). */
   applyPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options?: { replaceSelection: true }): void {
     if (this.route?.auth?.kind === "plan" || this.route?.auth?.kind === "grant") throw new Error("This connection cannot accept a host worker checkpoint.");
-    const candidate = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    // Older checkpoints carry only the active model's wire. Preserve the host connection default on ordinary updates.
+    const checkpoint = !options?.replaceSelection && binding.connectionWireApi === undefined && this.route
+      ? { ...binding, connectionWireApi: this.route.connWireApi }
+      : binding;
+    const candidate = PiAiRuntime.fromPrivateWorkerBinding(checkpoint);
     const currentEntra = !!this.route && usesAzureEntra(this.route, this.env);
     const candidateEntra = !!candidate.route && usesAzureEntra(candidate.route, candidate.env);
     const entraChanged = currentEntra !== candidateEntra
       || (currentEntra && [...ENTRA_WORKER_ENV].some(key => this.env[key] !== candidate.env[key]));
     if (!options?.replaceSelection && (entraChanged || candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
-      || candidate.resolvedModel() !== this.resolvedModel() || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
+      || candidate.resolvedModel() !== this.resolvedModel() || candidate.route?.connWireApi !== this.route?.connWireApi
+      || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
       throw new Error("Worker checkpoint does not match the current session connection and model.");
     }
     this.accessProgram.adopt(candidate.accessProgram.lastReceipt, options?.replaceSelection === true);
