@@ -199,13 +199,15 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
   const directory = kind === "directory";
   const subdirectory = kind === "subdirectory";
   const historicalSarif = kind === "historical SARIF";
+  const githubCitation = kind === "GitHub code scanning citation";
+  const importedCitation = historicalSarif || githubCitation;
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const checkout = join(root, "repo");
   const repo = subdirectory ? join(checkout, "service") : checkout;
@@ -238,9 +240,11 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         id: "fixture-finding", templateId: "review", title: apache ? "Directory listing is enabled" : "Retention is unbounded",
         description: apache ? "Review Apache directory listing settings." : "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
-        ...(historicalSarif ? {} : { reviewAnnotation: { path, startLine: line } }), evidence: { request: historicalSarif ? citation : "", response: "" },
+        ...(importedCitation ? {} : { reviewAnnotation: { path, startLine: line } }),
+        evidence: { request: githubCitation ? path : historicalSarif ? citation : "", response: "",
+          ...(githubCitation ? { analysis: "Imported from GitHub Code Scanning (fixture)." } : {}) },
       });
-      db.completeScan("fixture-scan", { totalAttacks: 0, ...(historicalSarif ? { ciImport: { source: "sarif" } } : {}) });
+      db.completeScan("fixture-scan", { totalAttacks: 0, ...(importedCitation ? { ciImport: { source: githubCitation ? "github-alerts" : "sarif" } } : {}) });
     } finally { db.close(); }
 
     const model = "gpt-4o-mini";
@@ -275,7 +279,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       const port = (server.address() as { port: number }).port;
       const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
-        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory || historicalSarif ? ["--apply"] : []),
+        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory || importedCitation ? ["--apply"] : []),
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,
@@ -284,7 +288,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" }] });
-      if (directory || subdirectory || historicalSarif) expect(JSON.parse(stdout).applied).toBe(0);
+      if (directory || subdirectory || importedCitation) expect(JSON.parse(stdout).applied).toBe(0);
     if (directory) {
       expect(JSON.parse(stdout).items[0]).not.toHaveProperty("sourceHead");
     }
