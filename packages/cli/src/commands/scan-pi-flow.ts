@@ -12,7 +12,7 @@ import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
-import { emptyPinnedPrCoverage, includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { emptyPinnedPrCoverage, includeDeletedPrFiles, isReviewableDeletedPrPath, pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
@@ -109,7 +109,8 @@ export async function tryPiSourceReview(input: {
     && !options.matchers && !options.repoMatchers) {
     const diff = await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges });
     const removed = diff && await resolvePinnedSourceDiff(resolved.folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
-    if (diff?.paths.length && removed?.head === diff.head && removed.base === diff.base && !removed.paths.length) {
+    if (diff?.paths.length && removed?.head === diff.head && removed.base === diff.base
+      && !removed.paths.some(isReviewableDeletedPrPath)) {
       return emptyPartial(diff.head, diff.base, diff.paths);
     }
   }

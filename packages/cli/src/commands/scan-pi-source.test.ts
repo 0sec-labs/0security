@@ -282,6 +282,33 @@ describe("committed policy verdicts", () => {
   });
 });
 
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports an unsupported deleted file without credentials", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-unsupported-deletion-"));
+  try {
+    const repo = join(root, "repo");
+    const home = join(root, "home");
+    await Promise.all([mkdir(repo), mkdir(home)]);
+    const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      DO_NOT_TRACK: "1", ZERO_SKIP_UPDATE_CHECK: "1" };
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c",
+      "user.email=fixture@example.invalid", ...args], { cwd: repo, env });
+    git("init", "-q", "--template=");
+    await writeFile(join(repo, "asset.unknown"), "fixture\n");
+    git("add", ".");
+    git("commit", "-qm", "base");
+    git("rm", "asset.unknown");
+    git("commit", "-qm", "delete");
+
+    const { stdout } = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan",
+      repo, "--skill", "pr-diff-review", "--diff", "HEAD^", "--prepass", "off", "--batches", "off",
+      "--allow-partial", "--format", "json", "--db-path", join(root, "scan.sqlite")], { env });
+    expect(JSON.parse(stdout)).toMatchObject({ status: "partial", tokens: 0, costUsd: 0,
+      fileCoverage: { inScope: 1, opened: 0, unopened: ["asset.unknown"], unopenedCount: 1 } });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20_000);
+
 it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
