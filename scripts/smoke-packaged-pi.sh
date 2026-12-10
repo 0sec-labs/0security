@@ -13,6 +13,12 @@ pnpm --filter @0/engine exec vitest run \
   src/runtime/providers/azure-entra.test.ts \
   src/runtime/pi/provider-routes.test.ts
 
+# Check defensive scheduler contracts with synthetic provider turns.
+pnpm --filter @0/engine exec vitest run \
+  src/agent/native-loop.test.ts \
+  src/console/turn-engine.test.ts \
+  -t 'records cancellation before dispatch in a defensive round|stops a defensive worker before an invalid provider tool ID|rejects invalid calls before dispatch in a general Pi review|retains an approved Pi web search result across console restore|stops the Pi history scheduler at the host'
+
 cases='through the (release|packaged) CLI'
 platform="$(node -p 'process.platform')"
 if [[ "$platform" == win32 ]]; then
