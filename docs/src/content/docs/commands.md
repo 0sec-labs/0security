@@ -2813,6 +2813,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--host <host>` | — | Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin) |
 | `--bitbucket-url <url>` | — | Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL) |
 | `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
+| `--local-model` | — | Use a local Responses connection for bounded attached remediation (OpenAI by default) |
 | `--engine-receipt <id>` | — | Recover a pinned remediation proposal from an attached engine without requesting inference |
 | `--engine-workspace <path>` | — | Absolute path to the pinned checkout on the attached engine |
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
@@ -3082,7 +3083,7 @@ Exit codes:
 | `--local-model` | — | Use a local Responses connection for attached Pi remediation |
 | `--pi` | — | Require bounded Pi proposals for model-backed fixes |
 | `--provider <provider>` | — | API provider for bounded Pi remediation |
-| `--reasoning <effort>` | — | Reasoning effort for each bounded Pi proposal on a model that supports it |
+| `--reasoning <effort>` | — | Reasoning effort for bounded Pi remediation on a model that supports it |
 | `--model <model>` | — | Model for the fix threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for one fix |
 | `--retry` | — | Work again on findings that already have a fix branch or pull request |
@@ -3379,6 +3380,7 @@ Exit codes:
 | `--scan <id>` | — | Only findings of this scan (id prefix) |
 | `--limit <n>` | — | Check at most this many findings in this run; the next run continues with the rest |
 | `--force` | — | Check findings again that already have a verdict |
+| `--local-model` | — | Use a local Responses connection for bounded attached verification (OpenAI by default) |
 | `--engine-receipt <session>` | — | Recover an attached verification for the original findings without a new model request |
 | `--apply` | — | Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status) |
 | `--batch <n>` | `1` | Findings in one file that share a thread (1 to 5) |
@@ -3389,7 +3391,7 @@ Exit codes:
 | `--model <model>` | — | Model for the threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--provider <id>` | — | Provider to use for code verification |
 | `--reasoning <effort>` | — | Reasoning effort for code verification on a model that supports it |
-| `--source-file <path>` | — | Select a repository-relative file for one uncited finding using advisory Pi verification |
+| `--source-file <path>` | — | Select a repository-relative file for one uncited finding (advisory Pi verification) |
 | `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
