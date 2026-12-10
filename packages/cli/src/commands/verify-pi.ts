@@ -35,8 +35,9 @@ function sourcePath(folder: string, value?: string, scope: "source" | "source-an
   if (scope === "source-and-config" && (isDeploymentConfig(path) || isJavaBuildFile(path))) return path;
 }
 
-async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean) {
-  const paths = [...new Set(claims.map(claim => claim.path!))];
+async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean, discoverSource = false) {
+  const fullTree = apply || discoverSource;
+  const paths = [...new Set(claims.flatMap(claim => claim.path ? [claim.path] : []))];
   const env = workspaceGitEnv();
   const gitArgs = (args: string[]) => ["--no-optional-locks", "-C", folder, "-c", "core.fsmonitor=false", ...args];
   const git = (args: string[]) => exec("git", gitArgs(args), {
@@ -56,7 +57,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const filterOverrides = [...drivers].flatMap(driver => [
     "-c", `${driver}.clean=`, "-c", `${driver}.process=`, "-c", `${driver}.required=false`,
   ]);
-  const checkedPaths = apply ? [] : ["--", ...paths];
+  const checkedPaths = fullTree ? [] : ["--", ...paths];
   const statusArgs = ["--literal-pathspecs", ...filterOverrides, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all", ...checkedPaths];
   const indexArgs = ["--literal-pathspecs", "ls-files", "-v", "-z", ...checkedPaths];
   const unchangedIndex = (flags: Buffer) => flags.toString("utf8").split("\0").every(entry => !entry || entry.startsWith("H "));
@@ -68,28 +69,29 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const isCurrent = async () => await prefixBefore() === gitPrefix && await clean() && await headBefore() === head;
   const authorized = new Set(paths);
   const includeConfiguration = apply && paths.some(path => isIaCYamlPath(path) || isDeploymentConfig(path) || isJavaBuildFile(path));
-  const tree = (await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", head, "--", ...(apply ? [] : paths)])).toString("utf8");
+  const tree = (await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", head, "--", ...(fullTree ? [] : paths)])).toString("utf8");
   const blobs = new Map<string, { oid: string; bytes: number }>();
   let total = 0;
   for (const row of tree.split("\0").filter(Boolean)) {
     const pathStart = row.indexOf("\t");
-    if (apply && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration ? "source-and-config" : "source"))) continue;
+    if (fullTree && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration ? "source-and-config" : "source"))) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match) return undefined;
     const [, oid, size, path] = match;
     const bytes = Number(size);
     total += bytes;
-    if (!COMMIT.test(oid!) || (!apply && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT)) return undefined;
+    if (!COMMIT.test(oid!) || (!fullTree && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT)) return undefined;
     blobs.set(path!, { oid: oid!, bytes });
+    if (discoverSource && blobs.size > 1) return undefined;
   }
-  if (paths.some(path => !blobs.has(path)) || (apply && blobs.size > MAX_APPLY_FILES)) return undefined;
+  if ((discoverSource && blobs.size !== 1) || paths.some(path => !blobs.has(path)) || (apply && blobs.size > MAX_APPLY_FILES)) return undefined;
   const files = new Map<string, string>();
   for (const [path, blob] of blobs) {
     const bytes = await git(["cat-file", "blob", blob.oid]);
     if (bytes.length !== blob.bytes || bytes.includes(0)) return undefined;
     files.set(path, new TextDecoder("utf8", { fatal: true }).decode(bytes));
   }
-  const evidence = encodeVerificationSource(files, claims, apply);
+  const evidence = encodeVerificationSource(files, claims, fullTree);
   if (!evidence || !await isCurrent()) return undefined;
   const applyCurrent = apply ? () => {
     if (signal.aborted) return false;
@@ -190,14 +192,13 @@ function createWorkbenchVerificationSnapshot(
 
 export async function verifyOnPi(input: {
   folder: string; model?: string; provider?: string; reasoning?: string; findings: readonly VerifyPromptFinding[];
-  budget: number; timeoutMs: number; apply?: boolean; allowDirectorySnapshot?: true; signal?: AbortSignal;
+  budget: number; timeoutMs: number; apply?: boolean; allowDirectorySnapshot?: true; inferSource?: boolean; signal?: AbortSignal;
   policies?: readonly { finding: string; id: string; rule: string; appliesTo: readonly string[]; originalHead?: string }[];
 }, createRuntime = createNativeApiRuntime): Promise<PiVerificationOutcome | undefined> {
   const deadline = Date.now() + input.timeoutMs;
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, "source-and-config") }));
-  if (!findings.length || findings.some(finding => !finding.path)) return undefined;
   function hasCurrentCitation(finding: VerifyPromptFinding, snapshot: VerificationSnapshot): boolean {
     const { path, startLine, endLine } = finding;
     const lineCount = snapshot.lines.get(path!) ?? 0;
@@ -232,6 +233,15 @@ export async function verifyOnPi(input: {
       return { ...outcome, reply: undefined, error: "Pi verification did not complete against current pinned source." };
     }
     return { ...outcome, evidence: { ...(snapshot.head ? { head: snapshot.head } : {}), ...(snapshot.sourceDigest ? { sourceDigest: snapshot.sourceDigest } : {}), lines: snapshot.lines, ...("repositoryPrefix" in snapshot ? { repositoryPrefix: snapshot.repositoryPrefix } : {}), ...(snapshot.excerpts.size ? { excerpts: snapshot.excerpts } : {}), ...(snapshot.applyCurrent ? { applyCurrent: snapshot.applyCurrent } : {}) } };
+  }
+
+  if (!findings.length || findings.some(finding => !finding.path)) {
+    if (!input.inferSource || input.apply || findings.length !== 1 || input.findings[0]?.path || signal.aborted) return undefined;
+    const discovered = await createSourceSnapshot(input.folder, findings, signal, false, true).catch(() => undefined);
+    const path = discovered?.lines.keys().next().value;
+    if (!discovered || !path || signal.aborted) return undefined;
+    findings[0] = { ...findings[0]!, path };
+    return assess(discovered);
   }
 
   const workbench = workbenchSourceRevision(input.folder);

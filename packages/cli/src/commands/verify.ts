@@ -558,7 +558,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     }
     const pi = await localPi?.({
       ...(policyInput ? { policies: policyInput } : {}),
-      folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
+      folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), inferSource: Boolean(options.folder || group[0]?.sourceFolder), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
     });
     if (pi) return pi;
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
@@ -602,7 +602,9 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
     const policyDigest = got && thread.evidence ? policies.get(c.id)?.policyDigest : undefined;
-    const sourcePath = c.path && thread.evidence?.lines.has(c.path) ? c.path : undefined;
+    const evidencePaths = thread.evidence?.lines;
+    const sourcePath = c.path ? (evidencePaths?.has(c.path) ? c.path : undefined)
+      : group.length === 1 && evidencePaths?.size === 1 ? evidencePaths.keys().next().value : undefined;
     const sourceRepositoryPath = sourcePath && thread.evidence?.repositoryPrefix !== undefined
       ? thread.evidence.repositoryPrefix + sourcePath : undefined;
     const source = thread.evidence ? { ...(sourcePath ? { sourcePath } : {}), ...(sourceRepositoryPath ? { sourceRepositoryPath } : {}), ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),

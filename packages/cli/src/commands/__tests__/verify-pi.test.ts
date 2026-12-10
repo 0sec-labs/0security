@@ -13,6 +13,25 @@ vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }))
 const modelEnabled = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: modelEnabled }));
 
+it("does not dispatch inferred verification when several committed source files qualify", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "verify-pi-ambiguous-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=Fixture",
+      "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+    git("init", "-q");
+    for (const name of ["app.ts", "settings.ts"]) writeFileSync(join(folder, name), "export const retentionDays = 20;\n");
+    git("add", ".");
+    git("commit", "-qm", "Settings");
+    const runtime = vi.fn();
+    expect(await verifyOnPi({ folder, inferSource: true, budget: 0.1, timeoutMs: 5000,
+      findings: [{ id: "fixture", title: "Retention", description: "Check retention.", category: "privacy" }],
+    }, runtime)).toBeUndefined();
+    expect(runtime).not.toHaveBeenCalled();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation", "large cited file", "wide apply", "wide apply budget fallback"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
@@ -199,7 +218,7 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
@@ -209,6 +228,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
   const githubCitation = kind === "GitHub code scanning citation";
   const importedCitation = historicalSarif || githubCitation;
   const explicitSourceFile = kind === "explicit source file";
+  const soleCommittedSource = kind === "sole committed source";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const checkout = join(root, "repo");
   const repo = subdirectory ? join(checkout, "service") : checkout;
@@ -244,7 +264,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         id: "fixture-finding", templateId: "review", title: apache ? "Directory listing is enabled" : "Retention is unbounded",
         description: apache ? "Review Apache directory listing settings." : "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
-        ...(importedCitation || explicitSourceFile ? {} : { reviewAnnotation: { path, startLine: line } }),
+        ...(importedCitation || explicitSourceFile || soleCommittedSource ? {} : { reviewAnnotation: { path, startLine: line } }),
         evidence: { request: githubCitation ? path : historicalSarif ? citation : "", response: "",
           ...(githubCitation ? { analysis: "Imported from GitHub Code Scanning (fixture)." } : {}) },
       });
