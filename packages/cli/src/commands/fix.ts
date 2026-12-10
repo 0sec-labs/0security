@@ -57,6 +57,7 @@ export interface FindingToFix extends FixPromptFinding {
   fingerprint: string;
   scanTarget?: string;
   scanRelativePath?: true;
+  piSourceReview?: true;
   fixExplanation?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
@@ -133,15 +134,18 @@ async function scanRelativeFixSource(finding: FindingToFix, repo: string, tree: 
   if (finding.scanRelativePath) throw new UsageError("The cited file is missing from the recorded Pi scan folder.");
 }
 
-function recordedPiSnapshotFolder(summary: string | null | undefined): string | undefined {
+function recordedPiSourceReview(summary: string | null | undefined): { folder?: string; relativePaths: boolean } | undefined {
   if (!summary) return;
   try {
     const record = JSON.parse(summary);
     if (record?.source !== "pi-committed-review" && record?.source !== "pi-committed-batch") return;
     const source = record.originalReport?.sourceReview;
-    if (source?.runner !== "pi" || typeof source.head !== "string" || !FIX_OBJECT_ID.test(source.head)
-        || typeof source.worktreeDigest !== "string" || !/^[a-f0-9]{64}$/.test(source.worktreeDigest)) return;
-    if (typeof record.folder === "string" && isAbsolute(record.folder)) return record.folder;
+    if (source?.runner !== "pi") return;
+    const hasHead = typeof source.head === "string" && FIX_OBJECT_ID.test(source.head);
+    const hasDigest = typeof source.worktreeDigest === "string" && /^[a-f0-9]{64}$/.test(source.worktreeDigest);
+    if (!hasHead && !hasDigest) return;
+    const folder = typeof record.folder === "string" && isAbsolute(record.folder) ? record.folder : undefined;
+    return { folder, relativePaths: hasDigest && folder !== undefined };
   } catch { /* Old scan summaries may not contain structured provenance. */ }
 }
 
@@ -201,15 +205,16 @@ const defaults: FixDeps = {
       const row = resolveRow(db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>, id);
       const annotation = db.getFindingReviewFields(String(row.id)).reviewAnnotation;
       const scan = typeof row.scanId === "string" ? db.getScan(row.scanId) : undefined;
-      const snapshotFolder = recordedPiSnapshotFolder(scan?.summary);
-      const scanTarget = snapshotFolder ?? scan?.target;
+      const sourceReview = recordedPiSourceReview(scan?.summary);
+      const scanTarget = sourceReview?.folder ?? scan?.target;
       return {
         id: String(row.id), title: String(row.title), severity: String(row.severity), category: String(row.category),
         tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""),
         fingerprint: String(row.fingerprint ?? row.id),
         dbPath: resolveOsecDbPath(dbPath), scanId: String(row.scanId),
         ...(typeof scanTarget === "string" ? { scanTarget } : {}),
-        ...(snapshotFolder ? { scanRelativePath: true as const } : {}),
+        ...(sourceReview?.relativePaths ? { scanRelativePath: true as const } : {}),
+        ...(sourceReview ? { piSourceReview: true as const } : {}),
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
@@ -653,14 +658,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         }
       }
     }
-    if (!direct.applied && finding.scanRelativePath && !finding.path) {
+    if (!direct.applied && finding.piSourceReview && !finding.path) {
       throw new UsageError("Select a committed file for this uncited Pi finding with --source-file <path>.");
     }
     let thread: ThreadOutcome;
     if (direct.applied) {
       deps.err(direct.log);
       thread = { costUsd: 0, tokens: 0, reply: direct.summary, failed: false, timedOut: false, budgetExhausted: false };
-    } else if (requirePi || (deps.proposePiFix && supportsPiSourceFix(finding))) {
+    } else if (requirePi || finding.piSourceReview || (deps.proposePiFix && supportsPiSourceFix(finding))) {
       deps.err("requesting a bounded Pi source edit");
       const piInput: Parameters<typeof proposePiFix>[0] = {
         folder: tree, finding, ...scanModelField(options), provider: options.provider, reasoning: options.reasoning, budget,

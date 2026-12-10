@@ -61,7 +61,7 @@ const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3",
 describe("0 findings fix", () => {
   it("requires explicit source selection for an uncited Pi finding with no unique file", async () => {
     const { deps, calls, requests } = harness();
-    deps.loadFinding = () => ({ ...finding, path: undefined, startLine: undefined, scanRelativePath: true });
+    deps.loadFinding = () => ({ ...finding, path: undefined, startLine: undefined, piSourceReview: true });
     await expect(runFix(finding.id, options({ pr: false }), deps)).rejects.toThrow(/--source-file/);
     expect(requests).toEqual([]);
     expect(calls).toContainEqual(expect.stringMatching(/^git worktree remove /));

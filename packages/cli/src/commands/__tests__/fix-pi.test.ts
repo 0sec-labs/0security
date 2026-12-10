@@ -599,9 +599,9 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       } }),
       evidence: { request: "synthetic fixture", response: "The logger receives a token field." },
     });
-    db.completeScan("fixture-scan", snapshotCollision ? {
-      source: "pi-committed-review", folder: join(repo, dirname(sourcePath)),
-      originalReport: { sourceReview: { runner: "pi", head: sourceHead, worktreeDigest: "a".repeat(64) } },
+    db.completeScan("fixture-scan", snapshotCollision || uncitedMaven ? {
+      source: "pi-committed-review", folder: snapshotCollision ? join(repo, dirname(sourcePath)) : repo,
+      originalReport: { sourceReview: { runner: "pi", head: sourceHead, ...(snapshotCollision ? { worktreeDigest: "a".repeat(64) } : {}) } },
     } : { totalAttacks: 0 });
   } finally { db.close(); }
   const model = "gpt-4o-mini";

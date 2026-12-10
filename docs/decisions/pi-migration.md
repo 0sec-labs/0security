@@ -548,3 +548,5 @@ The packaged systemd and subdirectory remediation cases now check default Pi sel
 A finding without a file citation or saved scan target can now use bounded Pi remediation when an explicit `--repo` directory contains exactly one eligible committed source file. A packaged test passed a Git subdirectory with a second eligible file elsewhere in the checkout and confirmed that only the selected source changed.
 
 An uncited Java dependency finding now uses bounded Pi when the deterministic version edit cannot resolve it and the saved or explicit fix directory has a single eligible committed Maven or Gradle build file. A packaged Maven fixture exercised default routing with other source files present and verified that only the selected manifest changed.
+
+Remediation now recognizes both committed Pi review receipts and digest-backed Pi snapshot receipts. Committed findings use the saved folder for source selection while keeping repository-relative citations. Snapshot citations are resolved under their saved folder. If neither automatic resolution nor an explicit source file can identify the edit, the Pi finding stays out of the legacy console path.
