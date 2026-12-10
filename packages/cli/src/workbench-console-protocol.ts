@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { constants, openSync, closeSync, fstatSync, lstatSync, readSync, realpathSync } from "node:fs";
 import type { ConsoleSessionConfig, ConsoleSessionCheckpoint } from "@0/engine";
@@ -100,8 +100,8 @@ export class WorkbenchFrameReader {
 }
 export function guestWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
-    const normalized = resolve(path);
-    if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
+    const normalized = posix.resolve(path);
+    if (/[\\\x00]/u.test(path) || (normalized !== "/workspace" && !normalized.startsWith("/workspace/"))) throw new Error("Invalid guest workspace path");
     return normalized;
   }
   if (!isAbsolute(path)) throw new Error("Workbench scope requires an absolute host path");
@@ -116,16 +116,22 @@ export function guestWorkspacePath(path: string, workspace: string): string {
 }
 export function hostWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
-    const normalized = resolve(path);
-    if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
-    return resolve(workspace, relative("/workspace", normalized));
+    const normalized = posix.resolve(path);
+    if (/[\\\x00]/u.test(path) || (normalized !== "/workspace" && !normalized.startsWith("/workspace/"))) throw new Error("Invalid guest workspace path");
+    const suffix = posix.relative("/workspace", normalized);
+    if (process.platform === "win32" && suffix.includes(":")) throw new Error("Invalid guest workspace path");
+    const hostPath = resolve(workspace, suffix);
+    const relativeHostPath = relative(workspace, hostPath);
+    if (isAbsolute(relativeHostPath) || relativeHostPath === ".." || relativeHostPath.startsWith(`..${sep}`)) throw new Error("Invalid guest workspace path");
+    return hostPath;
   }
   throw new Error("Guest local scope is outside the granted workspace");
 }
 export function mapWorkbenchTarget(target: string, workspace: string, host = false): string {
   const map = host ? hostWorkspacePath : guestWorkspacePath;
-  if (isAbsolute(target)) return map(target, workspace);
-  if (target.startsWith("source:") && isAbsolute(target.slice(7))) return `source:${map(target.slice(7), workspace)}`;
+  const absolute = host ? posix.isAbsolute : isAbsolute;
+  if (absolute(target)) return map(target, workspace);
+  if (target.startsWith("source:") && absolute(target.slice(7))) return `source:${map(target.slice(7), workspace)}`;
   return target;
 }
 export function mapWorkbenchCheckpoint(checkpoint: ConsoleSessionCheckpoint, workspace: string, host: boolean): ConsoleSessionCheckpoint {
