@@ -934,3 +934,5 @@ Native release qualification now includes the focused engine-owned Chat Completi
 The direct Entra console fixtures now explicitly select a synthetic managed identity endpoint and clear inherited workload identity settings in the captured runtime. All seven Chat Completions job cases passed with conflicting synthetic identity settings in the parent environment. The fixture observed only its designated credential endpoint.
 
 The release-selected console fixtures use a repository-relative Git hook path and pin LF source bytes regardless of inherited Git line-ending settings. All ten release-selected cases passed locally with inherited `core.autocrlf=true`. The Windows release runner remains unverified.
+
+The macOS release executable at `f27be3f61` ran a live GPT-6 Luna review of a comment-only PR fixture. The receipt matched the fixture's exact base and head, reported one of one files reviewed, and returned zero findings. It settled 613 input and 49 output tokens at $0.0000858 under a $0.03 budget. Resume with the OpenAI API key removed preserved revisions, coverage, and findings with zero new tokens and spend. The original fixture checkout stayed clean.
