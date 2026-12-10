@@ -45,6 +45,18 @@ describe("parseVerdicts", () => {
     expect(parseVerdicts(undefined, ["f-1"]).size).toBe(0);
   });
 
+  it("accepts a complete bare verdict with an optional closing fence", () => {
+    const verdict = { finding: "f-1", verdict: "true-positive", reasoning: "The limit is exceeded at alpha.ts:1." };
+    const raw = JSON.stringify(verdict, null, 2);
+    for (const reply of [raw, raw + "\n```", JSON.stringify([verdict])]) {
+      expect(parseVerdicts(reply, ["f-1"]).get("f-1")).toEqual(verdict);
+    }
+    for (const reply of ["Summary:\n" + raw, raw.slice(0, -1) + "\n```", raw + "\nExtra text"]) {
+      expect(parseVerdicts(reply, ["f-1"]).size).toBe(0);
+    }
+    expect(parseVerdicts(raw, ["other"]).size).toBe(0);
+  });
+
   it("reads duplicate-of forms and ignores an invalid severity", () => {
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate-of f-2", reasoning: "r", severity: "huge" }), ["f-1"]).get("f-1")).toEqual({ finding: "f-1", verdict: "duplicate", reasoning: "r", duplicateOf: "f-2" });
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate", duplicate_of: "f-2", reasoning: "r" }), ["f-1"]).get("f-1")?.duplicateOf).toBe("f-2");

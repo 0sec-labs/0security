@@ -69,16 +69,20 @@ const CONFIDENCES = new Set(["high", "medium", "low"]);
 const SEVERITIES = new Set(["critical", "high", "medium", "low", "info"]);
 const MAX_REASONING = 2000;
 
+function jsonObjects(text: string): object[] {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const items: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+    return items.filter((item): item is object => item !== null && typeof item === "object" && !Array.isArray(item));
+  } catch {
+    return [];
+  }
+}
+
 /** Every fenced block of the reply that parses as a JSON object or an array of objects. */
 export function jsonBlocks(reply: string): unknown[] {
-  const found: unknown[] = [];
-  for (const match of reply.matchAll(/```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi)) {
-    try {
-      const parsed: unknown = JSON.parse(match[1]!);
-      for (const item of Array.isArray(parsed) ? parsed : [parsed]) if (item && typeof item === "object" && !Array.isArray(item)) found.push(item);
-    } catch { /* not JSON: ignore this block */ }
-  }
-  return found;
+  return [...reply.matchAll(/```(?:json)?[ \t]*\r?\n([\s\S]*?)```/gi)]
+    .flatMap(match => jsonObjects(match[1]!));
 }
 
 /**
@@ -90,7 +94,11 @@ export function parseVerdicts(reply: string | undefined, ids: readonly string[])
   const out = new Map<string, ParsedVerdict>();
   if (!reply) return out;
   const known = new Set(ids);
-  for (const raw of jsonBlocks(reply)) {
+  const fenced = jsonBlocks(reply);
+  // Some providers return the complete JSON with only a closing Markdown fence.
+  // Parse the entire remaining reply so prose or truncated JSON cannot supply a verdict.
+  const blocks = fenced.length ? fenced : jsonObjects(reply.trim().replace(/\r?\n```$/, ""));
+  for (const raw of blocks) {
     const block = raw as Record<string, unknown>;
     const id = typeof block.finding === "string" ? block.finding.trim() : typeof block.id === "string" ? block.id.trim() : "";
     if (!known.has(id)) continue;
