@@ -45,7 +45,7 @@ export interface FindingRecord { publicationReceipt?: FixPublicationReceipt; fin
 /** One row per run. Tokens are null when any attempted fix lacks measured usage. */
 export interface RunMetrics {
   runId: string; startedAt: string; durationSeconds: number; repo: string; selected: number; attempted: number; proposed: number; committed: number;
-  prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number; costUsd: number;
+  prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number; costUsd: number; costUnknown?: true;
   tokens: number | null; ciResult: "passing" | "failing" | "none"; stoppedReason?: string; model: string; noPr: boolean;
 }
 
@@ -75,7 +75,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
 export interface BurndownReport {
   runId: string; repo: string; dryRun: boolean; selected: number; attempted: number; stoppedReason?: string; items: BurndownItem[];
   totals: { proposed: number; committed: number; prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number };
-  costUsd: number; durationSeconds: number;
+  costUsd: number; costUnknown?: true; durationSeconds: number;
 }
 
 const emptyState = (): BurndownState => ({ version: 1, findings: {}, runs: [] });
@@ -151,7 +151,13 @@ function describe(outcome: FixOutcome | undefined): Partial<BurndownItem> & { re
     ...(outcome.costUnknown ? { costUnknown: true as const } : {}),
     ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
   };
-  if (!outcome.committed) return { ...base, result: "no-change", reason: outcome.cancelled ? "cancelled" : outcome.budgetExhausted ? "stopped at the per-fix budget" : outcome.timedOut ? "timed out" : "the thread made no change" };
+  if (!outcome.committed) {
+    const reason = outcome.cancelled ? "cancelled"
+      : outcome.budgetExhausted ? "stopped at the per-fix budget"
+      : outcome.timedOut ? "timed out"
+      : outcome.proposalError ?? "the thread made no change";
+    return { ...base, result: "no-change", reason };
+  }
   const checks = { checksPassing: outcome.verified, ...(outcome.verified ? {} : { reason: "a check failed or the thread reported an error" }) };
   if (outcome.pullRequest) return { ...base, ...checks, result: outcome.pullRequest.created ? "pr-opened" : "pr-updated", pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft };
   return { ...base, ...checks, result: "committed" };
@@ -284,8 +290,9 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
     failed: count(i => i.result === "failed" || i.result === "no-change"), skipped: count(i => i.result === "skipped"),
   };
   const costUsd = Number(spent.toFixed(6));
+  const costStatus = ordered.some(item => item.costUnknown) ? { costUnknown: true as const } : {};
   const durationSeconds = Math.round((deps.now() - started) / 1000);
-  const report: BurndownReport = { runId, repo, dryRun: Boolean(options.dryRun), selected: selected.length, attempted, ...(stoppedReason ? { stoppedReason } : {}), items: ordered, totals, costUsd, durationSeconds };
+  const report: BurndownReport = { runId, repo, dryRun: Boolean(options.dryRun), selected: selected.length, attempted, ...(stoppedReason ? { stoppedReason } : {}), items: ordered, totals, costUsd, ...costStatus, durationSeconds };
 
   if (!options.dryRun && attempted > 0) {
     const checked = ordered.filter(i => i.checksPassing !== undefined);
@@ -294,7 +301,7 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
       ? attemptedItems.reduce((total, item) => total + item.tokens!, 0) : null;
     const row: RunMetrics = {
       runId, startedAt: new Date(started).toISOString(), durationSeconds, repo, selected: selected.length, attempted, proposed: totals.proposed, committed: totals.committed,
-      prsOpened: totals.prsOpened, prsUpdated: totals.prsUpdated, checksPassing: totals.checksPassing, drafts: totals.drafts, failed: totals.failed, skipped: totals.skipped, costUsd,
+      prsOpened: totals.prsOpened, prsUpdated: totals.prsUpdated, checksPassing: totals.checksPassing, drafts: totals.drafts, failed: totals.failed, skipped: totals.skipped, costUsd, ...costStatus,
       tokens, ciResult: !checked.length ? "none" : checked.every(i => i.checksPassing) ? "passing" : "failing", ...(stoppedReason ? { stoppedReason } : {}), model, noPr: !options.pr,
     };
     state.runs = [...state.runs, row].slice(-MAX_HISTORY);
@@ -309,7 +316,7 @@ export function renderReport(report: BurndownReport): string {
     `${report.dryRun ? "Burn-down plan" : "Burn-down report"} for ${report.repo}`,
     `Selected ${report.selected}, attempted ${report.attempted}, proposed ${t.proposed}, committed ${t.committed}, pull requests opened ${t.prsOpened} / updated ${t.prsUpdated}`,
     `Checks passing ${t.checksPassing}, draft because a check failed ${t.drafts}, failed or no change ${t.failed}, skipped ${t.skipped}`,
-    `Cost $${report.costUsd.toFixed(4)}, time ${report.durationSeconds}s${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
+    `${report.costUnknown ? "Known cost" : "Cost"} $${report.costUsd.toFixed(4)}, time ${report.durationSeconds}s${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
   ];
   if (report.items.length) lines.push("");
   for (const i of report.items) {
@@ -323,7 +330,7 @@ export function renderReport(report: BurndownReport): string {
 export function renderHistory(runs: RunMetrics[]): string {
   if (!runs.length) return "No burn-down runs yet.";
   return ["started              attempted proposed prs checks  drafts failed cost       time  repo",
-    ...runs.map(r => `${r.startedAt.slice(0, 19)}Z ${String(r.attempted).padStart(9)} ${String(r.proposed).padStart(8)} ${String(r.prsOpened + r.prsUpdated).padStart(3)} ${r.ciResult.padEnd(7)} ${String(r.drafts).padStart(6)} ${String(r.failed).padStart(6)} $${r.costUsd.toFixed(4).padEnd(9)} ${String(r.durationSeconds).padStart(4)}s  ${r.repo}`)].join("\n");
+    ...runs.map(r => `${r.startedAt.slice(0, 19)}Z ${String(r.attempted).padStart(9)} ${String(r.proposed).padStart(8)} ${String(r.prsOpened + r.prsUpdated).padStart(3)} ${r.ciResult.padEnd(7)} ${String(r.drafts).padStart(6)} ${String(r.failed).padStart(6)} ${(`$${r.costUsd.toFixed(4)}${r.costUnknown ? "+" : ""}`).padEnd(10)} ${String(r.durationSeconds).padStart(4)}s  ${r.repo}`)].join("\n");
 }
 
 
