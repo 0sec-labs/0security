@@ -159,6 +159,8 @@ it.each([
   { path: "apache/unrelated.conf", source: "sample = 14\n", admitted: false },
   { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true },
   { path: "deploy/app@worker.service", source: "[Service]\nNoNewPrivileges=true\n", admitted: true },
+  { path: "deploy/app.socket", source: "[Socket]\nSocketMode=0660\n", admitted: true },
+  { path: "deploy/app.timer", source: "[Timer]\nOnCalendar=daily\n", admitted: true },
   { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true },
   { path: "modules/pom.xml", source: "<project/>\n", admitted: true },
   { path: "build.gradle", source: "version = 1\n", admitted: true },

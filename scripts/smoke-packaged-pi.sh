@@ -10,7 +10,7 @@ export ZERO_VERIFY_RELEASE_CLI="$binary"
 
 cases='through the (release|packaged) CLI'
 if [[ "$(node -p 'process.platform')" == win32 ]]; then
-  cases='(portable patch|bulk Pi patch|attached bulk Pi patch|Pi subdirectory snapshot collision|systemd service) verification|through the packaged CLI'
+  cases='(portable patch|bulk Pi patch|attached bulk Pi patch|Pi subdirectory snapshot collision|systemd service|systemd socket) verification|through the packaged CLI'
 fi
 
 pnpm --filter @0/cli exec vitest run \

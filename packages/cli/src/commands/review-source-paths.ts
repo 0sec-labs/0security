@@ -10,5 +10,5 @@ export function isJavaBuildFile(path: string): boolean {
 }
 
 export function isDeploymentConfig(path: string): boolean {
-  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile|[A-Za-z0-9_@.-]+\.service)$/.test(basename(path));
+  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile|[A-Za-z0-9_@.-]+\.(?:service|socket|device|mount|automount|swap|target|path|timer|slice|scope))$/.test(basename(path));
 }
