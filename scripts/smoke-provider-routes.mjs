@@ -97,6 +97,15 @@ const cases = [
     secrets: [azureKey],
   },
   {
+    name: "azure-entra-invalid-endpoint", status: 401,
+    expectedRefusal: /Entra ID sign-in.*only to an Azure OpenAI endpoint/i,
+    env: base => ({
+      ZERO_SELECTED_PROVIDER: "azure", ZERO_MODEL: "placeholder-deployment", AZURE_OPENAI_AUTH: "entra",
+      AZURE_OPENAI_API_KEY: azureKey, AZURE_OPENAI_BASE_URL: `${base}/openai/v1`,
+    }),
+    secrets: [azureKey],
+  },
+  {
     name: "google", api: "google-generative-ai", path: /^\/v1beta\/models\/[^/]+:streamGenerateContent$/, status: 401,
     env: base => ({ ZERO_SELECTED_PROVIDER: "google", GEMINI_API_KEY: "placeholder-gemini-key", GOOGLE_GEMINI_BASE_URL: `${base}/v1beta`, ZERO_MODEL: "gemini-2.5-pro" }),
   },
@@ -161,7 +170,7 @@ for (const item of cases) {
     failures.push(`${item.name}: a placeholder credential was printed`);
   } else if (item.expectedRefusal) {
     if (exitCode !== 2 || requests.length !== 0 || !item.expectedRefusal.test(output)) {
-      failures.push(`${item.name}: expected a deployment error before dispatch (exit ${exitCode}, saw ${JSON.stringify(requests)})\n${output}`);
+      failures.push(`${item.name}: expected a configuration error before dispatch (exit ${exitCode}, saw ${JSON.stringify(requests)})\n${output}`);
     } else {
       console.log(`route smoke ok: ${item.name} refused before dispatch`);
     }
