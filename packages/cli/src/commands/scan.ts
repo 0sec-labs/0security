@@ -58,7 +58,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import type { PinnedScanSource } from "../scan-pinned-source.js";
+import type { ReviewSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
@@ -345,7 +345,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-export interface PassContext { remoteOnly?: boolean; engineRulesDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: import("../remote-batch-plan.js").EngineReportPolicy; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: PinnedScanSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { remoteOnly?: boolean; engineRulesDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: import("../remote-batch-plan.js").EngineReportPolicy; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: ReviewSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -976,7 +976,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches } =
       await selectPinnedBatchSource(resolved.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage);
-    const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest, known);
+    const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch, known);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     batched = await planBatchedScan({

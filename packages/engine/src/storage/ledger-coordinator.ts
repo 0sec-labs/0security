@@ -45,7 +45,11 @@ export type ClaimResponse = {
 
 export type PinnedSourceClaim = ClaimResponse & { runId: string };
 
-export const directorySnapshotKey = (digest: string): string => `standalone-directory-snapshot:${digest}`;
+export const directorySnapshotKey = (digest: string, batchSettings?: string): string =>
+  batchSettings ? `batch-directory-snapshot:${digest}:${batchSettings}` : `standalone-directory-snapshot:${digest}`;
+function matchesDirectorySnapshot(key: string | undefined, digest: string): boolean {
+  return key === directorySnapshotKey(digest) || key?.startsWith(`batch-directory-snapshot:${digest}:`) === true;
+}
 export const isDirectorySnapshotKey = (key?: string): boolean => /^standalone-directory-snapshot:[a-f0-9]{64}$/.test(key ?? "");
 
 export type PinnedSourceReceipt = {
@@ -301,7 +305,7 @@ export class LedgerCoordinator {
       if ((!pinned && scan.executionMode === "pinned-source") || (pinned?.requirePinnedMode && scan.executionMode !== "pinned-source")) {
         bad("The scan execution mode does not match the claimed worker.", 409);
       }
-      if (pinned?.snapshotDigest && scan.attachedSelectionKey !== directorySnapshotKey(pinned.snapshotDigest)) {
+      if (pinned?.snapshotDigest && !matchesDirectorySnapshot(scan.attachedSelectionKey, pinned.snapshotDigest)) {
         bad("The directory snapshot does not match the scan.", 409);
       }
       if ((pinned || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
@@ -404,7 +408,7 @@ export class LedgerCoordinator {
       const sourceMatches = receipt?.snapshotDigest === undefined
         ? Boolean(head && receipt?.gitHead === head)
         : head === undefined && receipt.gitHead === undefined && /^[a-f0-9]{64}$/.test(receipt.snapshotDigest)
-          && scan?.attachedSelectionKey === directorySnapshotKey(receipt.snapshotDigest);
+          && matchesDirectorySnapshot(scan?.attachedSelectionKey, receipt.snapshotDigest);
       if (!receipt || receipt.runId !== runId || receipt.leaseId !== leaseId || receipt.scanId !== lease.scanId
           || !sourceMatches || receipt.batch !== lease.batch || typeof receipt.reviewed !== "boolean"
           || !Array.isArray(receipt.unitIds) || receipt.unitIds.length !== lease.unitIds.length

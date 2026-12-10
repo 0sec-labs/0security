@@ -1444,6 +1444,49 @@ describe("bounded committed-source scan", () => {
     } finally { ledger.close(); }
   });
 
+  it("pins non-Git batches and refuses resume after the directory changes", async () => {
+    const dir = folder();
+    const dbPath = join(folder(), "review.db");
+    for (const section of ["accounts", "billing"]) {
+      mkdirSync(join(dir, section));
+      writeFileSync(join(dir, section, "retention.ts"), "export const retentionDays = 14;\n");
+    }
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
+      expect(source.head).toBeUndefined();
+      expect(source.worktreeDigest).toMatch(/^[a-f0-9]{64}$/);
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "on", batchSize: "1", retries: "0", prepass: "off" };
+
+    await runScan(dir, options(config), f.deps);
+    expect(f.out[0], f.err.join("\n")).toBeDefined();
+    const first = JSON.parse(String(f.out[0]));
+    expect(first).toMatchObject({ status: "complete", costUsd: 0.02,
+      coverage: { batches: { reviewed: 2, total: 2 }, pinnedWorktree: { digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } });
+    expect(first.coverage.pinnedWorktree).not.toHaveProperty("head");
+    await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
+    writeFileSync(join(dir, "billing", "retention.ts"), "export const retentionDays = 21;\n");
+    await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("original directory snapshot and review settings"));
+    expect(f.out).toHaveLength(2);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
+
+    process.exitCode = undefined;
+    await runScan(dir, options({ ...config, rescan: first.coverage.scanId, rescanUnits: "billing/retention.ts" }), f.deps);
+    expect(f.out[2], f.err.join("\n")).toBeDefined();
+    const rescanned = JSON.parse(String(f.out[2]));
+    expect(rescanned).toMatchObject({ status: "complete", costUsd: 0.01,
+      coverage: { batches: { reviewed: 1, total: 1 } } });
+    expect(rescanned.coverage.pinnedWorktree.digest).not.toBe(first.coverage.pinnedWorktree.digest);
+    expect(vi.mocked(f.deps.runPiSourceScan).mock.lastCall?.[0].source.files).toEqual([
+      { path: "billing/retention.ts", content: "export const retentionDays = 21;\n" },
+    ]);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it.each(["scoped", "automatic", "large automatic"])("pins %s worktree batches and requires the same captured bytes on resume", async mode => {
     const { dir, head, dbPath } = committed(mode === "large automatic" ? 42 : 3);
     const list = join(folder(), "selected.txt");

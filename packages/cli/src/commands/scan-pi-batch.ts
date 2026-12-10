@@ -11,14 +11,14 @@ import { buildInventory, type Batch } from "@0/engine";
 import { inventoryOptions, matcherFlags } from "../inventory-options.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import type { KnownItem, PrePassLeads, ScanReport } from "@0/engine/shared";
-import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
+import { DEFAULT_BATCH_TIMEOUT_SECONDS, directorySnapshotKey, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js";
 import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { fitsPinnedInferenceSource, pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type PinnedScanSource } from "../scan-pinned-source.js";
+import { fitsPinnedInferenceSource, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
@@ -38,24 +38,24 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
-async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
+async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions, directory: boolean): Promise<ReviewSource | undefined> {
   if (options.diff || options.engineUrl || options.computer || options.batches === "off") return;
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
   const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
-  const source = await pinWorktreeSource(folder, files, "batch");
+  const source = await pinWorktreeSource(folder, files, "batch") ?? (directory ? await pinDirectorySource(folder, files, "batch") : undefined);
   if (!source) return;
   if (options.batches === "on" || options.resume !== undefined || options.rescan !== undefined
     || shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE)) || !fitsPinnedInferenceSource(source.files)) return source;
 }
 
-export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource, stage = "batch planning"): Promise<void> {
+export async function assertWorktreeBatchUnchanged(folder: string, source: ReviewSource, stage = "batch planning"): Promise<void> {
   if (!await worktreeSnapshotMatches(folder, source)) {
     throw new UsageError(`The selected worktree files changed during ${stage}. Retry the scan.`);
   }
 }
 
 export async function runWorktreeBatchPrepass(
-  folder: string, source: PinnedScanSource, repoIgnores: boolean, run: (folder: string) => Promise<PrePassLeads | undefined>,
+  folder: string, source: ReviewSource, repoIgnores: boolean, run: (folder: string) => Promise<PrePassLeads | undefined>,
 ): Promise<PrePassLeads | undefined> {
   if (!repoIgnores) return withPinnedPrepassSource(source, run);
   const result = await run(folder);
@@ -83,7 +83,7 @@ export async function selectPinnedBatchSource(
     : options.diff && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
   const pinnedBatchEligible = eligiblePinnedBatches(options, steering, eligible && Boolean((!options.diff || pinnedBase)
     && (deps.runPiSourceScan || options.engineUrl || options.computer)));
-  const worktreeBatch = pinnedBatchEligible && changedCount && !options.diff ? await captureWorktreeBatch(folder, scope, options) : undefined;
+  const worktreeBatch = pinnedBatchEligible && changedCount !== 0 && !options.diff ? await captureWorktreeBatch(folder, scope, options, changedCount === undefined) : undefined;
   const preferPinnedBatches = pinnedBatchEligible
     && Boolean(changedCount === 0 || workbenchSource || worktreeBatch || (allowUnrelatedDiffChanges && pinnedBase));
   return { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches };
@@ -98,7 +98,8 @@ export async function assertPinnedBatchDiffUnchanged(
   }
 }
 
-export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string, known?: KnownSet): string | undefined {
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, source?: ReviewSource, known?: KnownSet): string | undefined {
+  const worktreeDigest = source?.worktreeDigest;
   const scannerSettings = options.scanner?.length || options.rules?.length || options.repoIgnores
     || options.prepassTimeout !== undefined || worktreeDigest ? {
     scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
@@ -117,7 +118,8 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : []),
     ...(known ? [{ known: knownReviewSettings(known, options.onlyNew === true) }] : []),
   ];
-  return `local-steering:${createHash("sha256").update(JSON.stringify(settings)).digest("hex")}`;
+  const key = `local-steering:${createHash("sha256").update(JSON.stringify(settings)).digest("hex")}`;
+  return worktreeDigest && !source?.head ? directorySnapshotKey(worktreeDigest, key) : key;
 }
 
 export interface PinnedBatchRun {
@@ -133,7 +135,7 @@ export async function runPinnedSourceBatch(input: {
   setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
-  steering?: Steering; prePass?: PrePassLeads; known?: readonly KnownItem[]; worktreeSource?: PinnedScanSource; committedDiffScope?: readonly string[];
+  steering?: Steering; prePass?: PrePassLeads; known?: readonly KnownItem[]; worktreeSource?: ReviewSource; committedDiffScope?: readonly string[];
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
@@ -147,8 +149,9 @@ export async function runPinnedSourceBatch(input: {
     }) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
   if (!source || source.files.length !== files.length || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
   const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";
-  const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
+  const prDiff = localPr && source.head ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
   if (localPr && !prDiff) return;
+  const sourceIdentity = source.head ? { gitHead: source.head } : { snapshotDigest: source.worktreeDigest };
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
   const prior = input.known ? knownIn(input.known, new Set(files)) : undefined;
   const startedAt = deps.now().toISOString();
@@ -192,7 +195,7 @@ export async function runPinnedSourceBatch(input: {
       beforeDispatch: (ceilingUsd, attachedReview) => {
         if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= deadline) return false;
         claim = coordinator.claimPinnedSource({
-          scanId: setup.scan.id, gitHead: source.head, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
+          scanId: setup.scan.id, ...sourceIdentity, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
           minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true, attachedReview,
         });
         if (claim) input.onReserved?.();
@@ -257,12 +260,12 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", ...(result.model ? { model: result.model } : {}), head: source.head, ...("worktreeDigest" in source && source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0, ...(input.worktreeSource && options.repoIgnores ? { input: "worktree" as const } : {}) } } : {}) },
+    sourceReview: { runner: "pi", ...(result.model ? { model: result.model } : {}), ...(source.head ? { head: source.head } : {}), ...("worktreeDigest" in source && source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0, ...(input.worktreeSource && options.repoIgnores ? { input: "worktree" as const } : {}) } } : {}) },
     fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: result.fileCoverage?.rounds ?? { allowed: coverageAllowed, used: coverageUsed } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
   const receipt: PinnedSourceReceipt = {
-    runId: reserved.runId, leaseId: reserved.leaseId, scanId: setup.scan.id, batch: batch.index, gitHead: source.head,
+    runId: reserved.runId, leaseId: reserved.leaseId, scanId: setup.scan.id, batch: batch.index, ...sourceIdentity,
     unitIds: batch.units.map(unit => unit.id), costUsd: cost, reviewed,
     ...(!reviewed ? { failureCause: interrupted ? "cancelled" : timedOut || batchTimedOut ? "timeout" : outcome.budgetExhausted ? "budget" : outcome.failure?.cause ?? "incomplete" } : {}),
     unitResults: unitResultRows({ scanId: setup.scan.id, units: batch.units, outcome, record: unitRecord(result.model ?? input.modelLabel, options, input.roots), startedAt, finishedAt: completedAt }),

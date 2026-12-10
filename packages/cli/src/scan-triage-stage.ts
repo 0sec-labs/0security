@@ -6,7 +6,7 @@ import type { PrePassLeads } from "@0/engine/shared";
 import { estimateCost, withCompletionCap } from "@0/engine";
 import { getRates, hasKnownPricing } from "@0/engine/shared";
 import { readWorkbenchCommittedText } from "./workbench-pinned-source.js";
-import { readPinnedCommitText, type PinnedScanSource } from "./scan-pinned-source.js";
+import { readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
 import type { BatchedSetup } from "./scan-batched.js";
 import { MAX_PINNED_TRIAGE_BYTES, orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
 import { loadGlobalSettings } from "./state/settings.js";
@@ -114,7 +114,7 @@ export interface StageInput {
   folder: string;
   prePass: PrePassLeads | undefined;
   readSource?: TriageInput["readSource"];
-  worktreeSource?: PinnedScanSource;
+  worktreeSource?: ReviewSource;
   head?: string;
   workbench?: { head: string; base?: string; ref?: string };
   signal?: AbortSignal;

@@ -206,28 +206,29 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
   if (source?.head) return source;
 }
 
-export function pinDirectorySource(folder: string, paths: readonly string[]): Promise<ReviewSource | undefined> {
-  return captureWorktreeSource(folder, paths, "directory");
+export function pinDirectorySource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<ReviewSource | undefined> {
+  return captureWorktreeSource(folder, paths, mode === "batch" ? "directory-batch" : "directory");
 }
 
 /** Recheck against an existing digest without retaining a second copy of the snapshot. */
-export async function worktreeSnapshotMatches(folder: string, source: PinnedScanSource): Promise<boolean> {
+export async function worktreeSnapshotMatches(folder: string, source: ReviewSource): Promise<boolean> {
   if (!source.worktreeDigest) return false;
-  return Boolean(await captureWorktreeSource(folder, source.files.map(file => file.path), "batch", source));
+  return Boolean(await captureWorktreeSource(folder, source.files.map(file => file.path), source.head ? "batch" : "directory-batch", source));
 }
 
 async function captureWorktreeSource(
-  folder: string, paths: readonly string[], mode: "single" | "batch" | "directory", expected?: Pick<PinnedScanSource, "head" | "worktreeDigest">,
+  folder: string, paths: readonly string[], mode: "single" | "batch" | "directory" | "directory-batch", expected?: Pick<ReviewSource, "head" | "worktreeDigest">,
 ): Promise<ReviewSource | undefined> {
-  const limits = mode === "batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: pinnedSourceByteLimit(paths.length) };
+  const directory = mode === "directory" || mode === "directory-batch";
+  const limits = mode === "batch" || mode === "directory-batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: pinnedSourceByteLimit(paths.length) };
   if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
     const root = realpathSync(folder);
     const { run, resolve } = pinnedGit(root);
     if (mode === "batch" && decode(await run("rev-parse", "--show-prefix")).trim()) return;
-    const head = mode === "directory" ? undefined : await resolve("HEAD");
-    if (mode !== "directory" && (!head || !SHA.test(head) || (expected && expected.head !== head))) return;
+    const head = directory ? undefined : await resolve("HEAD");
+    if (!directory && (!head || !SHA.test(head) || (expected && expected.head !== head))) return;
     const sorted = [...paths].sort();
     const capture = (retain: boolean) => {
       let remaining = limits.bytes;
