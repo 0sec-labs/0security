@@ -872,7 +872,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const boundedGemini = model.api === "google-generative-ai" && this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1";
       const boundedWire = boundedMessages ? "messages" : boundedGemini ? "gemini" : undefined;
       const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) || boundedWire
-        ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedWire) : undefined;
+        ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedWire, keyPlan?.requireChatDone) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const provider = this.route?.zeroProvider;

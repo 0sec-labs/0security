@@ -97,7 +97,7 @@ function readGeminiUsage(raw: unknown): UsageObservation["usage"] {
 }
 
 /** One call's observer: `wrap` the dispatching fetch, then read the last terminal receipt of the final attempt. */
-export function createUsageObserver(retainCompaction = false, boundedWire?: "messages" | "gemini"): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
+export function createUsageObserver(retainCompaction = false, boundedWire?: "messages" | "gemini", requireChatDone = false): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
   let observed: UsageObservation | undefined;
   const wrap = (base: typeof fetch): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await base(input, init);
@@ -106,6 +106,7 @@ export function createUsageObserver(retainCompaction = false, boundedWire?: "mes
     observed = { usage: undefined };
     let messageUsage: Record<string, unknown> | undefined;
     let geminiFinished = false;
+    let chatUsage: UsageObservation["usage"];
     return observeSseEvents(response, (event) => {
       if (boundedWire === "gemini") {
         const candidate = Array.isArray(event.candidates) && event.candidates.length === 1 ? event.candidates[0] : undefined;
@@ -139,9 +140,10 @@ export function createUsageObserver(retainCompaction = false, boundedWire?: "mes
         const { usage, output } = envelope as { usage?: unknown; output?: unknown };
         observed = { usage: readResponsesUsage(usage), terminal: true, ...(retainCompaction && event.type === "response.completed" && Array.isArray(output) ? { completedOutput: output } : {}) };
       } else if (Array.isArray(event.choices) && event.usage !== undefined && event.usage !== null) {
-        observed = { usage: readChatUsage(event.usage) };
+        chatUsage = readChatUsage(event.usage);
+        if (!requireChatDone) observed = { usage: chatUsage };
       }
-    });
+    }, requireChatDone ? () => { observed = { usage: chatUsage, terminal: true }; } : undefined);
   }) as typeof fetch;
   return { wrap, observed: () => observed };
 }

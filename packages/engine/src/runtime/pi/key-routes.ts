@@ -36,6 +36,8 @@ export interface KeyRoutePlan {
   options: Partial<SimpleStreamOptions>;
   /** Whether a reasoning sidecar may be replayed to this endpoint (legacy never replays thinking to these). */
   retainsReasoning: boolean;
+  /** Final usage is authoritative only after the native Chat Completions terminator. */
+  requireChatDone?: boolean;
 }
 
 const WIRE_OF_API: Record<string, WireApi> = {

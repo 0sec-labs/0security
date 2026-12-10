@@ -199,7 +199,7 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
           }
         },
       }),
-      transformsBody: true, retainsReasoning: true, options: { cacheRetention: "none" },
+      transformsBody: true, retainsReasoning: true, requireChatDone: streamChat, options: { cacheRetention: "none" },
     };
   }
   const options: Partial<SimpleStreamOptions> = {

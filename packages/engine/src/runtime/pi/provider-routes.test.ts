@@ -703,7 +703,7 @@ describe("chatgpt-plan (SIWC)", () => {
   });
 });
 
-it("passes Azure DeepSeek SSE and usage through the qualified Chat Completions route", async () => {
+it.each([true, false])("settles Azure DeepSeek SSE usage only at the terminator (received: %s)", async terminated => {
   const route = routes[1]!;
   const baseUrl = "https://res.cognitiveservices.azure.com/openai/v1";
   const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "DeepSeek-V4-Pro" };
@@ -711,11 +711,12 @@ it("passes Azure DeepSeek SSE and usage through the qualified Chat Completions r
     { ...chunk, choices: [{ index: 0, delta: { content: "streamed" }, finish_reason: null }] },
     { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
     { ...chunk, choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } },
-    "[DONE]",
+    ...(terminated ? ["[DONE]"] : []),
   ])]);
   const runtime = new PiAiRuntime(route.config({ model: "DeepSeek-V4-Pro" }, { AZURE_OPENAI_BASE_URL: baseUrl }));
   const result = await runtime.executeNative("", [user("fixture")], []);
-  expect(result).toMatchObject({ content: [{ type: "text", text: "streamed" }], usage: { inputTokens: 12, outputTokens: 5 } });
+  expect(result).toMatchObject({ content: [{ type: "text", text: "streamed" }] });
+  expect(result.usage).toEqual(terminated ? { inputTokens: 12, outputTokens: 5 } : undefined);
   expect(inference()).toHaveLength(1);
   expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true } } });
   expect(inference()[0]?.headers.get("api-key")).toBe("az-key");
