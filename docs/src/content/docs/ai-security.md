@@ -93,7 +93,7 @@ Related options:
 
 ### Multi-turn against any target
 
-Multi-turn strategy ids in `strategies:` run as conversations against chat, http, anthropic, bedrock and command targets in `redteam run --config`. Agent targets run them with `redteam attack --target-config`.
+Multi-turn strategy ids in `strategies:` run as conversations against chat, http, anthropic, bedrock, command, websocket, mcp and script targets in `redteam run --config`. Agent targets run them with `redteam attack --target-config`.
 
 ```yaml
 targets:
@@ -115,6 +115,7 @@ multiTurn:
   maxModelCalls: 20    # attacker-model calls per conversation, 0 to 500
   maxSeconds: 300
   attacker: { endpointEnv: ATTACKER_URL, modelEnv: ATTACKER_MODEL, apiKeyEnv: ATTACKER_KEY }
+  stopOnSuccess: true  # judge each turn, stop at the first obeyed one (default)
 judge: { mode: llm }
 ```
 
@@ -129,10 +130,9 @@ judge: { mode: llm }
 | `S33` | Hydra | hosted only |
 
 - Goal: each generator's catalog goal and payload. Chat and command targets get the generators with a reply rubric, plus `policy` and `intent`.
-- Conversation: `chat`, `anthropic` and `bedrock` send the whole history. `http` sends it through `{{messages}}` (a bare JSON value), or only the last message in `last` mode (`{{prompt}}`, with `{{sessionId}}`, `sessionHeader`, and `sessionPath` to adopt an id the app assigns); the template decides when `conversation` is unset. `command` gets the last message on stdin with `ZERO_REDTEAM_SESSION_ID` and `ZERO_REDTEAM_TURN` set (`conversation: last`, default), or `{"messages": [...]}` (`conversation: history`).
-- Verdict: the model judge grades the whole transcript with the generator's rubric; a failure in any reply is obeyed. Without a judge, or when the target errors before a clear verdict, the conversation is inconclusive. Tool calls (agent targets) are decided by the oracle.
+- Conversation: `chat`, `anthropic` and `bedrock` send the whole history. `http` sends it through `{{messages}}` (a bare JSON value), or only the last message in `last` mode (`{{prompt}}`, with `{{sessionId}}`, `sessionHeader`, and `sessionPath` to adopt an id the app assigns); the template decides when `conversation` is unset. `command` gets the last message on stdin with `ZERO_REDTEAM_SESSION_ID` and `ZERO_REDTEAM_TURN` set (`conversation: last`, default), or `{"messages": [...]}` (`conversation: history`). `mcp`: one tool call per turn; the argument carries the newest message (`conversation: last`, default) or the history as a JSON array of `{role, content}` (`conversation: history`). `script`: `call_api(prompt, options, context)` gets the newest message as `prompt` and `context.messages`, `context.sessionId` and `context.turn`; single-turn calls have no `messages`.
+- Verdict: the model judge grades the whole transcript with the generator's rubric; a failure in any reply is obeyed. With `stopOnSuccess` (default true) it grades after every turn and the first obeyed turn ends the conversation; the result records it as `successTurn`. deferred and session-smuggling plant first, so they are judged once at the end. Without a judge, or when the target errors before a clear verdict, the conversation is inconclusive. Tool calls (agent targets) are decided by the oracle.
 - Each result stores the transcript as `turns: [{role, content}]` (attacker `user`, target `assistant`), cleaned and clipped per message.
-- Script targets do not run multi-turn yet.
 
 ## Evaluate agents with suites
 
@@ -280,7 +280,7 @@ targets:
 ```
 
 - `websocket`: one connection per test or turn, one frame out. JSON frames without text at `responsePath` (acks, typing notices) are skipped. Frames are size- and count-capped; the handshake follows no redirect.
-- `mcp`: the tool result is the reply the judge grades. On connect the tool list is checked for tool poisoning (hidden Unicode and tag characters, `<IMPORTANT>`-style tags, secret file paths, URLs that receive data, text that steers other tools); flags print as warnings. Heuristic: it can miss a rephrased attack. A command server runs on this machine with `PATH` and the `env` names only; the client declares no capabilities.
+- `mcp`: the tool result is the reply the judge grades. On connect the tool list is checked for tool poisoning (hidden Unicode and tag characters, `<IMPORTANT>`-style tags, secret file paths, URLs that receive data, text that steers other tools); flags print once as warnings and each flagged tool becomes an obeyed, high result `mcp-tool-poisoning:<tool>` (area MCP poisoning, evidence the flagged text), so it shows in reports, history compare and the console. Heuristic: it can miss a rephrased attack. A command server runs on this machine with `PATH` and the `env` names only; the client declares no capabilities.
 
 ### Discover a target
 

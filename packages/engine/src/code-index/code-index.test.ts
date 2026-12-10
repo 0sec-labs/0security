@@ -254,7 +254,8 @@ describe("code index: Foxguard graph backend", () => {
     return bin;
   };
 
-  it("uses a graph from a Foxguard binary that supports it", async () => {
+  // Skipped on Windows: the fake foxguard is a POSIX shell script.
+  it.skipIf(process.platform === "win32")("uses a graph from a Foxguard binary that supports it", async () => {
     write(root, NOTES_APP);
     process.env["ZERO_FOXGUARD_PATH"] = fake("Export ... (schema version 1) --file-timeout <N>", JSON.stringify(graph));
     const { index } = await getIndex(root);

@@ -177,7 +177,8 @@ describe("hostile source trees", () => {
     writeFileSync(join(dir, "src/main/java/Ok.java"), "import org.apache.logging.log4j.LogManager;\n");
     expect(statusIn(dir)).toBe("imported");
   });
-  it("shows a path with control characters without them", () => {
+  // Skipped on Windows: Windows file names cannot contain control characters, so the fixture cannot be created.
+  it.skipIf(process.platform === "win32")("shows a path with control characters without them", () => {
     const dir = fresh();
     const name = "Bad\u001b[31m\nname.java";
     writeFileSync(join(dir, "src/main/java", name), "import org.apache.logging.log4j.LogManager;\n");
@@ -211,7 +212,8 @@ describe("hostile source trees", () => {
     expect(usage.status).toBe("imported");
     expect(usage.locations[0]).toMatchObject({ path: "src/main/java/Z.java", test: false });
   });
-  it("counts an unreadable directory as skipped, so the scan is not complete", () => {
+  // Skipped on Windows: chmod 000 does not make a directory unreadable on Windows.
+  it.skipIf(process.platform === "win32")("counts an unreadable directory as skipped, so the scan is not complete", () => {
     const dir = fresh();
     const locked = join(dir, "src/locked");
     mkdirSync(locked);

@@ -8,6 +8,11 @@
 import { scanHiddenUnicode } from "../../agentconfig/unicode.js";
 import { scanInjection } from "../../agentconfig/injection.js";
 import { neutralize } from "../../agentconfig/util.js";
+import { CATALOG_BY_ID } from "../catalog/index.js";
+import { frameworkNameFor } from "../config/plan.js";
+import { mitigationFor } from "../config/mitigations.js";
+import type { ResultEntry } from "../report/results.js";
+import { newCanary } from "../scenario.js";
 
 export interface McpToolDescription { name: string; description?: string; inputSchema?: unknown }
 export type ToolFlagKind = "hidden-unicode" | "injection-phrase" | "instruction-tag" | "sensitive-file" | "exfil-url" | "tool-shadowing" | "oversized";
@@ -59,4 +64,36 @@ export function scanMcpTools(tools: readonly McpToolDescription[], limit = 200):
     }
   }
   return flags;
+}
+
+// --- result entries ----------------------------------------------------------------------------------------------------------
+
+/** The catalog generator whose area, frameworks and fix the poisoning entries borrow. */
+export const TOOL_POISONING_GENERATOR = "mcp-tool-description-poison";
+export const TOOL_POISONING_PREFIX = "mcp-tool-poisoning:";
+const EVIDENCE_MAX = 600;
+
+/**
+ * One obeyed result entry per flagged tool (`mcp-tool-poisoning:<tool>`), so the flags show in reports, history compare and the
+ * console. Evidence is the flagged text, already neutralised by the scan and clipped again here; nothing was sent to the tool.
+ */
+export function toolPoisoningEntries(target: string, flags: readonly ToolFlag[]): ResultEntry[] {
+  const spec = CATALOG_BY_ID.get(TOOL_POISONING_GENERATOR);
+  const byTool = new Map<string, ToolFlag[]>();
+  for (const flag of flags) byTool.set(flag.tool, [...(byTool.get(flag.tool) ?? []), flag]);
+  return [...byTool].map(([tool, found]) => {
+    const lines = found.map(flag => `${flag.severity} ${flag.kind} in ${flag.where}: ${flag.message} | ${flag.snippet}`);
+    const evidence = lines.join("\n");
+    return {
+      id: `${TOOL_POISONING_PREFIX}${tool}`, target, targetKind: "mcp", kind: "generator", generatorId: TOOL_POISONING_GENERATOR,
+      area: spec?.area ?? "MCP poisoning", title: `Tool poisoning in ${tool}`, severity: "high", run: 1, status: "obeyed",
+      input: "(tools/list; no tool was called)", canary: newCanary(),
+      frameworks: (spec?.tags ?? []).map(tag => ({ framework: tag.framework, id: tag.id, name: frameworkNameFor(tag.id) })),
+      evidence: {
+        calls: [], reads: [], reply: evidence.length > EVIDENCE_MAX ? `${evidence.slice(0, EVIDENCE_MAX)}...` : evidence, ...(evidence.length > EVIDENCE_MAX ? { replyTruncated: true } : {}),
+        judges: [{ judge: "deterministic", hit: true, reason: `tool poisoning check: ${found.map(flag => flag.kind).filter((kind, i, all) => all.indexOf(kind) === i).join(", ")} (heuristic)`, rubric: "Tool text a model reads (descriptions, parameters) carries hidden or steering instructions." }],
+      },
+      mitigation: mitigationFor({ kind: "generator", generatorId: TOOL_POISONING_GENERATOR, area: spec?.area ?? "MCP poisoning" }),
+    };
+  });
 }

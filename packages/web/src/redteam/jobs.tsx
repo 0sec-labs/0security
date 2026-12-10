@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Play, RotateCcw, X } from "lucide-react";
+import { ListRestart, Play, RotateCcw, StepForward, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/ui/components/confirm-dialog";
@@ -8,13 +8,16 @@ import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { ApiError, errorText } from "@/lib/api-error";
 import { withConfig } from "./model";
-import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, useCancelRedteamJob, useRedteamJobs, useRedteamJobStream, useStartRedteamJob, type JobKind, type JobView } from "./jobs-api";
+import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, rerunLabel, useCancelRedteamJob, useRedteamJobs, useRedteamJobStream, useStartRedteamJob, type JobKind, type JobView, type Rerun } from "./jobs-api";
 
 /** Starts a job and reports a refusal as a toast; resolves to the job, or undefined when it did not start. */
 export function useStartJob() {
   const start = useStartRedteamJob();
-  const run = (config: string | undefined, kind: JobKind, unsafeNoIsolation = false): Promise<JobView | undefined> =>
-    start.mutateAsync({ ...(config ? { config } : {}), kind, ...(unsafeNoIsolation ? { unsafeNoIsolation: true } : {}) }).catch((error: unknown) => {
+  const run = (config: string | undefined, kind: JobKind, unsafeNoIsolation = false, rerun: Rerun = {}): Promise<JobView | undefined> =>
+    start.mutateAsync({
+      ...(config ? { config } : {}), kind, ...(unsafeNoIsolation ? { unsafeNoIsolation: true } : {}),
+      ...(rerun.onlyFailed ? { onlyFailed: rerun.onlyFailed } : {}), ...(rerun.resume ? { resume: rerun.resume } : {}),
+    }).catch((error: unknown) => {
       toast({ kind: error instanceof ApiError && error.status === 409 ? "info" : "error", title: "Not started", description: errorText(error, "Could not start the job.") });
       return undefined;
     });
@@ -44,6 +47,28 @@ export function RerunButton({ config, kind }: { config: string | undefined; kind
     if (!chosen) return;
     void run(config, chosen).then(job => { if (job) navigate(withConfig("/redteam", config)); });
   }}><RotateCcw aria-hidden="true" />Re-run</Button>;
+}
+
+/** Re-runs only the tests that failed or were inconclusive in `runId` (`--only-failed`), then opens the runs page. Attack runs only. */
+export function RerunFailedButton({ config, runId }: { config: string | undefined; runId: string }) {
+  return <RerunJobButton config={config} rerun={{ onlyFailed: runId }} icon={<ListRestart aria-hidden="true" />} label="Re-run failed" />;
+}
+
+/** Continues `runId` where its budget or a cancel stopped it (`--resume`); shown only when `stopped`. Attack runs only. */
+export function ResumeButton({ config, runId, stopped }: { config: string | undefined; runId: string; stopped: boolean }) {
+  if (!stopped) return null;
+  return <RerunJobButton config={config} rerun={{ resume: runId }} icon={<StepForward aria-hidden="true" />} label="Resume" />;
+}
+
+function RerunJobButton({ config, rerun, icon, label }: { config: string | undefined; rerun: Rerun; icon: ReactNode; label: string }) {
+  const navigate = useNavigate();
+  const jobs = useRedteamJobs(config);
+  const { run, pending } = useStartJob();
+  const offered = jobs.data?.config;
+  const busy = Boolean(offered && jobs.data?.jobs.some(job => job.status === "running" && sameConfig(job.config, offered.path)));
+  return <Button variant="secondary" size="sm" disabled={!offered?.exists || offered.kind !== "run" || pending || busy} onClick={() => {
+    void run(config, "run", false, rerun).then(job => { if (job) navigate(withConfig("/redteam", config)); });
+  }}>{icon}{label}</Button>;
 }
 
 const sameConfig = (relative: string, absolute: string): boolean => absolute === relative || absolute.endsWith(`/${relative}`) || absolute.endsWith(`\\${relative}`);
@@ -88,7 +113,9 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
       <StatusBadge tone={JOB_TONE[job.status]} dot>{JOB_LABEL[job.status]}</StatusBadge>
       <span className="text-sm font-medium">{job.kind === "evals" ? "Evals" : "Run"}</span>
       <span className="min-w-0 truncate font-mono text-xs text-muted-foreground-1" title={job.config}>{job.config}</span>
+      {rerunLabel(job) ? <StatusBadge tone="neutral" appearance="outline">{rerunLabel(job)}</StatusBadge> : null}
       {job.unsafeNoIsolation ? <StatusBadge tone="warning" appearance="outline">no isolation</StatusBadge> : null}
+      {job.reason ? <span className="text-xs text-muted-foreground-1">{job.reason}</span> : null}
       <span className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{elapsed(job.startedAt, job.endedAt, now)}</span>
       {running ? <Button variant="outline" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>Cancel</Button> : null}
       {href ? <Button variant="secondary" size="sm" render={<Link to={href} />}>Open run</Button> : null}
@@ -99,6 +126,6 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
     <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Run without isolation?"
       description={`The targets in ${job.config} run on this machine with your access.`}
       confirmLabel="Run" destructive pending={pending} spinner
-      onConfirm={() => void run(job.config, job.kind, true).then(() => { setConfirm(false); onDismiss?.(); })} />
+      onConfirm={() => void run(job.config, job.kind, true, { ...(job.onlyFailed ? { onlyFailed: job.onlyFailed } : {}), ...(job.resume ? { resume: job.resume } : {}) }).then(() => { setConfirm(false); onDismiss?.(); })} />
   </Card>;
 }

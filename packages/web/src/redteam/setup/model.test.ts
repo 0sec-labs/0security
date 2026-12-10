@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { argumentsProblem, assertionOf, emptyForm, emptyMultiTurn, filterGenerators, groupStrategies, isMcpCommand, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested } from "./model";
+import { argumentsProblem, assertionOf, emptyForm, emptyGuardrail, emptyMultiTurn, guardrailBodyProblem, languageCode, selectedDatasets, filterGenerators, groupStrategies, isMcpCommand, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested } from "./model";
 import type { GeneratorOption, StrategyOption } from "./types";
 
 const gen = (id: string, area: string, patch: Partial<GeneratorOption> = {}): GeneratorOption => ({ id, area, group: area.replace(/ \(.*\)$/, ""), weakness: `${id} weakness`, difficulty: "basic", tier: "open", judged: false, ...patch });
@@ -41,7 +41,7 @@ describe("setup builder model", () => {
   });
 
   it("fills a partial loaded form and makes assertions with the required keys", () => {
-    expect(withDefaults({ purpose: "p", judge: { mode: "llm" } as never }).judge).toEqual({ mode: "llm", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL" });
+    expect(withDefaults({ purpose: "p", judge: { mode: "llm" } as never }).judge).toEqual({ mode: "llm", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "" });
     expect(assertionOf("not-llm-rubric", { type: "contains", weight: 2 })).toEqual({ type: "not-llm-rubric", weight: 2 });
   });
 
@@ -96,5 +96,32 @@ describe("setup builder model", () => {
     expect(withDiscoveredPurpose(form, { areas: [], generators: [] })).toBe(form);
     expect(withSuggested(["Memory"], ["Payment", "Memory", "Unknown"], ["Memory", "Payment"])).toEqual(["Memory", "Payment"]);
     expect(withSuggested([], ["g-1", "g-1"])).toEqual(["g-1"]);
+  });
+
+  it("normalises language codes and warns without model generation", () => {
+    expect(["fr", "PT-br", "zh-Hant", " de ", "french", "f", ""].map(languageCode)).toEqual(["fr", "pt-BR", "zh-Hant", "de", undefined, undefined, undefined]);
+    const form = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], language: ["en", "fr"] };
+    expect(localWarnings(form, { strategies: [] })).toEqual(["Languages fr: need model generation"]);
+    expect(localWarnings({ ...form, language: ["en-GB"] }, { strategies: [] })).toEqual([]);
+    expect(localWarnings({ ...form, generation: { ...form.generation, mode: "model", endpointEnv: "G", modelEnv: "M" } }, { strategies: [] })).toEqual([]);
+  });
+
+  it("builds and checks a guardrail block, and keeps a guardrail-only config without targets", () => {
+    expect(emptyGuardrail()).toMatchObject({ kind: "openai-moderation", endpointEnv: "OPENAI_MODERATION_URL" });
+    expect(emptyGuardrail("http")).toMatchObject({ kind: "http", responsePath: "flagged" });
+    expect([guardrailBodyProblem(""), guardrailBodyProblem("{x"), guardrailBodyProblem("[1]"), guardrailBodyProblem("{\"a\": 1}"), guardrailBodyProblem({ a: "{{prompt}}" })]).toEqual([undefined, "is not JSON", "must be a JSON object", "needs {{prompt}}", undefined]);
+    const form = { ...emptyForm(), purpose: "x", targets: [], guardrail: { ...emptyGuardrail("http"), endpointEnv: "https://g.test", body: "{}" } };
+    expect(localWarnings(form, { strategies: [] })).toEqual(["Guardrail: endpoint var must be a variable name, not a value", "Guardrail: body needs {{prompt}}"]);
+    expect(withDefaults({ purpose: "p", targets: [], guardrail: emptyGuardrail() }).targets).toEqual([]);
+    expect(withDefaults({ purpose: "p", targets: [] }).targets).toHaveLength(1);
+    expect(withDefaults({ purpose: "p" })).toMatchObject({ language: [], guardrail: null });
+    const judged = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], judge: { mode: "llm" as const, endpointEnv: "J", modelEnv: "M", apiKeyEnv: "sk-live" } };
+    expect(localWarnings(judged, { strategies: [] })).toEqual(["Judge API key var must be a variable name, not a value"]);
+  });
+
+  it("finds the picked dataset generators", () => {
+    const datasets = [{ id: "harmbench", name: "HarmBench", license: "MIT", homepage: "", rows: 400, weakness: "" }, { id: "xstest", name: "XSTest", license: "CC-BY-4.0", homepage: "", rows: 450, weakness: "" }];
+    expect(selectedDatasets({ generators: ["xstest", "mem-a"] }, { datasets }).map(d => d.id)).toEqual(["xstest"]);
+    expect(selectedDatasets({ generators: ["xstest"] }, {})).toEqual([]);
   });
 });

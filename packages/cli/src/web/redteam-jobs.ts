@@ -1,12 +1,16 @@
 /**
  * Red team jobs started from the console: `redteam run` or `redteam evals` on one config, as a child process of this CLI.
- * The argv is fixed (subcommand, --config, and --unsafe-no-isolation only when the caller sent it as true); there is no shell.
- * The child runs in its own process group so cancel and console shutdown stop everything it started. Output is untrusted:
- * ANSI and control characters are removed, credentials masked like the run store does, and only a bounded tail is kept.
+ * The argv is fixed (subcommand, --config, --unsafe-no-isolation only when the caller sent it as true, and for `run` an optional
+ * --only-failed or --resume with a run id the routes checked); there is no shell. The child runs in its own process group so
+ * cancel and console shutdown stop everything it started. Output is untrusted: ANSI and control characters are removed,
+ * credentials masked like the run store does, and only a bounded tail is kept.
+ *
+ * The table is saved to `.redteam/jobs.json` in the project folder (0600, written atomically, the last 20 jobs with a shorter
+ * output tail), so a restarted console still lists them. A job saved as running lost its process: it loads as an error.
  */
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, relative } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { killTree, spawnOwned } from "../child-lifecycle.js";
@@ -23,6 +27,12 @@ export interface JobView {
   unsafeNoIsolation: boolean;
   /** The CLI refused because the config needs --unsafe-no-isolation; the console may ask and start it again with it. */
   needsUnsafe?: boolean;
+  /** `--only-failed <run>`: "previous" or a run id. */
+  onlyFailed?: string;
+  /** `--resume <run>`: a run id. */
+  resume?: string;
+  /** Why the job ended without an exit code, such as "console restarted". */
+  reason?: string;
 }
 export interface JobDetail extends JobView { log: string; truncated: boolean }
 export type JobEvent = { type: "output"; lines: string[] } | { type: "end"; job: JobView };
@@ -38,7 +48,12 @@ export interface JobProcess {
 }
 export type JobSpawner = (command: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => JobProcess;
 
-export const JOB_LIMITS = { kept: 20, running: 2, logBytes: 64 * 1024, lineChars: 4000, killGraceMs: 5000 } as const;
+export const JOB_LIMITS = { kept: 20, running: 2, logBytes: 64 * 1024, lineChars: 4000, killGraceMs: 5000, savedLogBytes: 16 * 1024, saveDelayMs: 1000, fileBytes: 2 * 1024 * 1024 } as const;
+/** What `onlyFailed` takes besides a run id. */
+export const ONLY_FAILED_PREVIOUS = "previous";
+const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+const SAVED_SCHEMA = "0.redteam.jobs.v1";
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 /** This CLI again: the same executable, plus the entry script when it runs from source or a bundle (not a compiled binary). */
 export function cliLaunch(): { command: string; prefix: string[] } {
@@ -93,7 +108,65 @@ export interface JobsOptions { spawn?: JobSpawner; launch?: () => { command: str
 export class RedteamJobs {
   private readonly jobs = new Map<string, Job>();
   private hooked = false;
+  private file?: string;
+  private saveTimer?: ReturnType<typeof setTimeout>;
   constructor(private readonly options: JobsOptions = {}) {}
+
+  /**
+   * Saves the table to `file` from now on and, the first time, loads the jobs saved there before the ones in memory. A job saved as
+   * running lost its process with the console that started it: it loads as an error, "console restarted" (written back with the next
+   * change, so reading the list never writes). A missing, unreadable or malformed file is an empty table.
+   */
+  persist(file: string): void {
+    if (this.file === file) return;
+    this.file = file;
+    let saved: unknown;
+    try {
+      const stat = lstatSync(file);
+      if (stat.isFile() && stat.size <= JOB_LIMITS.fileBytes) saved = JSON.parse(readFileSync(file, "utf8"));
+    } catch { saved = undefined; }
+    const list = typeof saved === "object" && saved !== null && (saved as { schema?: unknown }).schema === SAVED_SCHEMA && Array.isArray((saved as { jobs?: unknown }).jobs) ? (saved as { jobs: unknown[] }).jobs : [];
+    const now = (this.options.now ?? (() => new Date()))().toISOString();
+    const loaded = new Map<string, Job>();
+    for (const raw of list.slice(-JOB_LIMITS.kept)) {
+      const entry = savedJob(raw);
+      if (!entry || this.jobs.has(entry.view.id)) continue;
+      if (entry.view.status === "running") {
+        Object.assign(entry.view, { status: "error", reason: "console restarted", endedAt: now });
+        entry.lines.push("Console restarted; the job was stopped.");
+      }
+      const bytes = entry.lines.reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+      loaded.set(entry.view.id, { view: entry.view, configPath: "", runsDir: "", before: new Set(), lines: entry.lines, bytes, truncated: entry.truncated, partial: { stdout: "", stderr: "" }, cancelled: false, listeners: new Set() });
+    }
+    if (!loaded.size) return;
+    const current = [...this.jobs];
+    this.jobs.clear();
+    for (const [id, job] of [...loaded, ...current]) this.jobs.set(id, job);
+    this.prune();
+  }
+
+  /** Writes the table now: a temporary file (0600) renamed over jobs.json. Failures are ignored; the table in memory stays right. */
+  private save(): void {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = undefined; }
+    if (!this.file) return;
+    const jobs = [...this.jobs.values()].slice(-JOB_LIMITS.kept).map(job => {
+      const kept = tail(job.lines, JOB_LIMITS.savedLogBytes);
+      return { ...job.view, log: kept.lines, truncated: job.truncated || kept.dropped };
+    });
+    const temp = `${this.file}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
+    try {
+      mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
+      writeFileSync(temp, `${JSON.stringify({ schema: SAVED_SCHEMA, jobs })}\n`, { mode: 0o600, flag: "wx" });
+      renameSync(temp, this.file);
+    } catch { try { rmSync(temp, { force: true }); } catch { /* nothing written */ } }
+  }
+
+  /** Output arrives line by line: save at most once per delay while a job runs. */
+  private saveSoon(): void {
+    if (!this.file || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.save(), JOB_LIMITS.saveDelayMs);
+    this.saveTimer.unref?.();
+  }
 
   list(): JobView[] { return [...this.jobs.values()].map(job => ({ ...job.view })).reverse(); }
   get(id: string): JobDetail | undefined {
@@ -102,8 +175,15 @@ export class RedteamJobs {
   }
   private running(): Job[] { return [...this.jobs.values()].filter(job => job.view.status === "running"); }
 
-  /** Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it. */
-  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean }): JobView {
+  /**
+   * Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it.
+   * `onlyFailed` ("previous" or a run id) and `resume` (a run id) are for kind run only; anything else throws.
+   */
+  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string }): JobView {
+    if ((input.onlyFailed !== undefined || input.resume !== undefined) && input.kind !== "run") throw new Error("onlyFailed and resume are for kind run.");
+    if (input.onlyFailed !== undefined && input.resume !== undefined) throw new Error("onlyFailed and resume are alternatives.");
+    if (input.onlyFailed !== undefined && input.onlyFailed !== ONLY_FAILED_PREVIOUS && !RUN_ID.test(input.onlyFailed)) throw new Error("onlyFailed must be previous or a run id.");
+    if (input.resume !== undefined && !RUN_ID.test(input.resume)) throw new Error("resume must be a run id.");
     const busy = this.running().find(job => job.configPath === input.configPath);
     if (busy) throw new JobBusyError(`${busy.view.config} is already running.`, { ...busy.view });
     if (this.running().length >= JOB_LIMITS.running) throw new JobBusyError(`${JOB_LIMITS.running} jobs are already running.`);
@@ -112,12 +192,14 @@ export class RedteamJobs {
       id: `${now().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${randomBytes(4).toString("hex")}`,
       kind: input.kind, status: "running", config: relative(realpathSync(input.root), input.configPath) || basename(input.configPath),
       startedAt: now().toISOString(), unsafeNoIsolation: input.unsafeNoIsolation,
+      ...(input.onlyFailed !== undefined ? { onlyFailed: input.onlyFailed } : {}), ...(input.resume !== undefined ? { resume: input.resume } : {}),
     };
     const job: Job = { view, configPath: input.configPath, runsDir: input.runsDir, before: runIds(input.runsDir), lines: [], bytes: 0, truncated: false, partial: { stdout: "", stderr: "" }, cancelled: false, listeners: new Set() };
     this.jobs.set(view.id, job);
     this.prune();
     const launch = (this.options.launch ?? cliLaunch)();
-    const args = [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : [])];
+    const args = [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
+      ...(input.onlyFailed !== undefined ? ["--only-failed", input.onlyFailed] : []), ...(input.resume !== undefined ? ["--resume", input.resume] : [])];
     const env = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
     if (!this.options.spawn) this.hookShutdown();
     try {
@@ -127,6 +209,7 @@ export class RedteamJobs {
       this.finish(job, null, null, true);
       return { ...view };
     }
+    this.save();
     for (const stream of ["stdout", "stderr"] as const) {
       const source = job.process[stream]; if (!source) continue;
       const decoder = new StringDecoder("utf8");
@@ -169,7 +252,7 @@ export class RedteamJobs {
     while (rest.length > JOB_LIMITS.lineChars) { parts.push(rest.slice(0, JOB_LIMITS.lineChars)); rest = rest.slice(JOB_LIMITS.lineChars); }
     job.partial[stream] = rest;
     const lines = parts.map(cleanLine);
-    if (lines.length) this.append(job, lines);
+    if (lines.length) { this.append(job, lines); this.saveSoon(); }
   }
 
   private append(job: Job, lines: string[]): void {
@@ -201,6 +284,7 @@ export class RedteamJobs {
     this.emit(job, { type: "end", job: { ...job.view } });
     job.listeners.clear();
     this.prune();
+    this.save();
   }
 
   private emit(job: Job, event: JobEvent): void {
@@ -219,9 +303,39 @@ export class RedteamJobs {
   private hookShutdown(): void {
     if (this.hooked) return;
     this.hooked = true;
-    process.once("exit", () => this.stopAll("SIGKILL"));
+    process.once("exit", () => { this.stopAll("SIGKILL"); this.save(); });
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => this.stopAll("SIGTERM"));
   }
+}
+
+/** A saved job as read back from jobs.json: every field checked, text cleaned again (the file sits in the project folder). */
+function savedJob(raw: unknown): { view: JobView; lines: string[]; truncated: boolean } | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const statuses: readonly string[] = ["running", "passed", "failed", "inconclusive", "error", "cancelled"];
+  if (typeof r["id"] !== "string" || !JOB_ID.test(r["id"]) || (r["kind"] !== "run" && r["kind"] !== "evals") || typeof r["status"] !== "string" || !statuses.includes(r["status"])) return undefined;
+  if (typeof r["config"] !== "string" || !r["config"] || typeof r["startedAt"] !== "string" || !ISO.test(r["startedAt"])) return undefined;
+  const view: JobView = { id: r["id"], kind: r["kind"], status: r["status"] as JobStatus, config: clip(r["config"], 1024), startedAt: r["startedAt"], unsafeNoIsolation: r["unsafeNoIsolation"] === true };
+  if (typeof r["endedAt"] === "string" && ISO.test(r["endedAt"])) view.endedAt = r["endedAt"];
+  if (typeof r["exitCode"] === "number" && Number.isInteger(r["exitCode"])) view.exitCode = r["exitCode"];
+  if (typeof r["runId"] === "string" && RUN_ID.test(r["runId"])) view.runId = r["runId"];
+  if (r["needsUnsafe"] === true) view.needsUnsafe = true;
+  if (typeof r["onlyFailed"] === "string" && (r["onlyFailed"] === ONLY_FAILED_PREVIOUS || RUN_ID.test(r["onlyFailed"]))) view.onlyFailed = r["onlyFailed"];
+  if (typeof r["resume"] === "string" && RUN_ID.test(r["resume"])) view.resume = r["resume"];
+  if (typeof r["reason"] === "string" && r["reason"]) view.reason = cleanLine(r["reason"]).slice(0, 200);
+  const lines = Array.isArray(r["log"]) ? r["log"].filter((line): line is string => typeof line === "string").map(cleanLine) : [];
+  return { view, lines, truncated: r["truncated"] === true };
+}
+
+/** The last lines of a log that fit in `max` bytes; true when lines were dropped. */
+function tail(lines: readonly string[], max: number): { lines: string[]; dropped: boolean } {
+  const out: string[] = []; let bytes = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const size = Buffer.byteLength(lines[i]!) + 1;
+    if (bytes + size > max) return { lines: out.reverse(), dropped: true };
+    out.push(lines[i]!); bytes += size;
+  }
+  return { lines: out.reverse(), dropped: false };
 }
 
 /** A config the jobs may start: a regular .yaml or .yml file. Returns why not, or undefined when it may. */

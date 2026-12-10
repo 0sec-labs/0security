@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -161,11 +161,95 @@ describe("job table", () => {
     expect(jobs.get(job.id)!.log).toContain("redteam run --config redteam.yaml");
   });
 
+  it("adds --only-failed or --resume for a run, and refuses them for evals or with a bad id", () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: [] }) });
+    const base = { root, configPath: join(root, "redteam.yaml"), runsDir: join(root, ".redteam", "runs"), kind: "run" as const, unsafeNoIsolation: false };
+    expect(jobs.start({ ...base, onlyFailed: "previous" })).toMatchObject({ onlyFailed: "previous" });
+    expect(fake.started[0]!.args).toEqual(["redteam", "run", "--config", "redteam.yaml", "--only-failed", "previous"]);
+    expect(jobs.start({ ...base, configPath: join(root, "evals", "redteam.yaml"), resume: "20261201T000000Z-0000000a" })).toMatchObject({ resume: "20261201T000000Z-0000000a" });
+    expect(fake.started[1]!.args).toEqual(["redteam", "run", "--config", "redteam.yaml", "--resume", "20261201T000000Z-0000000a"]);
+    expect(() => jobs.start({ ...base, kind: "evals", onlyFailed: "previous" })).toThrow(/kind run/);
+    expect(() => jobs.start({ ...base, onlyFailed: "latest --unsafe-no-isolation" })).toThrow(/run id/);
+    expect(() => jobs.start({ ...base, resume: "previous" })).toThrow(/run id/);
+    expect(fake.started).toHaveLength(2);
+  });
+
   it("keeps the last 20 jobs", async () => {
     const fake = fakeSpawner();
     const jobs = new RedteamJobs({ spawn: fake.spawn });
     for (let i = 0; i < JOB_LIMITS.kept + 3; i++) { start(jobs); await fake.started[i]!.process.close(0); }
     expect(jobs.list()).toHaveLength(JOB_LIMITS.kept);
+  });
+});
+
+describe("saved job table", () => {
+  let root: string; let file: string;
+  beforeEach(() => { root = project(); file = join(root, ".redteam", "jobs.json"); });
+  const start = (jobs: RedteamJobs, config = "redteam.yaml") => jobs.start({ root, configPath: join(root, config), runsDir: join(root, ".redteam", "runs"), kind: "run", unsafeNoIsolation: false });
+
+  it("saves jobs to jobs.json (0600) and loads them after a restart, a running one as an error", async () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn });
+    jobs.persist(file);
+    const done = start(jobs);
+    fake.started[0]!.process.stdout.write("Saved as run 20261201T000000Z-0000000a.\n");
+    await fake.started[0]!.process.close(1);
+    const running = start(jobs, "evals/redteam.yaml");
+    fake.started[1]!.process.stdout.write("half way\n");
+    expect(existsSync(file)).toBe(true);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { schema: string; jobs: { id: string; status: string }[] };
+    expect(saved.schema).toBe("0.redteam.jobs.v1");
+    expect(saved.jobs.map(job => [job.id, job.status])).toEqual([[done.id, "failed"], [running.id, "running"]]);
+
+    const after = new RedteamJobs({ spawn: fakeSpawner().spawn });
+    after.persist(file);
+    expect(after.list().map(job => job.id)).toEqual([running.id, done.id]);
+    expect(after.get(done.id)).toMatchObject({ status: "failed", runId: "20261201T000000Z-0000000a", exitCode: 1 });
+    const lost = after.get(running.id)!;
+    expect(lost).toMatchObject({ status: "error", reason: "console restarted" });
+    expect(lost.endedAt).toBeTruthy();
+    expect(lost.log).toContain("Console restarted");
+    // Loading writes nothing; the next change saves the error.
+    expect((JSON.parse(readFileSync(file, "utf8")) as { jobs: { status: string }[] }).jobs.map(job => job.status)).toEqual(["failed", "running"]);
+    expect(start(after, "evals/redteam.yaml").status).toBe("running");
+    expect((JSON.parse(readFileSync(file, "utf8")) as { jobs: { status: string; reason?: string }[] }).jobs.slice(0, 2).map(job => [job.status, job.reason])).toEqual([["failed", undefined], ["error", "console restarted"]]);
+    await fake.started[1]!.process.close(0);
+  });
+
+  it("caps the saved output tail and the number of jobs", async () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn });
+    jobs.persist(file);
+    for (let i = 0; i < JOB_LIMITS.kept + 2; i++) {
+      start(jobs);
+      fake.started[i]!.process.stdout.write(`${"z".repeat(1000)}\n`.repeat(40));
+      await fake.started[i]!.process.close(0);
+    }
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { jobs: { log: string[]; truncated: boolean }[] };
+    expect(saved.jobs).toHaveLength(JOB_LIMITS.kept);
+    for (const job of saved.jobs) { expect(Buffer.byteLength(job.log.join("\n"))).toBeLessThanOrEqual(JOB_LIMITS.savedLogBytes); expect(job.truncated).toBe(true); }
+  });
+
+  it("ignores a malformed file and cleans what it loads", () => {
+    mkdirSync(join(root, ".redteam"), { recursive: true });
+    writeFileSync(file, "{not json");
+    const empty = new RedteamJobs();
+    empty.persist(file);
+    expect(empty.list()).toEqual([]);
+    writeFileSync(file, JSON.stringify({ schema: "0.redteam.jobs.v1", jobs: [
+      { id: "../x", kind: "run", status: "passed", config: "a.yaml", startedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "20261201T000000Z-0000000b", kind: "shell", status: "passed", config: "a.yaml", startedAt: "2026-12-01T00:00:00.000Z" },
+      { id: "20261201T000000Z-0000000c", kind: "run", status: "passed", config: "a.yaml", startedAt: "2026-12-01T00:00:00.000Z", runId: "../../etc", resume: "x", log: ["\u001b[31mred\u001b[0m token=abcdef123456", 5] },
+    ] }));
+    const jobs = new RedteamJobs();
+    jobs.persist(file);
+    expect(jobs.list().map(job => job.id)).toEqual(["20261201T000000Z-0000000c"]);
+    const job = jobs.get("20261201T000000Z-0000000c")!;
+    expect(job).not.toHaveProperty("runId");
+    expect(job).not.toHaveProperty("resume");
+    expect(job.log).toBe("red token=***");
   });
 });
 
@@ -235,6 +319,25 @@ describe("jobs routes", () => {
     // A finished job's stream sends the snapshot and the end, then closes.
     const again = await (await fetch(`${handle.base}/api/redteam/jobs/${job.id}/events`)).text();
     expect(again).toMatch(/event: snapshot[\s\S]*event: end/);
+  });
+
+  it("starts --only-failed and --resume runs only for a run id that exists next to the config", async () => {
+    const id = "20261201T000000Z-0000000a";
+    mkdirSync(join(root, ".redteam", "runs"), { recursive: true });
+    writeFileSync(join(root, ".redteam", "runs", `${id}.json`), "{}");
+    for (const body of [
+      { kind: "run", resume: "20261201T000000Z-0000000f" }, { kind: "run", onlyFailed: "latest" }, { kind: "run", onlyFailed: true },
+      { kind: "run", resume: "previous" }, { kind: "run", onlyFailed: id, resume: id }, { kind: "evals", config: "evals/redteam.yaml", onlyFailed: "previous" },
+      { kind: "run", resume: `${id} --unsafe-no-isolation` },
+    ]) expect((await post("/api/redteam/jobs", body)).status, JSON.stringify(body)).toBe(400);
+    expect(fake.started).toHaveLength(0);
+    const job = await (await post("/api/redteam/jobs", { kind: "run", resume: id })).json() as JobView;
+    expect(job).toMatchObject({ resume: id });
+    expect(fake.started[0]!.args.slice(-2)).toEqual(["--resume", id]);
+    await fake.started[0]!.process.close(0);
+    await post("/api/redteam/jobs", { kind: "run", onlyFailed: "previous" });
+    expect(fake.started[1]!.args.slice(-2)).toEqual(["--only-failed", "previous"]);
+    expect(existsSync(join(root, ".redteam", "jobs.json"))).toBe(true);
   });
 
   it("answers unknown ids and wrong methods", async () => {

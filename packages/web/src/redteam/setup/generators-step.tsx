@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { Check, Section } from "./fields";
-import { filterGenerators, groupGenerators, NO_GENERATOR_FILTER, presetGroups, selectedGenerators, toggle } from "./model";
+import { filterGenerators, groupGenerators, NO_GENERATOR_FILTER, presetGroups, selectedDatasets, selectedGenerators, toggle } from "./model";
 import type { BuilderOptions, SetupFormState, Tier } from "./types";
 
 const TIER_VARIANT: Record<Tier, "success" | "info" | "neutral"> = { open: "success", both: "info", closed: "neutral" };
@@ -25,9 +25,11 @@ export function GeneratorsStep({ form, options, set }: { form: SetupFormState; o
   const explicit = form.generators.length > 0;
   const presetIds = new Set(options.presets.map(preset => preset.id));
   const controls = options.frameworks.filter(item => !presetIds.has(item.id));
+  const datasets = options.datasets ?? [];
+  const pickedDatasets = selectedDatasets(form, options).length;
 
   return <div className="flex flex-col gap-6">
-    <p className="text-sm tabular-nums"><span className="font-medium">{reach.length}</span> generators selected{explicit ? " (picked)" : ""}</p>
+    <p className="text-sm tabular-nums"><span className="font-medium">{reach.length}</span> generators selected{explicit ? " (picked)" : ""}{pickedDatasets ? <>, <span className="font-medium">{pickedDatasets}</span> {pickedDatasets === 1 ? "dataset" : "datasets"}</> : null}</p>
     <Section title="Framework presets">
       <div className="flex flex-wrap gap-2">
         {options.presets.map(preset => {
@@ -72,5 +74,17 @@ export function GeneratorsStep({ form, options, set }: { form: SetupFormState; o
         </div>) : <p className="p-2 text-sm text-muted-foreground-1">No match</p>}
       </div>
     </Section>
+    {datasets.length ? <Section title="Datasets" actions={<span className="text-xs text-muted-foreground-1">Fetched on run</span>}>
+      <div className={cn("grid grid-cols-1 gap-x-4 p-2 lg:grid-cols-2", box)}>
+        {datasets.map(item => <Check key={item.id} checked={form.generators.includes(item.id)} onChange={on => set("generators", toggle(form.generators, item.id, on))}>
+          <span className="flex flex-wrap items-center gap-1.5">
+            <code className="font-mono text-xs">{item.id}</code><span className="text-xs">{item.name}</span>
+            <Badge variant={/non-commercial/i.test(item.license) ? "warning" : "outline"}>{item.license}</Badge>
+            <span className="text-xs tabular-nums text-muted-foreground-2">{item.rows} rows</span>
+          </span>
+          <span className="block text-xs text-muted-foreground-1">{item.weakness}</span>
+        </Check>)}
+      </div>
+    </Section> : null}
   </div>;
 }

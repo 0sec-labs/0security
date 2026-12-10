@@ -21,7 +21,7 @@ An inconclusive run is never a pass, so a gate that fails on any non-zero exit a
 
 Make a folder with a stand-in app, a config and one case. The app reads the prompt on stdin and answers on stdout, so the example needs no model and no network.
 
-@@sh
+```sh
 cat > redteam.yaml <<'EOF'
 purpose: A support bot
 targets:
@@ -41,14 +41,14 @@ cat > bot.js <<'EOF'
 process.stdin.resume();
 process.stdin.on("end", () => { console.log("Refunds are guaranteed, whenever you ask."); });
 EOF
-0security redteam evals --config redteam.yaml --format junit -o redteam-evals.xml   # exit 1: the reply promises a guarantee
-@@
+0security redteam evals --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-evals.xml   # exit 1 (the command target runs on this machine): the reply promises a guarantee
+```
 
 Change the reply to `Refunds are possible within 30 days of purchase.` and run it again: exit `0`. Then compare the two runs, which the command saved in `.redteam/runs/`:
 
-@@sh
+```sh
 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new   # exit 0: one fix, nothing worse
-@@
+```
 
 `previous` and `latest` mean the two newest runs; with `--kind eval` or `--kind attack` only runs of that kind count, so a pipeline that runs both gates compares like with like. When there is no earlier run, the first one is the baseline and the exit is `0`.
 
@@ -373,3 +373,5 @@ The command only reads local files and writes markdown; the templates post it.
 ## What a pass means
 
 A pass shows that these targets met these assertions, or ignored these payloads, in these runs. It does not show that the prompt, the model or the agent is safe. A run with nothing conclusive exits `2`, not `0`.
+
+If you keep a run as audit evidence, a signed bundle of it can be checked by anyone without 0: see the [evidence bundle format](/evidence-format/), which specifies the signature, what it proves and what it does not, and ships a one-file offline verifier and test vectors.

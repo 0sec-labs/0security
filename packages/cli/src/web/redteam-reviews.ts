@@ -9,6 +9,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseResults, resultsToFindings, type RedteamResults } from "@0/engine";
+import { osecDB } from "@0/engine/storage";
 import { clip, RUN_ID, type Row, type RunView, type Verdict } from "./redteam-store.js";
 
 export const REVIEW_SCHEMA = "0.redteam.reviews.v1";
@@ -156,6 +157,7 @@ export function selectForFindings(run: RunView, file: ReviewFile, keys: string[]
   for (const key of new Set(wanted)) {
     const row = byKey.get(key); const review = file.reviews[key];
     if (!row) skipped.push({ key, reason: "not a result of this run" });
+    else if (review?.finding) skipped.push({ key, reason: "already in Findings" });
     else if (review?.status === "false_positive") skipped.push({ key, reason: "marked false positive" });
     else if (effectiveVerdict(row, review) !== "fail") skipped.push({ key, reason: "not failing" });
     else rows.push(row);
@@ -171,6 +173,27 @@ const reviewNote = (review: Review | undefined): string => {
   return `\n\n${lines.join("\n")}`;
 };
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 32);
+
+type Prepared = Parameters<osecDB["importCiReport"]>[0];
+/**
+ * The import's identity from the run and the sent keys, not from the SARIF text: the text carries triage notes and comments, so a
+ * re-send after a new comment would otherwise land as a new scan with duplicate findings. The same run and keys always give the
+ * same scan id, so the database answers `alreadyImported` instead (selectForFindings also skips keys already sent).
+ */
+export function stableImport(prepared: Prepared, runId: string, keys: readonly string[]): Prepared {
+  const digest = createHash("sha256").update(`0 redteam\n${runId}\n${[...new Set(keys)].sort().join("\n")}`).digest("hex");
+  const scanId = `sarif-${digest}`; const old = prepared.scanId;
+  const rename = (value: string | undefined) => (value?.startsWith(old) ? `${scanId}${value.slice(old.length)}` : value);
+  return { ...prepared, scanId, provenance: { ...prepared.provenance, digest }, findings: prepared.findings.map(f => ({ ...f, id: rename(f.id)!, fingerprint: rename(f.fingerprint)! })) };
+}
+
+/** Imports the SARIF into the findings database under the stable identity. */
+export async function importFindings(sarif: string, dbPath: string, runId: string, keys: readonly string[]): Promise<{ scanId: string; findings: number; alreadyImported: boolean }> {
+  const { prepareSarifImport } = await import("../report-import.js");
+  const prepared = stableImport(prepareSarifImport(sarif, { tool: "0 redteam", sourceFile: `redteam-${runId}.json` }), runId, keys);
+  const db = new osecDB(dbPath);
+  try { return { ...db.importCiReport(prepared), findings: prepared.findings.length }; } finally { db.close(); }
+}
 
 /** CWE-1427, improper neutralization of input used for LLM prompting: files a red team result under prompt injection, not by words in its id. */
 const LLM_CWE = "CWE-1427";

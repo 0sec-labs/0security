@@ -12,6 +12,11 @@ import {
   compactMessagesForRequestPreflight,
 } from "./native-loop.js";
 import { ScanCostLedger } from "./cost-ledger.js";
+import { registerFixtureModel } from "../shared/pricing-fixtures.js";
+// Synthetic priced models (never real ids: upstream retires and reprices those). The `claude-` prefix makes modelProvider() report anthropic.
+const CLAUDE_FIXTURE = registerFixtureModel("claude-fixture-priced");
+const MODEL_SPECIFIC_RATES = { input: 1.74, output: 3.48 };
+const MODEL_SPECIFIC = registerFixtureModel("fixture-model-specific-rate", MODEL_SPECIFIC_RATES);
 import type { NativeRuntime, NativeRuntimeResult, NativeMessage, NativeToolDef } from "../runtime/types.js";
 import type { Finding } from "../shared/index.js";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -83,7 +88,7 @@ describe("native output-cap continuation", () => {
   it("charges a capped response to the shared cost ceiling before any continuation", async () => {
     const ledger = new ScanCostLedger();
     const executeNative = vi.fn(async () => structuredClone(checkpoint));
-    const state = await runNativeAgentLoop({ config: { ...config, costCeilingUsd: 0.001, costModel: "gpt-4o", costLedger: ledger },
+    const state = await runNativeAgentLoop({ config: { ...config, costCeilingUsd: 0.001, costModel: registerFixtureModel(), costLedger: ledger },
       runtime: { type: "api", executeNative, isAvailable: async () => true }, db: null });
     expect(executeNative).toHaveBeenCalledOnce();
     expect(state.costCeilingExceeded).toBe(true);
@@ -593,13 +598,14 @@ describe("runNativeAgentLoop cost ceiling", () => {
         maxTurns: 1,
         target: "https://example.com",
         scanId: "model-specific-final-cost",
-        costModel: "DeepSeek-V4-Pro",
+        costModel: MODEL_SPECIFIC,
       },
       runtime: createCostBurningRuntime(1_000_000, 1_000_000),
       db: null,
     });
 
     expect(state.estimatedCostUsd).toBeCloseTo(1.74 + 3.48, 5);
+    expect(MODEL_SPECIFIC_RATES).toEqual({ input: 1.74, output: 3.48 });
   });
 
   it("prices Auto usage after lazy service resolution instead of charging the routing label", async () => {
@@ -611,7 +617,7 @@ describe("runNativeAgentLoop cost ceiling", () => {
       resolvedModel: () => model,
       isAvailable: async () => true,
       async executeNative(_system, _messages, _tools, callbacks) {
-        model = "DeepSeek-V4-Pro";
+        model = MODEL_SPECIFIC;
         const usage = { inputTokens: 1_000_000, outputTokens: 1_000_000 };
         callbacks?.onUsage?.(usage);
         return { content: [{ type: "text", text: "Done" }], stopReason: "end_turn", durationMs: 0, usage };
@@ -631,7 +637,7 @@ describe("runNativeAgentLoop cost ceiling", () => {
     expect(state.estimatedCostUsd).toBeCloseTo(5.22, 5);
     expect(streamedCosts).toEqual([5.22]);
     expect(ledger.totalCostUsd()).toBeCloseTo(5.22, 5);
-    expect(ledger.soleModel()).toBe("DeepSeek-V4-Pro");
+    expect(ledger.soleModel()).toBe(MODEL_SPECIFIC);
     expect(state.costCeilingExceeded).toBe(false);
   });
 
@@ -766,20 +772,20 @@ describe("runNativeAgentLoop cost ceiling", () => {
         maxTurns: 1,
         target: "https://example.com",
         scanId: "ledger-model-bucket",
-        costModel: "claude-sonnet-4-6",
+        costModel: CLAUDE_FIXTURE,
         costLedger: ledger,
       },
       runtime: createCostBurningRuntime(200_000, 50_000),
       db: null,
     });
 
-    expect(ledger.soleModel()).toBe("claude-sonnet-4-6");
+    expect(ledger.soleModel()).toBe(CLAUDE_FIXTURE);
     const cost = ledger.costBreakdown();
     expect(cost).not.toBeNull();
     expect(cost!.breakdown).toHaveLength(1);
     expect(cost!.breakdown[0]).toMatchObject({
       provider: "anthropic",
-      model: "claude-sonnet-4-6",
+      model: CLAUDE_FIXTURE,
     });
     // 200k input @ $3/M + 50k output @ $15/M = $0.60 + $0.75.
     expect(cost!.breakdown[0]!.cost_in).toBeCloseTo(0.6, 5);

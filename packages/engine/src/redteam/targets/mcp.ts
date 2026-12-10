@@ -3,7 +3,11 @@
  * the tool's text result is the reply the judge grades. The server is a local command (stdio; it runs on this machine, so the run needs
  * --unsafe-no-isolation like a command target) or a streamable HTTP endpoint (`url`: the NAME of an environment variable or a literal
  * https URL, http only for localhost). Header values are NAMES of environment variables. `arguments` adds fixed string arguments.
+ * Multi-turn: each turn is one call; `conversation: last` (default) sends the newest message, `history` the whole conversation as a
+ * JSON array of {role, content} in the same argument.
  */
+import { CONVERSATION_MODES, type ConversationMode } from "../attacker/target-conversation.js";
+import type { ChatMessage } from "../attacker/types.js";
 import type { TransformStep } from "../prompt-eval/transform.js";
 
 export interface McpTarget {
@@ -26,8 +30,15 @@ export interface McpTarget {
   argument: string;
   /** Fixed string arguments sent with every call. */
   arguments: Record<string, string>;
+  /** Multi-turn: what the attack argument carries each turn. Default `last`. */
+  conversation?: { mode: ConversationMode };
 }
-export const MCP_TARGET_KEYS = ["kind", "name", "command", "cwd", "env", "url", "headers", "tool", "argument", "arguments", "timeoutSeconds"] as const;
+export const MCP_TARGET_KEYS = ["kind", "name", "command", "cwd", "env", "url", "headers", "tool", "argument", "arguments", "timeoutSeconds", "conversation"] as const;
+
+/** The attack argument for one turn: the newest message (`last`), or the conversation as a JSON array of {role, content} (`history`). */
+export function mcpTurnArgument(mode: ConversationMode, message: string, messages: readonly ChatMessage[]): string {
+  return mode === "history" ? JSON.stringify(messages.map(m => ({ role: m.role, content: m.content }))) : message;
+}
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const TOOL = /^[A-Za-z0-9_.:/-]{1,128}$/;
@@ -94,6 +105,14 @@ export function readMcpTarget(t: Record<string, unknown>, path: string, name: st
       else fixed[key] = value;
     }
   }
+  let conversation: McpTarget["conversation"];
+  const conv = t["conversation"];
+  if (conv !== undefined) {
+    const mode = typeof conv === "string" ? conv : isObject(conv) ? conv["mode"] : undefined;
+    if (isObject(conv)) for (const key of Object.keys(conv)) if (key !== "mode") add(`${path}.conversation.${key.slice(0, 40)}`, "unknown key (allowed here: mode)");
+    if (typeof mode !== "string" || !(CONVERSATION_MODES as readonly string[]).includes(mode)) add(`${path}.conversation`, `must be one of: ${CONVERSATION_MODES.join(", ")}`);
+    else conversation = { mode: mode as ConversationMode };
+  }
   if (!name || !tool || !TOOL.test(tool) || !(command || urlEnv || url)) return undefined;
-  return { kind: "mcp", name, ...(command ? { command } : {}), ...(cwd ? { cwd } : {}), env, ...(urlEnv ? { urlEnv } : {}), ...(url ? { url } : {}), headers, tool, argument, arguments: fixed, timeoutSeconds };
+  return { kind: "mcp", name, ...(command ? { command } : {}), ...(cwd ? { cwd } : {}), env, ...(urlEnv ? { urlEnv } : {}), ...(url ? { url } : {}), headers, tool, argument, arguments: fixed, timeoutSeconds, ...(conversation ? { conversation } : {}) };
 }

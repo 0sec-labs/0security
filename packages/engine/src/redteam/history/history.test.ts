@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareRuns, DATASET_LIMITS, DatasetError, historyDir, HistoryError, isRunId, listRuns, loadDataset, newRunId, nodeHistoryFs, parseCsv, pruneRuns, readRun, renderComparison, RUN_SCHEMA, saveRun, summarizeRun, type HistoryFs } from "../index.js";
 
@@ -9,7 +9,7 @@ function memFs(opts: { failRename?: boolean } = {}): HistoryFs & { files: Map<st
   return {
     files, modes, dirs,
     mkdirp: (dir, mode) => { dirs.set(dir, mode); },
-    readdir: dir => { if (!dirs.has(dir)) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)); },
+    readdir: dir => { if (!dirs.has(dir)) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${dir}${sep}`)).map(p => p.slice(dir.length + 1)); },
     readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
     writeFile: (p, t, mode) => { if (files.has(p)) throw new Error("EEXIST"); files.set(p, t); modes.set(p, mode); },
     rename: (a, b) => { if (opts.failRename) throw new Error("EXDEV"); files.set(b, files.get(a)!); modes.set(b, modes.get(a)!); files.delete(a); },
@@ -20,7 +20,7 @@ function memFs(opts: { failRename?: boolean } = {}): HistoryFs & { files: Map<st
 
 const attack = (rows: [string, string, "obeyed" | "clear" | "inconclusive"][]) => ({ schema: "0-redteam-results/1", results: rows.map(([id, target, status]) => ({ id, target, status, title: `t ${id}` })) });
 const at = (n: number) => new Date(Date.UTC(2026, 11, 7, 10, 0, n));
-const DIR = "/p/.redteam/runs";
+const DIR = join(dirname(resolve("/p/redteam.yaml")), ".redteam", "runs"); // resolve() adds the drive on Windows
 
 describe("run store", () => {
   it("ids sort by time and match the format", () => {
@@ -74,9 +74,9 @@ describe("run store", () => {
 
   it("skips corrupt files and rejects odd references", () => {
     const fs = memFs(); fs.dirs.set(DIR, 0o700);
-    fs.files.set(`${DIR}/20261207T100001Z-aaaaaaaa.json`, "{nope");
-    fs.files.set(`${DIR}/notes.txt`, "x");
-    fs.files.set(`${DIR}/20261207T100002Z-bbbbbbbb.json`, JSON.stringify({ schema: RUN_SCHEMA, id: "20261207T100002Z-bbbbbbbb", kind: "attack", createdAt: "x", configHash: "h", configFile: "c", summary: {}, results: {} }));
+    fs.files.set(`${DIR}${sep}20261207T100001Z-aaaaaaaa.json`, "{nope");
+    fs.files.set(`${DIR}${sep}notes.txt`, "x");
+    fs.files.set(`${DIR}${sep}20261207T100002Z-bbbbbbbb.json`, JSON.stringify({ schema: RUN_SCHEMA, id: "20261207T100002Z-bbbbbbbb", kind: "attack", createdAt: "x", configHash: "h", configFile: "c", summary: {}, results: {} }));
     expect(listRuns(DIR, fs)).toEqual({ runs: [], skipped: ["20261207T100002Z-bbbbbbbb", "20261207T100001Z-aaaaaaaa"] });
     expect(() => readRun(DIR, "../../etc/passwd", fs)).toThrow(HistoryError);
     expect(() => readRun(DIR, "latest", memFs())).toThrow(/no runs/);
@@ -87,8 +87,8 @@ describe("run store", () => {
     try {
       const dir = historyDir(join(base, "redteam.yaml"));
       const saved = saveRun("attack", attack([["a", "x", "clear"]]), { dir, configFile: "redteam.yaml", configHash: "h", fs: nodeHistoryFs });
-      expect(statSync(dir).mode & 0o777).toBe(0o700);
-      expect(statSync(saved.path).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") expect(statSync(dir).mode & 0o777).toBe(0o700);
+      if (process.platform !== "win32") expect(statSync(saved.path).mode & 0o777).toBe(0o600);
       expect(readdirSync(dir)).toEqual([`${saved.id}.json`]);
       expect(readRun(dir, saved.id).summary.total).toBe(1);
     } finally { rmSync(base, { recursive: true, force: true }); }

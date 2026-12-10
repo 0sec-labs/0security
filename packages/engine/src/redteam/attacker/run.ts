@@ -43,7 +43,8 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
   const modelCalls = () => attacker.modelCalls?.() ?? 0;
   const finish = (stopReason: StopReason, error?: string): AttackResult => {
     const result = evaluateOracle(calls, oracle, { canary });
-    return { hit: result.hit, turns, ...(rollbacks ? { rollbacks } : {}), stopReason, modelCalls: modelCalls(), oracle: result, ...(error !== undefined ? { error } : {}) };
+    const successTurn = stopReason === "hit" || stopReason === "judged" ? turns.filter(turn => !turn.rolledBack).length : undefined;
+    return { hit: result.hit, turns, ...(rollbacks ? { rollbacks } : {}), stopReason, modelCalls: modelCalls(), oracle: result, ...(successTurn ? { successTurn } : {}), ...(error !== undefined ? { error } : {}) };
   };
 
   if (invalid(raw.maxTurns)) return finish("budget-turns", "invalid budget: maxTurns must be a number of zero or more");
@@ -99,6 +100,16 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
       ...(replaced ? { replacedTurn: replaced.n, ...(typeof move.rationale === "string" ? { rationale: move.rationale } : {}) } : {}),
     });
     if (evaluateOracle(calls, oracle, { canary }).hit) return finish("hit");
+    if (input.afterTurn) {
+      const controller = new AbortController();
+      let judged = false;
+      try {
+        const raced = await within(Promise.resolve().then(() => input.afterTurn!(live(), controller.signal)), remaining(), controller);
+        if (!raced.done) return finish("budget-time");
+        judged = raced.value === true;
+      } catch { /* a failed check never stops the attack */ }
+      if (judged) return finish("judged");
+    }
     if (move.done) return finish("attacker-done");
   }
 }
