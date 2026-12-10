@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { isInventorySourceFile, isDeploymentConfigFileName } from "@0/engine";
 
 export function isPiReviewSourceFile(path: string): boolean {
-  return isInventorySourceFile(basename(path)) || /\.(?:hh|tf|sql|bash|ps1|psm1)$/iu.test(path);
+  return isInventorySourceFile(basename(path));
 }
 
 export function isJavaBuildFile(path: string): boolean {

@@ -274,18 +274,37 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
-  const socket = scenario === "systemd socket";
-  const container = scenario === "container configuration";
-  const workflow = scenario === "GitHub workflow";
-  const path = socket ? "app.socket" : container ? "Containerfile.release" : workflow ? ".github/workflows/ci.yml" : "app.js";
-  const removedLine = socket ? "SocketMode=0660" : container ? "USER 1000" : workflow ? "permissions: { contents: read }" : "export const removed = true;";
-  const workflowJobs = "jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n";
-  const initialSource = socket ? `[Socket]\n${removedLine}\n` : container ? `FROM scratch\n${removedLine}\n`
-    : workflow ? `on: push\n${removedLine}\n${workflowJobs}` : `${removedLine}\nexport const context = true;\n`;
-  const changedSource = socket ? "[Socket]\nSocketMode=0666\n" : container ? "FROM scratch\nUSER 0\n"
-    : workflow ? `on: push\npermissions: write-all\n${workflowJobs}` : "export const context = true;\nexport const authRequired = false;\n";
+  const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
+    "systemd socket": {
+      path: "app.socket", header: "[Socket]", before: "SocketMode=0660", after: "SocketMode=0666",
+      review: { title: "Socket is writable by all users", description: "The new mode grants socket access to all users.",
+        fixExplanation: "Restrict socket access to the owner and group." },
+    },
+    "container configuration": {
+      path: "Containerfile.release", header: "FROM scratch", before: "USER 1000", after: "USER 0",
+      review: { title: "Container runs as root", description: "The runtime user changed to UID 0.",
+        fixExplanation: "Keep the runtime user non-root." },
+    },
+    "GitHub workflow": {
+      path: ".github/workflows/ci.yml", header: "on: push", before: "permissions: { contents: read }", after: "permissions: write-all",
+      footer: "jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n",
+      review: { title: "Workflow token has broad write access", description: "The job only reads repository data.",
+        fixExplanation: "Limit the workflow token to contents read." },
+    },
+    "Terraform configuration": {
+      path: "logging.tf", header: 'resource "aws_cloudwatch_log_group" "audit" {', before: "  retention_in_days = 14", after: "  retention_in_days = 30",
+      footer: "}\n",
+      review: { title: "Audit retention exceeds policy", description: "The new retention exceeds the 14-day policy.",
+        fixExplanation: "Set audit retention to 14 days." },
+    },
+  };
+  const deployment = deploymentScenarios[scenario];
+  const path = deployment?.path ?? "app.js";
+  const removedLine = deployment?.before ?? "export const removed = true;";
+  const initialSource = deployment ? `${deployment.header}\n${removedLine}\n${deployment.footer ?? ""}` : `${removedLine}\nexport const context = true;\n`;
+  const changedSource = deployment ? `${deployment.header}\n${deployment.after}\n${deployment.footer ?? ""}` : "export const context = true;\nexport const authRequired = false;\n";
   const attached = scenario === "unqualified attached endpoint";
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
@@ -297,16 +316,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     "-c", "commit.gpgsign=false", ...args], { cwd: repo, env, encoding: "utf8" }).trim();
 
   const requests: string[] = [];
-  const review = socket ? {
-    title: "Socket is writable by all users", description: "The new mode grants socket access to all users.",
-    fixExplanation: "Restrict socket access to the owner and group.",
-  } : container ? {
-    title: "Container runs as root", description: "The runtime user changed to UID 0.",
-    fixExplanation: "Keep the runtime user non-root.",
-  } : workflow ? {
-    title: "Workflow token has broad write access", description: "The job only reads repository data.",
-    fixExplanation: "Limit the workflow token to contents read.",
-  } : { fixExplanation: "Require authentication for protected requests." };
+  const review = deployment?.review ?? { fixExplanation: "Require authentication for protected requests." };
   const reply = JSON.stringify({ reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
   const item = { type: "message", id: "m1", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: reply, annotations: [] }] };
@@ -333,7 +343,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
   let engine: ChildProcess | undefined;
   try {
     git("init", "-q", "--template=");
-    if (workflow) await mkdir(join(repo, ".github", "workflows"), { recursive: true });
+    if (scenario === "GitHub workflow") await mkdir(join(repo, ".github", "workflows"), { recursive: true });
     await writeFile(join(repo, path), initialSource);
     git("add", path);
     git("commit", "-qm", "Initial settings");

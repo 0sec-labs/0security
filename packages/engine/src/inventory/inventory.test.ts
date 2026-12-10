@@ -215,6 +215,13 @@ describe("a change cannot hide its own files from review", () => {
     expect(summary.skipped.changedNotReviewed).toBeUndefined();
   });
 
+  it.each(["retention.tf", "migration.sql", "check.hh", "configure.bash", "setup.ps1", "setup.PSM1"])("includes %s for diff-scoped review", path => {
+    const root = tree({ [path]: "retention = 14\n" });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
   it("includes changed GitHub Actions workflows by their repository-relative path", () => {
     const path = ".github/workflows/ci.yml";
     const root = tree({ [path]: "on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n", "other/ci.yml": "on: push\n" });
