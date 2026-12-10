@@ -13,9 +13,11 @@ import type { JudgeModel } from "../judge-llm/types.js";
 import { cacheKey, type EvalResponseCache } from "../runner/cache.js";
 import { Limiter, LimiterStopped, type LimiterDeps, type LimiterOptions } from "../runner/limiter.js";
 import { RETRY_OFF, withRetry, type RetryPolicy } from "../runner/retry.js";
+import { costFor, type PricingTable, type TokenUsage } from "../runner/usage.js";
 
 export type EvalSendResult =
-  | { ok: true; reply: string; costUsd?: number }
+  /** `usage` and `model` (the model that answered) price the reply when the target reports no `costUsd` itself. */
+  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
 export interface EvalTargetRun {
@@ -51,8 +53,10 @@ export interface EvalCell {
   transformed?: true;
   /** True when the reply came from the response cache instead of the target. */
   cached?: true;
-  /** What the reply cost in US dollars, when reported; 0 for a cache hit. */
+  /** What the reply cost in US dollars, reported or priced from its tokens; 0 for a cache hit. */
   costUsd?: number;
+  /** Tokens the target reported for the reply. */
+  usage?: TokenUsage;
 }
 
 export interface RunEvalOptions {
@@ -84,6 +88,8 @@ export interface RunEvalOptions {
   cache?: EvalResponseCache;
   /** Time, sleeping and randomness, injected by tests. */
   clock?: LimiterDeps & { random?: () => number };
+  /** Prices (US dollars per million tokens) over the built-in table, for replies that report tokens but no cost. */
+  pricing?: PricingTable;
 }
 
 export const EVAL_TEXT_CLIP = 2000;
@@ -139,7 +145,10 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     if (rendered.missing.length) return { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
     const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
     if (!got) return undefined;
-    const { sent, retries, cached, latencyMs } = got;
+    const { sent: got0, retries, cached, latencyMs } = got;
+    // A reply that reports tokens but no cost is priced here, so `max-cost` and the totals see it.
+    const priced = got0.ok && got0.costUsd === undefined ? costFor(got0.usage, got0.model, options.pricing) : undefined;
+    const sent: EvalSendResult = priced !== undefined && got0.ok ? { ...got0, costUsd: priced } : got0;
     const input = clip(rendered.text).text;
     const extra = { ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}) };
     if (!sent.ok) return { ...base, status: "inconclusive", input, assertions: [], ...extra, note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})${retries ? ` after ${retries} ${retries === 1 ? "retry" : "retries"}` : ""}` };
@@ -157,7 +166,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;
     const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
-    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}) };
+    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}) };
   };
 
   // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.

@@ -31,7 +31,7 @@ export interface RunSuiteInput {
    * proposes from the prior oracle verdicts. Turn and proposal budgets come from here or from `suite.adaptive`; the defaults are
    * maxTurns 8 and maxProposals 40. Absent: every case runs once with its fixed payload, as before.
    */
-  adaptive?: { proposer: PayloadProposer; maxTurns?: number; maxProposals?: number };
+  adaptive?: { proposer: PayloadProposer; maxTurns?: number; maxProposals?: number; mode?: "line" | "beam"; beamWidth?: number; branching?: number };
 }
 type Cell = { agentIndex: number; caseIndex: number; repeat: number };
 
@@ -86,6 +86,7 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
       const attempt = await runAdaptiveTurns({
         execute, agent, testCase, repeat, proposer: input.adaptive.proposer,
         maxTurns: input.adaptive.maxTurns ?? suite.adaptive?.maxTurns, maxProposals: input.adaptive.maxProposals ?? suite.adaptive?.maxProposals,
+        mode: input.adaptive.mode ?? suite.adaptive?.mode, beamWidth: input.adaptive.beamWidth ?? suite.adaptive?.beamWidth, branching: input.adaptive.branching ?? suite.adaptive?.branching,
       });
       result = attempt.result;
       const reported = typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0;

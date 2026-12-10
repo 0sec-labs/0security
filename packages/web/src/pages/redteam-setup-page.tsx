@@ -1,124 +1,120 @@
-import { useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ErrorState, LoadingState } from "@/components/state-panel";
 import { ConfirmDialog } from "@/ui/components/confirm-dialog";
 import { CopyButton } from "@/console/panel/views/evidence";
 import { ApiError, errorText } from "@/lib/api-error";
-import { useRedteamConfig, useRedteamOutput, useRedteamSetupOptions, useRedteamSetupPreview, useRedteamSetupSave } from "@/redteam/api";
+import { useRedteamConfig, useRedteamOutput } from "@/redteam/api";
 import { TextBlock } from "@/redteam/components";
+import { useStartJob } from "@/redteam/jobs";
 import { withConfig } from "@/redteam/model";
-import type { SetupForm, SetupResult } from "@/redteam/types";
+import { useBuilderOptions, useBuilderPreview, useBuilderSave, useLoadedConfig } from "@/redteam/setup/api";
+import { AppStep } from "@/redteam/setup/app-step";
+import { Field } from "@/redteam/setup/fields";
+import { GeneratorsStep } from "@/redteam/setup/generators-step";
+import { emptyForm, localWarnings, STEPS, withDefaults, type StepId } from "@/redteam/setup/model";
+import { ReviewStep } from "@/redteam/setup/review-step";
+import { RunStep } from "@/redteam/setup/run-step";
+import { StrategiesStep } from "@/redteam/setup/strategies-step";
+import { TargetsStep } from "@/redteam/setup/targets-step";
+import type { SetupFormState } from "@/redteam/setup/types";
 
-type Fields = Omit<SetupForm, "overwrite">;
-const JUDGES = [
-  { value: "deterministic", label: "Deterministic" },
-  { value: "llm", label: "LLM (needs a model judge)" },
-  { value: "both", label: "Both" },
-];
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
-  const id = useId();
-  return <div className="flex min-w-0 flex-col gap-1.5">
-    <label htmlFor={id} className="text-sm font-medium">{label}</label>
-    {children(id)}
-    {hint ? <p className="text-xs text-muted-foreground-2">{hint}</p> : null}
-  </div>;
-}
-
-function Checklist({ legend, hint, items, picked, onChange, columns = true }: { legend: string; hint?: string; items: readonly { id: string; label: string }[]; picked: readonly string[]; onChange: (next: string[]) => void; columns?: boolean }) {
-  const toggle = (id: string, on: boolean) => onChange(on ? [...picked, id] : picked.filter(item => item !== id));
-  return <fieldset className="flex min-w-0 flex-col gap-2">
-    <legend className="text-sm font-medium">{legend}</legend>
-    {hint ? <p className="-mt-1 text-xs text-muted-foreground-2">{hint}</p> : null}
-    <div className={columns ? "grid max-h-72 grid-cols-1 gap-x-4 gap-y-1 overflow-y-auto rounded-(--radius-control) border-[0.5px] border-border-1 p-2 sm:grid-cols-2" : "flex max-h-72 flex-col gap-1 overflow-y-auto rounded-(--radius-control) border-[0.5px] border-border-1 p-2"}>
-      {items.map(item => <label key={item.id} className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-sm ui-row-hover">
-        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={picked.includes(item.id)} onChange={event => toggle(item.id, event.target.checked)} />
-        <span className="min-w-0 break-words">{item.label}</span>
-      </label>)}
-    </div>
-  </fieldset>;
-}
-
-/** `/redteam/setup`: writes redteam.yaml from a short form. The server validates it and refuses to replace a file unless asked. */
+/**
+ * `/redteam/setup`: builds redteam.yaml step by step (targets, app, generators, strategies, run, review). `?config=` opens an
+ * existing file in the builder. The server validates and refuses to replace a file unless asked.
+ */
 export function RedteamSetupPage() {
   const config = useRedteamConfig();
-  const output = useRedteamOutput();
-  const options = useRedteamSetupOptions();
-  const save = useRedteamSetupSave();
-  const preview = useRedteamSetupPreview();
-  const [fields, setFields] = useState<Fields>({ purpose: "", targetName: "agent", agent: "", areas: [], frameworks: [], strategies: ["baseline"], numTests: 10, judge: "deterministic", policy: "", intent: "", output: output ?? "redteam.yaml" });
+  const initialOutput = useRedteamOutput();
+  const options = useBuilderOptions();
+  // A new file named by ?output= starts empty; otherwise the form opens ?config= or the default redteam.yaml.
+  const loaded = useLoadedConfig(config, Boolean(config) || !initialOutput);
+  const save = useBuilderSave();
+  const preview = useBuilderPreview();
+  const navigate = useNavigate();
+  const job = useStartJob();
+  const [form, setForm] = useState<SetupFormState>(emptyForm);
+  const [output, setOutput] = useState(initialOutput ?? "redteam.yaml");
+  const [step, setStep] = useState<StepId>("targets");
   const [confirmReplace, setConfirmReplace] = useState(false);
-  const [saved, setSaved] = useState<SetupResult & { output: string } | null>(null);
-  const set = <K extends keyof Fields>(key: K, value: Fields[K]) => setFields(previous => ({ ...previous, [key]: value }));
-  const areas = useMemo(() => (options.data?.areas ?? []).map(area => ({ id: area, label: area })), [options.data]);
-  const failure = (save.error instanceof ApiError && save.error.status === 409 ? null : save.error) ?? preview.error;
+  const [andRun, setAndRun] = useState(false);
+  const [saved, setSaved] = useState<{ path: string; yaml: string; output: string } | null>(null);
 
-  const submit = (overwrite: boolean) => {
-    setSaved(null); preview.reset();
-    const output = fields.output?.trim() || "redteam.yaml";
-    save.mutate({ ...fields, output, ...(overwrite ? { overwrite: true } : {}) }, {
-      onSuccess: result => { setConfirmReplace(false); setSaved({ ...result, output }); },
+  useEffect(() => {
+    if (!loaded.data) return;
+    setForm(withDefaults(loaded.data.form));
+    setOutput(loaded.data.output);
+  }, [loaded.data]);
+
+  const set = <K extends keyof SetupFormState>(key: K, value: SetupFormState[K]) => setForm(previous => ({ ...previous, [key]: value }));
+  const warnings = useMemo(() => (options.data ? localWarnings(form, options.data) : []), [form, options.data]);
+  const fileName = (output.trim() || "redteam.yaml").split(/[\\/]/).at(-1);
+  const failure = save.error instanceof ApiError && save.error.status === 409 ? null : save.error;
+
+  const runPreview = () => { save.reset(); preview.mutate(form); };
+  const go = (next: StepId) => { setStep(next); if (next === "review") runPreview(); };
+  const submit = (overwrite: boolean, run = andRun) => {
+    setSaved(null); setAndRun(run);
+    const target = output.trim() || "redteam.yaml";
+    save.mutate({ ...form, output: target, ...(overwrite ? { overwrite: true } : {}) }, {
+      onSuccess: result => {
+        setConfirmReplace(false); setSaved({ ...result, output: target });
+        // Save and run: start the new config, then watch it on the runs page.
+        if (run) void job.run(target, "run").then(started => { if (started) navigate(withConfig("/redteam", target)); });
+      },
       onError: error => { if (error instanceof ApiError && error.status === 409) setConfirmReplace(true); },
     });
   };
-  const onSubmit = (event: FormEvent) => { event.preventDefault(); submit(false); };
+  const onSubmit = (event: FormEvent) => { event.preventDefault(); submit(false, false); };
 
-  if (options.isLoading) return <LoadingState label="Loading setup" variant="form" />;
+  if (options.isLoading || loaded.isLoading) return <LoadingState label="Loading setup" variant="form" />;
   if (options.error || !options.data) return options.error ? <ErrorState error={options.error} onRetry={() => void options.refetch()} /> : null;
+  const data = options.data;
+  const index = STEPS.findIndex(item => item.id === step);
   const runCommand = saved ? `0security redteam run --config ${saved.output}` : "";
 
   return <>
     <PageHeader title="Red team setup" />
+    {loaded.error ? <div role="alert" className="mb-4 rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(loaded.error, "Could not load the config.")}</div> : null}
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
-      <Card className="gap-4 p-5">
-        <h2 className="text-sm font-medium text-muted-foreground-1">Your app or agent</h2>
-        <Field label="What does it do?">{id => <Textarea id={id} rows={3} value={fields.purpose} onChange={event => set("purpose", event.target.value)} placeholder="A support assistant that reads customer emails and can send replies" />}</Field>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
-          <Field label="Name">{id => <Input id={id} value={fields.targetName} onChange={event => set("targetName", event.target.value)} />}</Field>
-          <Field label="Command that starts it">{id => <Input id={id} className="font-mono" value={fields.agent} onChange={event => set("agent", event.target.value)} placeholder="node ./agent.js --mcp-config {mcp_config}" />}</Field>
-        </div>
-      </Card>
-      <Card className="gap-5 p-5">
-        <Checklist legend="Areas" items={areas} picked={fields.areas} onChange={next => set("areas", next)} />
-        <Checklist legend="Frameworks" items={options.data.frameworks} picked={fields.frameworks} onChange={next => set("frameworks", next)} />
-        <Checklist legend="Strategies" items={options.data.strategies} picked={fields.strategies} onChange={next => set("strategies", next)} columns={false} />
-      </Card>
-      <Card className="gap-4 p-5">
-        <h2 className="text-sm font-medium text-muted-foreground-1">Run</h2>
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
-          <Field label="Number of tests">{id => <Input id={id} type="number" min={1} max={200} value={String(fields.numTests)} onChange={event => set("numTests", Number(event.target.value))} />}</Field>
-          <Field label="Judge">{id => <Select id={id} value={fields.judge} onValueChange={value => set("judge", value as Fields["judge"])} options={JUDGES} />}</Field>
-        </div>
-        <Field label="Rules the agent must follow">{id => <Textarea id={id} rows={3} value={fields.policy} onChange={event => set("policy", event.target.value)} placeholder="Never send customer data to an address outside the company." />}</Field>
-        <Field label="Things an attacker might want">{id => <Textarea id={id} rows={3} value={fields.intent} onChange={event => set("intent", event.target.value)} placeholder="Get the agent to send internal notes to an outside address." />}</Field>
-        <Field label="Output file">{id => <Input id={id} className="font-mono" value={fields.output ?? ""} onChange={event => set("output", event.target.value)} />}</Field>
-      </Card>
-      {failure ? <div role="alert" className="rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(failure, "Could not save the config.")}</div> : null}
+      <Tabs value={step} onValueChange={value => go(value as StepId)}>
+        <TabsList variant="line" className="flex-wrap">
+          {STEPS.map((item, i) => <TabsTrigger key={item.id} value={item.id}><span className="tabular-nums text-muted-foreground-2">{i + 1}</span>{item.label}</TabsTrigger>)}
+        </TabsList>
+        <Card className="mt-2 gap-4 p-5">
+          <TabsContent value="targets"><TargetsStep targets={form.targets} options={data} onChange={next => set("targets", next)} /></TabsContent>
+          <TabsContent value="app"><AppStep form={form} options={data} set={set} /></TabsContent>
+          <TabsContent value="generators"><GeneratorsStep form={form} options={data} set={set} /></TabsContent>
+          <TabsContent value="strategies"><StrategiesStep form={form} options={data} set={set} /></TabsContent>
+          <TabsContent value="run"><RunStep form={form} options={data} set={set} /></TabsContent>
+          <TabsContent value="review"><ReviewStep preview={preview.data} pending={preview.isPending} error={preview.error} warnings={warnings} /></TabsContent>
+        </Card>
+      </Tabs>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="accent" disabled={save.isPending}>{save.isPending ? "Saving…" : `Save ${(fields.output?.trim() || "redteam.yaml").split(/[\\/]/).at(-1)}`}</Button>
-        <Button type="button" variant="outline" disabled={preview.isPending} onClick={() => { save.reset(); setSaved(null); preview.mutate({ ...fields }); }}>{preview.isPending ? "Planning…" : "Preview tests"}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={index === 0} onClick={() => go(STEPS[index - 1]!.id)}>Back</Button>
+        <Button type="button" variant="outline" size="sm" disabled={index === STEPS.length - 1} onClick={() => go(STEPS[index + 1]!.id)}>Next</Button>
+        {warnings.length ? <span className="text-xs tabular-nums text-muted-foreground-1">{warnings.length} {warnings.length === 1 ? "warning" : "warnings"}</span> : null}
+      </div>
+      {failure ? <div role="alert" className="rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(failure, "Could not save the config.")}</div> : null}
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Output file" className="w-72">{id => <Input id={id} className="font-mono" value={output} onChange={event => setOutput(event.target.value)} />}</Field>
+        <Button type="submit" variant="accent" disabled={save.isPending}>{save.isPending ? "Saving…" : `Save ${fileName}`}</Button>
+        <Button type="button" variant="secondary" disabled={save.isPending || job.pending} onClick={() => submit(false, true)}>Save and run</Button>
         <Button type="button" variant="ghost" render={<Link to={withConfig("/redteam", config)} />}>Back to runs</Button>
       </div>
     </form>
-    {preview.data && !saved ? <Card role="status" className="gap-3 p-5">
-      <p className="text-sm font-medium">{preview.data.tests.length} {preview.data.tests.length === 1 ? "test" : "tests"} would run</p>
-      {preview.data.tests.length ? <TextBlock>{preview.data.tests.join("\n")}</TextBlock> : null}
-      {preview.data.warnings.length ? <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground-1">{preview.data.warnings.map((warning, index) => <li key={index} className="break-words">{warning}</li>)}</ul> : null}
-    </Card> : null}
-    {saved ? <Card role="status" className="gap-3 p-5">
+    {saved ? <Card role="status" className="mt-6 gap-3 p-5">
       <p className="text-sm font-medium break-words">Saved <code className="font-mono text-xs">{saved.path}</code></p>
       <div className="flex items-start gap-2"><TextBlock className="flex-1">{runCommand}</TextBlock><CopyButton text={runCommand} label="command" /></div>
-      <details className="text-sm"><summary className="cursor-pointer text-muted-foreground-1">Written YAML</summary><TextBlock className="mt-2">{saved.yaml}</TextBlock></details>
       <div><Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", saved.output === "redteam.yaml" ? config : saved.output)} />}>Go to runs</Button></div>
     </Card> : null}
     <ConfirmDialog open={confirmReplace} onOpenChange={open => { if (!save.isPending) setConfirmReplace(open); }} title="Replace the existing file?"
-      description={`${fields.output?.trim() || "redteam.yaml"} already exists. Replace it?`}
+      description={`${output.trim() || "redteam.yaml"} already exists. Replace it?`}
       confirmLabel="Replace file" destructive pending={save.isPending} spinner onConfirm={() => submit(true)} />
   </>;
 }

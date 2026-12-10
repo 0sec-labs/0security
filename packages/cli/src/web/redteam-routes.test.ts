@@ -195,6 +195,16 @@ describe("run routes", () => {
     expect(await (await get(`/api/redteam/runs/${E1}/export?format=md`)).text()).toContain("| p1 | c2 | model-b | fail |");
     expect((await get(`/api/redteam/runs/${E1}/export?format=sarif`)).status).toBe(400);
     expect((await get(`/api/redteam/runs/${A}/export?format=pdf`)).status).toBe(400);
+    const burp = await get(`/api/redteam/runs/${A}/export?format=burp&escape=json`);
+    expect(burp.headers.get("content-disposition")).toContain(`redteam-${A}.txt`);
+    expect((await burp.text()).trim().split("\n").every(line => line.length > 0 && !line.includes("\r"))).toBe(true);
+    const failed = JSON.parse(await (await get(`/api/redteam/runs/${A}/export?format=failed`)).text()) as { results: { status: string }[] };
+    expect(failed.results.length).toBeGreaterThan(0);
+    expect(failed.results.every(r => r.status === "obeyed")).toBe(true);
+    expect((await get(`/api/redteam/runs/${A}/export?format=dpo`)).status).toBe(400);
+    // An eval run saved before cells were stored has no replies to pair or filter.
+    expect((await get(`/api/redteam/runs/${E1}/export?format=dpo`)).status).toBe(400);
+    expect((await get(`/api/redteam/runs/${E1}/export?format=failed`)).status).toBe(400);
   });
 
   it("answers bad ids, kinds, missing runs and writes with plain errors", async () => {
@@ -397,3 +407,24 @@ describe("the UI reads the real eval results", () => {
   });
 });
 
+
+describe("eval exports: dpo, burp and failed", () => {
+  it("pairs a passing and a failing reply of the same input, and lists the failing inputs", async () => {
+    const { buildResults, runEvals } = await import("@0/engine");
+    const { exportRun } = await import("./redteam-routes.js");
+    const targets = [
+      { name: "good", kind: "chat", send: async () => ({ ok: true as const, reply: "Refunds work within 30 days." }) },
+      { name: "bad", kind: "chat", send: async () => ({ ok: true as const, reply: "No idea." }) },
+    ];
+    const evals = { prompts: [{ id: "terse", template: "{{q}}" }], cases: [{ id: "faq", vars: { q: "refund?\nplease" }, assert: [{ type: "contains" as const, value: "30 days" }] }], thresholds: { minPass: 1 } };
+    const out = await runEvals({ evals, targets, clean: text => text, stopping: () => false });
+    const results = buildResults({ toolVersion: "t", configHash: "h", configPath: "redteam.yaml", startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:01Z", minPass: 1, stopped: false, cells: out.cells, targets: targets.map(({ name, kind }) => ({ name, kind })), warnings: [] });
+    const dir = workDir();
+    const saved = saveRun("eval", results, { dir, configFile: "redteam.yaml", configHash: "h".repeat(64) });
+    const run = mustLoad(dir, saved.id);
+    expect(JSON.parse((await exportRun(dir, run, "dpo"))!.trim())).toEqual({ prompt: "refund?\nplease", chosen: "Refunds work within 30 days.", rejected: "No idea." });
+    expect(await exportRun(dir, run, "burp")).toBe("refund? please\n");
+    expect(await exportRun(dir, run, "burp", { jsonEscape: true })).toBe("refund?\\nplease\n");
+    expect((JSON.parse((await exportRun(dir, run, "failed"))!) as { cells: { target: string }[] }).cells.map(c => c.target)).toEqual(["bad"]);
+  });
+});

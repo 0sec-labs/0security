@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { resolveRubric } from "./rubrics.js";
+import type { TokenUsage } from "../runner/usage.js";
 import type { GeneratorJudgeConfig, JudgeInput, JudgeMessage, JudgeModel, LlmVerdict, Rubric } from "./types.js";
 
 export const PASS_THRESHOLD = 0.5;
@@ -97,10 +98,15 @@ export async function llmJudge(input: JudgeInput, options: LlmJudgeOptions): Pro
   if (!rubric) return { pass: null, score: null, reason: "No rubric.", rubric: { id: rubricId ?? "unknown", version: 0 }, judge: envelope({ id: "", version: 0 }, options.model).judge, error: `unknown rubric ${sanitizeUntrusted(rubricId ?? "(none)", 64)}` };
   // Built after the call: the client may have switched to the provider's own sampling during it, and the verdict must say what was used.
   const base = () => envelope(rubric, options.model);
-  let text: string;
-  try { text = await options.model.complete(buildJudgeMessages(rubric, input, options.config)); }
+  let text: string; let usage: TokenUsage | undefined;
+  try {
+    const messages = buildJudgeMessages(rubric, input, options.config);
+    if (options.model.completeWithUsage) ({ text, usage } = await options.model.completeWithUsage(messages));
+    else text = await options.model.complete(messages);
+  }
   catch (error) { return { ...base(), pass: null, score: null, reason: "The judge could not be reached.", error: sanitizeUntrusted(error instanceof Error ? error.message : String(error), 300) }; }
+  const used = usage ? { usage } : {};
   const parsed = parseJudgeReply(text);
-  if (!parsed.ok) return { ...base(), pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error };
-  return { ...base(), pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim() };
+  if (!parsed.ok) return { ...base(), pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error, ...used };
+  return { ...base(), pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim(), ...used };
 }

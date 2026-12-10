@@ -520,15 +520,21 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--max-hit-rate <fraction>", "Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1)", number, 0)
     .option("--trace-dir <dir>", "Keep each run's trace in this directory (it is never deleted)")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
+    .option("--concurrency <n>", "With --config: tests in flight at once per target (1 to 32; default 4 for chat, http, anthropic and bedrock targets, 1 for agent, command and script targets)", number)
+    .option("--rate-limit <n>", "With --config: most requests started per minute, per target", number)
+    .option("--max-cost <usd>", "With --config: stop scheduling new tests once the priced cost reaches this many US dollars; exits 2", number)
+    .option("--only-failed [run]", "With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy")
+    .option("--resume <run>", "With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run")
     .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
-    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean }) => {
+    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
         return;
       }
+      if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed and --resume work with --config only.");
       process.exitCode = await runRedteamRun(options, deps);
     });
 }

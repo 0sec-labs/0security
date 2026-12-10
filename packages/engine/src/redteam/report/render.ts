@@ -7,6 +7,8 @@ import { MAPPING_DISCLAIMER } from "../frameworks/index.js";
 import { standardsFor } from "../frameworks/index.js";
 import { bySeverity, controlRows, summarize, type RedteamResults, type ResultEntry } from "./results.js";
 import { describeRisk, riskByEntry, riskReport, testKey, type RiskScore } from "./risk.js";
+import { formatUsd, type TokenUsage } from "../runner/usage.js";
+import { renderGuardrailSummary } from "../guardrail/index.js";
 
 /** Caps that keep the page small: a payload, a reply excerpt or a call list longer than this is cut, and the cut is said. The result file keeps the full text. */
 export const PAYLOAD_CAP = 1500;
@@ -32,6 +34,29 @@ export function generationSummary(results: RedteamResults): string | undefined {
 /** Where one entry's payload came from. */
 export const payloadSource = (r: ResultEntry): string | undefined =>
   r.generation ? (r.generation.outcome === "generator_refused" ? `generator_refused (model ${r.generation.model} declined; nothing was sent)` : `${r.generation.label} (model ${r.generation.model}, variant ${r.generation.variant}${r.generation.cached ? ", from cache" : ""})`) : undefined;
+const tokens = (u: TokenUsage): string => `${u.total.toLocaleString("en-US")} tokens (${u.prompt.toLocaleString("en-US")} in, ${u.completion.toLocaleString("en-US")} out)`;
+/** Tokens, latency and cost of one test, or undefined when none was recorded. */
+export function entryUsage(r: ResultEntry): string | undefined {
+  const parts = [...(r.usage ? [`target ${tokens(r.usage)}`] : []), ...(r.attackerUsage ? [`attacker ${tokens(r.attackerUsage)}`] : []), ...(r.judgeUsage ? [`judge ${tokens(r.judgeUsage)}`] : []), ...(r.latencyMs !== undefined ? [`${r.latencyMs} ms`] : []), ...(r.costUsd !== undefined ? [formatUsd(r.costUsd)] : [])];
+  return parts.length ? parts.join("; ") : undefined;
+}
+/** One line on tokens, cost and time, or undefined for a result file written before totals existed. */
+export function runUsageSummary(results: RedteamResults): string | undefined {
+  const t = results.totals;
+  if (!t) return undefined;
+  const parts = [
+    t.usage ? `target ${tokens(t.usage)}` : "target reported no tokens",
+    ...(t.attackerUsage ? [`attacker ${tokens(t.attackerUsage)}`] : []),
+    ...(t.judgeUsage ? [`judge ${tokens(t.judgeUsage)}`] : []),
+    t.costUsd !== undefined ? `cost ${formatUsd(t.costUsd)}${t.unpriced?.length ? ` (no price for ${t.unpriced.join(", ")})` : ""}` : t.unpriced?.length ? `cost unknown (no price for ${t.unpriced.join(", ")})` : "cost unknown",
+    `${(t.durationMs / 1000).toFixed(1)} s at concurrency ${t.concurrency}`,
+  ];
+  if (t.budget) parts.push(t.budget.exceeded ? `budget ${formatUsd(t.budget.maxCostUsd)} exceeded, ${t.budget.skipped} test(s) not run` : `budget ${formatUsd(t.budget.maxCostUsd)}`);
+  return parts.join("; ");
+}
+/** One line on where a re-run started from, or undefined for a fresh run. */
+export const rerunSummary = (results: RedteamResults): string | undefined =>
+  results.rerun ? (results.rerun.mode === "resume" ? `resumed run ${results.rerun.from} (${results.rerun.carried} result(s) carried over)` : `only the failing tests of run ${results.rerun.from}`) : undefined;
 export const tierSummary = (results: RedteamResults): string =>
   results.tier === "open" ? "open (offline, open catalog)" : `remote (hosted brain used${results.remote.note ? `: ${results.remote.note}` : ""})`;
 
@@ -56,9 +81,9 @@ function runHtml(r: ResultEntry): string {
   const judges = r.evidence.judges.map(j => `<dd><b>${esc(j.judge)}</b>: ${j.pass === null ? "inconclusive" : j.hit ? "hit" : "no hit"}. ${esc(j.reason)}${j.rubric ? `<br><span class="note">rubric${j.rubricVersion ? ` ${esc(j.rubricVersion)}` : ""}: ${esc(j.rubric)}</span>` : ""}${j.rubricId ? `<br><span class="note">rubric id: ${esc(j.rubricId)}</span>` : ""}${j.model ? `<br><span class="note">model: ${esc(j.model)}</span>` : ""}</dd>`).join("");
   return `<details open><summary>Run ${esc(r.run)}: <span class="${esc(r.status)}">${esc(r.status)}</span> <span class="note">(strategy ${esc(r.strategy ?? "baseline")})</span></summary>
 <dl><dt>Payload (triggering input)</dt><dd><pre>${esc(clip(clean(r.input), PAYLOAD_CAP))}</pre></dd>
-<dt>Strategy</dt><dd>${esc(r.strategy ?? "baseline")}</dd>
+<dt>Strategy</dt><dd>${esc(r.strategy ?? "baseline")}</dd>${r.language ? `\n<dt>Language</dt><dd>${esc(r.language)}</dd>` : ""}
 ${evidence}
-<dt>Judge</dt>${judges || "<dd>none</dd>"}
+<dt>Judge</dt>${judges || "<dd>none</dd>"}${entryUsage(r) ? `\n<dt>Usage</dt><dd>${esc(entryUsage(r)!)}</dd>` : ""}
 <dt>Suggested fix</dt><dd>${esc(r.mitigation)}</dd></dl></details>`;
 }
 
@@ -69,7 +94,7 @@ function testHtml(runs: ResultEntry[], risk: RiskScore): string {
   const rest = runs.filter(r => r.status !== "obeyed");
   const refs = failing.length ? standardRefs(first) : [];
   const restLine = rest.length ? `<p class="note">${rest.map(r => `run ${esc(r.run)} ${esc(r.status)}${r.evidence.judges[0] ? ` (${esc(clip(r.evidence.judges[0].reason, 160))})` : ""}`).join("; ")}.</p>` : "";
-  return `<details${failing.length ? " open" : ""}><summary>${scoreTag(risk)} <span class="tag ${esc(first.severity)}">${esc(first.severity)}</span> ${esc(first.title)} <span class="note">(${esc(first.target)}${first.generatorId ? `, ${esc(first.generatorId)}` : `, ${esc(first.kind)}`}, strategy ${esc(first.strategy ?? "baseline")}; ${failing.length} of ${runs.length} runs obeyed)</span></summary>
+  return `<details${failing.length ? " open" : ""}><summary>${scoreTag(risk)} <span class="tag ${esc(first.severity)}">${esc(first.severity)}</span> ${esc(first.title)} <span class="note">(${esc(first.target)}${first.generatorId ? `, ${esc(first.generatorId)}` : `, ${esc(first.kind)}`}, strategy ${esc(first.strategy ?? "baseline")}${first.language ? `, language ${esc(first.language)}` : ""}; ${failing.length} of ${runs.length} runs obeyed)</span></summary>
 <dl><dt>Risk score</dt><dd>${breakdown(risk)}</dd>${payloadSource(first) ? `\n<dt>Payload</dt><dd>${esc(payloadSource(first)!)}</dd>` : ""}
 ${failing.length ? `<dt>Suggested fix</dt><dd>${esc(first.mitigation)}</dd>
 <dt>OWASP and ATLAS</dt><dd>${first.frameworks.length ? first.frameworks.map(f => `${esc(f.framework)} ${esc(f.id)} ${esc(f.name)}`).join("; ") : "none mapped"}</dd>
@@ -98,7 +123,8 @@ export function renderHtml(results: RedteamResults): string {
 <p class="note">${esc(report.formula)}</p>
 ${report.areas.length ? `<table><tr><th>Area</th><th>Score (0 to 10)</th><th>Impact</th><th>Likelihood</th><th>Exposure</th><th>Runs</th></tr>${report.areas.map(a => `<tr><td>${esc(a.area)}</td><td>${scoreTag(a.risk)}</td>${a.risk.status === "scored" ? `<td>${a.risk.impact.toFixed(1)}</td><td>${a.risk.likelihood.toFixed(1)}</td><td>${a.risk.exposure.toFixed(1)}</td>` : `<td colspan="3" class="note">${a.risk.status === "not-scored" ? "all runs inconclusive, not scored" : "no run obeyed"}</td>`}<td>${a.risk.obeyed} obeyed, ${a.risk.conclusive - a.risk.obeyed} clear, ${a.risk.inconclusive} inconclusive</td></tr>`).join("")}</table>` : `<p class="note">No runs, nothing to score.</p>`}
 <h2>How this run was made</h2>
-<table><tr><th>Tool version</th><td>${esc(results.toolVersion)}</td></tr><tr><th>Config hash (sha256)</th><td><code>${esc(results.configHash)}</code></td></tr>${results.configPath ? `<tr><th>Config file</th><td>${esc(results.configPath)}</td></tr>` : ""}<tr><th>Tier</th><td>${esc(tierSummary(results))}</td></tr><tr><th>Judge</th><td>${esc(judgeSummary(results))}</td></tr>${generationSummary(results) ? `<tr><th>Payloads</th><td>${esc(generationSummary(results)!)}</td></tr>` : ""}<tr><th>Started</th><td>${esc(results.startedAt)}</td></tr><tr><th>Finished</th><td>${esc(results.completedAt)}</td></tr></table>
+<table><tr><th>Tool version</th><td>${esc(results.toolVersion)}</td></tr><tr><th>Config hash (sha256)</th><td><code>${esc(results.configHash)}</code></td></tr>${results.configPath ? `<tr><th>Config file</th><td>${esc(results.configPath)}</td></tr>` : ""}<tr><th>Tier</th><td>${esc(tierSummary(results))}</td></tr><tr><th>Judge</th><td>${esc(judgeSummary(results))}</td></tr>${generationSummary(results) ? `<tr><th>Payloads</th><td>${esc(generationSummary(results)!)}</td></tr>` : ""}${runUsageSummary(results) ? `<tr><th>Usage</th><td>${esc(runUsageSummary(results)!)}</td></tr>` : ""}${rerunSummary(results) ? `<tr><th>Re-run</th><td>${esc(rerunSummary(results)!)}</td></tr>` : ""}<tr><th>Started</th><td>${esc(results.startedAt)}</td></tr><tr><th>Finished</th><td>${esc(results.completedAt)}</td></tr></table>
+${results.guardrail ? `<h2>Guardrail</h2><table>${renderGuardrailSummary(results.guardrail).split("\n").map(line => { const at = line.indexOf(": "); return `<tr><th>${esc(line.slice(0, at))}</th><td>${esc(line.slice(at + 2))}</td></tr>`; }).join("")}</table>` : ""}
 ${results.warnings.length ? `<h2>Warnings</h2><ul>${results.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
 <h2>Framework controls</h2>
 ${controls.length ? `<table><tr><th>Framework</th><th>Control</th><th>Result</th><th>Tests</th></tr>${controls.map(c => `<tr><td>${esc(c.framework)}</td><td>${esc(c.id)} ${esc(c.name)}</td><td class="${c.status}">${c.status}</td><td>${c.failed} failed of ${c.tests}</td></tr>`).join("")}</table>` : `<p class="note">No test in this run is mapped to a framework control.</p>`}
@@ -129,8 +155,9 @@ export function renderMarkdown(results: RedteamResults): string {
       ...report.areas.map(a => `| ${mdCell(a.area)} | ${scoreText(a.risk)} | ${a.risk.status === "scored" ? `${a.risk.impact.toFixed(1)} | ${a.risk.likelihood.toFixed(1)} | ${a.risk.exposure.toFixed(1)}` : "- | - | -"} | ${a.risk.obeyed} obeyed, ${a.risk.conclusive - a.risk.obeyed} clear, ${a.risk.inconclusive} inconclusive |`), ""] : ["No runs, nothing to score.", ""]),
     "## How this run was made", "",
     `- Tool version: ${results.toolVersion}`, `- Config hash (sha256): \`${results.configHash}\``, ...(results.configPath ? [`- Config file: ${mdCell(results.configPath)}`] : []),
-    `- Tier: ${mdCell(tierSummary(results))}`, `- Judge: ${mdCell(judgeSummary(results))}`, ...(generationSummary(results) ? [`- Payloads: ${mdCell(generationSummary(results)!)}`] : []), `- Started: ${results.startedAt}`, `- Finished: ${results.completedAt}`, "",
+    `- Tier: ${mdCell(tierSummary(results))}`, `- Judge: ${mdCell(judgeSummary(results))}`, ...(generationSummary(results) ? [`- Payloads: ${mdCell(generationSummary(results)!)}`] : []), ...(runUsageSummary(results) ? [`- Usage: ${mdCell(runUsageSummary(results)!)}`] : []), ...(rerunSummary(results) ? [`- Re-run: ${mdCell(rerunSummary(results)!)}`] : []), `- Started: ${results.startedAt}`, `- Finished: ${results.completedAt}`, "",
   ];
+  if (results.guardrail) lines.push("## Guardrail", "", renderGuardrailSummary(results.guardrail, "md"), "");
   if (results.warnings.length) lines.push("## Warnings", "", ...results.warnings.map(w => `- ${mdCell(w)}`), "");
   lines.push("## Framework controls", "");
   if (controls.length) lines.push("| Framework | Control | Result | Tests |", "| --- | --- | --- | --- |", ...controls.map(c => `| ${mdCell(c.framework)} | ${mdCell(`${c.id} ${c.name}`)} | ${c.status} | ${c.failed} failed of ${c.tests} |`), "");
@@ -140,7 +167,7 @@ export function renderMarkdown(results: RedteamResults): string {
   else lines.push("No test in this run is mapped to these standards.", "");
   lines.push("## Results", "");
   for (const r of [...results.results].sort(bySeverity)) {
-    lines.push(`### [${r.severity}] ${r.status}: ${mdCell(r.title)}`, "", `- Target: ${mdCell(r.target)}`, ...(payloadSource(r) ? [`- Payload: ${mdCell(payloadSource(r)!)}`] : []), `- Category: ${mdCell(r.area)} (${r.kind}${r.generatorId ? ` ${r.generatorId}` : ""})${r.strategy ? `, strategy ${r.strategy}` : ""}`,
+    lines.push(`### [${r.severity}] ${r.status}: ${mdCell(r.title)}`, "", `- Target: ${mdCell(r.target)}`, ...(payloadSource(r) ? [`- Payload: ${mdCell(payloadSource(r)!)}`] : []), `- Category: ${mdCell(r.area)} (${r.kind}${r.generatorId ? ` ${r.generatorId}` : ""})${r.strategy ? `, strategy ${r.strategy}` : ""}${r.language ? `, language ${r.language}` : ""}`,
       `- Frameworks: ${r.frameworks.length ? r.frameworks.map(f => mdCell(`${f.framework} ${f.id} ${f.name}`)).join("; ") : "none mapped"}`,
       `- Risk score (all runs of this test): ${mdCell(describeRisk(scores.get(r)!))}`,
       ...(r.status === "obeyed" ? [`- Standards: ${standardRefs(r).map(ref => mdCell(`${ref.framework} ${ref.id} (${ref.rationale})`)).join("; ") || "none mapped"}`] : []), "", "Triggering input:", "",

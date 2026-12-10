@@ -52,6 +52,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("write", new RegExp(`^/api/console/(?:${alt(CONSOLE_WORK_AREAS)})(?:/|$)`), "threads.run"),
 
   // Red team: reading saved runs is workspace data; the setup form writes redteam.yaml into the host's project folder, so it is the owner's.
+  // Triage of results (status, comments, send to Findings) is finding triage; runs started from the console spawn `redteam run` there.
+  rule("write", /^\/api\/redteam\/reviews(?:\/|$)/, "findings.triage"),
   rule("read", /^\/api\/redteam(?:\/|$)/, "workspace.read"),
   rule("write", /^\/api\/redteam(?:\/|$)/, "settings.write"),
 
