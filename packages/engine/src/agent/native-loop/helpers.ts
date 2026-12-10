@@ -75,7 +75,8 @@ export const EXTERNAL_MEMORY_MAX_CHARS = 2000;
 
 /**
  * Classify transient provider overloads, rate limits and transport failures
- * for the agent loop's bounded same-turn retry. Includes the runtime's own
+ * for callers that must not replay (cost-bounded accounting; the loop itself
+ * has no retry layer, the provider and stream layers own retries). Includes the runtime's own
  * per-call timeout, which `PiAiRuntime` reports as
  * "<provider> API request timed out" rather than a transport code.
  */
@@ -98,6 +99,16 @@ export function isContextWindowError(errorMsg: string): boolean {
   return /context.{0,40}(?:window|length|limit)|(?:maximum|max).{0,20}context|too many tokens|prompt.{0,30}(?:too long|too large)|input.{0,30}(?:too long|too large|limit(?:_exceeded)?)/i.test(
     errorMsg,
   );
+}
+
+/**
+ * Terminal message when a provider keeps rejecting the request as too large
+ * after one forced summary compaction. Deliberately avoids every phrase the
+ * transient classifier matches, and carries no provider text.
+ */
+export function contextFullMessage(providerError: string): string {
+  const detail = providerError.replace(/\s+/g, " ").trim().slice(0, 160);
+  return `context_full: the conversation no longer fits the model's context window even after summary compaction; ending the run. Provider rejection: ${detail}`;
 }
 
 /**

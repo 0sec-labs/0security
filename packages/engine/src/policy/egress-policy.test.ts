@@ -11,11 +11,16 @@ describe("egress policy floor", () => {
   });
   it("labels metadata addresses", () => expect(policy.checkAddresses("x.test", 80, ["169.254.169.254"])).toMatchObject({ allowed: false, code: "metadata" }));
   it("denies metadata names before resolving", () => expect(policy.checkName("metadata.google.internal", 80)).toMatchObject({ allowed: false, code: "metadata" }));
-  it("denies loopback and private not in scope", () => {
-    for (const address of ["127.0.0.1", "::1", "10.0.0.5", "192.168.1.1", "fd12::1", "100.64.0.1"]) expect(policy.checkAddresses("x.test", 80, [address]).allowed).toBe(false);
+  it("lets loopback and private ranges through (apps the model starts, private-range targets)", () => {
+    for (const address of ["127.0.0.1", "::1", "10.0.0.5", "192.168.1.1", "fd12::1", "100.64.0.1"]) expect(policy.checkAddresses("localhost", 3000, [address]).allowed).toBe(true);
   });
+  it.each(["metadata.google.internal", "metadata.goog", "instance-data"])("denies metadata name %s", name => expect(policy.checkName(name, 80).allowed).toBe(false));
   it("allows public addresses", () => expect(policy.checkAddresses("example.org", 443, ["93.184.216.34", "2606:2800:220:1::1"]).allowed).toBe(true));
-  it("denies when any answer is private (mixed answers)", () => expect(policy.checkAddresses("example.org", 443, ["93.184.216.34", "10.0.0.1"]).allowed).toBe(false));
+  it("denies when any answer is metadata (mixed answers)", () => expect(policy.checkAddresses("example.org", 443, ["93.184.216.34", "169.254.169.254"]).allowed).toBe(false));
+  it("strict denies loopback and private unless in scope", () => {
+    const strict = createEgressPolicy({ scope: ["app.test"] });
+    for (const address of ["127.0.0.1", "10.0.0.5", "::1"]) expect(strict.checkAddresses("other.test", 80, [address])).toMatchObject({ allowed: false, code: "out-of-scope" });
+  });
   it("allowHosts can open a private host but never metadata", () => {
     const open = createEgressPolicy({ allowHosts: ["internal.test", "169.254.169.254"] });
     expect(open.checkAddresses("internal.test", 80, ["10.0.0.9"]).allowed).toBe(true);
@@ -86,6 +91,17 @@ describe("egress config", () => {
   it("reads the allowlist and registries", () => {
     const config = resolveEgressProxyConfig({ allowHosts: ["x.test"], env: { ZERO_EGRESS_ALLOW_HOSTS: "a.test, b.test", ZERO_EGRESS_ALLOW_REGISTRIES: "1" } });
     expect(config.allowHosts).toEqual(expect.arrayContaining(["x.test", "a.test", "b.test", "pypi.org"]));
-    expect(resolveEgressProxyConfig({ env: {} }).allowHosts).toEqual([]);
+    expect(resolveEgressProxyConfig({ env: {} }).allowHosts).toEqual(expect.arrayContaining(["registry.npmjs.org", "github.com", "proxy.golang.org", "crates.io", "rubygems.org", "repo.maven.apache.org"]));
+  });
+  it("registries are on by default and ZERO_EGRESS_ALLOW_REGISTRIES=0 drops them", () => {
+    expect(resolveEgressProxyConfig({ env: {} }).allowHosts).toContain("pypi.org");
+    expect(resolveEgressProxyConfig({ env: { ZERO_EGRESS_ALLOW_REGISTRIES: "0" } }).allowHosts).toEqual([]);
+    expect(resolveEgressProxyConfig({ allowHosts: ["x.test"], env: { ZERO_EGRESS_ALLOW_REGISTRIES: "off" } }).allowHosts).toEqual(["x.test"]);
+  });
+  it("strict keeps registries reachable", () => {
+    const config = resolveEgressProxyConfig({ scope: ["app.test"], env: {} });
+    const policy = createEgressPolicy({ scope: config.scope, allowHosts: config.allowHosts });
+    expect(policy.checkAddresses("registry.npmjs.org", 443, ["104.16.0.1"]).allowed).toBe(true);
+    expect(policy.checkAddresses("evil.test", 443, ["104.16.0.1"]).allowed).toBe(false);
   });
 });

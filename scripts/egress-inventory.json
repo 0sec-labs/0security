@@ -424,7 +424,7 @@
       "files": [
         "packages/engine/src/agent/egress-proxy.ts"
       ],
-      "when": "A scan's shell commands, when the proxy is wired in. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused, loopback and private ranges unless in scope, and with a declared scope everything outside it. Adds no destination of its own.",
+      "when": "A scan's shell commands, on by default. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused (the default floor; loopback, private ranges and package registries stay reachable), and with a declared scope (ZERO_EGRESS_SCOPE, ZERO_EGRESS_SCOPE_FILE, or ZERO_EGRESS_PROXY=strict with a URL target) everything outside it, loopback and private ranges included. Adds no destination of its own.",
       "sent": "The command's own request, forwarded unchanged. HTTPS is tunnelled, not inspected. The audit log gets host, port, decision and reason only.",
       "disable": "ZERO_EGRESS_PROXY=off turns the proxy off."
     },

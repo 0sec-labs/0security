@@ -80,6 +80,17 @@ function recordIsLive(record: OwnerRecord, deps: DatabaseOwnershipDeps): boolean
   return current === record.startTime;
 }
 
+/** True when `text` is a serialized owner record naming a live process (unreadable text counts as not live here). */
+export function recordTextIsLive(text: string, deps: DatabaseOwnershipDeps = {}): boolean {
+  const record = parseRecord(text);
+  return record !== null && recordIsLive(record, deps);
+}
+
+/** Serialized record for this process, for sibling holder files. */
+export function currentProcessRecord(): string {
+  return JSON.stringify({ pid: process.pid, startTime: processStartTime(process.pid), token: randomBytes(6).toString("hex") });
+}
+
 function parseRecord(text: string): OwnerRecord | null {
   try {
     const value = JSON.parse(text) as Partial<OwnerRecord>;

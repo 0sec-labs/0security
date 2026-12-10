@@ -75,7 +75,7 @@ Grouped by file, `file:line` as of this commit.
 ### `agent/native-loop.ts` — 4
 
 - `agent/native-loop.ts:816` — per-turn heartbeat line (env-gated) — `agent_heartbeat` (`info`)
-- `agent/native-loop.ts:1078` — context overflow: pruned N old messages — `context_overflow_pruned`
+- `agent/native-loop` — context overflow now ends in a forced-summary turn (`context_full`); the old `context_overflow_pruned` event no longer exists
 - `agent/native-loop.ts:1099` — transient LLM error, retry N/M with backoff — `transient_llm_retry`
 - `agent/native-loop.ts:1105` — agent loop error on turn N — `agent_loop_error` (`error`)
 
