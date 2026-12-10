@@ -7,3 +7,6 @@ packages/engine/src/agent/skills/skills.generated.ts text eol=lf
 # Embedded built-in inventory matchers: keep the generated file and its YAML source LF.
 packages/engine/src/inventory/matchers.yaml text eol=lf
 packages/engine/src/inventory/matchers.generated.ts text eol=lf
+
+# CLI golden fixtures and help snapshots are compared byte for byte.
+packages/cli/src/**/__fixtures__/** text=auto eol=lf

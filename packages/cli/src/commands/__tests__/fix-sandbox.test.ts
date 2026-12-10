@@ -44,7 +44,8 @@ describe("docker run arguments", () => {
   });
 });
 
-describe("runInSandbox with a fake docker", () => {
+// The fake Docker executable is a POSIX shell script.
+describe.skipIf(process.platform === "win32")("runInSandbox with a fake docker", () => {
   it("passes the command and a copy without .git, and reports the exit code and output", async () => {
     const fake = fakeDocker("echo built; exit 0");
     const dir = tree();
@@ -231,7 +232,8 @@ describe("sandbox setup, cache, canary and pinning", () => {
     expect(() => sandboxSpec({ ...full, sandboxNetwork: true }, {})).toThrow(/do not combine/);
     expect(sandboxSpec(full, {})).toEqual({ image: "a:1", network: false });
   });
-  describe("the canary command", () => {
+  // The fixture invokes /bin/sh directly.
+  describe.skipIf(process.platform === "win32")("the canary command", () => {
     const run = (dir: string) => { try { execFileSync("/bin/sh", ["-c", networkCanary(dir)], { stdio: "pipe" }); return 0; } catch (error) { return (error as { status: number }).status; } };
     it("passes with only the loopback interface, and fails with another one or with no interface list", () => {
       const lo = mkdtempSync(join(tmpdir(), "0-net-")); mkdirSync(join(lo, "lo"));
