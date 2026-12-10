@@ -525,9 +525,11 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const apache = profile === "Apache configuration";
   const caddy = profile === "Caddy configuration";
   const systemd = profile === "systemd service";
+  const snapshotCollision = profile === "Pi subdirectory snapshot collision";
+  const patchOnly = portable || systemd || snapshotCollision;
   const container = profile === "Containerfile";
   const moduleExtension = profile === "ES module" ? ".mjs" : ".js";
-  const sourcePath = workflow ? ".github/workflows/ci.yml" : container ? "deploy/Containerfile.release" : maven ? "app/pom.xml" : systemd ? "deploy/app.service" : caddy ? "deploy/Caddyfile" : nginx ? "deploy/nginx.conf" : apache ? "deploy/httpd.conf" : manifest ? "app/pod.yaml" : sql ? "supabase/migrations/001_policy.sql" : `app/(fixture)/[setting]/owner's settings, 本地 & policy;${moduleExtension}`;
+  const sourcePath = workflow ? ".github/workflows/ci.yml" : container ? "deploy/Containerfile.release" : maven ? "app/pom.xml" : snapshotCollision ? "app/service/settings.js" : systemd ? "deploy/app.service" : caddy ? "deploy/Caddyfile" : nginx ? "deploy/nginx.conf" : apache ? "deploy/httpd.conf" : manifest ? "app/pod.yaml" : sql ? "supabase/migrations/001_policy.sql" : `app/(fixture)/[setting]/owner's settings, 本地 & policy;${moduleExtension}`;
   const source = workflow ? "on: push\npermissions: write-all\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n" : container ? "FROM alpine:3.20\nUSER root\n" : maven
     ? "<project><dependencyManagement><dependencies>\n  <!-- Local transitive dependency pins -->\n</dependencies></dependencyManagement></project>\n"
     : systemd ? "[Service]\nNoNewPrivileges=false\n"
@@ -549,7 +551,6 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const soleSource = profile === "sole source";
   const fileScanTarget = profile === "file scan target";
   const absentFromCheckout = profile === "directory absent from checkout";
-  const snapshotCollision = profile === "Pi subdirectory snapshot collision";
   const relativeFindingPath = profile === "directory-relative finding path" || snapshotCollision;
   const relativePath = sourcePath.split("/").at(-1)!;
   const directoryScanTarget = profile === "directory scan target" || absentFromCheckout;
@@ -675,7 +676,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     const verificationArgs = checkTerminated ? [
       "--test", `printf started > ${quote(checkStarted)}; sleep 60`,
       "--test", `printf unexpected > ${quote(join(root, "second-check"))}`,
-    ] : portable ? [] : setup ? [
+    ] : patchOnly ? [] : setup ? [
       "--sandbox", "docker", "--sandbox-image", dockerImage!,
       "--sandbox-setup", `grep -Fq 'console.log(info.apiToken);' ${quote(sourcePath)} && printf ready > /cache/fixture-ready`,
       "--test", `test "$(cat /cache/fixture-ready)" = ready && ${checkPatch}`,
@@ -727,7 +728,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     });
     expect(stderr).toContain(`implementation=pi-ai provider=openai model=${model}`);
     const report = JSON.parse(stdout);
-    expect(report).toMatchObject({ committed: true, verified: true, tokens: capped ? 4536 : 240, checks: portable ? [] : setup ? [{ command: "network-off canary", code: 0 }, { code: 0 }] : [{ code: 0 }] });
+    expect(report).toMatchObject({ committed: true, verified: true, tokens: capped ? 4536 : 240, checks: patchOnly ? [] : setup ? [{ command: "network-off canary", code: 0 }, { code: 0 }] : [{ code: 0 }] });
     expect(report.costUsd).toBeGreaterThan(0);
     expect(report.costUsd).toBeLessThan(0.05);
     expect(received).toHaveLength(capped ? 2 : 1);

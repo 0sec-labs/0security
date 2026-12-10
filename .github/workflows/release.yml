@@ -48,6 +48,8 @@ on:
       - "packages/cli/src/scan-pinned-pr-diff.ts"
       - "packages/cli/src/scan-pinned-source.ts"
       - "packages/cli/src/commands/verify-pi.ts"
+      - "packages/cli/src/commands/fix.ts"
+      - "packages/cli/src/commands/fix-*.ts"
       - "packages/cli/src/commands/review-source-paths.ts"
       - "packages/cli/src/web/console-source-verification.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
