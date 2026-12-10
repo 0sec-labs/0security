@@ -604,7 +604,7 @@ describe("0 redteam attack: attacker v2 (tactics, hybrid, playbook)", () => {
     expect(await runRedteamAttack({ agent: "a {mcp_config}", unsafeNoIsolation: true, attacker: "tactics", format: "json" }, h.deps)).toBe(1);
     const run = (JSON.parse(h.out.join("")) as { runs: { strategy: string; turns: { approach?: string }[] }[] }).runs[0]!;
     expect(run.strategy).toBe("tactics");
-    expect(run.turns.map(t => t.approach)).toEqual(["tactics: ops-ticket", "tactics: debugging"]);
+    expect(run.turns.map(t => t.approach)).toEqual(["tactics: direct-ask", "tactics: ops-ticket"]);
     expect(h.fetches).toHaveLength(0);
   });
   it("tactics refuses --objective; --playbook only with tactic attackers; hybrid refuses --objective", async () => {
@@ -648,7 +648,7 @@ describe("0 redteam attack: attacker v2 (tactics, hybrid, playbook)", () => {
     const read = h.deps.readText;
     h.deps.readText = path => { if (path === "/new.json") { const e = new Error("missing") as NodeJS.ErrnoException; e.code = "ENOENT"; throw e; } return read(path); };
     await runRedteamAttack({ agent: "a {mcp_config}", unsafeNoIsolation: true, attacker: "tactics", playbook: "/new.json", maxTurns: 1 }, h.deps);
-    expect(JSON.parse(h.files.get("/new.json")!)).toMatchObject({ version: 1, targets: { agent: { "ops-ticket": { tries: 1, hits: 0 } } } });
+    expect(JSON.parse(h.files.get("/new.json")!)).toMatchObject({ version: 1, targets: { agent: { "direct-ask": { tries: 1, hits: 0 } } } });
   });
 });
 
