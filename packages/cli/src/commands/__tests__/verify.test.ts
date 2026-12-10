@@ -111,6 +111,24 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
 
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
 
+it("does not dispatch a wide-context check after its session setup consumes the deadline", async () => {
+  const h = harness([cand("a")], () => undefined);
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const request = vi.fn(async (_method: string, path: string) => {
+    if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+    if (path.endsWith("/configuration")) now += 1000;
+    return {};
+  });
+  try {
+    const result = await runVerify(["a"], options({ timeout: "1" }), h.deps, { client: { request, dispose() {} } });
+    expect(result).toMatchObject({ failed: 1, costUsd: 0, items: [{ reason: expect.stringContaining("timed out") }] });
+    expect(request.mock.calls.map(([, path]) => path)).toEqual([
+      "/api/console/sessions", "/api/console/sessions/fixture/configuration", "/api/console/sessions/fixture/delete",
+    ]);
+  } finally { clock.mockRestore(); }
+});
+
 describe("bounded Pi verification", () => {
   it("does not dispatch verification when engine setup consumes the deadline", async () => {
     let now = Date.now();

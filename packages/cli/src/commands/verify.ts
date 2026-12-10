@@ -366,18 +366,29 @@ function readVerdicts(thread: ThreadOutcome, group: VerifyCandidate[]) {
 
 async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: Pick<VerifyOptions, "model" | "provider" | "reasoning"> = options): Promise<ThreadOutcome> {
   if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
+  const deadline = Date.now() + Number(options.timeout) * 1000;
   const title = group.length === 1 ? `Verify: ${group[0]!.title}` : `Verify ${group.length} findings in ${group[0]!.path}`;
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions), ...(modelOptions.provider ? { providerId: modelOptions.provider } : {}), ...(modelOptions.reasoning ? { reasoningEffort: modelOptions.reasoning } : {}) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
-  await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
-  if (options.signal?.aborted) {
-    await client.request("POST", `${path}/delete`, {}).catch(() => undefined);
-    return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
+  const cleanupSetup = () => client.request("POST", `${path}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
+  try {
+    if (!options.signal?.aborted && Date.now() < deadline) {
+      await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+    }
+  } catch (error) {
+    await cleanupSetup();
+    throw error;
+  }
+  if (options.signal?.aborted || Date.now() >= deadline) {
+    await cleanupSetup();
+    return options.signal?.aborted
+      ? { tokens: 0, costUsd: 0, error: "Verification cancelled." }
+      : { tokens: 0, costUsd: 0, timedOut: true, error: "Verification timed out during session setup." };
   }
   const prompt = verificationClaims(group);
   await client.request("POST", `${path}/messages`, { text: verifyPrompt(prompt) });
-  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
+  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
