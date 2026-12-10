@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { createHmac } from "node:crypto";
+import { exportJWK, exportSPKI, generateKeyPair, SignJWT } from "jose";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TeamAuth, getSessionId, hashTeamPassword, parseCookies, type TeamConfig } from "./team-auth.js";
 const origin = "http://127.0.0.1:48123";
@@ -20,7 +21,7 @@ describe("optional workspace sign-in", () => {
     expect(signedIn.setCookie).toContain("HttpOnly; SameSite=Lax; Max-Age=28800");
     const req = request(cookieHeader(signedIn.setCookie));
     expect(getSessionId(req)).toBe(signedIn.sessionId);
-    expect(auth.resolveSession(req)).toEqual({ workspaceId: "team", userId: "alex", displayName: "Alex", role: "viewer", roleName: "viewer", permissions: ["workspace.read", "findings.read"], scope: null });
+    expect(auth.resolveSession(req)).toEqual({ workspaceId: "team", userId: "alex", displayName: "Alex", role: "viewer", roleName: "viewer", permissions: ["workspace.read", "findings.read", "prompts.read"], scope: null });
     expect(auth.status(req)).not.toHaveProperty("passwordHash");
     await expect(auth.login({ userId: "alex", password: "correct horse battery", role: "owner" })).rejects.toMatchObject({ statusCode: 400 });
     expect(auth.resolveSessionId(JSON.stringify({ userId: "alex", role: "owner" }))).toBeNull();
@@ -48,11 +49,33 @@ describe("optional workspace sign-in", () => {
 
 let server: Server | undefined;
 afterEach(async () => { if (server) { const active = server; server = undefined; active.closeAllConnections(); await new Promise<void>(resolve => active.close(() => resolve())); } });
+type TokenMode = "valid" | "tampered" | "expired" | "none" | "hs256" | "foreign-key" | "no-nonce" | "multi-aud";
 async function provider() {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const jwk = { ...await exportJWK(publicKey), kid: "test-key", alg: "RS256", use: "sig" };
   let issuer = ""; let nonce = ""; let tokenIssuer: string | undefined; let audience: string | undefined; let subject = "verified-sub";
-  let lastVerifier = "";
+  let lastVerifier = ""; let mode: TokenMode = "valid";
+  const foreign = await generateKeyPair("RS256");
+  const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  async function token(): Promise<string> {
+    const claims = { nonce, iss: tokenIssuer ?? issuer, aud: mode === "multi-aud" ? ["client", "other-client"] : audience ?? "client", sub: subject };
+    const now = Math.floor(Date.now() / 1000);
+    if (mode === "none") return `${b64({ alg: "none", typ: "JWT" })}.${b64({ ...claims, iat: now, exp: now + 300 })}.`;
+    if (mode === "hs256") {
+      // Algorithm confusion: an HMAC signed with the provider's PUBLIC key as the secret.
+      const head = `${b64({ alg: "HS256", kid: "test-key", typ: "JWT" })}.${b64({ ...claims, iat: now, exp: now + 300 })}`;
+      return `${head}.${createHmac("sha256", await exportSPKI(publicKey)).update(head).digest("base64url")}`;
+    }
+    const builder = new SignJWT({ nonce }).setProtectedHeader({ alg: "RS256", kid: "test-key" }).setIssuer(claims.iss).setAudience(claims.aud).setSubject(subject);
+    if (mode === "expired") builder.setIssuedAt(now - 3600).setExpirationTime(now - 1800);
+    else builder.setIssuedAt().setExpirationTime("5m");
+    if (mode === "no-nonce") return new SignJWT({}).setProtectedHeader({ alg: "RS256", kid: "test-key" }).setIssuer(claims.iss).setAudience(claims.aud).setSubject(subject).setIssuedAt().setExpirationTime("5m").sign(privateKey);
+    const signed = await builder.sign(mode === "foreign-key" ? foreign.privateKey : privateKey);
+    if (mode !== "tampered") return signed;
+    const [h, p, sig] = signed.split(".");
+    const body = JSON.parse(Buffer.from(p!, "base64url").toString()); body.sub = "someone-else";
+    return `${h}.${b64(body)}.${sig}`;
+  }
   server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/.well-known/openid-configuration") return res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/keys` }));
@@ -60,13 +83,12 @@ async function provider() {
     if (req.url === "/token") {
       let body = ""; for await (const part of req) body += part.toString();
       lastVerifier = new URLSearchParams(body).get("code_verifier")!;
-      const id_token = await new SignJWT({ nonce }).setProtectedHeader({ alg: "RS256", kid: "test-key" }).setIssuer(tokenIssuer ?? issuer).setAudience(audience ?? "client").setSubject(subject).setIssuedAt().setExpirationTime("5m").sign(privateKey);
-      return res.end(JSON.stringify({ id_token }));
+      return res.end(JSON.stringify({ id_token: await token() }));
     }
     res.statusCode = 404; res.end("{}");
   });
   await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve)); issuer = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { issuer, setNonce(value: string) { nonce = value; }, setIssuer(value: string) { tokenIssuer = value; }, setAudience(value: string) { audience = value; }, setSubject(value: string) { subject = value; }, verifier() { return lastVerifier; } };
+  return { issuer, setNonce(value: string) { nonce = value; }, setIssuer(value: string) { tokenIssuer = value; }, setAudience(value: string) { audience = value; }, setSubject(value: string) { subject = value; }, setMode(value: TokenMode) { mode = value; }, verifier() { return lastVerifier; } };
 }
 async function ssoFixture() {
   const mock = await provider();
@@ -97,6 +119,21 @@ describe("OIDC authorization code sign-in", () => {
     await expect(auth.callback(params, req)).rejects.toMatchObject({ statusCode: field === "subject" ? 403 : 401 });
     expect(auth.resolveSession(req)).toBeNull();
     await expect(auth.callback(params, req)).rejects.toThrow("Invalid or expired");
+  });
+  it.each(["tampered", "expired", "none", "hs256", "foreign-key", "no-nonce", "multi-aud"] as const)("rejects a %s ID token without granting a session", async (mode) => {
+    const { auth, mock, params, req } = await ssoFixture();
+    mock.setMode(mode);
+    await expect(auth.callback(params, req)).rejects.toMatchObject({ statusCode: 401 });
+    expect(auth.resolveSession(req)).toBeNull();
+    await expect(auth.callback(params, req)).rejects.toThrow("Invalid or expired"); // the state is spent: no retry with the same code
+  });
+  it("asks for openid, profile and email, plus configured scopes", async () => {
+    const { url, mock } = await ssoFixture();
+    expect(url.searchParams.get("scope")).toBe("openid profile email");
+    const cfg = config();
+    cfg.oidc = { issuer: mock.issuer, clientId: "client", redirectUri: `${origin}/api/team/auth/callback`, scopes: ["groups", "email"] };
+    const start = await new TeamAuth({ origin, config: cfg }).beginSSO();
+    expect(new URL(start.url).searchParams.get("scope")).toBe("openid profile email groups");
   });
   it("rejects a callback on a different engine and insecure remote issuers", () => {
     const cfg = config(); cfg.oidc = { issuer: "http://provider.example", clientId: "client", redirectUri: `${origin}/api/team/auth/callback` };
