@@ -222,6 +222,13 @@ describe("a change cannot hide its own files from review", () => {
     expect(summary.skipped.changedNotReviewed).toBeUndefined();
   });
 
+  it.each(["module/pom.xml", "gradle/libs.versions.toml"])("includes %s in diff-scoped review", path => {
+    const root = tree({ [path]: "# Build manifest fixture\n" });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
   it("includes changed GitHub Actions workflows by their repository-relative path", () => {
     const path = ".github/workflows/ci.yml";
     const root = tree({ [path]: "on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n", "other/ci.yml": "on: push\n" });

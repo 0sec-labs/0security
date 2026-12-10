@@ -274,7 +274,7 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
     "systemd socket": {
@@ -292,6 +292,13 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       footer: "jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n",
       review: { title: "Workflow token has broad write access", description: "The job only reads repository data.",
         fixExplanation: "Limit the workflow token to contents read." },
+    },
+    "Maven repository": {
+      path: "pom.xml", header: "<project><repositories><repository><id>internal</id>",
+      before: "  <url>https://packages.example.invalid/maven</url>",
+      after: "  <url>http://packages.example.invalid/maven</url>", footer: "</repository></repositories></project>\n",
+      review: { title: "Maven repository uses plaintext transport", description: "The repository URL changed from HTTPS to HTTP.",
+        fixExplanation: "Restore HTTPS for artifact downloads." },
     },
     "Terraform configuration": {
       path: "logging.tf", header: 'resource "aws_cloudwatch_log_group" "audit" {', before: "  retention_in_days = 14", after: "  retention_in_days = 30",
