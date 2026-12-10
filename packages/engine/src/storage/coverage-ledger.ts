@@ -152,29 +152,29 @@ export class CoverageLedger {
     ensureDatabaseDirectory(path);
     this.#db = createShimmedDatabase(path);
     applyConcurrencyPragmas(this.#db);
-    this.#db.exec(SCHEMA_TABLES_SQL);
-    this.#db.exec(COVERAGE_INDEXES_SQL);
-    this.#db.exec(COVERAGE_LEASES_SQL);
     this.transaction(() => {
+      this.#db.exec(SCHEMA_TABLES_SQL);
+      this.#db.exec(COVERAGE_INDEXES_SQL);
+      this.#db.exec(COVERAGE_LEASES_SQL);
+      this.#db.exec(UNIT_RESULTS_SQL);
+
       const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
       if (!leaseColumns.includes("attachedReview")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN attachedReview TEXT");
       if (!leaseColumns.includes("pinnedRunId")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN pinnedRunId TEXT");
-    });
-    this.transaction(() => {
+
       const scanColumns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
       if (!scanColumns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
       if (!scanColumns.includes("threadIds")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN threadIds TEXT");
       if (!scanColumns.includes("attachedSelectionKey")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN attachedSelectionKey TEXT");
       if (!scanColumns.includes("attachedBatchKey")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN attachedBatchKey TEXT");
-      this.#db.exec("CREATE INDEX IF NOT EXISTS coverage_scans_attached_batch ON coverage_scans(attachedBatchKey) WHERE attachedBatchKey IS NOT NULL");
       if (!scanColumns.includes("gitBase")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN gitBase TEXT");
       if (!scanColumns.includes("executionMode")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN executionMode TEXT");
+      this.#db.exec("CREATE INDEX IF NOT EXISTS coverage_scans_attached_batch ON coverage_scans(attachedBatchKey) WHERE attachedBatchKey IS NOT NULL");
+
+      const unitColumns = (this.#db.prepare("PRAGMA table_info(unit_results)").all() as Row[]).map(column => String(column["name"]));
+      if (!unitColumns.includes("failureCause")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN failureCause TEXT");
+      if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
     });
-    this.#db.exec(UNIT_RESULTS_SQL);
-    // A ledger written before unit results carried a failure cause or error gets the columns.
-    const unitColumns = (this.#db.prepare("PRAGMA table_info(unit_results)").all() as Row[]).map(column => String(column["name"]));
-    if (!unitColumns.includes("failureCause")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN failureCause TEXT");
-    if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; gitBase?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source"; attachedSessionId?: string; attachedSelectionKey?: string; attachedBatchKey?: string }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
