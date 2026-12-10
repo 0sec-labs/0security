@@ -5,6 +5,8 @@
  * with the same bounded-integer rules the default client always applied: invalid means unknown, invalid cache
  * metadata earns no discount.
  */
+import { calculateCost } from "@earendil-works/pi-ai/models";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { readChatUsage, readResponsesUsage } from "../providers/usage-parsing.js";
 import type { NativeRuntimeResult } from "../types.js";
 import { observeSseEvents } from "./access-program.js";
@@ -12,6 +14,20 @@ import { observeSseEvents } from "./access-program.js";
 export interface UsageObservation {
   usage: NativeRuntimeResult["usage"];
   completedOutput?: unknown[];
+}
+
+/** Price a validated terminal receipt when the provider parser stopped before calculating usage cost. */
+export function priceTerminalUsage(model: Model<Api>, usage: NonNullable<UsageObservation["usage"]>): number {
+  const cacheRead = usage.cachedInputTokens ?? 0;
+  const cacheWrite = usage.cacheWriteTokens ?? 0;
+  return calculateCost(model, {
+    input: usage.inputTokens - cacheRead - cacheWrite,
+    output: usage.outputTokens,
+    cacheRead,
+    cacheWrite,
+    totalTokens: usage.inputTokens + usage.outputTokens,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  }).total;
 }
 
 /** The api modules this applies to: the ones whose usage pi would otherwise coerce. */

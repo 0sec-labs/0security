@@ -134,7 +134,7 @@ describe("executeNative provider refusal (terminal, no failover)", () => {
     expect(result.error).toMatch(/^Provider refusal: .*gpt-fixture/);
     expect(result.error).toContain("cyber_policy");
     expect(result.refusal).toMatchObject({ model: "gpt-fixture", signal: "openai_cyber_policy" });
-    // Dropped vs the legacy client: pi's Responses parser throws on response.failed, so the failed turn's usage is not reported.
+    expect(result.usage).toEqual({ inputTokens: 21, outputTokens: 4 });
   });
 
   it("does not retry a refusal even when empty-stream retries are allowed", async () => {
@@ -168,13 +168,17 @@ describe("executeNative provider refusal (terminal, no failover)", () => {
       },
     ]), { headers: { "content-type": "text/event-stream" } }));
 
-    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, ...failoverConfig });
-    const result = await runtime.executeNative("Inspect the synthetic workspace.", structuredClone(messages), []);
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, ...failoverConfig, model: "gpt-4o" });
+    const onUsage = vi.fn();
+    const result = await runtime.executeNative("Inspect the synthetic workspace.", structuredClone(messages), [], { onUsage });
 
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(result.stopReason).toBe("error");
     expect(result.error).toContain("server_error");
-    // Dropped vs the legacy client: pi's Responses parser throws on response.failed, so the failed turn's usage is not reported.
+    expect(result.usage).toEqual({ inputTokens: 21, outputTokens: 4 });
+    expect(onUsage.mock.calls).toEqual([[result.usage]]);
+    expect(runtime.lastRequestCostUsd()).toBeGreaterThan(0);
+    expect(runtime.totalRequestCostUsd()).toEqual(runtime.lastRequestCostUsd());
   });
 
 });

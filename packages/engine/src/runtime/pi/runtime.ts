@@ -58,7 +58,7 @@ import { planKeyRoute, sessionHeaders } from "./key-routes.js";
 import { boundedOpenAiChatPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
-import { createUsageObserver, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
+import { createUsageObserver, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
@@ -977,7 +977,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       // A receipt seen on the stream is authoritative (invalid means unknown); otherwise fall back to pi's own count.
       const measuredUsage = receipt ? receipt.usage : mapPiUsage(final.usage);
       const usage = measuredUsage && workbenchRequestId ? { ...measuredUsage, workbenchRequestId } : measuredUsage;
-      const cost = receipt && !receipt.usage ? 0 : final.usage.cost?.total ?? 0;
+      let cost = final.usage.cost?.total ?? 0;
+      if (receipt && !receipt.usage) cost = 0;
+      else if (receipt?.usage && (final.stopReason === "error" || final.stopReason === "aborted") && !final.usage.cost?.totalFromProvider) {
+        cost = priceTerminalUsage(model, receipt.usage);
+      }
       this.lastCostUsd = cost;
       this.totalCostUsd += cost;
       if (receipt ? receipt.usage !== undefined : usage!.inputTokens > 0 || usage!.outputTokens > 0) callbacks?.onUsage?.(usage!);
