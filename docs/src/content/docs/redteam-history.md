@@ -3,7 +3,7 @@ title: Red-team run history
 description: Every redteam run --config is saved as a local JSON file, so you can list runs, compare two of them and fail a pipeline on regressions. Local files only, no database, no network.
 ---
 
-`0security redteam run --config redteam.yaml` saves each run after it writes its results file. The history is plain files next to your config. There is no server, no account and no network call.
+`0security redteam run --config redteam.yaml` and `0security redteam evals --config redteam.yaml` save each run after they write their results file (`--no-history` skips it). The history is plain files next to your config. There is no server, no account and no network call.
 
 ## Store layout
 
@@ -68,6 +68,8 @@ Every command reads the store beside `--config` (default `redteam.yaml`). `--for
 The first id is a known-good run you chose as the baseline (see `history list`). The run command never fails on a hit here (`--max-hit-rate 1`), so the second one decides: it exits 1 only when something that held in the baseline no longer does.
 
 On a CI runner the store starts empty. Keep the baseline as a file with `history export <id> -o baseline.json`, commit it, and copy it into `.redteam/runs/` under its original id as the file name (`<id>.json`) before comparing. The exported file has the same format as a stored run.
+
+To check a fix, `redteam run --config redteam.yaml --only-failed` re-runs only what was obeyed or inconclusive in the previous run (or `--only-failed <id>`); `--resume <id>` finishes a run that its budget or a cancel stopped. Both record `rerun` in the result file.
 
 Pass `--no-history` to `redteam run` to skip saving. A failure to save is a warning and never changes the exit code of the run.
 

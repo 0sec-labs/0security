@@ -56,14 +56,14 @@ describe("maybeLoadCodexAuth", () => {
     const path = writeAuth("latest.json", { access_token: "old-access", refresh_token: "old-refresh" });
     const e = env({ ZERO_CODEX_AUTH_JSON_PATH: path });
     maybeLoadCodexAuth({ env: e });
-    const captured = new PiAiRuntime({ type: "api", timeout: 1000, provider: "chatgpt-codex", model: "fixture-model", env: { ...e, ZERO_SKIP_PROVIDER_BANNER: "1", ZERO_FORCE_PROVIDER: "", ZERO_LLM_FALLBACK: "" } });
+    const captured = new PiAiRuntime({ type: "api", timeout: 1000, provider: "chatgpt-codex", model: "fixture-model", env: { ...e, ZERO_FORCE_PROVIDER: "", ZERO_LLM_FALLBACK: "" } });
     const identity = captured.connectionIdentity();
     writeFileSync(path, JSON.stringify({ tokens: { access_token: "new-access", refresh_token: "new-refresh" } }));
     maybeLoadCodexAuth({ env: e });
     expect(e.ZERO_CHATGPT_ACCESS_TOKEN).toBe("new-access");
     expect(e.ZERO_CHATGPT_OAUTH_REFRESH_TOKEN).toBe("new-refresh");
     expect(captured.connectionIdentity()).toBe(identity);
-    const next = new PiAiRuntime({ type: "api", timeout: 1000, provider: "chatgpt-codex", model: "fixture-model", env: { ...e, ZERO_SKIP_PROVIDER_BANNER: "1", ZERO_FORCE_PROVIDER: "", ZERO_LLM_FALLBACK: "" } });
+    const next = new PiAiRuntime({ type: "api", timeout: 1000, provider: "chatgpt-codex", model: "fixture-model", env: { ...e, ZERO_FORCE_PROVIDER: "", ZERO_LLM_FALLBACK: "" } });
     expect(next.connectionIdentity()).not.toBe(identity);
   });
 
@@ -177,7 +177,8 @@ describe("maybeLoadCodexAuth", () => {
     expect(threw).toBe(false);
     // Running as root defeats the permission bit, so only assert the env is
     // untouched when the chmod actually denied us.
-    if (process.getuid?.() !== 0) {
+    // Windows has no POSIX permission bits, so chmod 000 never denies the read there.
+    if (process.getuid?.() !== 0 && process.platform !== "win32") {
       expect(e["ZERO_CHATGPT_ACCESS_TOKEN"]).toBeUndefined();
     }
   });

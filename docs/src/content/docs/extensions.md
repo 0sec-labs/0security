@@ -126,6 +126,7 @@ A sandboxed entry needs `cwd` (its read-only folder). It applies whatever `ZERO_
 - Needs bubblewrap, `ip`, `iptables`, `sysctl`, `setpriv` and root or passwordless `sudo -n`.
 - Loopback, RFC1918 and CGNAT destinations need `ZERO_EGRESS_ALLOW_PRIVATE=1`; link-local (cloud metadata) needs `ZERO_EGRESS_ALLOW_LINK_LOCAL=1`. Operator environment only.
 - It temporarily adds firewall and NAT rules and enables `ip_forward` on the host.
+- When the run ends, destinations the namespace dropped are read back from the kernel log (`dmesg`, through `sudo -n` if needed) and reported as one warning `egress_blocked` on stderr, such as `script run.js of ext blocked outbound connection(s) to 198.51.100.42:443`. Only the destination IP and port appear, once each; no URL, header or credential is ever in it. No line appears when nothing was blocked or the host has no kernel LOG support. The warning does not change what is blocked.
 
 **Agent-run default.** If the operator environment sets a model gateway (`ZERO_EGRESS_GATEWAY` or a provider `*_BASE_URL`), a `network: true` script or server may reach only that gateway. `ZERO_EGRESS_ALLOW` replaces the list. Without a Linux namespace the run is refused; `ZERO_EGRESS_DEFAULT=off` (operator environment only) restores full network.
 

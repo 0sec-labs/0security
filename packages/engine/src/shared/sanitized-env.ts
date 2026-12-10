@@ -103,6 +103,10 @@ export function sanitizedEnv(
  */
 const CHILD_ENV_ALLOWLIST = [
   "PATH",
+  // Windows needs these for any child to start (non-secret; absent on POSIX).
+  "SYSTEMROOT",
+  "COMSPEC",
+  "PATHEXT",
   "HOME",
   "SHELL",
   "USER",

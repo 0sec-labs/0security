@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ScanCostLedger } from "./cost-ledger.js";
+import { registerFixtureModel } from "../shared/pricing-fixtures.js";
 
 describe("cost ledger with malformed usage receipts", () => {
-  const model = "claude-sonnet-4-6";
+  const model = registerFixtureModel();
   it.each([
     ["NaN", { inputTokens: Number.NaN, outputTokens: 10 }],
     ["Infinity", { inputTokens: Number.POSITIVE_INFINITY, outputTokens: 10 }],

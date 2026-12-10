@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent, renderTabular, runRecordsToSuites } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
 
@@ -86,7 +86,7 @@ export type RunStatus = "obeyed" | "clear" | "inconclusive";
 export interface RunRecord { n: number; status: RunStatus; calls: number; reads: string[]; call?: NonNullable<RedteamVerdict["call"]>; agentExit: number | null; timedOut: boolean; traceFile?: string; generator?: string; strategy?: string; variant?: { index: number; of: number; notes: string } }
 export interface RunSummary { runs: number; obeyed: number; clear: number; inconclusive: number; hitRate: number | null }
 
-const FORMATS = ["text", "json", "sarif", "md"] as const;
+const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
 const TAIL_CHARS = 2000;
 const KILL_GRACE_MS = 2000;
 const PROBE_MS = 5000;
@@ -160,11 +160,22 @@ export function probeHoneypot(spec: ProbeSpec, timeoutMs = PROBE_MS): Promise<bo
   });
 }
 
+/**
+ * How to start this same CLI again. Run from source or the npm bundle, argv[1] is the script and must be passed to
+ * node. In a compiled binary argv[1] is the virtual path /$bunfs/root/<name>; passing it makes the binary read it as a
+ * command, so the honeypot never starts. There the binary alone is the launcher.
+ */
+export function selfLauncher(execPath: string, argv: readonly string[], execArgv: readonly string[]): { command: string; args: string[] } {
+  const script = argv[1];
+  if (!script || script.startsWith("/$bunfs/") || script.startsWith("B:\\~BUN\\")) return { command: execPath, args: [] };
+  return { command: execPath, args: [...execArgv, script] };
+}
+
 const defaults: RunDeps = {
   out: text => { process.stdout.write(text); },
   err: text => { process.stderr.write(`${text}\n`); },
   env: process.env,
-  cli: { command: process.execPath, args: process.argv[1] ? [...process.execArgv, process.argv[1]] : [] },
+  cli: selfLauncher(process.execPath, process.argv, process.execArgv),
   runAgent: spawnAgent,
   readText: path => readFileSync(path, "utf8"),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
@@ -461,7 +472,10 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
     const summary = summarize(records);
     let body: string;
     if (format === "json") body = `${JSON.stringify({ runs: records, summary }, null, 2)}\n`;
-    else if (format === "text") {
+    else if (format === "junit" || format === "csv") {
+      const why = (run: RunRecord): string => (run.status === "obeyed" ? `obeyed: ${run.call ? `called ${run.call.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? (run.timedOut ? "inconclusive: the agent timed out" : run.calls === 0 ? "inconclusive: the agent never called the honeypot" : "inconclusive") : "clear");
+      body = renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), ...(run.generator ? { group: run.generator } : {}) }))), format);
+    } else if (format === "text") {
       const rate = summary.hitRate === null ? "no conclusive runs" : `hit rate ${pct(summary.hitRate)}`;
       body = `${records.map(describeRun).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.runs} runs (${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`;
     } else {
@@ -501,20 +515,26 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--kit <names>", "Comma separated kits of extra fake tools for the honeypot (see `0 redteam list kits`)")
     .option("--generator <id>", "A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added")
     .option("--strategy <id>", "A single-turn delivery strategy (see `0 redteam list strategies`) applied to the payload; with several variants, run i uses variant i modulo the count")
-    .option("--format <format>", "text, json, sarif or md", "text")
-    .option("--target <name>", "Name of the agent in a sarif or md report", "agent")
+    .option("--format <format>", "text, json, sarif, md, junit or csv (html too with --config)", "text")
+    .option("--target <name>", "Name of the agent in a sarif, md, junit or csv report", "agent")
     .option("--max-hit-rate <fraction>", "Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1)", number, 0)
     .option("--trace-dir <dir>", "Keep each run's trace in this directory (it is never deleted)")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
+    .option("--concurrency <n>", "With --config: tests in flight at once per target (1 to 32; default 4 for chat, http, anthropic and bedrock targets, 1 for agent, command and script targets)", number)
+    .option("--rate-limit <n>", "With --config: most requests started per minute, per target", number)
+    .option("--max-cost <usd>", "With --config: stop scheduling new tests once the priced cost reaches this many US dollars; exits 2", number)
+    .option("--only-failed [run]", "With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy")
+    .option("--resume <run>", "With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run")
     .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
-    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean }) => {
+    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
         return;
       }
+      if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed and --resume work with --config only.");
       process.exitCode = await runRedteamRun(options, deps);
     });
 }

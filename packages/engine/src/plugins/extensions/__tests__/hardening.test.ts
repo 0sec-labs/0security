@@ -72,7 +72,8 @@ describe("update diff never hides a change", () => {
     expect(order.indexOf("scripts/go.sh")).toBeLessThan(order.indexOf(".mcp.json")); expect(order.indexOf(".mcp.json")).toBeLessThan(order.indexOf("docs/z.md"));
     expect(d.patch).toMatch(/image\.bin \(binary\)/); expect(d.patch).toMatch(/huge\.txt \(large file, summarised\)[\s\S]*sha256 [0-9a-f]{16}/);
   });
-  it("the rendered prompt lists the mode change and the summary note", async () => {
+  // Skipped on Windows: chmod does not change a file mode there, so git records no 644 -> 755 change to render.
+  it.skipIf(process.platform === "win32")("the rendered prompt lists the mode change and the summary note", async () => {
     const repo = makeRepo([{ "extension.json": JSON.stringify({ name: "demo" }), "go.sh": { content: "echo\n" } }, { "go.sh": { content: "echo\n", exec: true } }]); const home = tmp("home"); dirs.push(home, repo.dir);
     const svc = createExtensionService({ home });
     unwrap(approve(svc, unwrap(await svc.installer.prepare(`${repo.dir}@${repo.shas[0]}`))));

@@ -164,6 +164,26 @@ On `release` or `check-completed`, `report` is `none` (default), `commit-status`
 - The upload uses your `gh` login, which needs the `security_events` scope. Fork pull requests are never uploaded.
 - A failed post shows on the run and does not fail it. Code scanning needs a public repository or GitHub Code Security.
 
+## Red team monitoring
+
+A Sentinel can run a [red team config](/redteam-ui/) on a schedule and alert on regressions. In its pane, **Add red team** (or **Add trigger → Red team**):
+
+| Field | |
+| --- | --- |
+| Config | A `.yaml` file inside the console's project folder. |
+| Kind | `run` (attacks) or `evals`. |
+| Schedule | Same schedules as triggers. |
+| Fail on | Regressions vs the previous run of the config, max hit rate (%), min pass (%). Any one fails the run. |
+| Alert URL | Optional https URL (Slack incoming webhook or your own); plain http only to localhost. |
+| Unsafe | Passes `--unsafe-no-isolation`. Agent, command and script targets need it; off by default. |
+
+- A watch is created off. It fires only while it is on and the Sentinel is active; **Pause** stops it. **Run now** starts it by hand.
+- Each run goes through the console's job table (at most two at once, one per config) and is compared with the previous run of the same config (`compareRuns`, as in **Compare**).
+- The Sentinel pane lists the last runs: status, pass rate, new failures by category, and a link to `/redteam/runs/<id>?config=<config>`.
+- A failed condition sends one POST: Slack-style `text` plus pass rate before and after, new failures by category, reasons and the run link. No inputs, replies or evidence. Nothing is sent on a pass, or when the Sentinel's notifications are quiet.
+- Changing the config, kind, unsafe option or alert URL turns the watch off. Changes need a workspace owner.
+- Watches are kept in `sentinel-redteam.json` in the 0 state folder, not the project (the alert URL is a credential), and fire only in the project folder they were made in.
+
 ## Automations
 
 An automation is a saved prompt plus a trigger; when it fires, the prompt enters the Sentinel's thread as a wake-up message. A patch needs your approval and is not proof of a fix ([Findings](/findings/#verified-and-not-verified)).

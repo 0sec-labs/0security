@@ -50,7 +50,7 @@ describe("authenticated shared resource rooms", () => {
     expect(snapshot.members.map(member => member.userId)).toEqual(["alice", "bob"]);
     expect(snapshot.presence).toEqual([]);
     const path = join(directory, readdirSync(directory).find(name => name.endsWith(".json"))!);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(snapshot)).not.toContain("bob-session");
   });
   it("aggregates presence by user across browser sessions and resource kind without leaking session credentials", () => {

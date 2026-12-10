@@ -25,7 +25,7 @@ content: |
 
   You are given one or more findings from an earlier report. You do not know how the earlier pass reached them and you must not rely on it. Your job is to decide, from the code alone, whether each one is a real, exploitable flaw. Be a skeptic about the finding and an equal skeptic about your own dismissal.
 
-  Do not change any file, do not call the `finding` tool, do not touch the network and do not run the code under review. Read it.
+  Do not change any file, do not run `0 finding add`, do not touch the network and do not run the code under review. Read it.
 
   ### 1. Find the code yourself
 

@@ -76,6 +76,8 @@ describe("Bedrock connection test (real request)", () => {
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }
   const offline = () => {
+    for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) vi.stubEnv(key, undefined); // an ambient proxy would carry the loopback stub through it
+    vi.stubEnv("NO_PROXY", "127.0.0.1,localhost"); vi.stubEnv("no_proxy", "127.0.0.1,localhost");
     vi.stubEnv("AWS_REGION", "eu-central-1");
     vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true"); vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", join(home, "none")); vi.stubEnv("AWS_CONFIG_FILE", join(home, "none"));
   };
@@ -110,8 +112,9 @@ describe("Bedrock connection test (real request)", () => {
 
   it("says AWS could not be reached when nothing answers", async () => {
     offline();
-    const endpoint = await stub(res => res.end());
-    await new Promise<void>(done => server!.close(() => done())); server = undefined; // the port is now closed
+    // The server owns its port for the whole test and drops every connection without a response. Closing the server and
+    // dialing the freed port raced other test files: on a busy runner another server could take the port and answer.
+    const endpoint = await stub(res => res.destroy());
     vi.stubEnv("BEDROCK_BASE_URL", endpoint); vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIATESTONLY"); vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret-value");
     const test = ((await run()).data as any).test;
     expect(test).toMatchObject({ ok: false, kind: "unreachable" });

@@ -54,7 +54,7 @@ function runtimeUsesServerSideCompaction(runtime: NativeRuntime): boolean {
   return typeof tokens === "number" && tokens > 0;
 }
 
-/** Maximum consecutive transport reconnect attempts per failure streak (mirrors native-loop MAX_TRANSIENT_RETRIES). */
+/** Maximum consecutive transport reconnect attempts per failure streak. */
 export const MAX_PLANNER_RECONNECTS = 6;
 
 export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSession {
@@ -379,6 +379,8 @@ export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSessi
 
   const ready = (async () => {
     if (injectableToolsPresent) refreshInjectedTools();
+    // `0 finding` / `0 agent` from this session's shell; the console has no loop-level finding hooks, so nothing to run after a call.
+    await executor.attachCliBridge({ afterCall: async () => {} });
   })();
   // Consumers observe the original rejecting promise through send() or the loader.
   void ready.catch(() => {});

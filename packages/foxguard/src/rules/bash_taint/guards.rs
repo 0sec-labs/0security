@@ -4,6 +4,7 @@ use super::{
     bash_taint_path_sinks, bash_taint_url_sinks, command_name, guarded_variable_name,
     last_named_child, node_text, only_named_child, NodeMatcher, TaintSpec,
 };
+use std::collections::HashSet;
 use tree_sitter::Node;
 
 /// What a guard proved about a variable on the path that continues past it.
@@ -69,7 +70,12 @@ fn guard_scope(spec: &TaintSpec) -> GuardScope {
 /// if [[ "$v" != /fixed/dir/* ]]; then exit 1; fi
 /// case "$v" in a|b|c) ;; *) exit 1 ;; esac
 /// ```
-pub(super) fn scope_guard_clears(node: Node<'_>, source: &str, spec: &TaintSpec) -> Vec<String> {
+pub(super) fn scope_guard_clears(
+    node: Node<'_>,
+    source: &str,
+    spec: &TaintSpec,
+    resolved: &ResolvedPaths,
+) -> Vec<String> {
     if !matches!(node.kind(), "list" | "if_statement" | "case_statement") || !in_scope_body(node) {
         return Vec::new();
     }
@@ -81,8 +87,11 @@ pub(super) fn scope_guard_clears(node: Node<'_>, source: &str, spec: &TaintSpec)
     for (var, fact) in &facts {
         let proven = match fact {
             GuardFact::Literal => true,
+            // A resolved path has no `..` or symlink left, so the prefix is the
+            // whole proof. Any other value also needs the `..` rejection.
             GuardFact::PathPrefix => {
-                scope.path && facts.contains(&(var.clone(), GuardFact::NoDotDot))
+                scope.path
+                    && (resolved.holds(var) || facts.contains(&(var.clone(), GuardFact::NoDotDot)))
             }
             GuardFact::UrlPrefix => scope.url,
             GuardFact::NoDotDot => false,
@@ -323,6 +332,231 @@ fn literal_or_prefix(segments: &[(String, bool)]) -> Option<(String, bool)> {
         }
     }
     (!text.is_empty()).then_some((text, false))
+}
+
+/// Variables that currently hold the output of `realpath` or `readlink -f`.
+///
+/// The output is an absolute path with every `..` and symlink resolved, so a
+/// fixed-prefix check on it bounds the file the value names. Recording is
+/// conservative: only an assignment that always runs (a direct statement of the
+/// scope body, `local`/`export` of it, or the left side of `|| …`) counts, and
+/// any other write to the name forgets it.
+#[derive(Default)]
+pub(super) struct ResolvedPaths(HashSet<String>);
+
+impl ResolvedPaths {
+    fn holds(&self, var: &str) -> bool {
+        self.0.contains(var)
+    }
+
+    /// Update for `name=value`.
+    pub(super) fn assigned(&mut self, node: Node<'_>, source: &str) {
+        let Some(name) = node
+            .child_by_field_name("name")
+            .filter(|n| n.kind() == "variable_name")
+            .map(|n| node_text(n, source))
+        else {
+            return;
+        };
+        let resolves = node
+            .child_by_field_name("value")
+            .is_some_and(|v| is_resolver_output(v, source));
+        if resolves && always_runs(node) {
+            self.0.insert(name.to_string());
+        } else {
+            self.0.remove(name);
+        }
+    }
+
+    /// Forget every name a builtin may write (`read p`, `mapfile p`, `getopts o p`,
+    /// `printf -v p`, `unset p`). Over-forgetting only costs a finding.
+    pub(super) fn written_by_command(&mut self, node: Node<'_>, source: &str) {
+        if !matches!(
+            command_name(node, source).as_deref(),
+            Some("read" | "mapfile" | "readarray" | "getopts" | "printf" | "unset")
+        ) {
+            return;
+        }
+        let mut cursor = node.walk();
+        for (i, child) in node.children(&mut cursor).enumerate() {
+            if node.field_name_for_child(i as u32) == Some("argument") && child.kind() == "word" {
+                self.0.remove(node_text(child, source));
+            }
+        }
+    }
+
+    /// Forget the loop variable of `for p in …`.
+    pub(super) fn looped(&mut self, node: Node<'_>, source: &str) {
+        if let Some(var) = node.child_by_field_name("variable") {
+            self.0.remove(node_text(var, source));
+        }
+    }
+}
+
+/// True when the assignment runs on every pass through the scope body.
+fn always_runs(assignment: Node<'_>) -> bool {
+    let mut node = assignment;
+    while let Some(parent) = node.parent() {
+        let first_of_list = parent.kind() == "list" && parent.named_child(0) == Some(node);
+        if parent.kind() != "declaration_command" && !first_of_list {
+            break;
+        }
+        node = parent;
+    }
+    in_scope_body(node)
+}
+
+/// `$(realpath -- "$x")`, `"$(readlink -f "$x")"` and the backtick forms: one
+/// command whose single operand is canonicalised and whose output is not
+/// rewritten (`-s`, `--relative-to`, a pipeline) before it is assigned.
+fn is_resolver_output(value: Node<'_>, source: &str) -> bool {
+    let subst = match value.kind() {
+        "command_substitution" => value,
+        "string" => {
+            let Some(inner) = only_named_child(value) else {
+                return false;
+            };
+            let exact = format!("\"{}\"", node_text(inner, source));
+            if inner.kind() != "command_substitution" || node_text(value, source) != exact {
+                return false;
+            }
+            inner
+        }
+        _ => return false,
+    };
+    let Some(body) = only_named_child(subst) else {
+        return false;
+    };
+    let command = if body.kind() == "redirected_statement" {
+        // `p=$(realpath -- "$1" 2>/dev/null)`: only discarding stderr keeps
+        // captured stdout intact. Redirecting stdout drops the value; `2>&1`,
+        // `/dev/stdout`, or process substitutions can pollute captured stdout.
+        if !redirects_stderr_to_dev_null(body, source) {
+            return false;
+        }
+        let Some(cmd) = body.child_by_field_name("body") else {
+            return false;
+        };
+        cmd
+    } else {
+        body
+    };
+    command.kind() == "command"
+        && command.child_by_field_name("redirect").is_none()
+        && canonicalises_one_operand(command, source)
+}
+
+/// True when every redirect on `node` sends fd 2 to `/dev/null`, leaving stdout
+/// (the value the substitution captures) untouched.
+fn redirects_stderr_to_dev_null(node: Node<'_>, source: &str) -> bool {
+    let mut cursor = node.walk();
+    let mut seen = false;
+    for (i, child) in node.children(&mut cursor).enumerate() {
+        if !child.is_named() || node.field_name_for_child(i as u32) == Some("body") {
+            continue;
+        }
+        seen = true;
+        if node.field_name_for_child(i as u32) != Some("redirect")
+            || child.kind() != "file_redirect"
+            || child
+                .child_by_field_name("descriptor")
+                .is_none_or(|d| node_text(d, source) != "2")
+        {
+            return false;
+        }
+        let mut op_cursor = child.walk();
+        let mut ops = child
+            .children(&mut op_cursor)
+            .filter(|c| !c.is_named())
+            .map(|c| node_text(c, source));
+        let mut dest_cursor = child.walk();
+        let mut dests = child.children_by_field_name("destination", &mut dest_cursor);
+        let single_dev_null = match (dests.next(), dests.next()) {
+            (Some(dest), None) => is_dev_null(dest, source),
+            _ => false,
+        };
+        if !matches!((ops.next(), ops.next()), (Some(">" | ">>"), None)) || !single_dev_null {
+            return false;
+        }
+    }
+    seen
+}
+
+fn is_dev_null(node: Node<'_>, source: &str) -> bool {
+    let text = node_text(node, source);
+    match node.kind() {
+        "word" => text == "/dev/null",
+        "string" => text == "\"/dev/null\"",
+        "raw_string" => text == "'/dev/null'",
+        _ => false,
+    }
+}
+
+fn canonicalises_one_operand(command: Node<'_>, source: &str) -> bool {
+    // (command, short flags that keep the output a resolved path, long flags
+    // likewise, short and long flags that actually do the resolving)
+    let (short, long, resolving_short, resolving_long): (&str, &[&str], &str, &[&str]) =
+        match command_name(command, source).as_deref() {
+            Some("realpath") => (
+                "emqP",
+                &[
+                    "--canonicalize-existing",
+                    "--canonicalize-missing",
+                    "--quiet",
+                    "--physical",
+                ],
+                "",
+                &[],
+            ),
+            Some("readlink") => (
+                "femnqsv",
+                &[
+                    "--canonicalize",
+                    "--canonicalize-existing",
+                    "--canonicalize-missing",
+                    "--no-newline",
+                    "--quiet",
+                    "--silent",
+                    "--verbose",
+                ],
+                "fem",
+                &[
+                    "--canonicalize",
+                    "--canonicalize-existing",
+                    "--canonicalize-missing",
+                ],
+            ),
+            _ => return false,
+        };
+    let needs_flag = !resolving_short.is_empty();
+    let mut resolves = !needs_flag;
+    let mut operands = 0;
+    let mut options_ended = false;
+    let mut cursor = command.walk();
+    for (i, arg) in command.children(&mut cursor).enumerate() {
+        if command.field_name_for_child(i as u32) != Some("argument") {
+            continue;
+        }
+        let text = node_text(arg, source);
+        if options_ended || arg.kind() != "word" || !text.starts_with('-') || text == "-" {
+            operands += 1;
+        } else if text == "--" {
+            options_ended = true;
+        } else if let Some(flags) = text.strip_prefix("--") {
+            let flag = format!("--{}", flags.split('=').next().unwrap_or(flags));
+            if !long.contains(&flag.as_str()) || flags.contains('=') {
+                return false;
+            }
+            resolves |= resolving_long.contains(&flag.as_str());
+        } else {
+            let flags = &text[1..];
+            if !flags.chars().all(|c| short.contains(c)) {
+                return false;
+            }
+            resolves |= flags.chars().any(|c| resolving_short.contains(c));
+        }
+    }
+    resolves && operands == 1
 }
 
 /// `case "$v" in … esac` where every arm that lets execution continue proves

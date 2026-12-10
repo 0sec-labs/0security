@@ -13,7 +13,9 @@ describe("Java verification profile", () => {
     for (const extra of [{ sandboxImage: "untrusted:latest" }, { sandboxNetwork: true }, { sandboxProfile: "other" }]) expect(() => applySandboxProfile({ sandboxProfile: "java", ...extra })).toThrow();
   });
 
-  it("mounts explicit credentials for setup only, withholding output and removing the temporary copy", async () => {
+  // POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+
+  it.skipIf(process.platform === "win32")("mounts explicit credentials for setup only, withholding output and removing the temporary copy", async () => {
     const root = mkdtempSync(join(tmpdir(), "0-java-secret-"));
     try {
       const repo = join(root, "repo"); mkdirSync(repo);

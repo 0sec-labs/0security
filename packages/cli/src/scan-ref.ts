@@ -6,6 +6,7 @@
 import { existsSync } from "node:fs";
 import { CoverageLedger, osecDB, type LedgerScan } from "@0/engine/storage";
 import { findingDatabasePaths } from "./finding-focus.js";
+import { openReadDatabase } from "./read-database.js";
 
 export interface ResolvedScan {
   /** The batched scan's id, when the reference named one (or a thread of one). */
@@ -36,7 +37,7 @@ function threadsIn(paths: readonly string[], limit: number): Array<{ id: string;
   for (const dbPath of paths) {
     if (!existsSync(dbPath)) continue;
     let db: osecDB | undefined;
-    try { db = new osecDB(dbPath); for (const scan of db.listScans(limit)) out.push({ id: scan.id, dbPath, target: scan.target }); } catch { /* unreadable: nothing to list */ } finally { db?.close(); }
+    try { db = openReadDatabase(dbPath); for (const scan of db.listScans(limit)) out.push({ id: scan.id, dbPath, target: scan.target }); } catch { /* unreadable: nothing to list */ } finally { db?.close(); }
   }
   return out;
 }

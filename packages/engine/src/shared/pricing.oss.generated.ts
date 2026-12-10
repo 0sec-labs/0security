@@ -1,6 +1,6 @@
 // AUTO-GENERATED from the LiteLLM OSS pricing feed by scripts/sync-pricing.ts --write.
 // DO NOT EDIT BY HAND. Refresh: pnpm --filter @0/engine sync-pricing --write
-// $ per 1M tokens. Models the feed lacks live in MANUAL_PRICING (src/pricing.ts).
+// $ per 1M tokens. Second source after the pi-ai catalogue; models neither carries live in MANUAL_PRICING (src/shared/pricing.ts).
 
 export const OSS_PRICING: Record<string, { input: number; output: number; cachedInput?: number }> = {
   "gpt-6-astra": { input: 10, output: 50, cachedInput: 1 },

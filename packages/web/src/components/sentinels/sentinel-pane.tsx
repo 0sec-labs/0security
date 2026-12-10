@@ -11,6 +11,7 @@ import { DEFAULT_FILES, NEEDS_REVIEW_COPY, describeTrigger, draftFromSchedule, p
 import { AddTriggerDialog } from "./add-trigger-dialog";
 import { ScheduleFields } from "./schedule-fields";
 import { SentinelDocument } from "./sentinel-document";
+import { RedteamWatches } from "./redteam-watches";
 
 const KIND_ICON = { schedule: Clock, "github-pr": GitPullRequest, manual: Play, release: Tag, "check-completed": CircleCheck, "deployment-status": Rocket, webhook: Webhook, "bitbucket-pr": GitPullRequest } as const;
 const WEEK = 7 * 86_400_000;
@@ -142,6 +143,7 @@ export function SentinelPane({ sentinel, readOnly }: { sentinel: Sentinel; readO
   return <div className="flex flex-col gap-6 p-4" data-testid="agent-pane">
     <StatusLine sentinel={sentinel} readOnly={readOnly} />
     <Triggers sentinel={sentinel} readOnly={readOnly} />
+    <RedteamWatches sentinel={sentinel} readOnly={readOnly} />
     <Section title="Instructions"><SentinelDocument sentinelId={sentinel.id} path="AGENTS.md" empty="No instructions yet." readOnly={locked} /></Section>
     <Section title="Notes"><SentinelDocument sentinelId={sentinel.id} path="NOTES.md" empty="Nothing saved yet." readOnly={locked} /></Section>
     <OtherFiles sentinel={sentinel} readOnly={locked} />

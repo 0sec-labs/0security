@@ -20,7 +20,8 @@ function fakeNuclei(dir: string, body = `cp "${join(dir, "fixture.jsonl")}" "$ou
 const loopback = { env: {} as NodeJS.ProcessEnv };
 
 describe("findNuclei", () => {
-  it("uses ZERO_NUCLEI_PATH, then PATH, and reports nothing when there is none", () => {
+  // POSIX-only by design: the stand-in for nuclei is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("uses ZERO_NUCLEI_PATH, then PATH, and reports nothing when there is none", () => {
     const dir = scratch();
     const path = fakeNuclei(dir);
     expect(findNuclei({ ZERO_NUCLEI_PATH: path })).toBe(path);
@@ -52,7 +53,9 @@ describe("pinnedUrl", () => {
   });
 });
 
-describe("runNucleiTarget", () => {
+// POSIX-only by design: the stand-in for nuclei is a #!/bin/sh script, which Windows cannot spawn.
+
+describe.skipIf(process.platform === "win32")("runNucleiTarget", () => {
   it("runs the binary on the named target with conservative limits and reads its findings", async () => {
     const dir = scratch();
     const run = await runNucleiTarget({ targetUrl: "http://127.0.0.1:18089", acknowledgeHost: "127.0.0.1:18089" }, { env: { ZERO_NUCLEI_PATH: fakeNuclei(dir) } });

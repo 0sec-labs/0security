@@ -14,6 +14,7 @@ import { UNIT_KINDS } from "@0/engine";
 import {
   defaultLeaseTtlMs,
   LedgerCoordinator,
+  type BudgetPool,
   type ClaimRefusal,
   type CoverageLedger,
   type LedgerUnit,
@@ -207,6 +208,8 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
   let pausedUntil = 0;
   /** Batches this process is running; money reserved with none of them running is not coming back. */
   let inFlight = 0;
+  /** Batches that ended this run without being reviewed and are not waiting for a scheduled retry. They stay pending for --resume. */
+  const finishedForRun = new Set<number>();
 
   const worker = async (workerIndex: number): Promise<void> => {
     while (!done) {
@@ -225,6 +228,7 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
       const { claim, reason } = input.coordinator.claimOutcome({
         scanId: input.scanId,
         ...(input.gitHead !== undefined ? { gitHead: input.gitHead } : {}),
+        excludeBatches: finishedForRun,
         nowMs: now(),
       });
 
@@ -309,6 +313,10 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
           pausedUntil = Math.max(pausedUntil, now() + retryDelayMs(rateLimitStreak, input.random));
         }
 
+        // Only a scheduled retry may be claimed again in this run. A ceiling hit, a timeout or units left unopened would
+        // spend a fresh share on the same batch every time (runBatches leaves them pending), so they wait for --resume.
+        if (!(retryable && !permanent)) finishedForRun.add(batch.index);
+
         const cause = failureCauseForCoordinator(outcome);
         try {
           input.coordinator.result({
@@ -354,6 +362,7 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
 }
 
 export type ServeCoordinatorOptions = {
+  budgetPool?: BudgetPool;
   batchTimeoutSeconds?: number;
   batchCeilingUsd?: number;
   /** Failed results after which the coordinator parks a unit as failed (default 3). */
@@ -368,6 +377,7 @@ export function serveCoordinatorOptions(options: ServeCoordinatorOptions = {}): 
     : undefined;
   return {
     leaseTtlMs: batchTimeoutMs !== undefined ? batchTimeoutMs + 120_000 : defaultLeaseTtlMs(),
+    ...(options.budgetPool ? { budgetPool: options.budgetPool } : {}),
     ...(options.batchCeilingUsd !== undefined ? { batchCeilingUsd: options.batchCeilingUsd } : {}),
     ...(options.maxUnitAttempts !== undefined ? { maxUnitAttempts: options.maxUnitAttempts } : {}),
     ...(options.record ? { record: options.record } : {}),
@@ -403,6 +413,8 @@ export async function runServedBatches(input: RunServedBatchesInput): Promise<Ru
   // The coordinator's cap is the loosest one; the workers park a batch earlier when its own class has fewer retries.
   const maxUnitAttempts = connectionRetries + 1;
   const coordinator = new LedgerCoordinator(input.ledger, serveCoordinatorOptions({
+    // --budget is for this command only (as in runBatches): a resumed scan does not inherit what earlier runs spent.
+    budgetPool: { totalUsd: input.budgetUsd, spentBeforeUsd: input.ledger.getScan(input.scanId)?.spentUsd ?? 0 },
     batchTimeoutSeconds: input.batchTimeoutSeconds,
     maxUnitAttempts,
     ...(input.record ? { record: input.record } : {}),

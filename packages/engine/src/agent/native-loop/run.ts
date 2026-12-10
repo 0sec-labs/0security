@@ -16,13 +16,14 @@ import { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
 import { createShadowJournal, type ShadowJournal } from "../journal/shadow.js";
 import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
+import { ensurePricingCatalogue } from "../../shared/pricing-catalogue.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
 import { buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
 import { registerSignalCleanup } from "../signal-cleanup.js";
-import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
+import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, contextFullMessage, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
-import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
+import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, generateProgressSummary } from "./compaction.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
 import { createTurnTools } from "./turn-tools.js";
@@ -51,6 +52,8 @@ export async function runNativeAgentLoop(
 }
 
 async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise<NativeAgentState> {
+  // Cost ceilings and ledgers price every turn synchronously; load the bundled price catalogue once, up front.
+  await ensurePricingCatalogue();
   const {
     config,
     runtime,
@@ -215,10 +218,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // Context window compaction — allow re-compaction as context regrows
   let compactionCount = 0;
   let tokensAtLastCompaction = 0;
-  // Last-resort context-window recovery. Compaction normally runs before this
-  // is needed; a provider rejection is the only trigger for destructive
-  // drop-oldest pruning, and the retry cap prevents an endless shrink loop.
-  let contextOverflowRecoveries = 0;
+  // Provider context-window rejection: one forced summary compaction per
+  // streak of failures; re-armed by the next successful model call.
+  let contextOverflowCompacted = false;
   let localAdmissionRecoveries = 0;
 
   const recentToolResultTexts: string[] = [];
@@ -302,13 +304,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   // ── Main loop ──
 
-  // Transient-error backoff budget. A provider that returns 429/529/5xx
-  // ("overloaded", "try again later") is temporarily unavailable, not broken —
-  // without this a single transient blip ends the whole agent run (observed:
-  // z-ai 529 zeroed an entire 20-finder hunt fleet). Capped so a hard outage
-  // still terminates.
-  let transientRetries = 0;
-  const MAX_TRANSIENT_RETRIES = 6;
   // A reply with no text and no tool calls is retried a few times, with nothing
   // added to the transcript, and then ends the run as an error.
   let consecutiveEmptyReplies = 0;
@@ -330,6 +325,25 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const { publishSavedFinding } = createFindingIngest({
     config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent,
   });
+  // `0 finding` / `0 agent` from this agent's shell: a loopback bridge into this same executor (agent/cli-bridge.ts).
+  // A call through it gets the post-tool treatment a tool call gets (finding hooks, journal, early-stop bookkeeping).
+  // Registered here, in the loop's own async context; executor.cleanup() unregisters it. A child (workerTree set) always
+  // gets one: its allowed_tools policy and the depth limit are enforced by the executor and the bridge, not by this list.
+  {
+    const advertised = new Set(tools.map((tool) => tool.name));
+    await executor.attachCliBridge({
+      allow: {
+        finding: config.workerTree !== undefined || advertised.has("finding"),
+        agent: !config.singleAgent && (config.workerTree !== undefined || advertised.has("spawn_agent")),
+      },
+      signal: executionSignal,
+      afterCall: async (call, result) => {
+        await publishSavedFinding(call, result);
+        toolsUsedSet.add(call.name);
+        if (call.name === "finding" && !call.arguments?.id && result.success) saveFindingCalled = true;
+      },
+    });
+  }
   // One gate for planner/continuation/maintenance spend and tool-turn exits.
   const enforceCostCeiling = (): boolean => {
     if (config.costCeilingUsd === undefined) return false;
@@ -352,7 +366,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   });
-  const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
+  const { compactContextIfNeeded, preflightCompactRequest, compactAfterContextOverflow } = createTurnCompaction({
     config, state, runtime, onEvent, db, executionSignal, pricingModel,
   });
   try {
@@ -510,7 +524,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         turn: state.turnCount,
       });
     }
-    if (!result.error && result.stopReason !== "error") localAdmissionRecoveries = 0;
+    if (!result.error && result.stopReason !== "error") { localAdmissionRecoveries = 0; contextOverflowCompacted = false; }
     // The transport measured this exact request locally: no provider call or
     // usage occurred. Compact a new request, never replay an unknown outcome.
     if (isLocalAdmissionLimit(result.error) && !executionSignal.aborted && localAdmissionRecoveries < 2) {
@@ -598,56 +612,38 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         state.summary = "Error: Agent execution cancelled.";
         break;
       }
-      if (
-        result.error
-        && isContextWindowError(errorMsg)
-        && contextOverflowRecoveries < 2
-      ) {
-        const beforeCount = state.messages.length;
-        const preserveTailCount = Math.max(2, 10 - contextOverflowRecoveries * 4);
-        const pruned = dropOldestMessages(state.messages, preserveTailCount);
-        if (pruned.length < beforeCount) {
-          contextOverflowRecoveries++;
-          state.messages = pruned;
-          tokensAtLastCompaction = 0;
-          state.lastInputTokens = 0;
-          process.stderr.write(
-            `[0] context overflow: pruned ${beforeCount - pruned.length} old messages `
-            + `(recovery ${contextOverflowRecoveries}/2)\n`,
-          );
-          onEvent?.("context_overflow_recovered", {
-            turn: state.turnCount,
-            messagesBefore: beforeCount,
-            messagesAfter: pruned.length,
-            recovery: contextOverflowRecoveries,
-          });
+      // Provider context-window rejection: one forced summary compaction and
+      // one retry. A second rejection (or nothing left to compact) ends the
+      // run with context_full. Provider/stream layers own transient retries;
+      // there is deliberately no loop-level retry for transport errors.
+      let terminalError = errorMsg;
+      let terminalSource: "provider" | "harness" = "provider";
+      if (result.error && isContextWindowError(errorMsg)) {
+        let recovered = false;
+        if (!contextOverflowCompacted) {
+          contextOverflowCompacted = true;
+          try {
+            const outcome = await compactAfterContextOverflow({ compactionCount, tokensAtLastCompaction });
+            ({ compactionCount, tokensAtLastCompaction } = outcome);
+            recovered = outcome.compacted;
+          } catch (error) {
+            if (!executionSignal.aborted) process.stderr.write(`[0] forced context compaction failed: ${error instanceof Error ? error.message : String(error)}\n`);
+          }
+          if (executionSignal.aborted) {
+            state.summary = "Error: Agent execution cancelled.";
+            break;
+          }
+        }
+        if (recovered) {
+          process.stderr.write("[0] context overflow: compacted history with a summary; retrying once\n");
           if (state.turnCount > 0) state.turnCount--;
           continue;
         }
+        terminalError = contextFullMessage(errorMsg);
+        terminalSource = "harness";
       }
-      // Transient provider overload / rate-limit / 5xx → back off and retry the
-      // SAME turn rather than killing the run. Doesn't consume a turn (the LLM
-      // call failed before any tool ran), capped by MAX_TRANSIENT_RETRIES.
-      const transient = isTransientLlmError(errorMsg);
-      if (transient && transientRetries < MAX_TRANSIENT_RETRIES) {
-        transientRetries++;
-        const backoffMs = Math.min(20_000, 500 * 2 ** transientRetries);
-        process.stderr.write(`[0] transient LLM error (retry ${transientRetries}/${MAX_TRANSIENT_RETRIES}, backoff ${backoffMs}): ${errorMsg.slice(0, 120)}\n`);
-        onEvent?.("agent_error", { turn: state.turnCount, error: `transient (retry ${transientRetries}): ${errorMsg.slice(0, 200)}` });
-        if (state.turnCount > 0) state.turnCount--; // a failed transient turn must not burn budget
-        try {
-          await delay(backoffMs, undefined, { signal: executionSignal });
-        } catch (error) {
-          if (!executionSignal.aborted) throw error;
-        }
-        if (executionSignal.aborted) {
-          state.summary = "Error: Agent execution cancelled.";
-          break;
-        }
-        continue;
-      }
-      process.stderr.write(`[0] Agent loop error on turn ${state.turnCount}: ${errorMsg}\n`);
-      onEvent?.("agent_error", { turn: state.turnCount, error: errorMsg });
+      process.stderr.write(`[0] Agent loop error on turn ${state.turnCount}: ${terminalError}\n`);
+      onEvent?.("agent_error", { turn: state.turnCount, error: terminalError });
       // Terminal usage-less failure — transient retries (if any) are exhausted
       // and the run is ending. The cost ceiling can no longer be enforced for
       // the unknown-outcome request that led here, so mark the ledger unpriced
@@ -659,15 +655,15 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // signal modern callers should branch on to distinguish a planner
       // bailout from a clean completion.
       state.done = false;
-      state.summary = `Error: ${errorMsg}`;
-      state.errorExit = { error: errorMsg, turn: state.turnCount, source: "provider" };
+      state.summary = `Error: ${terminalError}`;
+      state.errorExit = { error: terminalError, turn: state.turnCount, source: terminalSource };
       if (db) {
         db.logEvent({
           scanId: config.scanId,
           stage: config.role,
           eventType: "agent_error",
           agentRole: config.role,
-          payload: { turn: state.turnCount, error: errorMsg },
+          payload: { turn: state.turnCount, error: terminalError },
           timestamp: Date.now(),
         });
       }

@@ -80,6 +80,17 @@ function recordIsLive(record: OwnerRecord, deps: DatabaseOwnershipDeps): boolean
   return current === record.startTime;
 }
 
+/** True when `text` is a serialized owner record naming a live process (unreadable text counts as not live here). */
+export function recordTextIsLive(text: string, deps: DatabaseOwnershipDeps = {}): boolean {
+  const record = parseRecord(text);
+  return record !== null && recordIsLive(record, deps);
+}
+
+/** Serialized record for this process, for sibling holder files. */
+export function currentProcessRecord(): string {
+  return JSON.stringify({ pid: process.pid, startTime: processStartTime(process.pid), token: randomBytes(6).toString("hex") });
+}
+
 function parseRecord(text: string): OwnerRecord | null {
   try {
     const value = JSON.parse(text) as Partial<OwnerRecord>;
@@ -316,4 +327,41 @@ export function acquireDatabaseMaintenance(
     throw error;
   }
   return release;
+}
+
+// --- agent-child role (moved here so wasm-shim can enforce it for every store without importing the policy module) ---
+/** Environment variable that marks a process as spawned by an agent run on behalf of a scan. */
+export const DB_ROLE_ENV = "ZERO_DB_ROLE";
+export const AGENT_CHILD_ROLE = "agent-child";
+/** Set to 1 to let an agent child open the database for writing despite a live owner. */
+export const ALLOW_SECOND_WRITER_ENV = "ZERO_DB_ALLOW_SECOND_WRITER";
+export function isAgentChildProcess(env: Record<string, string | undefined> = process.env): boolean {
+  return env[DB_ROLE_ENV]?.trim() === AGENT_CHILD_ROLE;
+}
+
+export class DatabaseSecondWriterError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DatabaseSecondWriterError";
+  }
+}
+
+/**
+ * Refuse a writable open by an agent child while a live process other than this one owns the database. Stale owner
+ * files (dead pids) are removed by the listing and never block. No-op for every other process.
+ */
+export function assertAgentChildMayWrite(
+  dbPath: string,
+  deps: DatabaseOwnershipDeps & { env?: Record<string, string | undefined> } = {},
+): void {
+  const env = deps.env ?? process.env;
+  if (!isAgentChildProcess(env) || env[ALLOW_SECOND_WRITER_ENV] === "1") return;
+  const others = listLiveDatabaseOwners(dbPath, deps).filter(owner => owner.pid !== process.pid);
+  if (others.length === 0) return;
+  const who = others.map(owner => `process ${owner.pid}`).join(", ");
+  throw new DatabaseSecondWriterError(
+    `Refusing to open ${dbPath} for writing: ${who} owns it (a running scan) and this process was started by that scan's agent. ` +
+    "Concurrent writers can corrupt the database. Use a read-only command (findings list/show, skills, threads list) " +
+    `or wait for the scan to finish. To override deliberately, set ${ALLOW_SECOND_WRITER_ENV}=1.`,
+  );
 }

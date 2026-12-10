@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { followUpText, openedFiles, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
+import { followUpText, hotspotFollowUpText, openedFiles, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
 
 const dirs: string[] = [];
 const app = () => {
@@ -157,5 +157,113 @@ describe("followUpText", () => {
   });
   it("counts the files it does not name", () => {
     expect(followUpText(Array.from({ length: 50 }, (_, i) => `f${i}.js`), 40)).toContain("and 10 more");
+  });
+  it("lists top risky functions inline when riskyByFile is supplied", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-hotspots-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "exec.ts"), "export function runCmd(x: string) { return execSync(x); }\n");
+    const text = followUpText(["exec.ts", "clean.ts"], 40, riskyFunctionsByFile(dir, ["exec.ts", "clean.ts"]));
+    expect(text).toContain("- exec.ts (hotspots: runCmd:1)");
+    expect(text).toContain("- clean.ts\n");
+  });
+});
+
+describe("hotspotFollowUpText", () => {
+  it("flags uncovered high-risk functions in bulk-skimmed files and returns undefined when targeted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-hotspot-followup-"));
+    dirs.push(dir);
+    const files: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = `f${i}.ts`;
+      files.push(f);
+      writeFileSync(join(dir, f), i === 0 ? "export function unsafeEval(x: string) { return eval(x); }\n" : `export const n${i} = ${i};\n`);
+    }
+    const bulk = `bash\t${JSON.stringify({ command: `cat ${files.join(" ")}` })}`;
+    const flagged = hotspotFollowUpText(dir, files, bulk, "Looks fine.");
+    expect(flagged).toContain("unsafeEval");
+    expect(flagged).toContain("f0.ts:1");
+
+    const targeted = files.map(f => `read_file\t${JSON.stringify({ path: f })}`).join("\n");
+    expect(hotspotFollowUpText(dir, files, targeted)).toBeUndefined();
+  });
+
+  it("never throws on malformed bracket globs or repeated wildcards in commands", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-glob-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "app.ts"), "export function unsafeRun(x: string) { return execSync(x); }\n");
+    const calls = [
+      `bash\t${JSON.stringify({ command: 'find . -name "a[b" | xargs cat' })}`,
+      `bash\t${JSON.stringify({ command: 'cat "x[z-a]*.ts"' })}`,
+      `bash\t${JSON.stringify({ command: `cat "${"**/".repeat(25)}app.ts"` })}`,
+    ].join("\n");
+    expect(() => unopenedFiles(["app.ts"], calls, dir)).not.toThrow();
+    expect(() => hotspotFollowUpText(dir, ["app.ts"], calls)).not.toThrow();
+  });
+});
+
+describe("glob handling in tool calls", () => {
+  const files = ["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/app.ts", "src/lib/util.ts"];
+  const unopened = (command: string) => unopenedFiles(files, `bash\t${JSON.stringify({ command })}`);
+
+  it("treats bracket classes as literal text, so a bracketed file name opens only itself", () => {
+    expect(unopened("cat 'routes/[id].ts'")).toEqual(["routes/a.ts", "routes/b.ts", "src/app.ts", "src/lib/util.ts"]);
+  });
+
+  it("does not read a bracket class as a character set", () => {
+    expect(unopened("cat 'routes/[ab].ts'")).toEqual([...files].sort());
+  });
+
+  it("still expands * and ? and leaves the rest unopened", () => {
+    expect(unopened("cat src/*.ts")).toEqual(["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/lib/util.ts"]);
+    expect(unopened("cat routes/?.ts")).toEqual(["routes/[id].ts", "src/app.ts", "src/lib/util.ts"]);
+  });
+
+  it("opens nothing for a glob longer than 512 characters", () => {
+    expect(unopened(`cat 'src/${"a".repeat(600)}*.ts'`)).toEqual([...files].sort());
+  });
+
+  it("honors a glob with 12 wildcards and opens nothing for one with 13", () => {
+    const long = ["aaaaaaaaaaaaaaaa.ts", "b.ts"];
+    const open = (command: string) => unopenedFiles(long, `bash\t${JSON.stringify({ command })}`);
+    expect(open(`cat '${"?".repeat(12)}aaaa.ts'`)).toEqual(["b.ts"]);
+    expect(open(`cat '${"?".repeat(13)}aaa.ts'`)).toEqual([...long].sort());
+  });
+
+  it("collapses repeated ** segments instead of counting them as wildcards", () => {
+    expect(unopened(`cat '${"**/".repeat(30)}app.ts'`)).toEqual(["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/lib/util.ts"]);
+  });
+
+  it("keeps only the files no call opened, sorted, and none when every file was opened", () => {
+    expect(unopened("cat src/app.ts routes/a.ts")).toEqual(["routes/[id].ts", "routes/b.ts", "src/lib/util.ts"]);
+    expect(unopened("cat **/*.ts")).toEqual([]);
+  });
+});
+
+describe("shell loops", () => {
+  const files = ["src/a/x/A.java", "src/a/x/B.java", "src/a/y/C.java", "src/a/z/D.java"];
+  const unopened = (command: string, folder?: string) => unopenedFiles(files, JSON.stringify({ command }), folder);
+
+  it("reads a nested for loop whose inner segment starts with do", () => {
+    expect(unopened('for d in x y; do for f in src/a/x/*.java src/a/y/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+    expect(unopened("for f in src/a/x/A.java; do\n  do cat -n \"$f\"\ndone")).toEqual(["src/a/x/B.java", "src/a/y/C.java", "src/a/z/D.java"]);
+  });
+  it("expands the loop variable in a glob, braces included", () => {
+    expect(unopened('for d in x y; do for f in src/a/$d/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+    expect(unopened('for d in {x,z}; do cat src/a/${d}/*.java; done')).toEqual(["src/a/y/C.java"]);
+  });
+  it("expands the loop variable in the root of a find", () => {
+    expect(unopened('for d in x y; do for f in $(find src/a/$d -maxdepth 1 -type f | sort); do cat -n "$f"; done; done')).toEqual(["src/a/z/D.java"]);
+  });
+  it("treats an unknown variable as a wildcard", () => {
+    expect(unopened('for f in src/a/$D/*.java; do cat "$f"; done')).toEqual([]);
+    expect(unopened('for f in $(find src/a/$D -type f); do cat "$f"; done')).toEqual([]);
+  });
+  it("follows a cd before the loop", () => {
+    expect(unopened('cd /app/src && for d in x y; do for f in a/$d/*.java; do cat "$f"; done; done', "/app")).toEqual(["src/a/z/D.java"]);
+    expect(unopened('cd src/a && for d in x; do cat $d/*.java; done')).toEqual(["src/a/y/C.java", "src/a/z/D.java"]);
+  });
+  it("still reports a file no loop reached", () => {
+    expect(unopened('for d in x; do for f in src/a/$d/*.java; do cat -n "$f"; done; done')).toEqual(["src/a/y/C.java", "src/a/z/D.java"]);
+    expect(unopened('for d in x y; do ls src/a/$d; done')).toEqual(files);
   });
 });

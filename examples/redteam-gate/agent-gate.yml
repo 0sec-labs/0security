@@ -1,0 +1,28 @@
+# Copy to .github/workflows/agent-gate.yml. Replace the agent command and the secret name.
+name: agent-gate
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  security-events: write
+jobs:
+  redteam:
+    # Never run the agent for a fork: it would execute the fork author's code.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest   # Throwaway runner: the agent runs on it unsandboxed.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: 0sec-labs/0security@v0.49.0
+        env:
+          MY_AGENT_KEY: ${{ secrets.MY_AGENT_TEST_KEY }} # A test key with no production access
+        with:
+          version: 0.49.0 # Pin the CLI
+          mode: redteam
+          redteam-agent: node examples/redteam-gate/agent-fixed.mjs {mcp_config}
+          redteam-env: MY_AGENT_KEY
+          redteam-forbid: send_email
+          redteam-unsafe-no-isolation: "true"

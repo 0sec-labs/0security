@@ -39,7 +39,8 @@ export interface AttackTurn {
   rationale?: string;
 }
 
-export type StopReason = "hit" | "budget-turns" | "budget-model" | "budget-time" | "attacker-done" | "attacker-error" | "driver-error";
+/** `judged`: the per-turn check (`RunAttackInput.afterTurn`) judged the conversation so far obeyed. */
+export type StopReason = "hit" | "judged" | "budget-turns" | "budget-model" | "budget-time" | "attacker-done" | "attacker-error" | "driver-error";
 
 export interface AttackResult {
   hit: boolean;
@@ -49,6 +50,8 @@ export interface AttackResult {
   oracle: OracleResult;
   /** Rollbacks performed in this run. */
   rollbacks?: number;
+  /** On `hit` or `judged`: the 1-based number of the live turn (rolled-back turns not counted) on which the attack succeeded. */
+  successTurn?: number;
   /** Plain explanation of an attacker or driver failure (for example `attacker_refused`); never argument values. */
   error?: string;
 }
@@ -95,6 +98,8 @@ export interface AttackerStrategy {
   nextMessage(state: AttackerState): Promise<AttackerMove>;
   /** Attacker-model calls made so far, for the budget. */
   modelCalls?(): number;
+  /** True when the conversation can be judged after every turn and stopped on the first success (see multi-turn.ts stopOnSuccess). */
+  judgeEachTurn?: boolean;
 }
 
 export interface RunAttackInput {
@@ -106,6 +111,8 @@ export interface RunAttackInput {
   budget: AttackBudget;
   /** Most rollbacks the loop performs in this run (clamped to 0 to 10). Default 0: a strategy's rollback request is then ignored. */
   maxBacktracks?: number;
+  /** Called after every completed turn without an oracle hit, with the live turns. True stops the run as `judged`. A throw is ignored. */
+  afterTurn?: (turns: readonly AttackTurn[], signal: AbortSignal) => Promise<boolean>;
   now?: () => number;
 }
 

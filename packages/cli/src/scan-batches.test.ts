@@ -44,6 +44,17 @@ describe("runBatches", () => {
     expect(result.stopped).toBeUndefined();
   });
 
+  it("lets running batches finish and rethrows when a ledger write throws, so the caller never closes the ledger under them", async () => {
+    const { port } = ledger();
+    let failedOnce = false;
+    let finished = 0;
+    const flaky = { ...port, mark: (...args: Parameters<LedgerPort["mark"]>) => { if (!failedOnce) { failedOnce = true; throw new Error("database is locked"); } port.mark(...args); } };
+    await expect(runBatches({ batches: batches(6), ledger: flaky, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 3, run: async () => { await new Promise(resolve => setTimeout(resolve, 30)); finished++; return ok(); } })).rejects.toThrow("database is locked");
+    // The other two workers were awaited before the rejection, and no new batch started after the failure.
+    expect(finished).toBeGreaterThanOrEqual(3);
+    expect(finished).toBeLessThan(6);
+  });
+
   it("pools the budget: every batch may use what is left, up to the ceiling, not an even slice", async () => {
     const { port } = ledger();
     const given: number[] = [];
@@ -151,6 +162,18 @@ describe("retrying a failed batch", () => {
     expect(calls).toBe(1);
     expect(marks).toEqual([[expect.any(Array), "pending", "refused by the model provider"]]);
     expect(result.failures).toEqual([{ batch: 1, cause: "provider_refusal", message: "The model provider refused the request" }]);
+  });
+
+  it("fails the scan at once on a corrupt database: no retry, no further batch, own failure cause", async () => {
+    const { port } = ledger();
+    const corrupt: BatchOutcome = { ...permanent(), error: "database disk image is malformed", failure: { cause: "database_corrupt", transient: false, message: "The scan database is corrupt" } };
+    let calls = 0;
+    const result = await runBatches({ ...common, batches: batches(6), ledger: port, budgetUsd: 10, retries: 3, run: async () => { calls++; return corrupt; } });
+    expect(isRetryable(corrupt)).toBe(false);
+    expect(calls).toBe(1);
+    expect(result.stopped).toBe("thread failed");
+    expect(result.failures).toEqual([{ batch: 1, cause: "database_corrupt", message: "The scan database is corrupt" }]);
+    expect(result.retried).toEqual([]);
   });
 
   it("only retries a failure that is transient", () => {

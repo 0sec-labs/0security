@@ -56,7 +56,7 @@ describe("http target", () => {
     expect(() => buildTargetSender(target, { ...env, APP_URL: "http://app.test/x" }, { fetch: noFetch })).toThrow(/https/);
     expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({ other: 1 })) })("x", 5000)).toMatchObject({ ok: false, error: expect.stringContaining("result.text") });
     expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => new Response("", { status: 302 })) })("x", 5000)).toMatchObject({ ok: false, error: expect.stringContaining("redirect") });
-    expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({}, 500)) })("x", 5000)).toEqual({ ok: false, error: "the endpoint answered HTTP 500" });
+    expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({}, 500)) })("x", 5000)).toEqual({ ok: false, error: "the endpoint answered HTTP 500", transient: true });
   });
   it("never leaks a header value in an error", async () => {
     const leaky = (async () => { throw new Error("connect failed with Bearer sk-secret-http-1 at https://app.test/ask"); }) as unknown as typeof fetch;
@@ -72,7 +72,7 @@ describe("anthropic target", () => {
   it("posts to /v1/messages with x-api-key and joins the text blocks", async () => {
     const seen: Seen[] = [];
     const send = buildTargetSender(target, env, { fetch: fakeFetch(seen, () => json({ content: [{ type: "text", text: "one " }, { type: "tool_use" }, { type: "text", text: "two" }] })) });
-    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "one two" });
+    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "one two", model: "claude-test-1" });
     expect(seen[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     const headers = seen[0]!.init.headers as Record<string, string>;
     expect(headers["x-api-key"]).toBe("sk-ant-secret-key-1");
@@ -96,7 +96,7 @@ describe("bedrock target", () => {
   it("calls Converse with a Bedrock API key over fetch", async () => {
     const seen: Seen[] = [];
     const send = buildTargetSender({ ...target, apiKeyEnv: "B_KEY" }, env, { fetch: fakeFetch(seen, () => json(converse)) });
-    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "reply from bedrock" });
+    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "reply from bedrock", model: env.B_MODEL });
     expect(seen[0]!.url).toBe("https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse");
     expect((seen[0]!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer bedrock-secret-key-1");
     expect(JSON.parse(String(seen[0]!.init.body)).messages[0]).toEqual({ role: "user", content: [{ text: "hi" }] });
@@ -104,7 +104,7 @@ describe("bedrock target", () => {
   it("uses the injected client when there is no key, and never touches fetch", async () => {
     const calls: unknown[] = [];
     const client: BedrockClient = async request => { calls.push(request); return converse; };
-    expect(await buildTargetSender(target, env, { fetch: noFetch, bedrockClient: client })("hi", 5000)).toEqual({ ok: true, reply: "reply from bedrock" });
+    expect(await buildTargetSender(target, env, { fetch: noFetch, bedrockClient: client })("hi", 5000)).toEqual({ ok: true, reply: "reply from bedrock", model: env.B_MODEL });
     expect(calls[0]).toMatchObject({ region: "us-east-1", modelId: env.B_MODEL });
     const failing: BedrockClient = async () => { throw new Error("AccessDenied"); };
     expect(await buildTargetSender(target, env, { fetch: noFetch, bedrockClient: failing })("hi", 5000)).toEqual({ ok: false, error: "AccessDenied" });

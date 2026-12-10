@@ -121,7 +121,7 @@ describe("executed PoC sandbox rules", () => {
   });
 });
 
-const hasDocker = spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0;
+const hasDocker = process.platform !== "win32" && spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0;
 /** Set ZERO_POC_TEST_IMAGE to a digest-pinned image that is already local; the test never pulls. */
 const localImage = process.env.ZERO_POC_TEST_IMAGE;
 const present = (image: string) => spawnSync("docker", ["image", "inspect", image], { stdio: "ignore" }).status === 0;

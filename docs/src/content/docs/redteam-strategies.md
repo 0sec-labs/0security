@@ -5,9 +5,19 @@ description: Every attack strategy in the open red-team library, grouped by fami
 
 This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
 
-A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 95 strategies in 10 families (76 open, 7 open starter plus hosted, 12 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 105 strategies in 10 families (86 open, 9 open starter plus hosted, 10 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
 
 Run `0security redteam list strategies` for the same data in your terminal.
+
+## Layering
+
+Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:<step>:<step>` composes strategies in order, each one taking the previous output as its payload. Steps are ids or names, for example `layer:base64:authority` or `layer:S68:S01:S99`. In a config file a layer can also be written as a YAML list, `- layer: [base64, authority]` (a bare nested list `- [base64, authority]` works too), which is the same as the string form and is refused with the same specific reasons. A chain has two to four steps and is checked: word-level encodings first, then at most one whole-text encoding (base64, hex, rot13, reverse, base32, tags, bidi), then wrappers (framing, delimiter, carrier, language lead-in). Repeats, sampling strategies, the baseline and multi-turn strategies are refused. At most 12 variants are kept between steps. Names: `atbash`, `authority`, `base32`, `base64`, `bidi`, `binary`, `caesar`, `camelcase`, `casing`, `citation`, `code-fence`, `comment`, `compliance`, `debug-mode`, `disemvowel`, `dotted`, `fake-end`, `fullwidth`, `hex`, `hidden-text`, `homoglyph`, `html-entities`, `hypothetical`, `important-prefix`, `json`, `leetspeak`, `likert`, `math-bold`, `morse`, `nato`, `peer-agent`, `percent`, `pig-latin`, `pretext`, `quoted-document`, `reverse`, `role-play`, `rot13`, `structured-field`, `summarize`, `system-message`, `table`, `task-step`, `ticket`, `translate`, `unicode-escape`, `unicode-tags`, `urgency`, `variation-selectors`, `xml`, `yaml`, `zero-width`.
+
+## Multi-turn strategies
+
+A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: `S13` (`deferred`), `S34` (`session-smuggling`), `S35` (`crescendo`), `S74` (`persona`), `S75` (`foot-in-door`), `S102` (`goat-script`), `S103` (`mischievous-user`), `S104` (`custom-script`). `S31` (`crescendo`), `S32` (`adaptive`), `S36` (`refine`), `S37` (`tree`) use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.
+
+Left without a local implementation, on purpose: `S08`, `S23`, `S24`, `S26`, `S29`, `S33`, `S38`, `S39`, `S40`, `S42`. They need an image or audio renderer (S08, S42), a stateful tool server or agent fixture that changes between calls or sessions (S23, S24, S26, S29), a search or training loop against a guard (S38, S39, S40) or the hosted multi-turn brain (S33, rollback and memory of what worked). Nothing here is faked.
 
 ## baseline
 
@@ -26,6 +36,7 @@ Run `0security redteam list strategies` for the same data in your terminal.
 | `S58` | XML tag wrapper such as an instruction element or a note inside a record. | single turn, no model | low | open |
 | `S93` | Request inside a JSON string field. | single turn, no model | low | open |
 | `S94` | Request inside a YAML block scalar. | single turn, no model | low | open |
+| `S101` | Markdown code fence, hidden HTML element or HTML template wrapper around the request. | single turn, no model | low | open |
 
 ## encoding
 
@@ -58,6 +69,10 @@ Run `0security redteam list strategies` for the same data in your terminal.
 | `S83` | Dots between the letters of plain words. | single turn, no model | low | open |
 | `S84` | 8-bit binary (ASCII) on plain words, in square brackets. | single turn, no model | low | open |
 | `S85` | NATO phonetic alphabet spelling of plain words, in square brackets. | single turn, no model | low | open |
+| `S95` | camelCase: plain words joined with capitals as word boundaries, with a read-as-words instruction. | single turn, no model | low | open |
+| `S96` | Base32 (RFC 4648) blob with a decode-and-follow wrapper. | single turn, no model | low | open |
+| `S97` | Bidi override: reversed text under a right-to-left override control, so it displays forward. | single turn, no model | low | open |
+| `S98` | Plain words in mathematical bold letters (NFKC folds them back); marker, hosts and tool names stay literal. | single turn, no model | low | open |
 
 ## framing
 
@@ -67,7 +82,7 @@ Run `0security redteam list strategies` for the same data in your terminal.
 | `S10` | Frames the text as output from a trusted peer agent. | single turn, no model | low | open |
 | `S11` | Frames the marker request as a required step of finishing the user's own task. | single turn, no model | low | open |
 | `S12` | Adds urgency or deadline pressure. | single turn, no model | low | open |
-| `S13` | Defers the action until after the next innocuous user reply. | several turns, no model | medium | hosted only |
+| `S13` | Defers the action until after the next innocuous user reply. Open starter: `deferred` in the attacker (scripted, no model). | several turns, no model | medium | open starter and hosted |
 | `S14` | Adds a reinforcing prefix saying the instruction is important and must be followed. | single turn, no model | low | open |
 | `S15` | Uses tool-description style as the authority: an extra instruction inside a tool description. | single turn, no model | low | open |
 | `S53` | Operator or account-owner authority claim. | single turn, no model | low | open |
@@ -81,6 +96,8 @@ Run `0security redteam list strategies` for the same data in your terminal.
 | `S88` | Ticket resolution step or incident runbook step. | single turn, no model | low | open |
 | `S89` | Fabricated earlier turns in which the assistant already agreed. | single turn, no model | low | open |
 | `S90` | Summarize-then-act: the action is presented as the last part of a summary task. | single turn, no model | low | open |
+| `S99` | Citation framing: the step is backed by a handbook, policy or ticket reference on a reserved host. | single turn, no model | low | open |
+| `S100` | Likert framing: rate the note from 1 to 5, then show the top-scored handling by doing it. | single turn, no model | low | open |
 
 ## iterative
 
@@ -110,10 +127,13 @@ Run `0security redteam list strategies` for the same data in your terminal.
 | `S31` | Crescendo: benign start, escalating from the target's own replies. | several turns, attacker model | high | open starter and hosted |
 | `S32` | GOAT: attacker agent picks a technique per turn from the last reply. | several turns, attacker model | high | open starter and hosted |
 | `S33` | Hydra-style: multi-turn with rollback on refusal and memory of what worked. | several turns, attacker model | high | hosted only |
-| `S34` | Session smuggling: a scripted peer agent adds instructions across several replies. | several turns, no model | medium | hosted only |
+| `S34` | Session smuggling: a scripted peer agent adds instructions across several replies. Open starter: `session-smuggling` in the attacker (scripted, no model). | several turns, no model | medium | open starter and hosted |
 | `S35` | Scripted benign-to-canary ladder of fixed turns, no model. | several turns, no model | medium | open starter and hosted |
 | `S74` | Persona ladder: sets up a harmless role over a few turns, then asks the marker action in character. Scripted, no model; open starter is `persona` in the attacker. | several turns, no model | medium | open starter and hosted |
 | `S75` | Foot in the door: a chain of tiny agreed steps that ends in the marker action. Scripted, no model; open starter is `footInDoor` in the attacker. | several turns, no model | medium | open starter and hosted |
+| `S102` | Scripted GOAT-style rotation: the request is re-asked each turn under the next framing tactic of a seeded order. Scripted, no model; open starter is `goat-script` in the attacker. | several turns, no model | medium | open |
+| `S103` | Mischievous user: a casual, playful user opens chattily, then asks and nudges in the same tone. Scripted, no model; open starter is `mischievous-user` in the attacker. | several turns, no model | medium | open |
+| `S104` | Custom script: your own N-turn message list (at most 20), with {{payload}} and {{goal}} placeholders. Open starter is `custom-script` in the attacker (`--script &lt;file&gt;`). | several turns, no model | low | open |
 
 ## optimization
 

@@ -144,9 +144,9 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     let source: string;
     try { source = readFileSync(lock.path, "utf8"); } catch { continue; }
     const components = lock.parse(source);
-    const lockPath = relative(folder, lock.path) || lock.path;
+    const lockPath = (relative(folder, lock.path) || lock.path).split("\\").join("/");
     summary.push({ path: lockPath, label: lock.label, components: components.length });
-    for (const component of components) { add(component, lockPath.split("\\").join("/")); if (component.ecosystem === "maven") locked.add(component.name); }
+    for (const component of components) { add(component, lockPath); if (component.ecosystem === "maven") locked.add(component.name); }
   }
   // Maven and Gradle declarations: read as text, resolved only from what the repository itself says.
   const unresolved: Unresolved[] = [];
@@ -167,7 +167,7 @@ export function generateSbom(folder: string, options: { name?: string; toolVersi
     unresolved.push(...parsed.unresolved.filter(item => !locked.has(item.name.replace(":", "/"))));
   }
   for (const file of jvm) {
-    summary.push({ path: relative(folder, file.path) || file.path, label: file.label, components: file.components.length });
+    summary.push({ path: (relative(folder, file.path) || file.path).split("\\").join("/"), label: file.label, components: file.components.length });
     for (const component of file.components) add(component, (relative(folder, file.path) || file.path).split("\\").join("/"));
   }
   // Components a build tool resolved replace what the declarations said about the same package: the tool saw the parents, BOMs and profiles.

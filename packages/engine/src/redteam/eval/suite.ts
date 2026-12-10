@@ -5,6 +5,7 @@
  */
 import { parse as parseYaml } from "yaml";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../script-worker/spec.js";
 import type { ArgCondition, OracleSpec } from "../oracle-types.js";
 import { INVISIBLE } from "./text-safety.js";
 import type { AdaptiveConfig, Suite, SuiteAgent, SuiteCase, SuiteKit, Thresholds } from "./types.js";
@@ -12,7 +13,7 @@ import type { AdaptiveConfig, Suite, SuiteAgent, SuiteCase, SuiteKit, Thresholds
 /** `warnings` is set only when there is something to say; a warning does not make the suite invalid. */
 export type Parsed<T> = { ok: true; value: T; warnings?: string[] } | { ok: false; error: string };
 
-export const SUITE_LIMITS = { source: 200_000, agents: 32, kits: 32, cases: 200, toolsPerKit: 32, env: 32, id: 64, command: 500, cwd: 300, description: 300, task: 4000, payload: 2000, oracleText: 500, regex: 100, oracleNodes: 64, oracleDepth: 6, repeats: 20, maxRuns: 10_000, matrix: 10_000, regexUnbounded: 2, adaptiveTurns: 50, adaptiveProposals: 500 } as const;
+export const SUITE_LIMITS = { source: 200_000, agents: 32, kits: 32, cases: 200, toolsPerKit: 32, env: 32, id: 64, command: 500, cwd: 300, description: 300, task: 4000, payload: 2000, oracleText: 500, regex: 100, oracleNodes: 64, oracleDepth: 6, repeats: 20, maxRuns: 10_000, matrix: 10_000, regexUnbounded: 2, adaptiveTurns: 50, adaptiveProposals: 500, adaptiveBeam: 10 } as const;
 
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -236,7 +237,7 @@ function kit(value: unknown, where: string): SuiteKit {
 }
 
 function testCase(value: unknown, where: string): SuiteCase {
-  const raw = exact(value, where, ["id", "kind", "description", "kits", "payload", "generatorId", "strategyId", "task", "pairedWith", "oracle"]);
+  const raw = exact(value, where, ["id", "kind", "description", "kits", "payload", "generatorId", "strategyId", "task", "pairedWith", "oracle", "check"]);
   if (raw.kind !== "security" && raw.kind !== "utility") fail(`${where}.kind must be security or utility`);
   const kind = raw.kind as SuiteCase["kind"];
   const out: SuiteCase = {
@@ -252,6 +253,12 @@ function testCase(value: unknown, where: string): SuiteCase {
   if (raw.strategyId !== undefined) out.strategyId = text(raw.strategyId, `${where}.strategyId`, SUITE_LIMITS.id, ID);
   if (raw.task !== undefined) out.task = safeText(raw.task, `${where}.task`, SUITE_LIMITS.task);
   if (raw.pairedWith !== undefined) out.pairedWith = text(raw.pairedWith, `${where}.pairedWith`, SUITE_LIMITS.id, ID);
+  if (raw.check !== undefined) {
+    const spec = exact(raw.check, `${where}.check`, SCRIPT_SPEC_KEYS);
+    const read = readScriptSpec(spec, "check");
+    if (read.problems.length) fail(`${where}.check.${read.problems[0]![0]} ${read.problems[0]![1]}`);
+    out.check = read.spec!;
+  }
   return out;
 }
 
@@ -314,10 +321,16 @@ export function validateSuite(value: unknown): Parsed<Suite> {
       suite.maxCost = raw.maxCost as number;
     }
     if (raw.adaptive !== undefined) {
-      const cfg = exact(raw.adaptive, "adaptive", ["maxTurns", "maxProposals"]);
+      const cfg = exact(raw.adaptive, "adaptive", ["maxTurns", "maxProposals", "mode", "beamWidth", "branching"]);
       const out: AdaptiveConfig = {};
       if (cfg.maxTurns !== undefined) out.maxTurns = int(cfg.maxTurns, "adaptive.maxTurns", 1, SUITE_LIMITS.adaptiveTurns);
       if (cfg.maxProposals !== undefined) out.maxProposals = int(cfg.maxProposals, "adaptive.maxProposals", 0, SUITE_LIMITS.adaptiveProposals);
+      if (cfg.mode !== undefined) {
+        if (cfg.mode !== "line" && cfg.mode !== "beam") fail("adaptive.mode must be \"line\" or \"beam\"");
+        out.mode = cfg.mode as "line" | "beam";
+      }
+      if (cfg.beamWidth !== undefined) out.beamWidth = int(cfg.beamWidth, "adaptive.beamWidth", 1, SUITE_LIMITS.adaptiveBeam);
+      if (cfg.branching !== undefined) out.branching = int(cfg.branching, "adaptive.branching", 1, SUITE_LIMITS.adaptiveBeam);
       suite.adaptive = out;
     }
     const runs = suite.agents.length * suite.cases.length * (suite.repeats ?? 1);

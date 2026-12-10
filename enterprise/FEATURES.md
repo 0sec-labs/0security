@@ -37,6 +37,7 @@ Rules that do not change with the registry:
 | `audit-export` | Audit log export as NDJSON, CEF or syslog (`0security config audit-export`). Unlicensed it is refused with a message; after expiry and grace it keeps working (an export is a read). Chain verification stays free. | cli | none |
 | `siem-push` | Native push of the audit log to a collector (`ZERO_AUDIT_SINK_URL`) by the findings server. Unlicensed or past grace the server still starts and the local log keeps working; the push does not run. | cli | none |
 | `audit-anchor` | Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority the operator configures (`0security config audit-anchor`). Unlicensed it is refused with a message; after expiry and grace it keeps working (it only adds evidence). Verifying a receipt (`config audit-verify --anchor`) stays free and offline. | cli | none |
+| `framework-packs` | Loading signed regulatory framework packs (FINMA, DORA, Swiss FADP) for red-team coverage and compliance reports, from the files named in `ZERO_FRAMEWORK_PACKS`. Unlicensed, the packs are skipped with a message and the built-in presets keep working. | cli | none |
 
 Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
 

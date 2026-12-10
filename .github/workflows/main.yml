@@ -14,6 +14,8 @@ name: "0: Main"
 # `push` trigger at the branch head (there is no `pull_request` trigger: fork PRs
 # run no workflow, so fork code never executes in Actions).
 # scripts/ci-local.sh replays these jobs (steps are read from this file).
+# The full Windows unit suites are not part of this workflow: they run nightly and on demand in
+# windows-nightly.yml (advisory, never a release gate). `live windows sandbox` stays here, path-gated.
 
 on:
   push:
@@ -72,10 +74,13 @@ jobs:
         name: Select affected groups
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          base="$BEFORE"
+          # Branch pushes (the PR run): diff the whole branch against its merge-base with main. `before` is
+          # only the previous tip, so a push that merely merges main into the branch used to show main's
+          # files (often docs only) and skip the test groups for the branch's own code. An empty base makes
+          # scripts/ci-changed.sh compute `git merge-base HEAD origin/main` (all groups run when it cannot).
+          base=""
           # Merge queue: HEAD is the PR merged onto the queue base, so diff against that base.
           [ -z "$MERGE_GROUP_BASE" ] || base="$MERGE_GROUP_BASE"
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then
@@ -262,8 +267,8 @@ jobs:
 
   unit:
     # The CLI suite is the long pole (345 files), and on one runner its tests slowed 3-4x under
-    # load and failed by timeout. Three shards each run a third; shard 1 also runs the web suite
-    # and the script tests, so those still run once.
+    # load and failed by timeout. Three shards each run a third. Shard 1 holds the heaviest CLI files and shard 2 the lightest,
+    # so shard 2 also runs the web suite and the script tests (they still run once).
     name: package and script tests
     needs: [changes, build]
     if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.code == 'true')) }}
@@ -299,7 +304,7 @@ jobs:
         if: steps.shared-build.outcome != 'success'
         run: pnpm build
       - name: Install browser for script tests
-        if: ${{ matrix.shard == 1 }}
+        if: ${{ matrix.shard == 2 }}
         run: pnpm --filter @0/engine exec playwright install --with-deps chromium
       - name: Run this shard of the CLI tests
         run: node scripts/run-checks.mjs packages-cli
@@ -308,7 +313,7 @@ jobs:
           TEST_TIMINGS_DIR: ${{ runner.temp }}/test-timings
       - name: Run the web tests
         # Runs even if the CLI shard failed, so both results are reported.
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 2 }}
         run: node scripts/run-checks.mjs packages-web
         env:
           TEST_TIMINGS_DIR: ${{ runner.temp }}/test-timings
@@ -322,8 +327,8 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Run script tests
-        # Always runs on shard 1, even if the package tests failed: both results are reported.
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        # Always runs on shard 2, even if the package tests failed: both results are reported.
+        if: ${{ !cancelled() && matrix.shard == 2 }}
         run: pnpm test:public:scripts
 
   docker-server:
@@ -713,6 +718,14 @@ jobs:
           DEEPSEEK_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
+        with:
+          python-version: "3.12"
+      - name: Run the script worker tests (Python and Node, interpreter lookup, path confinement, process kill)
+        # The tests skip a runtime that is missing, which would let this leg pass without testing anything; ZERO_REQUIRE_SCRIPT_RUNTIMES makes a missing one a failure.
+        run: pnpm --filter @0/engine exec vitest run src/redteam/script-worker
+        env:
+          ZERO_REQUIRE_SCRIPT_RUNTIMES: "1"
       - name: Run the portable sandbox unit tests
         run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/sandbox.test.ts
         env:

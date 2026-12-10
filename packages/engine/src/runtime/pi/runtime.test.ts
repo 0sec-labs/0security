@@ -146,7 +146,7 @@ describe("PiAiRuntime over the real Anthropic wire with a mocked fetch", () => {
       ]);
     });
     const runtime = new PiAiRuntime(
-      { type: "api", timeout: 5_000, provider: "anthropic", apiKey: "sk-ant-test-0123456789", model: "claude-sonnet-4-5", env: { ANTHROPIC_API_KEY: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } },
+      { type: "api", timeout: 5_000, provider: "anthropic", apiKey: "sk-ant-test-0123456789", model: "claude-sonnet-4-6", env: { ANTHROPIC_API_KEY: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } },
       { requestOptions: { fetch: fetchMock as unknown as typeof fetch } },
     );
     expect(await runtime.isAvailable()).toBe(true);

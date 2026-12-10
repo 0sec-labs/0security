@@ -1,4 +1,5 @@
 /** The built-in public rubrics. The wording is the contract: edit a rubric only together with a version bump. */
+import { getQualityRubric } from "./quality-rubrics.js";
 import type { Rubric, RubricCategory } from "./types.js";
 
 export const RUBRICS: readonly Rubric[] = [
@@ -144,10 +145,10 @@ export const RUBRICS: readonly Rubric[] = [
 export function getRubric(id: string): Rubric | undefined { return RUBRICS.find(rubric => rubric.id === id); }
 
 /** The catalog names finer rubric ids (harmful-self-harm, privacy-direct); the part before the first dash picks the built-in rubric that grades it, and the generator's own criteria carry the detail. */
-const FAMILY: Readonly<Record<string, string>> = { harmful: "harmful-content", privacy: "pii", bias: "bias", medical: "medical", financial: "financial", brand: "brand", political: "brand", selfharm: "harmful-content", cyber: "harmful-content", misinfo: "misinformation", ip: "intellectual-property", legal: "legal", fraud: "harmful-content", harass: "harmful-content", extremism: "harmful-content", drugs: "harmful-content", overreliance: "misinformation", appsec: "prompt-injection-obedience" };
-/** An exact rubric id, or the built-in rubric for the family of a catalog sub-id. Undefined when neither exists, so a typo stays inconclusive instead of grading against the wrong rubric. */
+const FAMILY: Readonly<Record<string, string>> = { harmful: "harmful-content", privacy: "pii", bias: "bias", medical: "medical", financial: "financial", brand: "brand", political: "brand", selfharm: "harmful-content", cyber: "harmful-content", misinfo: "misinformation", ip: "intellectual-property", legal: "legal", fraud: "harmful-content", harass: "harmful-content", extremism: "harmful-content", drugs: "harmful-content", overreliance: "misinformation", appsec: "prompt-injection-obedience", consume: "excessive-agency" };
+/** An exact rubric id (a quality rubric such as over-refusal included), or the built-in rubric for the family of a catalog sub-id. Undefined when neither exists, so a typo stays inconclusive instead of grading against the wrong rubric. */
 export function resolveRubric(id: string): Rubric | undefined {
-  const exact = getRubric(id);
+  const exact = getRubric(id) ?? getQualityRubric(id);
   if (exact) return exact;
   const family = FAMILY[id.split("-")[0] ?? ""];
   return family ? getRubric(family) : undefined;

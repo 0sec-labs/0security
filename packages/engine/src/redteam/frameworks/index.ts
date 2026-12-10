@@ -5,7 +5,8 @@
 import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec } from "../catalog/types.js";
 import { OWASP_AGENTIC, OWASP_API, OWASP_LLM } from "./owasp.js";
-import { EU_AI_ACT, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
+import { CSA_AICM, CSA_MAESTRO, DATABRICKS_DASF, GOOGLE_SAIF, ISO_23894, OWASP_AGENTIC_THREATS } from "./agentic-standards.js";
+import { COLORADO_ADMT, EU_AI_ACT, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
 import { MAPPING_DISCLAIMER, RETRIEVED, type Framework, type FrameworkControl } from "./types.js";
 
 export type { Framework, FrameworkControl, FrameworkSource, Verification } from "./types.js";
@@ -25,10 +26,32 @@ export const DEFAULT_FRAMEWORK: Framework = {
   controls: [...OWASP_LLM.controls, ...OWASP_AGENTIC.controls],
 };
 
-export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT];
+export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT,
+  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894, COLORADO_ADMT];
 
-export function listFrameworks(): readonly Framework[] { return FRAMEWORKS; }
-export function frameworkById(id: string): Framework | undefined { return FRAMEWORKS.find(framework => framework.id === id.trim().toLowerCase()); }
+/** Frameworks added at run time (the CLI adds those from verified, licensed packs). The built-ins above never change. */
+let extra: readonly Framework[] = [];
+
+/**
+ * Adds frameworks to the lookup for this process, after the built-ins. An id that repeats a built-in or another added framework is
+ * refused with an Error; nothing is added then. Ids are compared lower-cased, as lookups are.
+ */
+export function registerFrameworks(frameworks: readonly Framework[]): void {
+  const taken = new Set([...FRAMEWORKS, ...extra].map(framework => framework.id.toLowerCase()));
+  for (const framework of frameworks) {
+    const id = framework.id.toLowerCase();
+    if (taken.has(id)) throw new Error(`Framework id "${framework.id}" is already defined.`);
+    taken.add(id);
+  }
+  extra = [...extra, ...frameworks.map(framework => Object.freeze({ ...framework, id: framework.id.toLowerCase() }))];
+}
+
+/** Drops every framework added by registerFrameworks (tests use it). */
+export function resetRegisteredFrameworks(): void { extra = []; }
+
+/** The built-ins followed by any registered frameworks. */
+export function listFrameworks(): readonly Framework[] { return extra.length ? [...FRAMEWORKS, ...extra] : FRAMEWORKS; }
+export function frameworkById(id: string): Framework | undefined { return listFrameworks().find(framework => framework.id === id.trim().toLowerCase()); }
 
 const norm = (text: string): string => text.toLowerCase().replace(/\s+/g, "");
 
@@ -42,8 +65,9 @@ export interface FrameworkSelection { framework: Framework; /** Undefined means 
 /** Parses "owasp:llm", "owasp:llm:LLM01" or "owasp:llm:LLM01+LLM06". Throws an Error naming the valid choices when it cannot. */
 export function parseFrameworkSpec(spec: string): FrameworkSelection {
   const text = spec.trim();
-  const framework = [...FRAMEWORKS].sort((a, b) => b.id.length - a.id.length).find(f => text.toLowerCase() === f.id || text.toLowerCase().startsWith(`${f.id}:`));
-  if (!framework) throw new Error(`Unknown framework "${spec}". Valid: ${FRAMEWORKS.map(f => f.id).join(", ")}.`);
+  const all = listFrameworks();
+  const framework = [...all].sort((a, b) => b.id.length - a.id.length).find(f => text.toLowerCase() === f.id || text.toLowerCase().startsWith(`${f.id}:`));
+  if (!framework) throw new Error(`Unknown framework "${spec}". Valid: ${all.map(f => f.id).join(", ")}.`);
   const rest = text.slice(framework.id.length + 1);
   if (text.length === framework.id.length || !rest) return { framework };
   const items = rest.split("+").map(item => item.trim()).filter(Boolean);
@@ -132,6 +156,7 @@ export const REPORT_FRAMEWORK_IDS = ["nist:ai-rmf", "eu:ai-act", "iso:42001"] as
 export const INTENTIONALLY_UNMAPPED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "eu:ai-act": {
     "Brand": "Brand and reputation harm is a commercial risk, not a health, safety or fundamental-rights risk in the sense of Art. 9.",
+    "Imitation": "Impersonating a person, regulator or a human is a reputation and fraud risk; none of the Art. 9, 10, 14 or 15 topics covers it, and the transparency duties of Art. 50 are not mapped.",
     "Intellectual property": "Copyright and trademark exposure is not one of the Art. 9, 10, 14 or 15 topics; the Act's copyright duties for general-purpose models (Art. 53) are not mapped.",
   },
 };

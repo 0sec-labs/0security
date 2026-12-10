@@ -4,7 +4,12 @@ Principles: [tool-philosophy.md](tool-philosophy.md).
 
 ## Result
 
-Five tools: `bash`, `finding`, `ask_operator`, `web_search` and `spawn_agent`. Files are read and
+Three tools: `bash`, `ask_operator` and `web_search`, plus CLIs run from the shell. `0 finding add|update` saves and
+updates findings and `0 agent run|list|get|stop|wait` delegates work; both are thin clients of an engine-owned loopback bridge
+(`agent/cli-bridge.ts`, see [command-hook-architecture.md](command-hook-architecture.md#cli-bridge-0-finding-and-0-agent)) and reach the same executor
+code as the `finding` and `spawn_agent` tools, so the same validation, dedupe, hooks, depth limit and worker policy apply. The
+bridge exists only inside an agent's own shell (`ZERO_ENGINE_URL` and `ZERO_AGENT_TOKEN` are set there); `ZERO_CLI_BRIDGE=0` turns it
+off. The native scan loop still advertises `finding` and `spawn_agent` as before. Files are read and
 edited through the shell (`cat`, `sed`, python, heredocs, `git apply`). Skills are plain files:
 `0 skills list` shows them and `cat <skill dir>/SKILL.md` (or `0 skills show <id>`) reads one. A reply
 with no tool call ends the turn.

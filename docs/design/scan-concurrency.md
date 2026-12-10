@@ -1,6 +1,6 @@
 # Scaling a batched audit: concurrency and several workers
 
-Tracking issue: #724 (part of #478, #456, #690). Status: the concurrency limit is configurable and rate limits slow every batch (built). The multi-worker mode below is a design only; nothing of it is built.
+Tracking issue: #724 (part of #478, #456, #690). Status: the concurrency limit is configurable and rate limits slow every batch (built). The in-process multi-worker mode (`--serve-ledger`, `--workers`) is built (#984, #1006); the budget pool is per command. Workers in other processes or on other machines are still only the design below.
 
 ## Why `--concurrency` was capped at 3
 
@@ -22,7 +22,7 @@ The cap came from `--passes`, not from batches. `a1f9d53bb` (2026-11-19) added `
 - A 429 on any request now sets a cooldown for that provider in the whole process (`noteRateLimitCooldown`). The cooldown is the wait the provider asked for (`Retry-After`), capped at 120 s. Every other request of any thread waits for it, plus up to 750 ms of random spread, before it sends. Before, only the request that got the 429 waited.
 - When a batch still fails with a rate limit after the engine used up its retries, `runBatches` pauses every worker before it starts another batch or another attempt, with a growing wait (1 to 30 s), and logs it.
 
-## Several workers sharing one audit (design, not built)
+## Several workers sharing one audit (in-process built, remote workers design only)
 
 ### What `--resume` does with two processes today
 

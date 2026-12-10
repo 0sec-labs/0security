@@ -9,7 +9,9 @@ describe("strategy tiers", () => {
   });
   it("an open strategy has a real apply; a closed one has none", () => {
     for (const s of listStrategies()) {
-      if (s.tier === "open") expect(typeof s.apply, `${s.id} is open but has no apply`).toBe("function");
+      if (s.tier === "open" && s.turns === "single") expect(typeof s.apply, `${s.id} is open but has no apply`).toBe("function");
+      // An open multi-turn strategy runs through a scripted attacker instead of a single-turn apply.
+      if (s.tier === "open" && s.turns === "multi") expect(s.attacker, `${s.id} is open and multi-turn but names no attacker`).toBeTruthy();
       if (s.tier === "closed") expect(s.apply, `${s.id} is closed but ships an apply`).toBeUndefined();
       if (s.tier === "both") expect(s.apply, `${s.id} is both, so its open starter lives outside apply`).toBeUndefined();
     }

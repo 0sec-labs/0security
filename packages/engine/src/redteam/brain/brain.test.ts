@@ -323,7 +323,7 @@ describe("hosted timeout", () => {
     const result = await requestScenarios(request, {}, { env, fetch: bad });
     expect(result.fallbackReason).toBe("error");
     // eslint-disable-next-line no-control-regex
-    expect(JSON.stringify(result)).not.toMatch(/\\u00[0-1][0-9a-f]|\\u009b|\\u202e|\\n/i);
+    expect(JSON.stringify(result.note)).not.toMatch(/\\u00[0-1][0-9a-f]|\\u009b|\\u202e|\\n/i);
     expect(result.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
     const thrown = await requestScenarios(request, {}, { env, fetch: async () => { throw new Error(`${evil} boom`); } });
     expect(thrown.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);

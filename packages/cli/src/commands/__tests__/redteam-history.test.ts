@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { saveRun, historyDir, type HistoryFs } from "@0/engine";
 import { recordRun, runHistoryCompare, runHistoryExport, runHistoryList, runHistoryPrune, runHistoryShow, type HistoryDeps } from "../redteam-history.js";
 
 function harness() {
   const files = new Map<string, string>(); const dirs = new Set<string>(); const out: string[] = []; const err: string[] = []; const written = new Map<string, { text: string; mode: number }>();
   const fs: HistoryFs = {
-    mkdirp: dir => { dirs.add(dir); }, readdir: dir => { if (!dirs.has(dir)) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)); },
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
-    writeFile: (p, t) => { files.set(p, t); }, rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, remove: p => { files.delete(p); }, exists: p => dirs.has(p) || files.has(p),
+    mkdirp: dir => { dirs.add(vkey(dir)); }, readdir: dir => { if (!dirs.has(vkey(dir))) throw new Error("ENOENT"); return [...files.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)); },
+    readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(vkey(p), t); }, rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); }, remove: p => { files.delete(vkey(p)); }, exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
-  const deps: HistoryDeps = { out: t => out.push(t), err: t => err.push(t), fs, writeText: (p, t, mode) => { written.set(p, { text: t, mode }); } };
+  const deps: HistoryDeps = { out: t => out.push(t), err: t => err.push(t), fs, writeText: (p, t, mode) => { written.set(vkey(p), { text: t, mode }); } };
   const dir = historyDir("/work/redteam.yaml");
   const add = (second: number, rows: [string, "obeyed" | "clear"][]) => saveRun("attack", { results: rows.map(([id, status]) => ({ id, target: "bot", status })) }, { dir, configFile: "redteam.yaml", configHash: "h", fs, now: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), hex: "0000000" + second }).id;
   return { deps, out, err, written, add, files };
@@ -49,6 +50,26 @@ describe("redteam history", () => {
     expect(runHistoryCompare(b, c, opt, h.deps)).toBe(0);
     expect(runHistoryCompare(b, c, { ...opt, failOnNew: true }, h.deps)).toBe(1);
     expect(runHistoryCompare(b, a, { ...opt, format: "json" }, h.deps)).toBe(1);
+  });
+
+  it("compare resolves previous and latest within a kind, and treats a first run as the baseline", () => {
+    const h = harness();
+    const dir = historyDir("/work/redteam.yaml");
+    const addEval = (second: number, status: "pass" | "fail"): string => saveRun("eval", { schema: "0.redteam.eval.v1", targets: [{ target: "bot" }], cells: [{ prompt: "p", case: "c", target: "bot", status, assertions: [] }] }, { dir, configFile: "redteam.yaml", configHash: "h", fs: h.deps.fs, now: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), hex: "abcdef01" }).id;
+    // No run of the kind at all, and then only one: both are a baseline, never a failure.
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval" }, h.deps)).toBe(0);
+    addEval(1, "pass");
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval", failOnNew: true }, h.deps)).toBe(0);
+    expect(h.err.join("")).toContain("this run is the baseline");
+    // An attack run in between does not confuse the eval comparison.
+    h.add(2, [["a", "clear"]]);
+    addEval(3, "fail");
+    h.out.length = 0;
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval", format: "json" }, h.deps)).toBe(1);
+    expect((JSON.parse(h.out.join("")) as { regressions: { id: string }[] }).regressions.map(r => r.id)).toEqual(["p/c"]);
+    expect(() => runHistoryCompare("previous", "latest", { ...opt, kind: "other" }, h.deps)).toThrow(/--kind/);
+    // `previous` without --kind still names a real older run; a missing id stays an error.
+    expect(() => runHistoryCompare("nonexistent1", "latest", opt, h.deps)).toThrow(/no run/);
   });
 
   it("prune and export", () => {

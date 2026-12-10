@@ -65,5 +65,5 @@ export const teamSeats = (env, now, keys) => real.teamSeats(env, now, keys ?? me
 }
 `);
   writeFileSync(register, `import { register } from "node:module";\nregister(${JSON.stringify(pathToFileURL(hooks).href)});\n`);
-  return ["--import", register];
+  return ["--import", pathToFileURL(register).href];
 }

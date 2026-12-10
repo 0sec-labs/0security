@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, linkSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { WorkbenchFrameReader, encodeWorkbenchFrame, guestWorkspacePath, hostWorkspacePath, mapWorkbenchTarget, serializeWorkbenchConfig, mapWorkbenchCliArguments, validateWorkbenchSourceContext, validateWorkbenchSourceLesson } from "./workbench-console-protocol.js";
@@ -22,7 +22,7 @@ describe("workbench controller boundary", () => {
   });
   it("maps only granted structured source paths and preserves prose", () => {
     expect(guestWorkspacePath("/operator/repo/a.txt", "/operator/repo")).toBe("/workspace/a.txt");
-    expect(hostWorkspacePath("/workspace/a.txt", "/operator/repo")).toBe("/operator/repo/a.txt");
+    expect(hostWorkspacePath("/workspace/a.txt", "/operator/repo")).toBe(resolve("/operator/repo/a.txt"));
     expect(mapWorkbenchTarget("source:/operator/repo", "/operator/repo")).toBe("source:/workspace");
     expect(mapWorkbenchTarget("please inspect /operator/private", "/operator/repo")).toBe("please inspect /operator/private");
     expect(() => guestWorkspacePath("/operator/repo-other", "/operator/repo")).toThrow("outside");

@@ -64,7 +64,7 @@ afterEach(() => {
 
 describe("sessionsDir", () => {
   it("places transcripts inside the shared 0 state directory", () => {
-    expect(sessionsDir("/home/someone")).toBe("/home/someone/.0/console-sessions");
+    expect(sessionsDir("/home/someone")).toBe(join("/home/someone", ".0", "console-sessions"));
   });
 
   it("defaults the home directory when none is given", () => {
@@ -191,8 +191,8 @@ describe("permissions", () => {
     const home = makeHome();
     saveSession(makeSession(), home);
 
-    expect(permissionsOf(sessionsDir(home))).toBe(0o700);
-    expect(permissionsOf(join(sessionsDir(home), "console-1111.json"))).toBe(0o600);
+    if (process.platform !== "win32") expect(permissionsOf(sessionsDir(home))).toBe(0o700);
+    if (process.platform !== "win32") expect(permissionsOf(join(sessionsDir(home), "console-1111.json"))).toBe(0o600);
   });
 
   it("tightens an already-loose directory and file instead of trusting them", () => {
@@ -202,8 +202,8 @@ describe("permissions", () => {
     writeFileSync(join(dir, "console-1111.json"), "{}", { mode: 0o644 });
 
     expect(saveSession(makeSession(), home)).toBe(true);
-    expect(permissionsOf(dir)).toBe(0o700);
-    expect(permissionsOf(join(dir, "console-1111.json"))).toBe(0o600);
+    if (process.platform !== "win32") expect(permissionsOf(dir)).toBe(0o700);
+    if (process.platform !== "win32") expect(permissionsOf(join(dir, "console-1111.json"))).toBe(0o600);
   });
 });
 
@@ -665,7 +665,7 @@ it("exclusively publishes faithful private snapshots without overwriting an exis
   expect(loadSession(session.id,home)?.consoleState).toEqual(session.consoleState);
   expect(createSessionSnapshot({...session,messages:["replacement"]},home)).toBe(false);
   expect(readFileSync(join(sessionsDir(home),session.id+".json"),"utf8")).toBe(bytes);
-  expect(permissionsOf(join(sessionsDir(home),session.id+".json"))).toBe(0o600);
+  if (process.platform !== "win32") expect(permissionsOf(join(sessionsDir(home),session.id+".json"))).toBe(0o600);
 });
 
 it("fails closed rather than dropping a malformed saved worker ceiling", () => {

@@ -83,6 +83,114 @@ describe("follow-up rounds for files a thread did not open", () => {
     expect(JSON.parse(h.out.join("")).fileCoverage).toMatchObject({ opened: 4, rounds: { used: 0 } });
   });
 
+  it("with --hotspot-follow-up, sends one hotspot follow-up round when all files were bulk-skimmed with uncovered risky functions", async () => {
+    const dir = temp();
+    const files: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = `m${i}.ts`;
+      files.push(f);
+      writeFileSync(join(dir, f), i === 0 ? "export function execUnsafe(x: string) { return execSync(x); }\n" : `export const v${i} = ${i};\n`);
+    }
+    const err: string[] = [];
+    const out: string[] = [];
+    const messages: string[] = [];
+    let callsCount = 0;
+    const client = {
+      request: vi.fn(async (method: string, path: string, body?: { text?: string }) => {
+        if (method === "POST" && path === "/api/console/sessions") return { session: { id: "t1" } };
+        if (method === "POST" && path.endsWith("/messages")) { messages.push(String(body?.text)); return {}; }
+        if (method === "GET") {
+          const windowed = path.includes("window=");
+          const bulkCall = { type: "tool_use", name: "bash", input: { command: `cat ${files.join(" ")}` } };
+          const targetedCall = { type: "tool_use", name: "read_file", input: { path: "m0.ts" } };
+          const calls = windowed ? [] : (callsCount++ > 0 ? [bulkCall, targetedCall] : [bulkCall]);
+          return { snapshot: { session: { id: "t1", status: "ready" }, usage: { costUsd: 0.01 }, messages: [{ role: "assistant", content: [...calls, { type: "text", text: "Done." }] }] } };
+        }
+        return {};
+      }),
+      dispose: vi.fn(),
+    };
+    const deps: ScanDeps = {
+      open: async () => client as never, out: bytes => out.push(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes)), err: text => err.push(text), sleep: async () => {}, now: () => new Date("2026-01-01T00:00:00Z"),
+      writeBytes: vi.fn(), loadReport: vi.fn(async () => storedReport as never),
+      startConsole: vi.fn(async () => () => {}), changedFiles: vi.fn(async () => undefined), prePass: vi.fn(async () => undefined), diffFiles: vi.fn(async () => []), clone: vi.fn(),
+      gitHead: async () => "abc1234567",
+    };
+    await runScan(dir, opts({ hotspotFollowUp: true }), deps);
+    const hotspotMsgs = messages.filter(m => m.includes("Targeted hotspot inspection"));
+    expect(hotspotMsgs).toHaveLength(1);
+    expect(hotspotMsgs[0]).toContain("execUnsafe");
+    expect(JSON.parse(out.join("")).fileCoverage).toMatchObject({ opened: 6, rounds: { used: 1 } });
+  });
+
+  it("sends no hotspot follow-up by default or with --coverage-rounds alone", async () => {
+    const dir = temp();
+    const files: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = `m${i}.ts`;
+      files.push(f);
+      writeFileSync(join(dir, f), i === 0 ? "export function execUnsafe(x: string) { return execSync(x); }\n" : `export const v${i} = ${i};\n`);
+    }
+    const err: string[] = [];
+    const out: string[] = [];
+    const messages: string[] = [];
+    let callsCount = 0;
+    const client = {
+      request: vi.fn(async (method: string, path: string, body?: { text?: string }) => {
+        if (method === "POST" && path === "/api/console/sessions") return { session: { id: "t1" } };
+        if (method === "POST" && path.endsWith("/messages")) { messages.push(String(body?.text)); return {}; }
+        if (method === "GET") {
+          const windowed = path.includes("window=");
+          const bulkCall = { type: "tool_use", name: "bash", input: { command: `cat ${files.join(" ")}` } };
+          const targetedCall = { type: "tool_use", name: "read_file", input: { path: "m0.ts" } };
+          const calls = windowed ? [] : (callsCount++ > 0 ? [bulkCall, targetedCall] : [bulkCall]);
+          return { snapshot: { session: { id: "t1", status: "ready" }, usage: { costUsd: 0.01 }, messages: [{ role: "assistant", content: [...calls, { type: "text", text: "Done." }] }] } };
+        }
+        return {};
+      }),
+      dispose: vi.fn(),
+    };
+    const deps: ScanDeps = {
+      open: async () => client as never, out: bytes => out.push(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes)), err: text => err.push(text), sleep: async () => {}, now: () => new Date("2026-01-01T00:00:00Z"),
+      writeBytes: vi.fn(), loadReport: vi.fn(async () => storedReport as never),
+      startConsole: vi.fn(async () => () => {}), changedFiles: vi.fn(async () => undefined), prePass: vi.fn(async () => undefined), diffFiles: vi.fn(async () => []), clone: vi.fn(),
+      gitHead: async () => "abc1234567",
+    };
+    await runScan(dir, opts({ coverageRounds: "2" }), deps);
+    const hotspotMsgs = messages.filter(m => m.includes("Targeted hotspot inspection"));
+    expect(hotspotMsgs).toHaveLength(0);
+    expect(messages.filter(m => m.includes("hotspots:"))).toHaveLength(0);
+    expect(JSON.parse(out.join("")).fileCoverage).toMatchObject({ opened: 6, rounds: { used: 0 } });
+  });
+
+  it("does not crash scan completion when a tool call contains a malformed bracket glob", async () => {
+    const dir = temp();
+    writeFileSync(join(dir, "app.ts"), "export function execBad(x: string) { return execSync(x); }\n");
+    const out: string[] = [];
+    const client = {
+      request: vi.fn(async (method: string, path: string) => {
+        if (method === "POST" && path === "/api/console/sessions") return { session: { id: "t1" } };
+        if (method === "GET") {
+          const windowed = path.includes("window=");
+          const calls = windowed ? [] : [
+            { type: "tool_use", name: "bash", input: { command: 'find . -name "a[b" | xargs cat; cat "x[z-a]*.ts"; cat app.ts' } },
+          ];
+          return { snapshot: { session: { id: "t1", status: "ready" }, usage: { costUsd: 0.01 }, messages: [{ role: "assistant", content: [...calls, { type: "text", text: "Done." }] }] } };
+        }
+        return {};
+      }),
+      dispose: vi.fn(),
+    };
+    const deps: ScanDeps = {
+      open: async () => client as never, out: bytes => out.push(typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes)), err: () => {}, sleep: async () => {}, now: () => new Date("2026-01-01T00:00:00Z"),
+      writeBytes: vi.fn(), loadReport: vi.fn(async () => storedReport as never),
+      startConsole: vi.fn(async () => () => {}), changedFiles: vi.fn(async () => undefined), prePass: vi.fn(async () => undefined), diffFiles: vi.fn(async () => []), clone: vi.fn(),
+      gitHead: async () => "abc1234567",
+    };
+    await expect(runScan(dir, opts(), deps)).resolves.toBeUndefined();
+    expect(JSON.parse(out.join("")).fileCoverage).toMatchObject({ opened: 1, unopenedCount: 0 });
+  });
+
   it("stops after a round that opened none of the files twice in a row and lists what is left", async () => {
     const h = harness(() => ["routes/r0.js"]);
     await runScan(app(3), opts({ coverageRounds: "5" }), h.deps);

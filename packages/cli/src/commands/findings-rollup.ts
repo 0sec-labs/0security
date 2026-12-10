@@ -7,7 +7,6 @@ import { basename, resolve } from "node:path";
 import { Option, type Command } from "commander";
 import { effectiveTriageStatus, looksLikeSarif, parseSarif, redactEvidence } from "@0/engine/shared";
 import { parse as parseYaml } from "yaml";
-import { osecDB } from "@0/engine/storage";
 import { findingDatabasePaths } from "../finding-focus.js";
 import { finishWithError, UsageError } from "./output.js";
 import { findingPath } from "../business-context.js";
@@ -15,6 +14,7 @@ import { contextOptionsOf, labelFor, loadContextFor, type LoadedContext } from "
 import { applyLabels, applyOwners, buildExport, priorityOf, parseExport, renderHtml, renderText, type LabelRule, type RollupExport, type WorkRow } from "./findings-rollup-core.js";
 
 import { HISTORY_SCHEMA, buildRollupReport, latestSnapshotRows, parseHistory, rollupCsv, trendText, type RollupSnapshot } from "./findings-rollup-history.js";
+import { openReadDatabase } from "../read-database.js";
 
 type WorkSnapshot = Omit<RollupSnapshot, "findings"> & { findings: WorkRow[] };
 
@@ -54,7 +54,7 @@ function repositoryName(target: string): string {
 }
 
 export function rowsFromDatabase(path: string, repository?: string): WorkRow[] {
-  const db = new osecDB(path);
+  const db = openReadDatabase(path);
   try {
     const targets = new Map<string, string>();
     const targetOf = (scanId: string): string => {
