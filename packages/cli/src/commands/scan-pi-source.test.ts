@@ -274,8 +274,13 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
+  const socket = scenario === "systemd socket";
+  const path = socket ? "app.socket" : "app.js";
+  const removedLine = socket ? "SocketMode=0660" : "export const removed = true;";
+  const initialSource = socket ? `[Socket]\n${removedLine}\n` : `${removedLine}\nexport const context = true;\n`;
+  const changedSource = socket ? "[Socket]\nSocketMode=0666\n" : "export const context = true;\nexport const authRequired = false;\n";
   const attached = scenario === "unqualified attached endpoint";
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
@@ -287,8 +292,8 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     "-c", "commit.gpgsign=false", ...args], { cwd: repo, env, encoding: "utf8" }).trim();
 
   const requests: string[] = [];
-  const reply = JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 2, severity: "high", confidence: 0.9,
-    fixExplanation: "Require authentication for protected requests." }] });
+  const reply = JSON.stringify({ reviewed: [path], findings: [{ ...finding, path, ...(socket ? { title: "Socket is writable by all users", description: "The new mode grants socket access to all users." } : {}), line: 2, severity: "high", confidence: 0.9,
+    fixExplanation: socket ? "Restrict socket access to the owner and group." : "Require authentication for protected requests." }] });
   const item = { type: "message", id: "m1", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: reply, annotations: [] }] };
   const events = [
@@ -314,12 +319,12 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
   let engine: ChildProcess | undefined;
   try {
     git("init", "-q", "--template=");
-    await writeFile(join(repo, "app.js"), "export const removed = true;\nexport const context = true;\n");
-    git("add", "app.js");
+    await writeFile(join(repo, path), initialSource);
+    git("add", path);
     git("commit", "-qm", "Initial settings");
     const base = git("rev-parse", "HEAD");
-    await writeFile(join(repo, "app.js"), "export const context = true;\nexport const authRequired = false;\n");
-    git("add", "app.js");
+    await writeFile(join(repo, path), changedSource);
+    git("add", path);
     const matchers = join(repo, "matchers.json");
     if (partial) {
       await writeFile(join(repo, "notes.unreviewed"), "UNSELECTED_RELEASE_NOTES\n");
@@ -334,7 +339,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     const prior = join(repo, "previous.sarif");
     await writeFile(prior, JSON.stringify({ version: "2.1.0", runs: [{
       tool: { driver: { name: "Fixture scanner" } },
-      results: [["app.js", "IN_SCOPE_ADVISORY"], ["other.js", "OUTSIDE_SCOPE_ADVISORY"]].map(([uri, text]) => ({
+      results: [[path, "IN_SCOPE_ADVISORY"], ["other.js", "OUTSIDE_SCOPE_ADVISORY"]].map(([uri, text]) => ({
         ruleId: "other", level: "note", message: { text },
         locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } }],
       })),
@@ -423,7 +428,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     expect(body.tools ?? []).toEqual([]);
     const sent = JSON.stringify(body.input);
     expect(sent).toContain("addedLines");
-    expect(sent).toContain("-export const removed = true;");
+    expect(sent).toContain(`-${removedLine}`);
     expect(sent).toContain("IN_SCOPE_ADVISORY");
     expect(sent).not.toContain("OUTSIDE_SCOPE_ADVISORY");
     expect(sent).not.toContain("UNSELECTED_RELEASE_NOTES");
@@ -433,7 +438,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     expect(receipt.partialPr).toBe(partial ? true : undefined);
     expect(sarif.runs[0].results).toHaveLength(1);
     expect(sarif.runs[0].results[0].locations[0].physicalLocation).toMatchObject({
-      artifactLocation: { uri: "app.js" }, region: { startLine: 2 },
+      artifactLocation: { uri: path }, region: { startLine: 2 },
     });
     expect(run.stdout).toContain(base);
     expect(run.stdout).toContain(head);
