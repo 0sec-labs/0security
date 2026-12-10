@@ -220,16 +220,22 @@ describe("prefixed child models normalize to the provider that serves them", () 
     // provider with the bare catalog id, not verbatim to the parent's endpoint.
     const parent = new PiAiRuntime({
       type: "api", provider: "openai", model: "parent", timeout: 1000,
-      agentModels: { discovery: "openrouter/z-ai/glm-5.3-flash", attack: "openrouter/z-ai/glm-5.3-flash" },
-      env: { ...environment(), OPENAI_API_KEY: "openai-key", OPENAI_BASE_URL: "https://openai.fixture/v1", OPENROUTER_API_KEY: "or-key" },
+      agentModels: { review: "openrouter/z-ai/glm-5.3-flash", report: "openrouter/z-ai/glm-5.3-flash" },
+      env: { ...environment(), OPENAI_API_KEY: "openai-key", OPENAI_BASE_URL: "https://openai.fixture/v1", OPENROUTER_API_KEY: "or-key", ZERO_MAX_COMPLETION_TOKENS: "128" },
     });
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(parent.exportPrivateWorkerBinding());
+    vi.stubEnv("ZERO_MAX_COMPLETION_TOKENS", "2048");
+    vi.stubEnv("OPENROUTER_API_KEY", "ambient-or-key");
     const seen: Array<{ url: string; model: string }> = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      seen.push({ url: String(input), model: JSON.parse(String(init?.body)).model });
+      const body = JSON.parse(String(init?.body));
+      expect(body.max_completion_tokens ?? body.max_tokens).toBe(128);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer or-key");
+      seen.push({ url: String(input), model: body.model });
       return completion("rerouted accepted", init);
     });
-    for (const role of ["discovery", "attack"] as const) {
-      const child = await parent.forkForSubagent(1000, { role });
+    for (const [runtime, role] of [[parent, "review"], [restored, "report"]] as const) {
+      const child = await runtime.forkForSubagent(1000, { role });
       expect(await child.executeNative("system", messages, [])).toMatchObject({ content: [{ type: "text", text: "rerouted accepted" }] });
       expect(child.resolvedProvider()).toBe("openrouter");
       expect(child.resolvedModel()).toBe("z-ai/glm-5.3-flash");

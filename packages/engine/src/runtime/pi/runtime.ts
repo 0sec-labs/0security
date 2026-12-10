@@ -637,14 +637,14 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     // pick). It dispatches on that provider, resolved only from credentials already in this environment: model
     // selection never grants a child new account authority, and never the parent's own key or fallback chain.
     const rerouted = this.relay || !provider || selectedModel === parentModel ? undefined : this.reroutedProvider(selectedModel, provider, approvedByAuto);
+    const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
     if (rerouted) {
       const { apiKey: _parentKey, ...inherited } = this.config;
       return new PiAiRuntime(
-        { ...inherited, provider: rerouted, model: selectedModel, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), env: Object.fromEntries(Object.entries({ ...this.env, ZERO_LLM_FALLBACK: "" }).filter((e): e is [string, string] => e[1] !== undefined)) },
+        { ...inherited, provider: rerouted, model: selectedModel, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), env: { ...env, ZERO_LLM_FALLBACK: "" } },
         { sealedEnv: true, ...(this.models ? { models: this.models } : {}), requestOptions: this.requestOptions },
       );
     }
-    const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
     const child = new PiAiRuntime(
       { ...this.config, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), model, env },
       {
