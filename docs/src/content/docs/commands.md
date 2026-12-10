@@ -5154,6 +5154,7 @@ Each check prints PASS, FAIL or SKIP, then one `Next step:` line names the first
 | `--repo <repo>` **required** | — | workspace/repo on Cloud, PROJECT/repo on Data Center |
 | `--url <url>` | — | Data Center base URL (default: BITBUCKET_URL) |
 | `--checkout <folder>` | — | Also check this local clone: its origin must be the Bitbucket repository and git ls-remote must work |
+| `--model <model>` | — | Model to check for the review or watcher |
 | `--pr <number>` | — | Also post and delete a marker comment on this pull request |
 | `--read-only` | — | Write nothing: skip the Code Insights report test |
 | `--listen <host:port>` | — | The address you plan to give watch --listen |

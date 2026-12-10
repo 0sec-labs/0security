@@ -70,6 +70,18 @@ describe("bitbucket doctor", () => {
     expect(byId(report, "model").status).toBe("FAIL");
   });
 
+  it("checks the requested model and carries it into the suggested watch command", async () => {
+    getRuntimeAvailability.mockResolvedValueOnce({
+      hasApiKey: true, availableRuntimes: [],
+      apiRuntime: { configured: true, valid: true, providerLabel: "OpenAI" },
+    });
+    const { http } = scripted(cloudOk);
+    const report = await runDoctor({ ...base, readOnly: true, model: "gpt-6-luna" }, { http, env: { BITBUCKET_TOKEN: TOKEN } });
+    expect(getRuntimeAvailability).toHaveBeenLastCalledWith("gpt-6-luna");
+    expect(byId(report, "model").status).toBe("PASS");
+    expect(report.next).toContain("--model gpt-6-luna");
+  });
+
   it("explains 401, 403 and 404 in plain words and skips what depends on them", async () => {
     for (const [status, words, next] of [[401, "wrong or expired", "new token"], [403, "not allowed", "permission"], [404, "cannot see", "--repo"]] as const) {
       const { http, calls } = scripted({ "GET /repositories/ws/app": status });
