@@ -546,3 +546,5 @@ The Windows packaged release gate now selects the Pi subdirectory citation and s
 The packaged systemd and subdirectory remediation cases now check default Pi selection with no provider or Pi override. The shared publication path discards changes when remediation fails, times out, or exhausts its budget, with recorded usage retained. Both remediation suites passed all 146 cases with the native macOS ARM64 CLI enabled.
 
 A finding without a file citation or saved scan target can now use bounded Pi remediation when an explicit `--repo` directory contains exactly one eligible committed source file. A packaged test passed a Git subdirectory with a second eligible file elsewhere in the checkout and confirmed that only the selected source changed.
+
+An uncited Java dependency finding now uses bounded Pi when the deterministic version edit cannot resolve it and the saved or explicit fix directory has a single eligible committed Maven or Gradle build file. A packaged Maven fixture exercised default routing with other source files present and verified that only the selected manifest changed.

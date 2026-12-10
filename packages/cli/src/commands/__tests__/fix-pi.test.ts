@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -520,7 +520,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const portable = profile === "portable patch";
   const workflow = portable || profile === "GitHub Actions workflow";
   const sql = profile === "SQL migration";
-  const maven = profile === "Maven manifest";
+  const uncitedMaven = profile === "uncited Maven dependency";
+  const maven = profile === "Maven manifest" || uncitedMaven;
   const nginx = profile === "NGINX configuration";
   const apache = profile === "Apache configuration";
   const caddy = profile === "Caddy configuration";
@@ -555,7 +556,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const relativeFindingPath = profile === "directory-relative finding path" || snapshotCollision;
   const relativePath = sourcePath.split("/").at(-1)!;
   const directoryScanTarget = profile === "directory scan target" || absentFromCheckout;
-  const unlocated = profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
+  const unlocated = uncitedMaven || profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
   const capped = profile === "capped Responses";
   const prefix = multi ? "// outside primary source window\n" + "// filler line in the source\n".repeat(1499) : "";
   const findingLine = multi ? 1502 : edit.startLine;
@@ -687,7 +688,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
     const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", "fix", "fixture-finding",
-      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,
@@ -744,6 +745,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     expect(body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens).toBe(4096);
     expect(body.tools ?? []).toEqual([]);
     if (maven) expect(received[0]!.body).toContain("Do not override an external parent POM or BOM.");
+    if (uncitedMaven) expect(stderr).toContain("using the sole committed Java build file in the fix scope");
     if (multi) expect(received[0]!.body).not.toContain("outside primary source window");
     expect(git("rev-parse", "HEAD")).toBe(checkoutHead);
     expect(git("rev-parse", report.branch + "^")).toBe(sourceHead);

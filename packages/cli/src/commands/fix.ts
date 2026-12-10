@@ -1,3 +1,4 @@
+import { isJavaBuildFile } from "./review-source-paths.js";
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
 import { selectedWorkbenchFix } from "../workbench-fix-protocol.js";
@@ -640,6 +641,18 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // leave the cases it cannot decide (a parent or BOM outside the repository, a variable, a range) to the model.
     const direct = workbenchFix || options.engineReceipt || inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
       ? { applied: false as const, reason: undefined } : directJavaBump(tree, finding);
+    if (!direct.applied && !finding.path && finding.startLine === undefined && finding.endLine === undefined
+        && (requirePi || deps.proposePiFix) && dependencyHead(`${finding.title}\n${finding.description}`)) {
+      const target = finding.scanTarget || (options.repo ? resolve(options.repo) : undefined);
+      const scope = recordedScanPath(target, repo, tree);
+      if (scope?.directory) {
+        inferredSource = await solePiFixSource(tree, deps.git, scope.path, isJavaBuildFile);
+        if (inferredSource) {
+          finding = { ...finding, path: inferredSource.path };
+          deps.err("using the sole committed Java build file in the fix scope");
+        }
+      }
+    }
     let thread: ThreadOutcome;
     if (direct.applied) {
       deps.err(direct.log);

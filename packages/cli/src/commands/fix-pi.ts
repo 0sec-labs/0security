@@ -50,7 +50,7 @@ export function supportsPiSourceFix(finding: FindingToFix): boolean {
 }
 
 /** Select a source only when the committed tree has a single eligible regular file. */
-export async function solePiFixSource(folder: string, git: FixDeps["git"], directory = ""): Promise<{ path: string; head: string } | undefined> {
+export async function solePiFixSource(folder: string, git: FixDeps["git"], directory = "", accepts: (path: string) => boolean = () => true): Promise<{ path: string; head: string } | undefined> {
   const head = (await git(folder, ["rev-parse", "--verify", "HEAD"])).trim();
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return undefined;
   const prefix = directory ? directory + "/" : "";
@@ -59,7 +59,7 @@ export async function solePiFixSource(folder: string, git: FixDeps["git"], direc
   for (const entry of listing.split("\0")) {
     const match = /^100(?:644|755) blob [0-9a-f]{40,64}\t(.+)$/.exec(entry);
     const path = match?.[1];
-    if (!path?.startsWith(prefix) || !supportsPath(path) || isGitHubWorkflowPath(path)) continue;
+    if (!path?.startsWith(prefix) || !supportsPath(path) || isGitHubWorkflowPath(path) || !accepts(path)) continue;
     if (candidate) return undefined;
     candidate = path;
   }
