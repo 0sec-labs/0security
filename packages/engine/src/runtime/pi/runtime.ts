@@ -61,11 +61,10 @@ import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
-import { AUTH_ROUTE_PROVIDERS, providerAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
+import { providerAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
 import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
-import { getProviderConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, type ApiProvider } from "../providers/provider-config.js";
@@ -251,25 +250,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   /** Provider configuration status for preflight checks. */
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics {
-    // A relay holds no credential of its own; the host injects it, so there is nothing to validate locally.
-    if (this.route && this.relay) return { valid: true, provider: this.route.zeroProvider as ApiProvider, providerLabel: this.route.label };
-    if (this.route && AUTH_ROUTE_PROVIDERS.includes(this.route.zeroProvider)) {
-      // OAuth routes and Azure Entra can be configured without a provider API key.
-      const provider = this.route.zeroProvider as ApiProvider;
-      if (usesAzureEntra(this.route, this.env)) {
-        try {
-          assertAzureEntraEndpoint(this.route.rawBaseUrl);
-        } catch (error) {
-          return { valid: false, provider, providerLabel: this.route.label, reason: "invalid_config",
-            fatalError: error instanceof Error ? error.message : String(error) };
-        }
-      }
-      return getProviderConfigurationDiagnostics({
-        apiKey: this.route.apiKey || (this.route.auth ? "oauth" : ""), provider, providerLabel: this.route.label,
-        baseUrl: this.route.rawBaseUrl, model: this.route.model,
-      });
-    }
-    if (this.fixedModel || (this.route && this.route.apiKey.length > 0)) {
+    // Route construction validates the connection. OAuth and relays carry authority in auth.
+    if (this.fixedModel || (this.route && (this.route.apiKey.length > 0 || this.route.auth))) {
       return { valid: true, provider: (this.resolvedProvider() as ApiProvider), providerLabel: this.route?.label ?? "pi-ai" };
     }
     if (this.routeError instanceof PiRouteError && this.routeError.diagnostics) return { ...this.routeError.diagnostics };
