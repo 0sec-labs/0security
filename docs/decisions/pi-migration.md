@@ -972,3 +972,5 @@ Private Pi worker bindings now carry the configured completion token cap. Same-c
 During ordinary worker checkpoint adoption, Pi keeps the host output ceiling when an older checkpoint lacks the setting and rejects an explicit change. The selection replacement path still accepts a new ceiling. The engine build and all 784 Pi and Entra tests passed.
 
 The console bootstrap regression now serializes and restores a runtime whose configured wire differs from its effective wire and whose token cap conflicts with the process environment. It also adopts an older checkpoint through the CLI operator service with both fields absent. The original host wire and cap survive the complete console handoff. All 59 operator-service and host-console-session tests passed.
+
+Ordinary Pi worker checkpoints preserve the host's request admission and retry-safe receipt requirements when older state lacks those settings. An explicit change to either requirement is rejected before the checkpoint is adopted. The engine build and all 786 Pi and Entra tests passed.

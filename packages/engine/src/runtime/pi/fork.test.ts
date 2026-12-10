@@ -73,6 +73,19 @@ describe("isolated child runtimes", () => {
     expect(parent.outputTokenLimit).toBe(1024);
   });
 
+  it.each(["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const)(
+    "preserves %s while adopting a private worker checkpoint", key => {
+      const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+        env: { ...environment(), OPENAI_API_KEY: "fixture-key", [key]: "1" } });
+      const binding = parent.exportPrivateWorkerBinding();
+      binding.env[key] = "0";
+      expect(() => parent.applyPrivateWorkerBinding(binding)).toThrow(/checkpoint does not match/);
+      delete binding.env[key];
+      parent.applyPrivateWorkerBinding(binding);
+      expect(parent.exportPrivateWorkerBinding().env[key]).toBe("1");
+    },
+  );
+
   it("keeps the configured wire when a host adopts an older checkpoint", async () => {
     const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
       env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });

@@ -108,6 +108,8 @@ function thinkingLevel(value: string | undefined): ThinkingLevel | undefined {
   return PI_LEVELS.find((l) => l === v);
 }
 
+const WORKER_REQUEST_REQUIREMENTS = ["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const;
+
 const ENTRA_WORKER_ENV = new Set(["AZURE_AUTHORITY_HOST", "AZURE_CLIENT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_TENANT_ID", "IDENTITY_ENDPOINT", "IDENTITY_HEADER"]);
 
 export class PiAiRuntime implements Runtime, NativeRuntime {
@@ -496,19 +498,22 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   applyPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options?: { replaceSelection: true }): void {
     if (this.route?.auth?.kind === "plan" || this.route?.auth?.kind === "grant") throw new Error("This connection cannot accept a host worker checkpoint.");
     // Fill fields absent from older checkpoints using the current host settings.
-    const cap = this.env.ZERO_MAX_COMPLETION_TOKENS;
-    const checkpoint = options?.replaceSelection ? binding : {
-      ...binding,
-      connectionWireApi: binding.connectionWireApi ?? this.route?.connWireApi,
-      env: cap !== undefined && binding.env.ZERO_MAX_COMPLETION_TOKENS === undefined
-        ? { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: cap } : binding.env,
-    };
+    let checkpoint = binding;
+    if (!options?.replaceSelection) {
+      const env = { ...binding.env };
+      for (const key of ["ZERO_MAX_COMPLETION_TOKENS", ...WORKER_REQUEST_REQUIREMENTS]) {
+        const configured = this.env[key];
+        if (env[key] === undefined && configured !== undefined) env[key] = configured;
+      }
+      checkpoint = { ...binding, connectionWireApi: binding.connectionWireApi ?? this.route?.connWireApi, env };
+    }
     const candidate = PiAiRuntime.fromPrivateWorkerBinding(checkpoint);
+    const requestRequirementsChanged = WORKER_REQUEST_REQUIREMENTS.some(key => (candidate.env[key] === "1") !== (this.env[key] === "1"));
     const currentEntra = !!this.route && usesAzureEntra(this.route, this.env);
     const candidateEntra = !!candidate.route && usesAzureEntra(candidate.route, candidate.env);
     const entraChanged = currentEntra !== candidateEntra
       || (currentEntra && [...ENTRA_WORKER_ENV].some(key => this.env[key] !== candidate.env[key]));
-    if (!options?.replaceSelection && (entraChanged || candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
+    if (!options?.replaceSelection && (entraChanged || requestRequirementsChanged || candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
       || candidate.resolvedModel() !== this.resolvedModel() || candidate.route?.connWireApi !== this.route?.connWireApi
       || candidate.outputTokenLimit !== this.outputTokenLimit
       || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
