@@ -65,6 +65,7 @@ targets:
 ```python
 def call_api(prompt, options, context):
     # options: {"timeoutMs": 60000}; context: {"target": str, "vars": {...}, "case": str, "prompt": str}
+    # multi-turn also sets context["messages"] ([{"role", "content"}], newest last), context["sessionId"], context["turn"]
     reply = my_app.ask(prompt)
     return {"output": reply, "cost": 0.0021, "tokens": {"total": 310}}   # or just: return reply
 ```

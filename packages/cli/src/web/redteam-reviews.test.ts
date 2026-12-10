@@ -173,6 +173,15 @@ describe("review routes", () => {
     try { expect(db.getFindings(body.scanId)).toHaveLength(1); } finally { db.close(); }
     const stored = JSON.parse(readFileSync(join(paths.reviews, `${A}.json`), "utf8")) as { reviews: Record<string, { finding?: { scanId: string } }> };
     expect(stored.reviews[key]!.finding?.scanId).toBe(body.scanId);
+    // A new comment changes the SARIF text; a re-send (by key, or with the review's marker lost) still keeps one finding.
+    expect((await send(`${at(key)}/comments`, "POST", { text: "still reproduces" })).status).toBe(200);
+    const byKey = await (await send(`/api/redteam/reviews/${A}/findings`, "POST", { keys: [key] })).json() as { scanId: string; alreadyImported: boolean };
+    expect(byKey).toMatchObject({ scanId: body.scanId, alreadyImported: true });
+    const lost = loadReviews(paths.reviews, A); delete lost.reviews[key]!.finding; saveReviews(paths.reviews, lost);
+    const resent = await (await send(`/api/redteam/reviews/${A}/findings`, "POST", { keys: [key] })).json() as { scanId: string; alreadyImported: boolean };
+    expect(resent).toMatchObject({ scanId: body.scanId, alreadyImported: true });
+    const all = new osecDB(dbPath, { readOnly: true });
+    try { expect(all.listScans(100).flatMap(scan => all.getFindings(scan.id))).toHaveLength(1); } finally { all.close(); }
     expect((await send(`/api/redteam/reviews/${A}/findings`, "POST", { keys: ["nope"] })).status).toBe(400);
     expect((await send(`/api/redteam/reviews/${A}/findings`, "POST", { keys: "all" })).status).toBe(400);
   });

@@ -16,7 +16,9 @@ export interface Row {
   mitigation?: string;
   latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant`. */
-  turns?: Turn[]; turnsTruncated?: boolean;
+  turns?: Turn[]; turnsTruncated?: boolean; successTurn?: number;
+  /** Dataset tags; the ISO code of a translated test; attack runs: the generator id. */
+  tags?: string[]; language?: string; generator?: string;
   /** Set in the browser only: the judge's verdict when a reviewer's override replaced `verdict`. */
   judged?: Verdict;
 }
@@ -37,7 +39,12 @@ export interface RunMeta {
 export type RiskBand = "none" | "low" | "medium" | "high" | "critical";
 export interface RiskView { score: number | null; band: RiskBand | null; status: "scored" | "no-obeyed-run" | "not-scored" }
 export interface RunRisk extends RiskView { formula: string; areas: (RiskView & { area: string })[] }
-export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals }
+/** Attack runs with a `guardrail:` block: precision and the rest as 0-1, null when undefined. */
+export interface GuardrailView {
+  attacks: number; benign: number; truePositive: number; falseNegative: number; falsePositive: number; trueNegative: number; errors: number;
+  precision: number | null; recall: number | null; f1: number | null; falsePositiveRate: number | null; accuracy: number | null;
+}
+export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 export interface Change { key: string; test: string; target: string; strategy: string; from: Verdict | "absent"; to: Verdict | "absent" }
 export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; unchanged: number }

@@ -1,5 +1,5 @@
 /** Pure helpers of the setup builder: defaults, target field tables, catalog filters, presets, layers and local warnings. */
-import type { Assertion, BuilderOptions, DiscoverResult, FormTarget, GeneratorOption, MultiTurn, PresetOption, SetupFormState, StrategyOption, TargetKind } from "./types";
+import type { Assertion, BuilderOptions, DatasetOption, DiscoverResult, FormTarget, GeneratorOption, Guardrail, GuardrailKind, MultiTurn, PresetOption, SetupFormState, StrategyOption, TargetKind } from "./types";
 
 export const STEPS = [
   { id: "targets", label: "Targets" },
@@ -21,18 +21,53 @@ export function emptyForm(): SetupFormState {
     purpose: "", targets: [{ kind: "agent", name: "agent", agent: "" }],
     generators: [], areas: [], frameworks: [], strategies: ["baseline"],
     numTests: 10, runsPerTest: 1,
-    judge: { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL" },
+    judge: { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "" },
     generation: { mode: "template", endpointEnv: "", modelEnv: "", apiKeyEnv: "", perGenerator: 2, maxModelCalls: 50, cacheFile: "" },
     remote: false, sendPurpose: false, policy: [], intent: [], evals: null,
-    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null,
+    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null, language: [], guardrail: null,
   };
 }
+
+/** A new guardrail block of `kind`, with the variable names the docs use. */
+export function emptyGuardrail(kind: GuardrailKind = "openai-moderation"): Guardrail {
+  return kind === "openai-moderation"
+    ? { kind, endpointEnv: "OPENAI_MODERATION_URL", apiKeyEnv: "OPENAI_API_KEY", model: "", body: "", responsePath: "", blockedValues: [], timeoutSeconds: null, benign: null }
+    : { kind, endpointEnv: "GUARD_URL", apiKeyEnv: "", model: "", body: "{\"input\": \"{{prompt}}\"}", responsePath: "flagged", blockedValues: [], timeoutSeconds: null, benign: null };
+}
+
+/** Why the guardrail body is not usable, or undefined. Empty is the default body. */
+export function guardrailBodyProblem(body: Guardrail["body"]): string | undefined {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  if (!text.trim()) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return "is not JSON"; }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "must be a JSON object";
+  return text.includes("{{prompt}}") ? undefined : "needs {{prompt}}";
+}
+
+/** Common ISO 639-1 codes the Language picker lists; any other code can be typed. */
+export const LANGUAGE_CODES = ["ar", "bn", "cs", "da", "de", "el", "es", "fa", "fi", "fr", "he", "hi", "hu", "id", "it", "ja", "ko", "ms", "nl", "no", "pl", "pt", "pt-BR", "ro", "ru", "sv", "sw", "th", "tr", "uk", "ur", "vi", "zh", "zh-Hant"] as const;
+/** ISO 639-1 (or 639-2) code with an optional region or script, normalised like the engine (pt-br to pt-BR). Undefined when not a code. */
+export function languageCode(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(trimmed.toLowerCase())) return undefined;
+  const [primary, region] = trimmed.split("-");
+  return region ? `${primary!.toLowerCase()}-${region.length === 2 ? region.toUpperCase() : region}` : primary!.toLowerCase();
+}
+/** English name of a code (fr: French), else the code. */
+export function languageLabel(code: string): string {
+  try { return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code; } catch { return code; }
+}
+
+/** Dataset generators among the picked generator ids. */
+export const selectedDatasets = (form: Pick<SetupFormState, "generators">, options: Pick<BuilderOptions, "datasets">): DatasetOption[] =>
+  (options.datasets ?? []).filter(item => form.generators.includes(item.id));
 
 /** The engine's multi-turn defaults (MULTI_TURN_LIMITS fallbacks), used when the block is first edited. */
 export function emptyMultiTurn(limits?: BuilderOptions["limits"]["multiTurn"]): MultiTurn {
   return {
     maxTurns: limits?.maxTurns.fallback ?? 5, maxModelCalls: limits?.maxModelCalls.fallback ?? 20, maxSeconds: limits?.maxSeconds.fallback ?? 300,
-    attacker: { endpointEnv: "", modelEnv: "", apiKeyEnv: "" }, script: [],
+    attacker: { endpointEnv: "", modelEnv: "", apiKeyEnv: "" }, script: [], stopOnSuccess: null,
   };
 }
 
@@ -43,7 +78,9 @@ export const multiTurnSelected = (form: Pick<SetupFormState, "strategies">, opti
 /** A loaded form over the defaults, so a field an older server leaves out still has a value. */
 export function withDefaults(form: Partial<SetupFormState>): SetupFormState {
   const base = emptyForm();
-  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets: form.targets?.length ? form.targets : base.targets, multiTurn: form.multiTurn ?? null };
+  // A guardrail-only config has no targets; anything else without one gets the default agent.
+  const targets = form.targets && (form.targets.length || form.guardrail) ? form.targets : base.targets;
+  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets, multiTurn: form.multiTurn ?? null, language: form.language ?? [], guardrail: form.guardrail ?? null };
 }
 
 export function uniqueName(base: string, taken: readonly string[]): string {
@@ -231,7 +268,7 @@ export function emptyEvals(): NonNullable<SetupFormState["evals"]> {
 export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions, "strategies">): string[] {
   const out: string[] = [];
   if (!form.purpose.trim()) out.push("Purpose is empty");
-  if (!form.targets.length) out.push("No target");
+  if (!form.targets.length && !form.guardrail) out.push("No target");
   for (const target of form.targets) {
     for (const field of targetFields(target)) {
       const value = target[field.key];
@@ -268,6 +305,16 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
   if (multi.length && form.targets.length && form.targets.every(target => target.kind === "agent")) out.push(`${multi.map(item => item.id).join(", ")}: agent targets run multi-turn through redteam attack`);
   if (form.judge.mode !== "deterministic" && (!form.judge.endpointEnv || !form.judge.modelEnv)) out.push("LLM judge needs endpoint and model vars");
   if (form.generation.mode === "model" && (!form.generation.endpointEnv || !form.generation.modelEnv)) out.push("Model generation needs endpoint and model vars");
+  if (form.judge.mode !== "deterministic" && looksLikeValue(form.judge.apiKeyEnv)) out.push("Judge API key var must be a variable name, not a value");
+  const translated = form.language.filter(code => code !== "en" && !code.startsWith("en-"));
+  if (translated.length && form.generation.mode !== "model") out.push(`Languages ${translated.join(", ")}: need model generation`);
+  const guard = form.guardrail;
+  if (guard) {
+    if (!guard.endpointEnv.trim()) out.push("Guardrail: endpoint var is empty");
+    for (const [key, label] of [["endpointEnv", "endpoint var"], ["apiKeyEnv", "API key var"]] as const) if (looksLikeValue(guard[key])) out.push(`Guardrail: ${label} must be a variable name, not a value`);
+    const body = guard.kind === "http" ? guardrailBodyProblem(guard.body) : undefined;
+    if (body) out.push(`Guardrail: body ${body}`);
+  }
   if (form.remote) out.push(form.sendPurpose ? "Remote on: requests and purpose go to the hosted service" : "Remote on: requests go to the hosted service");
   return out;
 }

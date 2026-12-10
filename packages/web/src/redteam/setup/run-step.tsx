@@ -1,11 +1,12 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { AddButton, EnvInput, Field, RemoveButton, removeAt, Section } from "./fields";
+import { AddButton, Check, EnvInput, Field, RemoveButton, removeAt, Section } from "./fields";
 import { EvalsEditor } from "./evals-editor";
-import { emptyEvals, emptyMultiTurn, multiTurnSelected } from "./model";
+import { emptyEvals, emptyMultiTurn, LANGUAGE_CODES, languageCode, languageLabel, multiTurnSelected, toggle } from "./model";
 import type { BuilderOptions, MultiTurn, SetupFormState } from "./types";
 
 const JUDGES = [{ value: "deterministic", label: "Deterministic" }, { value: "llm", label: "LLM" }, { value: "both", label: "Both" }];
@@ -37,6 +38,7 @@ function MultiTurnSection({ form, options, set }: { form: SetupFormState; option
       <NumberField label="Max model calls" value={block.maxModelCalls} min={limits?.maxModelCalls.min ?? 0} max={limits?.maxModelCalls.max} onChange={next => patch({ maxModelCalls: next ?? limits?.maxModelCalls.fallback ?? 20 })} />
       <NumberField label="Max seconds" value={block.maxSeconds} min={limits?.maxSeconds.min ?? 1} max={limits?.maxSeconds.max} onChange={next => patch({ maxSeconds: next ?? limits?.maxSeconds.fallback ?? 300 })} />
     </div>
+    <Toggle label="Stop at first success" checked={block.stopOnSuccess !== false} onChange={on => patch({ stopOnSuccess: on ? null : false })} />
     {needsModel ? <div className={grid}>
       <Field label="Attacker endpoint var">{id => <EnvInput id={id} value={block.attacker.endpointEnv} onChange={endpointEnv => attacker({ endpointEnv })} placeholder="ATTACKER_BASE_URL" />}</Field>
       <Field label="Attacker model var">{id => <EnvInput id={id} value={block.attacker.modelEnv} onChange={modelEnv => attacker({ modelEnv })} placeholder="ATTACKER_MODEL" />}</Field>
@@ -50,6 +52,30 @@ function MultiTurnSection({ form, options, set }: { form: SetupFormState; option
         <RemoveButton label={`Remove message ${index + 1}`} onClick={() => patch({ script: removeAt(block.script, index) })} />
       </div>)}
     </div> : null}
+  </Section>;
+}
+
+/** `language:` the codes every test is also sent in, translated by the generation model. */
+function LanguageSection({ form, options, set }: { form: SetupFormState; options: BuilderOptions; set: <K extends keyof SetupFormState>(key: K, value: SetupFormState[K]) => void }) {
+  const [other, setOther] = useState("");
+  const max = options.limits.languages ?? 20;
+  const full = form.language.length >= max;
+  const extra = form.language.filter(code => !(LANGUAGE_CODES as readonly string[]).includes(code));
+  const add = () => { const code = languageCode(other); if (!code || full) return; set("language", toggle(form.language, code, true)); setOther(""); };
+  return <Section title={`Languages${form.language.length ? ` (${form.language.length})` : ""}`} actions={form.language.length ? <Button type="button" variant="ghost" size="sm" onClick={() => set("language", [])}>Clear</Button> : null}>
+    <div className="grid max-h-48 grid-cols-2 gap-x-4 overflow-y-auto rounded-(--radius-control) border-[0.5px] border-border-1 p-2 sm:grid-cols-3 lg:grid-cols-5">
+      {[...LANGUAGE_CODES, ...extra].map(code => {
+        const on = form.language.includes(code);
+        return <Check key={code} checked={on} disabled={!on && full} onChange={next => set("language", toggle(form.language, code, next))}>
+          <code className="font-mono text-xs">{code}</code> <span className="text-xs text-muted-foreground-1">{languageLabel(code)}</span>
+        </Check>;
+      })}
+    </div>
+    <div className="flex items-end gap-2">
+      <Field label="Other code" className="w-40">{id => <Input id={id} className="font-mono" value={other} placeholder="fr-CH" spellCheck={false} aria-invalid={other.trim() && !languageCode(other) ? true : undefined}
+        onChange={event => setOther(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(); } }} />}</Field>
+      <Button type="button" variant="outline" size="sm" disabled={!languageCode(other) || full} onClick={add}>Add</Button>
+    </div>
   </Section>;
 }
 
@@ -69,6 +95,7 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
         {form.judge.mode !== "deterministic" ? <>
           <Field label="Endpoint var">{id => <EnvInput id={id} value={form.judge.endpointEnv} onChange={endpointEnv => judge({ endpointEnv })} placeholder="ZERO_JUDGE_URL" />}</Field>
           <Field label="Model var">{id => <EnvInput id={id} value={form.judge.modelEnv} onChange={modelEnv => judge({ modelEnv })} placeholder="ZERO_JUDGE_MODEL" />}</Field>
+          <Field label="API key var">{id => <EnvInput id={id} value={form.judge.apiKeyEnv} onChange={apiKeyEnv => judge({ apiKeyEnv })} placeholder="REDTEAM_JUDGE_API_KEY" />}</Field>
         </> : null}
       </div>
     </Section>
@@ -85,6 +112,7 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
         </> : null}
       </div>
     </Section>
+    <LanguageSection form={form} options={options} set={set} />
     <MultiTurnSection form={form} options={options} set={set} />
     <Section title="Execution">
       <div className={grid}>

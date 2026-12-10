@@ -2139,6 +2139,9 @@ Commands:
   discover [options]              Ask a target what it does, which tools it uses, what it must not
                                   do and who uses it; print a drafted purpose and suggested areas
                                   and generators (mcp: list tools and flag tool poisoning)
+  mcp [options]                   Serve the red-team tools to a coding agent over MCP (stdio): list
+                                  generators and strategies, validate and plan a config, run it,
+                                  read, compare and report saved runs
   help [command]                  display help for command
 
 ### 0security redteam attack
@@ -2469,6 +2472,17 @@ Options:
                         owasp:llm
   --format <format>     text or json (default: "text")
   -h, --help            display help for command
+
+### 0security redteam mcp
+Usage: 0security redteam mcp [options]
+
+Serve the red-team tools to a coding agent over MCP (stdio): list generators and strategies,
+validate and plan a config, run it, read, compare and report saved runs
+
+Options:
+  --root <dir>  The working folder; every config and run the tools touch must be inside it (default:
+                the current directory)
+  -h, --help    display help for command
 
 ### 0security redteam pr-comment
 Usage: 0security redteam pr-comment [options]

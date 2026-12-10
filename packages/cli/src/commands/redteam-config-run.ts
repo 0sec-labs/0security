@@ -22,6 +22,7 @@ import { recordRun } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
 import { runMultiTurn } from "./redteam-conversation.js";
+import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
@@ -53,6 +54,8 @@ export interface ConfiguredExtras {
   historyFs?: HistoryFs;
   /** Time and sleeping for the per-target pace and retries, injected by tests. */
   clock?: LimiterDeps;
+  /** Replaces the MCP connector (tests). */
+  mcpConnect?: McpTargetOptions["connect"];
 }
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
@@ -159,7 +162,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const chatEndpoints = new Map<string, ChatEndpoint>();
   for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env));
   const senders = new Map<string, ReplySender>();
-  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err } }));
+  // MCP tool-poisoning flags from every session (single-turn and each conversation): printed once, recorded as results at the end.
+  const toolFlags = toolFlagCollector(deps.err);
+  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) } }));
 
   // Generation with the operator's own model: tailor each selected generator's template to `purpose`. Names only in the config; the endpoint rules are the chat target's.
   let generationSummary: GenerationSummary | undefined;
@@ -473,13 +478,17 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       const multi = await runMultiTurn({
         targets: replyTargets, tests: chatTests, strategies: plan.multiTurn, runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN,
         ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
-        deps: { env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) },
+        deps: {
+          env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
+          scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+        },
         width: widthFor, limiter: limiterFor, meter: { price, spend, overBudget }, tracked: () => { const own = tracked(); return { track: own.track, untrack: own.untrack }; },
         include: (target, test, strategy, run) => include(target.name, test.id, strategy, run),
       });
       entries.push(...multi.entries); skipped += multi.skipped; widest = Math.max(widest, multi.widest);
       if (cleanup.stopping()) return 2;
     }
+    entries.push(...toolFlags.entries((target, id) => include(target, id, "baseline", 1)));
     // Guardrail: the reply tests' inputs and a benign set go to the guardrail endpoint; a blocked attack passes, a blocked benign input is over-blocking.
     if (config.guardrail && !overBudget()) {
       if (carriedGuardrail && rerun?.mode === "resume") guardrailOut = carriedGuardrail;

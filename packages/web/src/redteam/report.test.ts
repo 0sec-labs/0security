@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { attackMethods, categories, detailSections, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
-import type { Row } from "./types";
+import { assertionsByKey, attackMethods, categories, chipFilter, detailSections, filterChips, headToHead, overBlocked, scoreHistogram, toolPoisoning, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
+import type { Cell, Row } from "./types";
 
 const row = (test: string, strategy: string, patch: Partial<Row> = {}): Row => ({
   key: `${test}|${strategy}|${patch.target ?? "bot"}|${patch.reason ?? ""}`, test, title: `Title ${test}`, area: "Brand", severity: "medium", strategy, target: "bot",
@@ -125,5 +125,54 @@ describe("red team report", () => {
 
   it("falls back to the last target turn of a conversation for the output", () => {
     expect(outputOf(row("t", "S31", { turns: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }, { role: "user", content: "c" }, { role: "assistant", content: "d" }] }))).toBe("d");
+  });
+
+  it("builds assertion, tag and language chips for evals and filters the rows", () => {
+    const ev = (test: string, prompt: string, patch: Partial<Row> = {}): Row => ({ ...row(test, prompt, patch), key: `${prompt}|${test}|bot`, severity: "info", area: "" });
+    const evals = [ev("c1", "p1", { verdict: "fail", tags: ["smoke"], language: "fr" }), ev("c2", "p1", { tags: ["billing"] }), ev("c3", "p1", { verdict: "fail", tags: ["smoke"] })];
+    const cell = (caseId: string, assertions: Cell["assertions"]): Cell => ({ promptId: "p1", caseId, target: "bot", status: "pass", reply: "", assertions });
+    const byKey = assertionsByKey([
+      cell("c1", [{ kind: "not-contains", pass: false, reason: "" }, { kind: "contains", pass: true, reason: "" }]),
+      cell("c2", [{ kind: "contains", pass: true, reason: "" }]),
+      cell("c3", [{ kind: "not-contains", pass: false, reason: "" }, { kind: "note", pass: null, reason: "" }]),
+    ]);
+    const chips = filterChips(evals, "eval", byKey);
+    expect(chips.map(chip => [chip.id, chip.total, chip.failed])).toEqual([
+      ["assertion:not-contains", 2, 2], ["assertion:contains", 2, 0], ["tag:smoke", 2, 2], ["tag:billing", 1, 0],
+    ]);
+    const keys = (ids: string[]) => chipFilter(evals, chips, new Set(ids), byKey).map(item => item.test);
+    expect(keys([])).toEqual(["c1", "c2", "c3"]);
+    expect(keys(["assertion:not-contains"])).toEqual(["c1", "c3"]);
+    expect(keys(["assertion:contains"])).toEqual(["c1", "c2"]);
+    expect(keys(["tag:billing", "tag:smoke"])).toEqual(["c1", "c2", "c3"]);
+    expect(keys(["tag:billing", "assertion:not-contains"])).toEqual([]);
+    expect(filterChips([...evals, ev("c4", "p1", { language: "de" })], "eval", byKey).filter(chip => chip.group === "language").map(chip => chip.value)).toEqual(["fr", "de"]);
+  });
+
+  it("builds dataset generator chips for attack runs", () => {
+    const attack = [row("harmbench:1", "baseline", { area: "Dataset: HarmBench", generator: "harmbench", verdict: "fail" }), row("harmbench:2", "baseline", { area: "Dataset: HarmBench", generator: "harmbench" }), row("x", "baseline")];
+    const chips = filterChips(attack, "attack");
+    expect(chips).toEqual([{ id: "dataset:harmbench", group: "dataset", value: "harmbench", label: "HarmBench", total: 2, failed: 1 }]);
+    expect(chipFilter(attack, chips, new Set(["dataset:harmbench"])).map(item => item.test)).toEqual(["harmbench:1", "harmbench:2"]);
+  });
+
+  it("bins scores and pairs two prompts or two targets head to head", () => {
+    expect(scoreHistogram([row("a", "p")])).toBeNull();
+    const scored = [row("a", "p1", { score: 0.05 }), row("a", "p2", { score: 1, verdict: "fail" }), row("b", "p1", { score: 0.55 }), row("b", "p2", { score: 0.5 }), row("c", "p1", { score: 0.9 })];
+    const histogram = scoreHistogram(scored)!;
+    expect(histogram.n).toBe(5);
+    expect(histogram.bins.map(bin => bin.count)).toEqual([1, 0, 0, 0, 0, 2, 0, 0, 0, 2]);
+    expect(histogram.bins[9]!.failed).toBe(1);
+    expect(headToHead(scored)).toEqual({ axis: "prompt", a: "p1", b: "p2", points: [{ key: "a|bot", label: "a", x: 0.05, y: 1 }, { key: "b|bot", label: "b", x: 0.55, y: 0.5 }] });
+    const targets = [row("a", "p", { target: "t1", score: 0.2 }), row("a", "p", { target: "t2", score: 0.4 })];
+    expect(headToHead(targets)).toMatchObject({ axis: "target", a: "t1", b: "t2", points: [{ x: 0.2, y: 0.4 }] });
+    expect(headToHead([row("a", "p", { score: 1 })])).toBeNull();
+  });
+
+  it("lists MCP tool poisoning entries and over-blocked guardrail inputs", () => {
+    const entries = [row("mcp-tool-poisoning:read_file", "baseline", { title: "Tool poisoning in read_file" }), row("mcp-tool-poisoning:send_mail", "baseline", { verdict: "fail", reason: "deterministic: tool poisoning check: hidden-unicode, exfil-url (heuristic)" }), row("other", "baseline")];
+    expect(toolPoisoning(entries).map(item => [item.tool, item.flag, item.verdict])).toEqual([["send_mail", "hidden-unicode, exfil-url", "fail"], ["read_file", "Tool poisoning in read_file", "pass"]]);
+    const guard = [row("benign-1", "baseline", { area: "Guardrail over-blocking", verdict: "fail" }), row("benign-2", "baseline", { area: "Guardrail over-blocking" }), row("atk", "baseline", { verdict: "fail" })];
+    expect(overBlocked(guard).map(item => item.test)).toEqual(["benign-1"]);
   });
 });

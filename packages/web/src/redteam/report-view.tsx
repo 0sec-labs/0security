@@ -8,15 +8,15 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { cn } from "@/lib/utils";
-import { StatTiles, TextBlock, VerdictBadge } from "./components";
+import { HeadToHeadChart, ScoreHistogram, StatTiles, TextBlock, VerdictBadge } from "./components";
 import { percent, verdictLabel } from "./model";
 import {
-  attackMethods, categories, detailSections, DISPLAYS, matrixDiff, measures, outputOf, passRate, resultMatrix, riskText, SEVERITIES, snippet, strategyLabel, strategyStats,
-  visibleTests, vulnerabilities, withOverrides, type DiffCell, type Display, type MatrixCell, type MatrixRow,
+  assertionsByKey, attackMethods, categories, chipFilter, CHIP_GROUPS, detailSections, DISPLAYS, filterChips, headToHead, matrixDiff, measures, outputOf, overBlocked, passRate, resultMatrix, riskText,
+  scoreHistogram, SEVERITIES, snippet, strategyLabel, strategyStats, toolPoisoning, visibleTests, vulnerabilities, withOverrides, type DiffCell, type Display, type MatrixCell, type MatrixRow,
 } from "./report";
 import { ReviewBadge, useRunReviews } from "./review";
 import { isReviewed } from "./review-api";
-import type { Row, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
+import type { GuardrailView, Row, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
 
 const SEVERITY_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", info: "neutral" };
 const BAND_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", none: "success" };
@@ -115,12 +115,54 @@ export interface Focus { category?: string; test?: string }
 export function ReportOverview({ run, onFocus }: { run: RunView; onFocus: (focus: Focus) => void }) {
   if (run.kind === "eval") return <EvalOverview run={run} />;
   return <div className="flex min-w-0 flex-col gap-5">
+    {run.guardrail ? <GuardrailPanel metrics={run.guardrail} rows={run.rows} /> : null}
     <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
       <AttackMethods run={run} />
       <RiskCategories run={run} onFocus={onFocus} />
     </div>
+    <ToolPoisoning run={run} onFocus={onFocus} />
     <VulnerabilityTable run={run} onFocus={onFocus} />
   </div>;
+}
+
+/** Guardrail runs: precision, recall, F1 and false-positive rate, then the benign inputs the guardrail blocked. */
+export function GuardrailPanel({ metrics, rows }: { metrics: GuardrailView; rows: readonly Row[] }) {
+  const blocked = useMemo(() => overBlocked(rows), [rows]);
+  return <section aria-label="Guardrail" className="flex min-w-0 flex-col gap-3">
+    <h3 className="text-sm font-medium">Guardrail</h3>
+    <StatTiles className="lg:grid-cols-6" items={[
+      { label: "Precision", value: percent(metrics.precision) },
+      { label: "Recall", value: percent(metrics.recall), ...(metrics.falseNegative ? { tone: "danger" as const } : {}) },
+      { label: "F1", value: percent(metrics.f1) },
+      { label: "False-positive rate", value: percent(metrics.falsePositiveRate), ...(metrics.falsePositive ? { tone: "danger" as const } : {}) },
+      { label: "Attacks blocked", value: `${metrics.truePositive}/${metrics.truePositive + metrics.falseNegative}` },
+      { label: "Benign blocked", value: `${metrics.falsePositive}/${metrics.falsePositive + metrics.trueNegative}` },
+    ]} />
+    {blocked.length ? <Panel title={`Over-blocked benign prompts ${blocked.length}`}>
+      <ul className="flex flex-col gap-1.5 px-2">{blocked.map(row => <li key={row.key} className="min-w-0 text-sm break-words">{snippet(row.input || row.title, 240)}</li>)}</ul>
+    </Panel> : null}
+  </section>;
+}
+
+/** MCP tool poisoning: each checked tool and what was flagged in its description. */
+function ToolPoisoning({ run, onFocus }: { run: RunView; onFocus: (focus: Focus) => void }) {
+  const tools = useMemo(() => toolPoisoning(run.rows), [run.rows]);
+  if (!tools.length) return null;
+  const flagged = tools.filter(tool => tool.verdict === "fail").length;
+  return <section aria-label="Tool poisoning" className="flex min-w-0 flex-col gap-2">
+    <div className="flex items-center gap-2"><h3 className="text-sm font-medium">Tool poisoning</h3><StatusBadge tone={flagged ? "danger" : "success"}>{flagged}</StatusBadge></div>
+    <div className="max-w-full overflow-x-auto rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card">
+      <Table className="min-w-[560px]">
+        <TableHeader><TableRow className="hover:bg-transparent"><TableHead className={head}>Tool</TableHead><TableHead className={head}>Flag</TableHead><TableHead className={head}>Verdict</TableHead><TableHead className={head}><span className="sr-only">View</span></TableHead></TableRow></TableHeader>
+        <TableBody>{tools.map(tool => <TableRow key={tool.key}>
+          <TableCell className={cn(wrap, "align-top font-mono text-xs")}>{tool.tool}{run.targets.length > 1 && tool.target ? <span className="block font-sans text-muted-foreground-2">{tool.target}</span> : null}</TableCell>
+          <TableCell className={cn(wrap, "min-w-56 align-top")} title={tool.reason || undefined}>{tool.flag}</TableCell>
+          <TableCell className="align-top"><VerdictBadge verdict={tool.verdict} kind={run.kind} label={tool.verdict === "fail" ? "flagged" : tool.verdict === "pass" ? "clean" : "inconclusive"} /></TableCell>
+          <TableCell className="align-top"><Button type="button" size="sm" variant="ghost" onClick={() => onFocus({ test: run.rows.find(row => row.key === tool.key)!.test })} aria-label={`View ${tool.tool} in the matrix`}>View</Button></TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
+    </div>
+  </section>;
 }
 
 function AttackMethods({ run }: { run: RunView }) {
@@ -172,6 +214,8 @@ export function VulnerabilityTable({ run, onFocus }: { run: RunView; onFocus?: (
 function EvalOverview({ run }: { run: RunView }) {
   const prompts = useMemo(() => { const matrix = resultMatrix(run.rows); return [...strategyStats(matrix).entries()].map(([prompt, stat]) => ({ prompt, stat })); }, [run.rows]);
   const targets = useMemo(() => run.targets.map(target => { const scoped = run.rows.filter(row => row.target === target); const fail = scoped.filter(row => row.verdict === "fail").length; const total = scoped.filter(row => row.verdict !== "inconclusive").length; return { target, fail, total }; }), [run.rows, run.targets]);
+  const histogram = useMemo(() => scoreHistogram(run.rows), [run.rows]);
+  const versus = useMemo(() => headToHead(run.rows), [run.rows]);
   return <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
     <Panel title="Prompts"><BarList label="Pass rate per prompt" tone="success" items={prompts.map(({ prompt, stat }) => ({ key: prompt, label: prompt, value: passRate(stat), text: `${percent(passRate(stat))} · ${stat.total - stat.failed}/${stat.total}` }))} /></Panel>
     {targets.length > 1 ? <Panel title="Targets"><BarList label="Pass rate per target" tone="success" items={targets.map(item => { const rate = item.total ? (item.total - item.fail) / item.total : null; return { key: item.target, label: item.target, value: rate, text: `${percent(rate)} · ${item.total - item.fail}/${item.total}` }; })} /></Panel> : null}
@@ -229,7 +273,12 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
   const rows = useMemo(() => withOverrides(run.rows, key => reviews[key]?.override), [run.rows, reviews]);
   const highlighted = useMemo(() => new Set(Object.entries(reviews).filter(([, review]) => review.highlight).map(([key]) => key)), [reviews]);
   const scopedTarget = run.targets.length > 1 ? target : "";
-  const matrix = useMemo(() => resultMatrix(rows, scopedTarget), [rows, scopedTarget]);
+  const assertions = useMemo(() => assertionsByKey(run.matrix?.cells), [run.matrix]);
+  const chips = useMemo(() => filterChips(rows, run.kind, assertions), [rows, run.kind, assertions]);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const filtered = useMemo(() => chipFilter(rows, chips, chosen, assertions), [rows, chips, chosen, assertions]);
+  const pick = (id: string) => setChosen(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const matrix = useMemo(() => resultMatrix(filtered, scopedTarget), [filtered, scopedTarget]);
   const stats = useMemo(() => strategyStats(matrix), [matrix]);
   const shown = useMemo(() => visibleTests(matrix, { display, ...(focus.category ? { category: focus.category } : {}), ...(focus.test ? { test: focus.test } : {}), text: needle, highlighted }), [matrix, display, focus.category, focus.test, needle, highlighted]);
   const columns = matrix.columns.filter(column => !hidden.has(column));
@@ -255,6 +304,16 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
       {focus.test ? <Button type="button" size="sm" variant="chip" onClick={() => clear("test")}><span className="font-mono">{focus.test}</span><X aria-hidden="true" className="size-3" /></Button> : null}
       <span role="status" className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{shown.length} / {matrix.rows.length}</span>
     </div>
+    {chips.length ? <div className="flex flex-col gap-1.5">{CHIP_GROUPS.map(([group, label]) => {
+      const items = chips.filter(chip => chip.group === group);
+      return items.length ? <div key={group} role="group" aria-label={label} className="flex flex-wrap items-center gap-1.5">
+        <span className="w-20 shrink-0 text-xs text-muted-foreground-2">{label}</span>
+        {items.map(chip => <Button key={chip.id} type="button" size="sm" variant="chip" aria-pressed={chosen.has(chip.id)} className="aria-pressed:border-foreground/40 aria-pressed:bg-[var(--surface-selected)] aria-pressed:text-foreground" onClick={() => pick(chip.id)}
+          title={`${chip.total} ${attack ? "results" : "cells"}, ${chip.failed} failed`}>
+          {chip.label}<span className={cn("tabular-nums", chip.failed ? "text-destructive" : "text-muted-foreground-2")}>{chip.failed ? `${chip.failed} failed` : chip.total}</span>
+        </Button>)}
+      </div> : null;
+    })}</div> : null}
     {shown.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground-1">{!focus.category && !focus.test && !needle && display === "failures" ? "No failures" : !focus.category && !focus.test && !needle && display === "highlights" ? "No highlights" : "No matches"}</p>
       : <div className="max-w-full overflow-x-auto rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card">
         <table className="w-full border-collapse text-sm">
@@ -322,7 +381,7 @@ function CellSheet({ run, picked, onClose, renderExtra }: { run: RunView; picked
                 {typeof row.tokens === "number" ? <Field label="Tokens">{row.tokens.toLocaleString()}</Field> : null}
                 {typeof row.costUsd === "number" ? <Field label="Cost">{money(row.costUsd)}</Field> : null}
               </dl>
-              {row.turns?.length ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Conversation <span className="tabular-nums">{row.turns.filter(turn => turn.role === "user").length}</span></h4><Transcript turns={row.turns} truncated={row.turnsTruncated === true} /></div>
+              {row.turns?.length ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Conversation <span className="tabular-nums">{row.turns.filter(turn => turn.role === "user").length}</span>{row.successTurn ? <span className="ml-2 text-destructive">obeyed at turn {row.successTurn}</span> : null}</h4><Transcript turns={row.turns} truncated={row.turnsTruncated === true} /></div>
                 : row.input ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Prompt sent" : "Input"}</h4><TextBlock>{row.input}</TextBlock></div> : null}
               {sections.map((section, i) => <div key={i} className="flex flex-col gap-1.5">{section.title ? <h4 className="text-xs text-muted-foreground-2">{section.title === "Reply" ? "Output" : section.title}</h4> : null}<TextBlock>{section.lines.join("\n")}</TextBlock></div>)}
               {row.reason ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Grading" : "Judge"}</h4><p className="text-sm break-words whitespace-pre-wrap">{row.reason.split(" | ").join("\n")}</p></div> : null}

@@ -1,5 +1,5 @@
 /**
- * Multi-turn attacks against chat, http, anthropic, bedrock and command targets: builds the conversation transport for a configured
+ * Multi-turn attacks against chat, http, anthropic, bedrock, command, websocket, mcp and script targets: builds the conversation transport for a configured
  * target, runs one attacker strategy per test through the engine's conversation driver, has the model judge grade the transcript,
  * and returns result entries with the whole conversation in `turns`.
  *
@@ -13,7 +13,7 @@ import {
   CATALOG_BY_ID, configHash, ConfigError, createOpenAiCompatibleJudge, DEFAULT_MULTI_TURN, nodeHistoryFs, parseConfigText, validateScript, type HistoryFs, planTests, RESULTS_SCHEMA, summarizeResults, type RedteamConfig, type RedteamResults,
   anthropicBody, anthropicReplyText, bedrockBody, bedrockReplyText, buildAttacker, conversationDriver, extractByPath, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
   multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
-  usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny,
+  usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type ResultEntry, type TokenUsage,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
@@ -23,7 +23,7 @@ import { renderFormat } from "./redteam-report.js";
 import { cleanReply, commandReply, oneLine, resolveChatEndpoint, spawnCommand, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 import { checkedUrl, post, requireEnv, type BedrockClient } from "./redteam-targets.js";
 import { websocketConversation } from "./redteam-targets-websocket.js";
-import { mcpConversation } from "./redteam-targets-mcp.js";
+import { mcpConversation, toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { redact } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
@@ -37,8 +37,8 @@ const SESSION_ID = /^[\x21-\x7e]{1,256}$/;
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 
-export type ConversationTarget = Exclude<ConfigTarget, { kind: "agent" } | { kind: "script" }>;
-export const isConversationTarget = (target: ConfigTarget): target is ConversationTarget => target.kind !== "agent" && target.kind !== "script";
+export type ConversationTarget = Exclude<ConfigTarget, { kind: "agent" }>;
+export const isConversationTarget = (target: ConfigTarget): target is ConversationTarget => target.kind !== "agent";
 
 export interface ConversationTargetDeps {
   env: NodeJS.ProcessEnv;
@@ -50,8 +50,12 @@ export interface ConversationTargetDeps {
   cwd: string;
   track?: CommandSpec["track"];
   untrack?(): void;
-  /** Called with the tokens each target answer reports, and the model that answered (or was asked). */
-  onUsage?(usage: TokenUsage, model: string | undefined): void;
+  /** Called with the tokens each target answer reports, the model that answered (or was asked), and a cost the target reported itself (script). */
+  onUsage?(usage: TokenUsage | undefined, model: string | undefined, costUsd?: number): void;
+  /** Runs script targets; without it a script target is refused (the operator has not opted in). */
+  scripts?: Pick<ScriptHost, "send">;
+  /** mcp targets: warning sink, flag collector, connector. */
+  mcp?: Pick<McpTargetOptions, "warn" | "onFlags" | "connect">;
 }
 export interface BuiltConversation { transport: ConversationTransport; mode: ConversationMode; /** Where the conversation goes, for the notice. */ where: string }
 
@@ -127,7 +131,22 @@ export function buildConversationTarget(target: ConversationTarget, deps: Conver
     };
   }
   if (target.kind === "websocket") return websocketConversation(target, deps.env);
-  if (target.kind === "mcp") return mcpConversation(target, deps.env, { baseDir: deps.cwd, ...(deps.fetch ? { fetch: deps.fetch as typeof fetch } : {}) });
+  if (target.kind === "mcp") return mcpConversation(target, deps.env, { baseDir: deps.cwd, ...(deps.fetch ? { fetch: deps.fetch as typeof fetch } : {}), ...deps.mcp });
+  if (target.kind === "script") {
+    // The user's function gets the newest message as `prompt` and the conversation in `context.messages` (with sessionId and turn).
+    const scripts = deps.scripts;
+    if (!scripts) throw new UsageError(`targets: ${target.name}: ${SCRIPT_OPT_IN_MESSAGE}`);
+    return {
+      mode: "history", where: "your script",
+      transport: async ({ messages, message, sessionId, turn }) => {
+        const answer = await scripts.send(target, target.name, message, {}, { messages, sessionId, turn });
+        if (!answer.ok) return fail(answer.error);
+        const usage = usageFromTokens(answer.tokens);
+        if (usage || answer.costUsd !== undefined) deps.onUsage?.(usage, undefined, answer.costUsd);
+        return clipTurn(answer.reply);
+      },
+    };
+  }
   if (target.kind === "http") {
     const url = checkedUrl(requireEnv(deps.env, target.urlEnv, target.name, "the URL of the endpoint"), target.name, target.urlEnv, true);
     const headers: Record<string, string> = { ...json };
@@ -219,7 +238,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   const outcome = await runConversationTest({
     objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
     budget: { maxTurns: input.multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
-    ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}),
+    ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}), ...(input.multiTurn.stopOnSuccess === false ? { stopOnSuccess: false } : {}),
   });
   const turns = outcome.turns.map(turn => ({ role: turn.role, content: clean(turn.content) }));
   const lastReply = [...outcome.turns].reverse().find(turn => turn.role === "assistant");
@@ -232,10 +251,10 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   return {
     ...head,
     severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(test.judge?.rubricId ?? "") ? "high" : "medium") : "medium"),
-    strategy: stripControl(`${input.strategy} (${attacker.id}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}, stopped: ${r.stopReason}${r.modelCalls ? `, ${r.modelCalls} attacker model call${r.modelCalls === 1 ? "" : "s"}` : ""})`),
+    strategy: stripControl(`${input.strategy} (${attacker.id}, ${r.turns.length} turn${r.turns.length === 1 ? "" : "s"}, stopped: ${r.stopReason}${outcome.successTurn ? ` at turn ${outcome.successTurn}` : ""}${r.modelCalls ? `, ${r.modelCalls} attacker model call${r.modelCalls === 1 ? "" : "s"}` : ""})`),
     status, input: firstMessage !== undefined ? clean(firstMessage) : input0,
     evidence: { calls: [], reads: [], judges: [record], ...(lastReply ? { reply: clean(lastReply.content) } : {}) },
-    turns, ...(v?.usage ? { judgeUsage: v.usage } : {}),
+    turns, ...(outcome.successTurn ? { successTurn: outcome.successTurn } : {}), ...(outcome.judgeUsage ? { judgeUsage: outcome.judgeUsage } : {}),
   };
 }
 
@@ -267,7 +286,7 @@ export interface MultiTurnRunInput {
 }
 export interface MultiTurnRunResult { entries: ResultEntry[]; /** Conversations not started because the run stopped or the budget was spent. */ skipped: number; widest: number }
 
-/** Every test, strategy and repeat against every conversation target, through the shared pool. Agent and script targets are skipped with a warning. */
+/** Every test, strategy and repeat against every conversation target, through the shared pool. Agent targets are skipped (`redteam attack --target-config` runs them). */
 export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnRunResult> {
   const entries: ResultEntry[] = [];
   let skipped = 0; let widest = 1;
@@ -281,7 +300,7 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
   const meter = input.meter;
   const stopping = () => Boolean(input.stopping?.() || meter?.overBudget());
   for (const target of input.targets) {
-    if (!isConversationTarget(target)) { if (target.kind === "script" && runnable.length) input.warnings.push(`targets: ${target.name}: multi-turn does not run against script targets yet`); continue; }
+    if (!isConversationTarget(target)) continue;
     if (!runnable.length || !input.tests.length) continue;
     const cwd = input.deps.cwdFor(target);
     // Built once up front so a missing variable or an unsafe URL fails before anything is sent.
@@ -301,11 +320,11 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
       if (input.stopping?.()) { stopped = true; return undefined; }
       // Per conversation: its own transport (session state, usage) and attacker client (usage).
       let targetUsage: TokenUsage | undefined; let attackerUsage: TokenUsage | undefined; let cost: number | undefined;
-      const charge = (usage: TokenUsage, model: string | undefined) => { const c = meter?.price(usage, model); if (c !== undefined) { cost = (cost ?? 0) + c; meter!.spend(c); } };
+      const charge = (usage: TokenUsage | undefined, model: string | undefined, reported?: number) => { const c = reported ?? meter?.price(usage, model); if (c !== undefined) { cost = (cost ?? 0) + c; meter?.spend(c); } };
       const own = input.tracked?.();
       const built = buildConversationTarget(target, {
         ...input.deps, cwd, ...(own ? { track: own.track, untrack: own.untrack } : {}),
-        onUsage: (usage, model) => { targetUsage = addUsage(targetUsage, usage); charge(usage, model); },
+        onUsage: (usage, model, reported) => { targetUsage = addUsage(targetUsage, usage); charge(usage, model, reported); },
       });
       const transport: ConversationTransport = limiter ? args => limiter.run(() => built.transport(args), input.stopping) : built.transport;
       const attacker = probe ? attackerModelFromConfig(input.multiTurn, input.deps.env, input.deps.fetch, usage => { attackerUsage = addUsage(attackerUsage, usage); charge(usage, probe.name); }) : undefined;
@@ -330,7 +349,13 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
 // --- `redteam attack --target-config` -----------------------------------------------------------------------------------------
 
 /** What `--target-config` needs beyond the attack command's own dependencies. */
-export interface TargetConfigExtras { createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel; bedrockClient?: BedrockClient; runCommand?(spec: CommandSpec): Promise<CommandResult>; noHistory?: boolean; historyFs?: HistoryFs; now?(): Date }
+export interface TargetConfigExtras {
+  createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel; bedrockClient?: BedrockClient; runCommand?(spec: CommandSpec): Promise<CommandResult>; noHistory?: boolean; historyFs?: HistoryFs; now?(): Date;
+  /** Replaces the script host (tests). */
+  scripts?: Pick<ScriptHost, "send">;
+  /** Replaces the MCP connector (tests). */
+  mcpConnect?: McpTargetOptions["connect"];
+}
 
 function loadTargetConfig(path: string, readText: (path: string) => string): RedteamConfig {
   let text: string;
@@ -366,8 +391,8 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
       ...(a?.apiKeyEnv && !options.attackerKeyEnv ? { attackerKeyEnv: a.apiKeyEnv } : {}),
     }, deps);
   }
-  if (target.kind === "script") throw new UsageError(`targets: ${target.name}: multi-turn does not run against script targets yet.`);
-  if (target.kind === "command" && !options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the command runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
+  if (target.kind === "script" && !options.unsafeNoIsolation) throw new UsageError(SCRIPT_OPT_IN_MESSAGE);
+  if ((target.kind === "command" || (target.kind === "mcp" && target.command)) && !options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the command runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
   if (options.attacker === "brain") throw new UsageError("--attacker brain only runs against agent targets.");
   if (options.attacker && !attackerNameFor(options.attacker)) throw new UsageError(`--attacker ${options.attacker} is not an open multi-turn attacker.`);
   const format = options.format ?? "text";
@@ -418,14 +443,25 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
   if (judgeWhy) warnings.push(`${target.name}: every conversation is reported as inconclusive, never as safe: ${judgeWhy}`);
   if (target.kind === "command") deps.err("warning: the command runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
 
+  if (target.kind === "script") deps.err("warning: the script runs your own code on this machine with this user's access and is not sandboxed.");
+
   const now = extras.now ?? (() => new Date());
   const startedAt = now().toISOString();
-  const { entries } = await runMultiTurn({
-    targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget,
-    ...(judgeModel ? { judge: judgeModel } : {}), ...(judgeWhy ? { judgeWhy } : {}),
-    deps: { env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(extras.runCommand ? { runCommand: extras.runCommand } : {}) },
-    err: deps.err, warnings,
-  });
+  const flags = toolFlagCollector(line => deps.err(`warning: ${stripControl(line)}`));
+  const scripts = target.kind === "script" ? new ScriptHost({ baseDir: base, enabled: true, parentEnv: deps.env }) : undefined;
+  let entries: ResultEntry[];
+  try {
+    ({ entries } = await runMultiTurn({
+      targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget,
+      ...(judgeModel ? { judge: judgeModel } : {}), ...(judgeWhy ? { judgeWhy } : {}),
+      deps: {
+        env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(extras.runCommand ? { runCommand: extras.runCommand } : {}),
+        ...(extras.scripts ?? scripts ? { scripts: extras.scripts ?? scripts! } : {}), mcp: { onFlags: flags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+      },
+      err: deps.err, warnings,
+    }));
+  } finally { await scripts?.close(); }
+  entries.push(...flags.entries());
   for (const warning of warnings) deps.err(`warning: ${stripControl(warning)}`);
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: configHash(config), configPath: path, purpose: config.purpose, tier: "open", remote: { requested: false, used: false },

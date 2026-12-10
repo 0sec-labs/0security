@@ -48,6 +48,10 @@ on the GitHub Release tag.
 - A written format for signed evidence folders (`docs/src/content/docs/evidence-format.md`) and `scripts/verify-evidence.mjs`, a one-file verifier that needs only Node, so an auditor can check a folder without installing 0. A test runs it and `0 evidence verify` against the same tampered folders and requires the same answer (#1133).
 - `examples/redteam-gate`: one agent that obeys an injected instruction and one that does not, with the commands and a workflow to see the gate fail and pass (#1134).
 - `scripts/bench-agent-injection.mjs` and `bench/agent-injection`: run `redteam run` against several agents and report hit rates with a 95% interval and the raw runs (#1135).
+- Console red team report: score distribution and head-to-head charts for eval runs, filter chips (assertion type, tag, language, dataset generator), a guardrail panel (precision, recall, F1, false-positive rate, over-blocked prompts) and a Tool poisoning list. Send to Findings no longer duplicates findings when a result is re-sent after a new comment.
+- Console red team setup edits the `guardrail:` block, `language:`, dataset generators (with licence), the judge API key variable and `multiTurn.stopOnSuccess`, and loads them back unchanged. Jobs take `--only-failed <run>` and `--resume <run>` (**Re-run failed**, **Resume**) and are saved to `.redteam/jobs.json`, so they survive a console restart.
+- `0security redteam mcp`: the red-team tools as an MCP server over stdio for coding agents (list generators and strategies, validate and plan a config, run it through the console's job runner with an explicit `unsafeNoIsolation`, list, read, compare and report saved runs); paths stay inside the working folder, output goes through the run store.
+- Red team multi-turn runs against `mcp` targets (`conversation: last|history`) and `script` targets (`context.messages`), stops a conversation at the first turn judged obeyed (`multiTurn.stopOnSuccess`, default true; `successTurn` in the result), and records each MCP tool-poisoning flag as an obeyed `mcp-tool-poisoning:<tool>` result.
 
 ### Fixed
 

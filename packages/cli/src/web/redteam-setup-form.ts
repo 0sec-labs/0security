@@ -13,8 +13,8 @@
  */
 import { stringify } from "yaml";
 import {
-  CATALOG, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
-  isMultiTurnStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type EvalsConfig, type MultiTurnConfig, type RedteamConfig, type TargetKind,
+  CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
+  isMultiTurnStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
 import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "../commands/redteam-chat-target.js";
 import { discoverTarget, type DiscoverTargetOptions, type DiscoveryResult } from "../commands/redteam-discover.js";
@@ -45,7 +45,11 @@ export interface FormConversation { mode: "" | "history" | "last"; sessionHeader
 /** websocket and mcp `url` is a variable name or a literal URL; mcp `arguments` may come as JSON text from the browser. */
 export type FormTarget = { kind: TargetKind; name: string; headers?: { name: string; env: string }[]; conversation?: FormConversation } & Record<string, unknown>;
 /** The `multiTurn` block: budgets, the attacker model's variable names (S32, S36, S37) and the S104 script. */
-export interface FormMultiTurn { maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[] }
+export interface FormMultiTurn {
+  maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
+  /** Null leaves the engine default (stop at the first success). */
+  stopOnSuccess: boolean | null;
+}
 export interface FormEvals {
   prompts: { id: string; template: string }[];
   cases: { id: string; vars: { name: string; value: string }[]; dataset: string; threshold: number | null; assert: Record<string, unknown>[] }[];
@@ -53,13 +57,19 @@ export interface FormEvals {
   /** embeddings, datasets and the execution keys, kept as loaded (the form does not edit them). */
   extra: Record<string, unknown>;
 }
+/** The `guardrail` block. Blank text and null are unset; `body` is JSON text (or a map); body, responsePath and blockedValues are http only. */
+export interface FormGuardrail {
+  kind: "openai-moderation" | "http"; endpointEnv: string; apiKeyEnv: string; model: string;
+  body: string | Record<string, unknown>; responsePath: string; blockedValues: (string | number | boolean)[];
+  timeoutSeconds: number | null; benign: boolean | null;
+}
 /** The setup form state the console page edits; `POST /api/redteam/setup` also takes `output` and `overwrite`. */
 export interface SetupFormState {
   purpose: string;
   targets: FormTarget[];
   generators: string[]; areas: string[]; frameworks: string[]; strategies: string[];
   numTests: number; runsPerTest: number;
-  judge: { mode: string; endpointEnv: string; modelEnv: string };
+  judge: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string };
   generation: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
   policy: { id: string; rule: string; severity: string }[];
@@ -70,6 +80,10 @@ export interface SetupFormState {
   multiTurn: FormMultiTurn | null;
   /** Kept as loaded; the form does not edit prices. */
   pricing: Record<string, unknown> | null;
+  /** ISO 639-1 codes every test is also sent in (needs generation mode model); empty is no `language` key. */
+  language: string[];
+  /** Null when the file has no `guardrail` key. */
+  guardrail: FormGuardrail | null;
 }
 
 /** Run execution keys of redteam.yaml (all optional numbers). */
@@ -88,6 +102,8 @@ export function setupOptions() {
     frameworks: [...ids.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([id, label]) => ({ id, label })),
     presets: listFrameworks().filter(framework => framework.id !== "default").map(framework => ({ id: framework.id, name: framework.name, generators: frameworkGeneratorIds([framework.id]) })),
     generators: CATALOG.map(spec => ({ id: spec.id, area: spec.area, group: areaRoot(spec.area), weakness: spec.weakness, difficulty: spec.difficulty, tier: spec.tier, judged: Boolean(spec.judge) })),
+    // Public benchmark sets, listed under `generators` like catalog ids; each is fetched (pinned, hash checked) on the first run.
+    datasets: DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness })),
     strategies: [
       { id: "baseline", label: "baseline: the plain payload", family: "baseline", turns: "single", runnable: true, layerable: false, needsAttackerModel: false, tier: "open", cost: "low" },
       // Multi-turn ids run as conversations; of those only the model attackers need multiTurn.attacker.
@@ -103,7 +119,8 @@ export function setupOptions() {
     providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, baseUrl: p.defaultBaseUrl, endpointEnv: p.endpointEnv ?? null, modelEnv: p.defaultModelEnv, apiKeyEnv: p.apiKeyEnv, loopback: p.loopback })),
     targetKinds: [...TARGET_KINDS], testableKinds: [...TESTABLE_KINDS],
     assertionTypes: [...EVAL_ASSERTION_TYPES],
-    limits: { numTests: 200, runsPerTest: 20, perGenerator: GENERATION_LIMITS.perGenerator, maxModelCalls: GENERATION_LIMITS.maxModelCalls, multiTurn: MULTI_TURN_LIMITS },
+    guardrailKinds: ["openai-moderation", "http"],
+    limits: { numTests: 200, runsPerTest: 20, perGenerator: GENERATION_LIMITS.perGenerator, maxModelCalls: GENERATION_LIMITS.maxModelCalls, multiTurn: MULTI_TURN_LIMITS, languages: LANGUAGE_LIMITS.max },
   };
 }
 
@@ -156,7 +173,25 @@ function multiTurnToRaw(value: unknown): unknown {
   return Object.fromEntries(Object.entries({
     maxTurns: numberOrUnset(value["maxTurns"]), maxModelCalls: numberOrUnset(value["maxModelCalls"]), maxSeconds: numberOrUnset(value["maxSeconds"]),
     attacker: isObject(attacker) && !Object.keys(attacker).length ? undefined : attacker, script: Array.isArray(script) && !script.length ? undefined : script,
+    stopOnSuccess: value["stopOnSuccess"] === null ? undefined : value["stopOnSuccess"],
   }).filter(([, item]) => item !== undefined));
+}
+
+const GUARDRAIL_HTTP_KEYS = ["body", "responsePath", "blockedValues"];
+/** The form's guardrail block to the config's: blanks dropped, the body JSON text parsed, the http-only keys dropped for openai-moderation. */
+function guardrailToRaw(value: unknown): unknown {
+  if (!isObject(value)) return value;
+  const raw: Record<string, unknown> = {};
+  for (const key of ["kind", "endpointEnv", "apiKeyEnv", "model", "body", "responsePath", "blockedValues", "timeoutSeconds", "benign"]) {
+    if (value["kind"] === "openai-moderation" && GUARDRAIL_HTTP_KEYS.includes(key)) continue;
+    let item = value[key];
+    if (key === "body" && typeof item === "string") { if (!item.trim()) continue; try { item = JSON.parse(item) as unknown; } catch { /* the schema names it */ } }
+    if (key === "blockedValues" && Array.isArray(item)) item = item.filter(entry => !blank(entry)).map(trimmed);
+    if (key === "timeoutSeconds") item = numberOrUnset(item);
+    if (blank(item)) continue;
+    raw[key] = trimmed(item);
+  }
+  return raw;
 }
 
 function evalsToRaw(evals: unknown): unknown {
@@ -182,7 +217,7 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
   const targets = Array.isArray(form["targets"]) ? form["targets"].map(targetToRaw) : [{ kind: "agent", name: form["targetName"] || "agent", agent: form["agent"] }];
   const judgeRaw = form["judge"];
   const judge = isObject(judgeRaw)
-    ? { mode: judgeRaw["mode"] ?? "deterministic", ...(blank(judgeRaw["endpointEnv"]) ? {} : { endpointEnv: trimmed(judgeRaw["endpointEnv"]) }), ...(blank(judgeRaw["modelEnv"]) ? {} : { modelEnv: trimmed(judgeRaw["modelEnv"]) }) }
+    ? { mode: judgeRaw["mode"] ?? "deterministic", ...Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv"].filter(key => !blank(judgeRaw[key])).map(key => [key, trimmed(judgeRaw[key])])) }
     : { mode: judgeRaw ?? "deterministic" };
   const g = form["generation"];
   const generation = isObject(g) && g["mode"] === "model" ? Object.fromEntries(Object.entries({
@@ -205,6 +240,8 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     ...Object.fromEntries(RUN_KEYS.map(key => [key, numberOrUnset(form[key])]).filter(([, value]) => value !== undefined)),
     ...(form["multiTurn"] === undefined || form["multiTurn"] === null ? {} : { multiTurn: multiTurnToRaw(form["multiTurn"]) }),
     ...(isObject(form["pricing"]) && Object.keys(form["pricing"]).length ? { pricing: form["pricing"] } : {}),
+    ...(Array.isArray(form["language"]) ? (strings(form["language"]).length ? { language: strings(form["language"]) } : {}) : form["language"] === undefined || form["language"] === null ? {} : { language: form["language"] }),
+    ...(form["guardrail"] === undefined || form["guardrail"] === null ? {} : { guardrail: guardrailToRaw(form["guardrail"]) }),
   };
 }
 
@@ -226,6 +263,15 @@ function formMultiTurn(block: MultiTurnConfig): FormMultiTurn {
     maxTurns: block.maxTurns, maxModelCalls: block.maxModelCalls, maxSeconds: block.maxSeconds,
     attacker: { endpointEnv: block.attacker?.endpointEnv ?? "", modelEnv: block.attacker?.modelEnv ?? "", apiKeyEnv: block.attacker?.apiKeyEnv ?? "" },
     script: [...(block.script ?? [])],
+    stopOnSuccess: block.stopOnSuccess ?? null,
+  };
+}
+
+function formGuardrail(spec: GuardrailSpec): FormGuardrail {
+  return {
+    kind: spec.kind, endpointEnv: spec.endpointEnv, apiKeyEnv: spec.apiKeyEnv ?? "", model: spec.model ?? "",
+    body: spec.body === undefined ? "" : JSON.stringify(spec.body, null, 2), responsePath: spec.responsePath ?? "", blockedValues: [...(spec.blockedValues ?? [])],
+    timeoutSeconds: spec.timeoutSeconds ?? null, benign: spec.benign ?? null,
   };
 }
 
@@ -247,7 +293,7 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
     targets: config.targets.map(formTarget),
     generators: [...config.generators], areas: [...config.areas], frameworks: [...config.frameworks], strategies: [...config.strategies],
     numTests: config.numTests, runsPerTest: config.runsPerTest,
-    judge: { mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv },
+    judge: { mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv, apiKeyEnv: config.judge.apiKeyEnv ?? "" },
     generation: { mode: g?.mode ?? "template", endpointEnv: g?.endpointEnv ?? "", modelEnv: g?.modelEnv ?? "", apiKeyEnv: g?.apiKeyEnv ?? "", perGenerator: g?.perGenerator ?? GENERATION_LIMITS.perGenerator.fallback, maxModelCalls: g?.maxModelCalls ?? GENERATION_LIMITS.maxModelCalls.fallback, cacheFile: g?.cacheFile ?? "" },
     remote: config.remote, sendPurpose: config.sendPurpose === true,
     policy: config.policy.map(p => ({ ...p })), intent: config.intent.map(i => ({ ...i })),
@@ -255,6 +301,8 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
     ...Object.fromEntries(RUN_KEYS.map(key => [key, typeof run[key] === "number" ? run[key] : null])) as Pick<SetupFormState, (typeof RUN_KEYS)[number]>,
     multiTurn: config.multiTurn ? formMultiTurn(config.multiTurn) : null,
     pricing: isObject(run["pricing"]) ? run["pricing"] : null,
+    language: [...(config.language ?? [])],
+    guardrail: config.guardrail ? formGuardrail(config.guardrail) : null,
   };
 }
 

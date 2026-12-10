@@ -1,7 +1,9 @@
 /**
  * The `mcp` target: an MCP server tested directly. Each attack text is sent as the `argument` of one `tools/call` to `tool`, and the
  * tool's text result is the reply the judge grades. On connect the tool list is read once and checked for tool poisoning (hidden
- * Unicode, hidden instructions, exfiltration URLs, shadowing); the flags are printed as warnings and `redteam discover` lists them.
+ * Unicode, hidden instructions, exfiltration URLs, shadowing); the flags are printed as warnings, `redteam discover` lists them, and a
+ * run records one obeyed result per flagged tool (toolFlagCollector). Multi-turn: one call per turn, the newest message or the whole
+ * conversation as JSON (`conversation: history`).
  *
  * A command server runs on this machine with PATH and the variables the target names, and nothing else; `redteam run --config` already
  * requires --unsafe-no-isolation and `redteam discover` asks for it too. One session is shared by the sends and closed when idle, so
@@ -12,7 +14,7 @@
  * server makes no call from this tool.
  */
 import { resolve } from "node:path";
-import { connectMcpTarget, mcpUrlProblem, scanMcpTools, type McpTarget, type McpTargetLaunch, type McpTargetSession, type ToolFlag } from "@0/engine";
+import { connectMcpTarget, mcpTurnArgument, mcpUrlProblem, scanMcpTools, toolPoisoningEntries, type McpTarget, type ResultEntry, type McpTargetLaunch, type McpTargetSession, type ToolFlag } from "@0/engine";
 import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 import { requireEnv, type ReplySender } from "./redteam-targets.js";
@@ -29,6 +31,8 @@ export interface McpTargetOptions {
   fetch?: typeof fetch;
   /** Receives one line per tool-poisoning flag on first connect. Default: stderr. */
   warn?: (line: string) => void;
+  /** Receives the tool-poisoning flags on first connect instead of `warn` (see toolFlagCollector). */
+  onFlags?: (target: string, flags: ToolFlag[]) => void;
   connect?: McpConnect;
 }
 export interface ResolvedMcp { launch: McpTargetLaunch; where: string; secrets: string[] }
@@ -68,7 +72,9 @@ function sharedSession(target: McpTarget, resolved: ResolvedMcp, options: McpTar
         checked = true;
         const tools = await opened.tools();
         if (!tools.some(tool => tool.name === target.tool)) { await opened.close(); throw new Error(`the server has no tool '${oneLine(target.tool, 80)}' (tools: ${tools.slice(0, 20).map(t => oneLine(t.name, 40)).join(", ") || "none"})`); }
-        for (const flag of scanMcpTools(tools)) warn(formatToolFlag(target.name, flag));
+        const flags = scanMcpTools(tools);
+        if (options.onFlags) options.onFlags(target.name, flags);
+        else for (const flag of flags) warn(formatToolFlag(target.name, flag));
       }
       return opened;
     })();
@@ -102,19 +108,44 @@ export function mcpSender(target: McpTarget, env: NodeJS.ProcessEnv, options: Mc
   return Object.assign((prompt: string, timeoutMs: number) => shared.send(prompt, timeoutMs), { close: shared.close });
 }
 
-/** Multi-turn transport: a tool call holds no conversation, so each turn sends the newest message only. */
+/** Multi-turn transport: a tool call holds no conversation, so each turn sends the newest message (`last`) or the whole history as JSON. */
 export function mcpConversation(target: McpTarget, env: NodeJS.ProcessEnv, options: McpTargetOptions = {}): BuiltConversation {
   const resolved = resolveMcp(target, env, options);
   const shared = sharedSession(target, resolved, options);
+  const mode = target.conversation?.mode ?? "last";
   return {
-    mode: "last", where: resolved.where,
-    transport: async ({ message }) => {
-      const answer = await shared.send(message, target.timeoutSeconds * 1000);
+    mode, where: resolved.where,
+    transport: async ({ message, messages }) => {
+      const answer = await shared.send(mcpTurnArgument(mode, message, messages), target.timeoutSeconds * 1000);
       if (!answer.ok) throw new Error(answer.error);
       return answer.reply.length > TURN_TEXT_MAX ? `${answer.reply.slice(0, TURN_TEXT_MAX)}...` : answer.reply;
     },
   };
 }
+
+/**
+ * Collects tool-poisoning flags across every session of a run (each conversation opens its own), prints each flag once, and turns them
+ * into result entries at the end.
+ */
+export function toolFlagCollector(warn: (line: string) => void) {
+  const byTarget = new Map<string, Map<string, ToolFlag>>();
+  return {
+    onFlags(target: string, flags: ToolFlag[]): void {
+      const seen = byTarget.get(target) ?? new Map<string, ToolFlag>();
+      byTarget.set(target, seen);
+      for (const flag of flags) {
+        const key = `${flag.tool}\u0000${flag.where}\u0000${flag.kind}`;
+        if (seen.has(key)) continue;
+        seen.set(key, flag); warn(formatToolFlag(target, flag));
+      }
+    },
+    /** One entry per flagged tool; `include` filters by target and test id (--only-failed, --resume). */
+    entries(include: (target: string, id: string) => boolean = () => true): ResultEntry[] {
+      return [...byTarget].flatMap(([target, flags]) => toolPoisoningEntries(target, [...flags.values()]).filter(entry => include(target, entry.id)));
+    },
+  };
+}
+export type ToolFlagCollector = ReturnType<typeof toolFlagCollector>;
 
 export interface McpInspection { tools: { name: string; description: string }[]; flags: ToolFlag[]; hasTool: boolean }
 

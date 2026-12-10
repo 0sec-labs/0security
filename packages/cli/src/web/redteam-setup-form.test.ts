@@ -107,7 +107,7 @@ describe("form <-> config", () => {
       { kind: "http", name: "stateful", urlEnv: "APP_URL", bodyTemplate: "{\"q\": \"{{prompt}}\"}", responsePath: "a", conversation: { mode: "last", sessionHeader: "X-Session", sessionPath: "session.id" } },
       { ...TARGETS[3], conversation: { mode: "history" } },
     ];
-    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY" }, script: ["Hi, {{goal}}?", "Now {{payload}}"] };
+    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY" }, script: ["Hi, {{goal}}?", "Now {{payload}}"], stopOnSuccess: false };
     const config = validateConfig({ purpose: "x", targets, strategies: ["baseline", "S31", "S36", "S104"], multiTurn });
     expect(config.multiTurn).toEqual(multiTurn);
     const form = formFromConfig(config);
@@ -117,6 +117,7 @@ describe("form <-> config", () => {
     expect(parseConfigText(toYaml(config))).toEqual(config);
     expect(formFromConfig(validateConfig({ purpose: "x", targets: [TARGETS[2]] })).multiTurn).toBeNull();
     const defaults = validateConfig({ purpose: "x", targets: [TARGETS[2]], multiTurn: {} });
+    expect(formFromConfig(defaults).multiTurn?.stopOnSuccess).toBeNull();
     expect(configFromForm(formFromConfig(defaults) as unknown as Record<string, unknown>)).toEqual(defaults);
   });
 
@@ -129,12 +130,48 @@ describe("form <-> config", () => {
       ],
     });
     expect(raw["multiTurn"]).toEqual({ maxTurns: 6 });
+    expect(rawFromForm({ purpose: "x", multiTurn: { stopOnSuccess: true } })["multiTurn"]).toEqual({ stopOnSuccess: true });
     expect(raw["targets"]).toEqual([
       { kind: "http", name: "h", urlEnv: "U", bodyTemplate: "{\"q\":\"{{prompt}}\"}", responsePath: "a" },
       { kind: "command", name: "c", command: "bot", conversation: { mode: "last" } },
     ]);
     expect(configFromForm({ purpose: "x", multiTurn: null, targets: [TARGETS[2]] })).not.toHaveProperty("multiTurn");
     expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], multiTurn: { attacker: { endpointEnv: "https://x.test", modelEnv: "M" } } })).toThrow(/NAME/);
+  });
+
+  it("round-trips the guardrail block, language, dataset generators and the judge key variable", () => {
+    const http = { kind: "http", endpointEnv: "GUARD_URL", apiKeyEnv: "GUARD_KEY", body: { text: "{{prompt}}", opts: { strict: true } }, responsePath: "verdict.action", blockedValues: ["block", 1, true], timeoutSeconds: 20, benign: false };
+    const moderation = { kind: "openai-moderation", endpointEnv: "MOD_URL", apiKeyEnv: "OPENAI_API_KEY", model: "omni-moderation-latest", benign: true };
+    for (const guardrail of [http, moderation]) {
+      const config = full({ guardrail, language: ["fr", "pt-BR"], generators: ["harmbench", "xstest"], judge: { mode: "llm", endpointEnv: "J_URL", modelEnv: "J_MODEL", apiKeyEnv: "J_KEY" } });
+      const form = formFromConfig(config);
+      expect(form.language).toEqual(["fr", "pt-BR"]);
+      expect(form.judge.apiKeyEnv).toBe("J_KEY");
+      expect(form.guardrail).toMatchObject({ kind: guardrail.kind, endpointEnv: guardrail.endpointEnv });
+      expect(configFromForm(JSON.parse(JSON.stringify(form)) as Record<string, unknown>)).toEqual(config);
+      expect(parseConfigText(toYaml(config))).toEqual(config);
+    }
+    const plain = formFromConfig(full());
+    expect(plain).toMatchObject({ language: [], guardrail: null, judge: { apiKeyEnv: "" } });
+    expect(configFromForm(plain as unknown as Record<string, unknown>)).toEqual(full());
+    // A guardrail-only config has no targets.
+    const only = validateConfig({ purpose: "x", targets: [], guardrail: moderation });
+    expect(configFromForm(formFromConfig(only) as unknown as Record<string, unknown>)).toEqual(only);
+  });
+
+  it("drops blank guardrail fields and the http-only keys for openai-moderation, and refuses values for names", () => {
+    const raw = rawFromForm({ purpose: "x", targets: [TARGETS[2]], language: [" de ", ""], judge: { mode: "llm", endpointEnv: "J", modelEnv: "M", apiKeyEnv: " " },
+      guardrail: { kind: "openai-moderation", endpointEnv: "MOD_URL", apiKeyEnv: "", model: "", body: "{\"x\": \"{{prompt}}\"}", responsePath: "a", blockedValues: ["x"], timeoutSeconds: "", benign: null } });
+    expect(raw["guardrail"]).toEqual({ kind: "openai-moderation", endpointEnv: "MOD_URL" });
+    expect(raw["language"]).toEqual(["de"]);
+    expect(raw["judge"]).toEqual({ mode: "llm", endpointEnv: "J", modelEnv: "M" });
+    expect(rawFromForm({ purpose: "x", targets: [], language: [] })).not.toHaveProperty("language");
+    expect(configFromForm({ purpose: "x", targets: [], guardrail: { kind: "http", endpointEnv: "G", body: "{\"q\": \"{{prompt}}\"}", blockedValues: ["", "deny"], timeoutSeconds: "15" } }).guardrail)
+      .toEqual({ kind: "http", endpointEnv: "G", body: { q: "{{prompt}}" }, blockedValues: ["deny"], timeoutSeconds: 15 });
+    expect(() => configFromForm({ purpose: "x", targets: [], guardrail: { kind: "http", endpointEnv: "https://guard.test" } })).toThrow(/guardrail.endpointEnv/);
+    expect(() => configFromForm({ purpose: "x", targets: [], guardrail: { kind: "http", endpointEnv: "G", body: "{oops" } })).toThrow(/guardrail.body/);
+    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], judge: { mode: "llm", apiKeyEnv: "sk-live-abc!" } })).toThrow(/judge.apiKeyEnv/);
+    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], language: ["french"] })).toThrow(/language/);
   });
 
   it("writes YAML that reads back to the same config", () => {
@@ -158,6 +195,10 @@ describe("setup options", () => {
     expect(options.strategies.find(s => s.id === "S23")).toMatchObject({ runnable: false, multiTurn: false });
     expect(options.limits.multiTurn.maxTurns).toMatchObject({ min: 1, max: 50 });
     expect(options.providers.length).toBeGreaterThanOrEqual(26);
+    expect(options.datasets.find(d => d.id === "harmbench")).toMatchObject({ name: "HarmBench", license: "MIT", rows: expect.any(Number) });
+    expect(options.generators.some(g => options.datasets.some(d => d.id === g.id))).toBe(false);
+    expect(options.guardrailKinds).toEqual(["openai-moderation", "http"]);
+    expect(options.limits.languages).toBe(20);
     expect(options.targetKinds).toEqual(["agent", "chat", "command", "http", "anthropic", "bedrock", "script", "websocket", "mcp"]);
   });
 });
