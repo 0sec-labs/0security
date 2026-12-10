@@ -23,7 +23,7 @@ import { consoleExecutionProfile } from "../console-execution.js";
 import { MAX_PINNED_SOURCE_FILES, pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { readPinnedRepoContext, type RepositoryContextMode } from "../scan-pinned-context.js";
 import { runPinnedPrepass } from "../scan-pinned-prepass.js";
-import { pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
+import { includeDeletedPrFiles, pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
@@ -66,6 +66,7 @@ const requestSchema = z.object({
   remoteDiff: z.object({
     ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
     pr: z.boolean(),
+    includeDeletions: z.literal(true).optional(),
   }).strict().optional(),
   remoteFiles: pathList.refine(paths => paths.every(path => !/[\\\x00-\x1f\x7f]/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== "..") && !/^[A-Za-z]:/.test(path)), "Expected relative source paths").optional(),
@@ -86,6 +87,7 @@ const requestSchema = z.object({
   .refine(input => !input.remoteScanners || (input.remotePrepass && (input.remoteWorkspace || input.remoteBatch)), "Explicit scanners require an engine-owned prepass")
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
+  .refine(input => !input.remoteDiff?.includeDeletions || input.remoteDiff.pr, "Base-side files require a PR review")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.hotspotFollowUp || input.coverageFollowups, "Hotspot follow-up requires source review coverage rounds")
   .refine(input => !input.known || !input.policies, "Prior findings are supported on source reviews, not policy checks")
@@ -125,6 +127,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
   if (!request.remoteDiff && !request.remotePrepass) return;
   const selection = [request.remoteDiff?.ref, request.remoteDiff?.pr];
   if (request.remotePrepass) selection.push(true);
+  if (request.remoteDiff?.includeDeletions) selection.push("base-side-deletions");
   return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
 }
 
@@ -301,19 +304,14 @@ export async function prepareConsoleSourceReview(
   const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref, { allowUnrelatedChanges: true }) : undefined;
   if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve a committed diff with unchanged selected files.", 403);
   if (!ready() || options.signal?.aborted) throw notReady();
-  if (diff && !diff.paths.length) {
-    const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
-    if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
-    throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths.length ? true : undefined);
-  }
   const remoteScope = diff?.paths ?? remoteFiles;
-  if (remoteScope && shouldBatch(buildInventory(workspacePath, { only: new Set(remoteScope) }), DEFAULT_BATCH_SIZE)) {
+  if (remoteScope?.length && shouldBatch(buildInventory(workspacePath, { only: new Set(remoteScope) }), DEFAULT_BATCH_SIZE)) {
     throw new ConsoleGatewayError("This remote-only selection requires batched review.", 403);
   }
   try { if (realpathSync.native(workspacePath) !== workspacePath) throw notReady(); }
   catch { throw notReady(); }
   const selectedPaths = remoteFiles ?? requestedPaths;
-  const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
+  const inventory = diff && !diff.paths.length ? [] : reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;
   if (paths.some(path => !inventory.includes(path))) {
     throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
@@ -325,9 +323,18 @@ export async function prepareConsoleSourceReview(
   if (selectedPaths && explicitDiff && selectedPaths.some(path => !explicitDiff.paths.includes(path))) {
     throw new ConsoleGatewayError("The requested pinned diff does not cover the supplied file list.", 403);
   }
-  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, {
-    changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
-  });
+  const headSource = diff && !diff.paths.length && remoteDiff?.includeDeletions
+    ? { head: diff.head, base: diff.base, files: [] }
+    : await pinScanSource(workspacePath, paths, diff?.base ?? base, {
+      changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
+    });
+  const source = headSource && diff && remoteDiff?.includeDeletions
+    ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true) : headSource;
+  if (diff && !diff.paths.length && !source?.files.length) {
+    const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
+    if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
+    throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths.length ? true : undefined);
+  }
   const expectedHead = diff?.head ?? head;
   if (source && expectedHead !== undefined && source.head !== expectedHead) {
     throw new ConsoleGatewayError("The engine checkout does not match the requested pinned revision.", 403);

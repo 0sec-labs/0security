@@ -1,6 +1,4 @@
 import { existsSync } from "node:fs";
-import { basename } from "node:path";
-import { isInventorySourceFile } from "@0/engine";
 import { randomUUID } from "node:crypto";
 import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, directorySnapshotKey, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -14,8 +12,8 @@ import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
-import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, readPinnedCommitText, fitsPinnedInferenceSource, MAX_PINNED_SOURCE_FILES, MAX_PINNED_SOURCE_BYTES, type PinnedScanSource } from "../scan-pinned-source.js";
+import { includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
@@ -57,24 +55,6 @@ interface PiSourceReview {
   review?: { outcome: ScanOutcome; merged: ReturnType<typeof mergePasses>; report: ScanReport };
   prePass?: { result: PrePassLeads | undefined };
   interruptExitCode?: number;
-}
-
-async function includeDeletedPrFiles(folder: string, ref: string, source: PinnedScanSource): Promise<PinnedScanSource> {
-  // The default inventory excludes hidden, generated and dependency folders. A removed
-  // path cannot use head-side inventory, so admit only ordinary source paths.
-  const revision = await resolvePinnedSourceDiff(folder, ref, { onlyDeletions: true });
-  if (!revision || revision.head !== source.head || revision.base !== source.base || !revision.paths.length) return source;
-  const paths = revision.paths;
-  if (source.files.length + paths.length > MAX_PINNED_SOURCE_FILES || paths.some(path => !isInventorySourceFile(basename(path)) || /[\\\x00-\x1f\x7f]/.test(path)
-    || path.split("/").some(part => !part || part.startsWith(".") || /^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)))) return source;
-  try {
-    const removed = await readPinnedCommitText(folder, revision.base, paths, MAX_PINNED_SOURCE_BYTES);
-    if (removed.size !== paths.length) return source;
-    const files = [...source.files, ...paths.map(path => ({ path, content: removed.get(path)!, baseRevision: revision.base }))];
-    return fitsPinnedInferenceSource(files) ? { ...source, files } : source;
-  } catch {
-    return source;
-  }
 }
 
 /** Attempt the bounded route before creating a console thread. A paid attempt always returns a report. */
