@@ -1040,7 +1040,7 @@ function wireOfRoute(route: PiRoute): "responses" | "chat_completions" | "anthro
  */
 function piEnv(config: RuntimeConfig, sealed: boolean): Readonly<NodeJS.ProcessEnv> {
   // A transport grant is sealed the same way: it holds no credential and reads no ambient policy.
-  if (config.provider === "chatgpt-plan" || config.providerTransport) return Object.freeze({ ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" });
+  if (config.provider === "chatgpt-plan" || config.providerTransport) return Object.freeze({});
   return Object.freeze(sealed ? { ...config.env } : { ...process.env, ...config.env });
 }
 

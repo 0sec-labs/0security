@@ -41,7 +41,7 @@ export async function discoverConnectionModels(
         const runtime = createNativeApiRuntime({ type: "api", timeout: DISCOVERY_TIMEOUT_MS,
           provider: providerId as RuntimeConfig["provider"], model: "probe",
           ...(providerId === "chatgpt-plan" ? { siwcConnection: getSiwcConnection(env.HOME) } : {}),
-          env: { ...env, ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
+          env: Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined)) });
         return runtime.availableModelCatalog(discoverySignal);
       }, signal);
       return { models: models.map(model => ({ ...model, provider: providerId })), diagnostics: [] };
