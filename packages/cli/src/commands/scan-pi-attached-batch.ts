@@ -7,13 +7,21 @@ import { sourceReviewPathsDigest, verifiedSourceFileCoverage } from "../source-r
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
 import type { runPiSourceScan } from "./scan-pi-source.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, SOURCE_REVIEW_DEADLINE_CAPABILITY, attachedCoverageFollowups, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { PINNED_PR_DELETIONS_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, SOURCE_REVIEW_DEADLINE_CAPABILITY, attachedCoverageFollowups, tryAttachedSourceReview } from "./scan-remote-source.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
 const preflight = z.object({ preflight: z.object({
   version: z.literal(1), head: z.string(), base: z.string().optional(), files: z.number().int().positive(),
   model: z.string().min(1).max(256), maximumCostUsd: z.number().finite().positive(),
 }) });
+
+export async function supportsAttachedPrDeletionBatches(openClient: PassContext["openClient"]): Promise<boolean> {
+  const client = await openClient();
+  for (const capability of [REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, PINNED_PR_DELETIONS_CAPABILITY]) {
+    if (!await client.supportsCapability?.(capability)) return false;
+  }
+  return true;
+}
 
 /** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
 export function attachedBatchInference(ctx: PassContext, batchId?: string): typeof runPiSourceScan {
@@ -33,6 +41,8 @@ export function attachedBatchInference(ctx: PassContext, batchId?: string): type
     const attachedBatchId = batchId && await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY) ? batchId : undefined;
     if (!await client.supportsCapability?.(engineBatch ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
     if (source.base && !await client.supportsCapability?.(REMOTE_BATCH_DIFF_CAPABILITY)) return;
+    const deletedPaths = source.files.filter(file => file.baseRevision).map(file => file.path);
+    if (deletedPaths.length && !await client.supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY)) return;
     const localScanner = !ctx.remoteOnly && Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
     const scannerLeads = localScanner && ctx.prePass ? { tools: ctx.prePass.tools, leads: [...(leads ?? [])] } : undefined;
     if (scannerLeads && !await client.supportsCapability?.(SCANNER_LEADS_CAPABILITY)) return;
@@ -55,7 +65,7 @@ export function attachedBatchInference(ctx: PassContext, batchId?: string): type
     let retainRelay = false;
     try {
       const path = `/api/console/sessions/${id}`;
-      const selection = { head: source.head, ...(source.base ? { base: source.base } : {}), paths: source.files.map(file => file.path) };
+      const selection = { head: source.head, ...(source.base ? { base: source.base } : {}), paths: source.files.map(file => file.path), ...(deletedPaths.length ? { deletedPaths } : {}) };
       const remoteBatchPr = engineBatch && ctx.options.skill === "pr-diff-review";
       const refused = (error: string) => ({ error, reviewed: [], findings: [], costUsd: 0 });
       let verdict: z.infer<typeof preflight>;

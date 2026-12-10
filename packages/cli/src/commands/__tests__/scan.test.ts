@@ -1959,14 +1959,21 @@ describe("bounded committed-source scan", () => {
     [{ concurrency: "1", retries: "1" }, false, false],
     [{ concurrency: "1", coverageRounds: "2" }, false, false],
     [{ concurrency: "1" }, false, true],
+    [{ concurrency: "1" }, false, true, true],
     [{ concurrency: "1", coverageRounds: "2", hotspotFollowUp: true }, false, true],
-  ] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j, custom=%s, dirty PR=%s)", async (scheduling, custom, dirtyPr) => {
-    const { dir, base, head, dbPath } = committed(3);
+  ] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j, custom=%s, dirty PR=%s, deleted file=%s)", async (scheduling, custom, dirtyPr, removed = false) => {
+    const { dir, base, head: originalHead, commit, dbPath } = committed(3);
+    if (removed) {
+      // Delete a file present at the diff base, and retain the other changes at HEAD.
+      rmSync(join(dir, "app.js"));
+    }
+    const head = removed ? commit() : originalHead;
     const f = fakes(finishedSnapshot(), []);
     if (dirtyPr) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
     f.deps.changedFiles = async () => new Set(dirtyPr ? ["?? draft.js"] : []);
-    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
+    f.deps.diffFiles = async () => [...(removed ? [] : ["app.js"]), "route-0.js", "route-1.js", "route-2.js"];
     const revisions = dirtyPr ? { head, base } : { head };
+    const deletionsFor = (paths: string[]) => removed && paths.includes("app.js") ? { deletedPaths: ["app.js"] } : {};
     const remotePr = dirtyPr ? { remoteBatch: true, remoteBatchPr: true } : {};
     f.deps.gitHead = async () => head;
     const rules = join(folder(), "rules.yml");
@@ -1981,7 +1988,7 @@ describe("bounded committed-source scan", () => {
     const localInference = vi.fn();
     f.deps.runPiSourceScan = localInference;
     const hotspots = "hotspotFollowUp" in scheduling;
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || (dirtyPr && ["source-review-remote-batches-v1", "source-review-remote-batch-diff-v1"].includes(id)) || ("coverageRounds" in scheduling && id === "source-review-coverage-v1") || (hotspots && id === "source-review-hotspot-v1") || (custom && id === "source-review-scanner-leads-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || (dirtyPr && ["source-review-remote-batches-v1", "source-review-remote-batch-diff-v1"].includes(id)) || (removed && id === "source-review-pinned-pr-deletions-v1") || ("coverageRounds" in scheduling && id === "source-review-coverage-v1") || (hotspots && id === "source-review-hotspot-v1") || (custom && id === "source-review-scanner-leads-v1") });
     const withCoverage = "coverageRounds" in scheduling;
     const selections = new Map<string, string[]>();
     const reports = new Map<string, { files: string[]; failed: boolean }>();
@@ -1994,13 +2001,13 @@ describe("bounded committed-source scan", () => {
       const id = path.split("/")[4]!;
       if (path.endsWith("/preflight")) {
         const input = body as { head: string; paths: string[] };
-        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: input.paths, ...(hotspots ? { hotspotFollowUp: true, coverageFollowups: 2 } : {}), ...scannerLeads(input.paths) });
+        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: input.paths, ...deletionsFor(input.paths), ...(hotspots ? { hotspotFollowUp: true, coverageFollowups: 2 } : {}), ...scannerLeads(input.paths) });
         selections.set(id, input.paths);
         return { preflight: { version: 1, ...revisions, files: input.paths.length, model: "gpt-6-luna", maximumCostUsd: 0.05 } } as never;
       }
       if (path.endsWith("/start")) {
         const selected = selections.get(id)!;
-        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: selected, ...(withCoverage ? { coverageFollowups: 2 } : {}), ...(hotspots ? { hotspotFollowUp: true } : {}), ...scannerLeads(selected) });
+        expect(body).toEqual({ version: 1, ...revisions, ...remotePr, paths: selected, ...deletionsFor(selected), ...(withCoverage ? { coverageFollowups: 2 } : {}), ...(hotspots ? { hotspotFollowUp: true } : {}), ...scannerLeads(selected) });
         const ledger = new CoverageLedger(dbPath);
         try {
           const scan = ledger.latestScan(dir)!;
@@ -2026,6 +2033,7 @@ describe("bounded committed-source scan", () => {
     expect(report.status).toBe("complete");
     if (dirtyPr) expect(report.coverage.pinnedDiff).toEqual({ head, base });
     expect(selections.size).toBeGreaterThan(1);
+    if (removed) expect([...selections.values()].flat().filter(path => path === "app.js")).toEqual(["app.js"]);
     expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
     if (withCoverage) expect(report.coverage.rounds).toEqual({ allowed: 2, used: selections.size });
     expect(report.coverage.retries.total).toBe(retry ? 1 : 0);

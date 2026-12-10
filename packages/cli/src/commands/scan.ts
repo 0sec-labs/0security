@@ -63,6 +63,7 @@ import type { PinnedScanSource, ReviewSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
+import { supportsAttachedPrDeletionBatches } from "./scan-pi-attached-batch.js";
 import { captureEmptyMirroredPr, eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { emptyDiffScanOutcome, resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
@@ -935,7 +936,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
-    const selectBatchSource = () => selectPinnedBatchSource(resolved!.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage);
+    const selectBatchSource = () => selectPinnedBatchSource(resolved!.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage, () => supportsAttachedPrDeletionBatches(openClient));
     const emptyBatch = options.diff && scope?.length === 0 && options.batches === "on" ? await selectBatchSource() : undefined;
     const emptyMirroredPr = scope?.length === 0 && !pocImage && !tier?.prepassOnly
       ? await captureEmptyMirroredPr(resolved.folder, options, openClient) : undefined;

@@ -70,7 +70,7 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   if (!diff || scope.some(path => !changed.has(path))) return;
   const deletedPaths = diff.paths.filter(path => !selected.has(path));
   if (!deletedPaths.length) return { ...diff, deletedPaths, sizes: undefined };
-  if (options.skill !== "pr-diff-review" || options.engineUrl || options.computer || options.matchers || options.repoMatchers
+  if (options.skill !== "pr-diff-review" || options.matchers || options.repoMatchers
     || options.batches === "off" || deletedPaths.some(path => !isReviewableDeletedPrPath(path))) return;
   const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
   const removedPaths = new Set(removed?.paths);
@@ -84,12 +84,14 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
 
 export async function selectPinnedBatchSource(
   folder: string, options: ScanOptions, scope: readonly string[] | undefined, changedCount: number | undefined,
-  steering: Steering, deps: Pick<ScanDeps, "gitHead" | "runPiSourceScan">, eligible: boolean,
+  steering: Steering, deps: Pick<ScanDeps, "gitHead" | "runPiSourceScan">, eligible: boolean, allowAttachedDeletions?: () => Promise<boolean>,
 ) {
   const workbenchSource = workbenchSourceRevision(folder, options.diff);
   const allowUnrelatedDiffChanges = Boolean(changedCount && options.diff);
-  const localDiff = !workbenchSource && (changedCount === 0 || allowUnrelatedDiffChanges)
+  const candidate = !workbenchSource && (changedCount === 0 || allowUnrelatedDiffChanges)
     ? await localPinnedBatchDiff(folder, options, scope, allowUnrelatedDiffChanges) : undefined;
+  const needsAttachedDeletions = Boolean(candidate?.deletedPaths.length && (options.computer || options.engineUrl));
+  const localDiff = !needsAttachedDeletions || (eligible && await allowAttachedDeletions?.()) ? candidate : undefined;
   const pinnedBase = workbenchSource?.base ?? localDiff?.base;
   const sourceHead = changedCount === 0 ? await deps.gitHead?.(folder)
     : options.diff && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
