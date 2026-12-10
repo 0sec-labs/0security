@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, directorySnapshotKey, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { tagCustomFindings } from "../scan-rules.js";
+import { rulePackDigests, tagCustomFindings } from "../scan-rules.js";
 import { matcherFlags } from "../inventory-options.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
@@ -94,6 +94,8 @@ export async function tryPiSourceReview(input: {
   const prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
+  const rules = options.rules?.length ? rulePackDigests(options.rules) : undefined;
+  if (options.rules?.length && !rules) return {};
   const context = boundedSteeringContext(steering.context);
   const controller = new AbortController();
   const interrupt = trapInterrupts(undefined, () => controller.abort());
@@ -152,6 +154,9 @@ export async function tryPiSourceReview(input: {
     const scan = (folder: string) => input.runPrePass(folder, controller.signal);
     const snapshotPrepass = (allowUnrelatedChanges || Boolean(source.worktreeDigest)) && !repoPrepass;
     const prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
+    if (rules && !controller.signal.aborted && JSON.stringify(rules) !== JSON.stringify(rulePackDigests(options.rules))) {
+      return { prePass: { result: undefined }, error: "The custom rules changed during the prepass. Pi review did not start." };
+    }
     if (!snapshotPrepass && !controller.signal.aborted && (committed || source.worktreeDigest)) {
       const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
       const current = committed ? await pinCommitted(selected) : snapshotDigest

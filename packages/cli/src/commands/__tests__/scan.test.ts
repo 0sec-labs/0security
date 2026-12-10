@@ -669,19 +669,30 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.02 });
   });
 
-  it("retains custom-rule provenance for a bounded Pi finding", async () => {
+  it.each([false, true])("binds custom-rule provenance in a bounded Pi review (rules changed=%s)", async changed => {
     const { dir, dbPath } = committed();
     const rules = join(folder(), "rules.yml");
     writeFileSync(rules, "rules: []\n");
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
-    f.deps.prePass = async () => ({ tools: ["semgrep"], total: 1, leads: [{
-      ruleId: "operator-rule", tool: "semgrep", title: "fixture", description: "fixture",
-      severity: "low", category: "code-injection", path: "app.js", startLine: 1, ruleSource: "custom", cwe: [], fingerprint: "fixture",
-    }] });
+    f.deps.prePass = async () => {
+      if (changed) writeFileSync(rules, "rules: [] # changed during the prepass\n");
+      return { tools: ["semgrep"], total: 1, leads: [{
+        ruleId: "operator-rule", tool: "semgrep", title: "fixture", description: "fixture",
+        severity: "low", category: "code-injection", path: "app.js", startLine: 1, ruleSource: "custom", cwe: [], fingerprint: "fixture",
+      }] };
+    };
     f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [storedFinding as never], reviewed: ["app.js"], costUsd: 0.02 }));
     await runScan(dir, options({ dbPath, scanner: ["semgrep"], rules: [rules] }), f.deps);
     const report = JSON.parse(String(f.out[0]));
+    if (changed) {
+      expect(report).toMatchObject({ status: "failed", costUsd: 0, findings: [],
+        error: expect.stringContaining("custom rules changed during the prepass") });
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      expect(f.client.request).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(1);
+      return;
+    }
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       leads: [{ path: "app.js", line: 1, rule: "operator-rule", custom: true }],
     }));
