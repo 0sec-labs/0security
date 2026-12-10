@@ -38,6 +38,7 @@ const requestSchema = z.object({
   partialPr: z.literal(true).optional(),
   deletedPaths: pathList.optional(),
   remoteWorkspace: z.literal(true).optional(),
+  remoteExpectedRevision: z.object({ head: revision, base: revision.optional() }).strict().optional(),
   remoteBatch: z.literal(true).optional(),
   attachedBatchMember: z.literal(true).optional(),
   attachedBatchId: attachedBatchId.optional(),
@@ -78,6 +79,7 @@ const requestSchema = z.object({
   .refine(input => !input.deletedPaths || (input.base && !input.committedDiff && !input.remoteWorkspace
     && (!input.remoteBatch || input.remoteBatchPr) && input.deletedPaths.every(path => input.paths?.includes(path))), "Base-side paths require a pinned PR selection")
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
+  .refine(input => !input.remoteExpectedRevision || (input.remoteWorkspace && Boolean(input.remoteDiff) === Boolean(input.remoteExpectedRevision.base)), "Expected revisions require an engine-owned selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.engineReportPolicy || (input.remoteBatch && input.enginePolicyDigest), "Engine report policy requires a bound remote batch")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
@@ -105,6 +107,10 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
+  if (request.remoteExpectedRevision) {
+    const selection = attachedSelectionKey({ ...request, remoteExpectedRevision: undefined });
+    return createHash("sha256").update(JSON.stringify([selection, request.remoteExpectedRevision])).digest("hex");
+  }
   if (request.retryOnce || request.coverageFollowups || request.hotspotFollowUp || request.context || request.known || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
     const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, hotspotFollowUp: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
     const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
@@ -316,6 +322,10 @@ export async function prepareConsoleSourceReview(
   }
   const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref, { allowUnrelatedChanges: true }) : undefined;
   if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve a committed diff with unchanged selected files.", 403);
+  const expected = request.remoteExpectedRevision;
+  if (expected && diff && (diff.head !== expected.head || diff.base !== expected.base)) {
+    throw new ConsoleGatewayError("The engine checkout does not match the expected remote source revision.", 403);
+  }
   if (!ready() || options.signal?.aborted) throw notReady();
   const remoteScope = diff?.paths ?? remoteFiles;
   if (remoteScope?.length && shouldBatch(buildInventory(workspacePath, { only: new Set(remoteScope) }), DEFAULT_BATCH_SIZE)) {
@@ -353,6 +363,9 @@ export async function prepareConsoleSourceReview(
     const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
     if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
     throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths);
+  }
+  if (expected && (source?.head !== expected.head || source.base !== expected.base)) {
+    throw new ConsoleGatewayError("The engine checkout does not match the expected remote source revision.", 403);
   }
   const expectedHead = diff?.head ?? head;
   if (source && expectedHead !== undefined && source.head !== expectedHead) {

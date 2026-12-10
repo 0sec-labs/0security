@@ -25,6 +25,7 @@ export const SOURCE_POLICY_HOTSPOT_CAPABILITY = "source-review-policy-hotspot-v1
 export const SOURCE_REVIEW_COVERAGE_CAPABILITY = "source-review-coverage-v1";
 export const SOURCE_REVIEW_RETRY_CAPABILITY = "source-review-retry-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[]; deletedPaths?: readonly string[]; committedDiff?: true; partialPr?: true };
+export const REMOTE_REVISION_CAPABILITY = "source-review-remote-revision-v1";
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const PINNED_PR_DELETIONS_CAPABILITY = "source-review-pinned-pr-deletions-v1";
 export const REMOTE_PR_DELETIONS_CAPABILITY = "source-review-remote-pr-deletions-v1";
@@ -39,7 +40,7 @@ export const SCANNER_LEADS_CAPABILITY = "source-review-scanner-leads-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 export const REMOTE_PARTIAL_PR_CAPABILITY = "source-review-remote-partial-pr-v1";
 type RemoteDiff = { ref: string; pr: boolean };
-interface RemoteWorkspaceSelection { diff?: RemoteDiff; allowPartial?: boolean; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
+interface RemoteWorkspaceSelection { expectedRevision?: { head: string; base?: string }; diff?: RemoteDiff; allowPartial?: boolean; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
 interface SourceRequestOptions { centralPolicyDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: PassContext["engineReportPolicy"]; attachedPolicyEnvelope?: string; signal?: AbortSignal; retryOnce?: boolean; coverageFollowups?: number; hotspotFollowUp?: boolean; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; attachedBatchMember?: boolean; attachedBatchId?: string; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[]; known?: readonly KnownItem[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
@@ -222,6 +223,7 @@ export async function tryAttachedSourceReview(
     ...(known ? [SOURCE_KNOWN_CAPABILITY] : []),
     ...(policies?.length ? [SOURCE_POLICY_CAPABILITY] : []),
     ...(remoteWorkspace?.repositoryContext ? [REPOSITORY_CONTEXT_CAPABILITY] : []),
+    ...(remoteWorkspace?.expectedRevision ? [REMOTE_REVISION_CAPABILITY] : []),
     ...(inferenceCapUsd !== undefined ? [ATTACHED_BATCH_CAP_CAPABILITY] : []),
   ];
   for (const capability of requiredCapabilities) {
@@ -255,7 +257,7 @@ export async function tryAttachedSourceReview(
       const signals = [timeout, ...(watch ? [interrupt.signal] : []), ...(!cancelling && dispatchSignal ? [dispatchSignal] : [])];
       const signal = signals.length === 1 ? timeout : AbortSignal.any(signals);
       if (action === "start") startSent = true;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(centralPolicyDigest ? { centralPolicyDigest } : {}), ...(enginePolicyDigest ? { enginePolicyDigest } : {}), ...(engineReportPolicy ? { engineReportPolicy } : {}), ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), ...(enforceDeadline ? { timeoutMs: Math.min(120_000, remaining) } : {}), ...(retryOnce ? { retryOnce: true } : {}), ...(coverageFollowups ? { coverageFollowups } : {}), ...(hotspotFollowUp ? { hotspotFollowUp: true } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(remoteBatch ? { remoteBatch: true } : {}), ...(attachedBatchMember ? { attachedBatchMember: true } : {}), ...(attachedBatchId ? { attachedBatchId } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(repositoryContext ? { repositoryContext } : {}), ...((remoteBatchPrepass || pinnedPrepass) ? { remotePrepass: true } : {}), ...(inferenceCapUsd !== undefined ? { inferenceCapUsd } : {}), ...(context?.length ? { context } : {}), ...(known ? { known: boundedKnownHints(known) } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteDiff ? { remoteDiff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(centralPolicyDigest ? { centralPolicyDigest } : {}), ...(enginePolicyDigest ? { enginePolicyDigest } : {}), ...(engineReportPolicy ? { engineReportPolicy } : {}), ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), ...(enforceDeadline ? { timeoutMs: Math.min(120_000, remaining) } : {}), ...(retryOnce ? { retryOnce: true } : {}), ...(coverageFollowups ? { coverageFollowups } : {}), ...(hotspotFollowUp ? { hotspotFollowUp: true } : {}), ...(remoteScanners ? { remoteScanners } : {}), ...(engineRules ? { engineRules } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(remoteBatch ? { remoteBatch: true } : {}), ...(attachedBatchMember ? { attachedBatchMember: true } : {}), ...(attachedBatchId ? { attachedBatchId } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(repositoryContext ? { repositoryContext } : {}), ...((remoteBatchPrepass || pinnedPrepass) ? { remotePrepass: true } : {}), ...(inferenceCapUsd !== undefined ? { inferenceCapUsd } : {}), ...(context?.length ? { context } : {}), ...(known ? { known: boundedKnownHints(known) } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.expectedRevision ? { remoteExpectedRevision: remoteWorkspace.expectedRevision } : {}), ...(remoteDiff ? { remoteDiff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -300,9 +302,12 @@ export async function tryAttachedSourceReview(
     } catch { /* An unavailable receipt never authorizes a replacement request. */ }
   }
   const operatorInterrupted = isInterrupted();
-  const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
+  const matchesExactPaths = !selection || (state?.head === selection.head && state.files === selection.paths.length
     && (state.base === undefined ? !(selection.committedDiff || selection.partialPr || selection.deletedPaths) : state.base === selection.base)
     && (state.pathsDigest === undefined ? !(selection.committedDiff || selection.partialPr || selection.deletedPaths) : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
+  const expectedRevision = remoteWorkspace?.expectedRevision;
+  const matchesSelection = matchesExactPaths && (!expectedRevision
+    || (state?.head === expectedRevision.head && state.base === expectedRevision.base));
   const reportId = matchesSelection && state?.state === "complete" ? state.reportId : undefined;
   const report = reportId ? await ctx.deps.loadReport(client, reportId, AbortSignal.timeout(5_000)).catch(error => {
     if (error instanceof ConsoleRequestError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
@@ -328,6 +333,8 @@ export async function tryAttachedSourceReview(
       && JSON.stringify(receipt.prepass.tools) === JSON.stringify(scannerLeads.tools)))
     && (!(remoteWorkspace?.prepass || remoteBatchPrepass || pinnedPrepass) || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
+    && (!remoteWorkspace?.expectedRevision || (receipt.head === remoteWorkspace.expectedRevision.head
+      && receipt.base === remoteWorkspace.expectedRevision.base))
     && (!selection || (matchesSelection && receipt.base === selection.base && receipt.partialPr === selection.partialPr))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)

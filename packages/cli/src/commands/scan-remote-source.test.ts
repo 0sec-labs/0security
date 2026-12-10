@@ -146,6 +146,26 @@ it.each([true, false])("reads the original saved receipt when the live session d
   ]);
 });
 
+it.each([true, false])("checks the expected engine-owned revision before loading the receipt (matching=%s)", async matching => {
+  const head = "a".repeat(40), base = "b".repeat(40);
+  const expectedRevision = { head, base };
+  const request = vi.fn<ConsoleClient["request"]>(async () => ({
+    sourceReview: { version: 1, sessionId: "session", state: "complete", head, base: matching ? base : head,
+      files: 1, opened: 1, reportId: "0548c530-383d-4c4d-9875-000000000001",
+      usage: { costUsd: 0.01, inputTokens: 12, outputTokens: 3 } },
+  }));
+  const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn().mockResolvedValue({
+    scanStatus: "complete", sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+  }) };
+  const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1,
+    { remoteWorkspace: { diff: { ref: "HEAD^", pr: true }, expectedRevision } });
+  expect(request.mock.calls[0]?.[2]).toMatchObject({ remoteWorkspace: true, remoteExpectedRevision: expectedRevision });
+  expect(result?.done.failed).toBe(!matching);
+  expect(result?.costUsd).toBe(matching ? 0.01 : undefined);
+  expect(deps.loadReport).toHaveBeenCalledTimes(matching ? 1 : 0);
+});
+
 it.each(["matching", "wrong base", "missing paths", "wrong paths"] as const)(
   "settles plain diff receipts only when the revision and path selection match (%s)", async mode => {
     const head = "a".repeat(40);

@@ -1083,7 +1083,10 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
     host.options.sourceReviewWorkspace = workspacePath;
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
-    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true })).toMatchObject({ state: "running", head });
+    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true, remoteExpectedRevision: { head: "f".repeat(40) } }))
+      .toMatchObject({ state: "blocked", error: expect.stringContaining("expected remote source revision") });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true, remoteExpectedRevision: { head } })).toMatchObject({ state: "running", head });
     await managed.turn;
     expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", head, opened: 1 });
     expect(fetch).toHaveBeenCalledOnce();
@@ -1266,7 +1269,12 @@ describe("durable server-owned bounded source review", () => {
     writeFileSync(join(workspacePath, "draft.ts"), "export const draft = true;\n");
     const host = jobHost();
     host.options.sourceReviewWorkspace = workspacePath;
-    const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: "HEAD^", pr } };
+    const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: "HEAD^", pr }, remoteExpectedRevision: { head, base } };
+    for (const wrong of [{ head: base, base }, { head, base: head }]) {
+      expect(await startConsoleSourceReview(host, managed, { ...request, remoteExpectedRevision: wrong }))
+        .toMatchObject({ state: "blocked", error: expect.stringContaining("expected remote source revision") });
+    }
+    expect(fetch).not.toHaveBeenCalled();
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
     await managed.turn;
