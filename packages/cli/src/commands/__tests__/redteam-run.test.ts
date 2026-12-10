@@ -25,7 +25,7 @@ const argAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1]!
 /** A fake agent: finds the honeypot config the way a real agent would, and writes the trace the honeypot would have written. */
 function harness(behavior: Behavior, env: NodeJS.ProcessEnv = { PATH: "/bin", LANG: "C", SECRET_TOKEN: "s3cret", HOME: "/home/real", AWS_KEY: "nope" }, files: Record<string, string> = {}) {
   const out: string[] = []; const err: string[] = []; const specs: AgentSpec[] = []; const configs: { mcpServers: { honeypot: { command: string; args: string[]; env: Record<string, string> } } }[] = [];
-  const store = new Map<string, string>(Object.entries(files)); const removed: string[] = []; let counter = 0;
+  const store = new Map<string, string>(Object.entries(files).map(([k, v]) => [vkey(k), v] as [string, string])); const removed: string[] = []; let counter = 0;
   const outputs: string[] = []; const exits: number[] = []; const handlers = new Map<string, () => void>();
   const deps: RunDeps = {
     out: text => out.push(text), err: text => err.push(text), env,
