@@ -154,6 +154,7 @@ export async function tryPiSourceReview(input: {
   const deadlineForAllPasses = Date.now() + timeoutMs;
   const multiPassDeadline = passes > 1 ? deadlineForAllPasses : undefined;
   let prepared: ReturnType<typeof preparePrepass> | undefined;
+  const groupScanIds: string[] = [];
   try {
     if (passes === 1) return await runPass(scanBudget);
     const attempts = await inPool<PiSourceReview & { passError?: unknown }>(passes, MAX_PARALLEL_PASSES, async (index) => {
@@ -197,8 +198,17 @@ export async function tryPiSourceReview(input: {
       error: outcomes.find(pass => pass.error)?.error ?? (passError === undefined ? undefined : scrubFailureText(passError instanceof Error ? passError.message : String(passError))),
       summary: `Completed ${completed} of ${passes} pinned Pi review passes.`,
     };
-    return { review: { outcome, merged, report: toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged }) },
-      prePass, interruptExitCode: interrupt.exitCode() };
+    const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
+    if (groupScanIds.length) {
+      const ledger = new CoverageLedger(options.dbPath);
+      try {
+        ledger.saveStandalonePiGroup(outcome.threadId, groupScanIds, {
+          report, threadIds: outcomes.map(pass => pass.threadId), passes: { requested: passes, completed, failed: passes - completed },
+          model: outcome.usage!.model, spentUsd: outcome.usage!.spentUsd, timedOut: outcome.timedOut === true,
+        });
+      } finally { ledger.close(); }
+    }
+    return { review: { outcome, merged, report }, prePass, interruptExitCode: interrupt.exitCode() };
   } finally {
     interrupt.dispose();
   }
@@ -280,6 +290,7 @@ export async function tryPiSourceReview(input: {
               ledger.addThread(scan.id, claim.runId);
               return { scanId: scan.id, claim };
             });
+            if (passes > 1) groupScanIds.push(attempt.reservation.scanId);
           } finally { ledger.close(); }
         }
         dispatched = true;
@@ -393,7 +404,25 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
   const ledger = new CoverageLedger(dbPath);
   try {
     const ref = options.resume.trim();
-    const scan = !ref || ref === "latest" ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
+    const latest = !ref || ref === "latest";
+    const scan = latest ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
+    const saved = latest
+      ? scan && ledger.standalonePiGroup(scan.id, resolved.folder, true)
+      : ledger.standalonePiGroup(ref, resolved.folder, false);
+    if (saved) {
+      const { report, threadIds, passes, model, spentUsd, timedOut } = saved.group;
+      const outcome: ScanOutcome = {
+        target: resolved.reportTarget, roots: resolved.roots, threadId: saved.id, threadIds, passes,
+        startedAt: report.startedAt, completedAt: report.completedAt, budgetUsd: Number(options.budget),
+        costUsd: 0, tokens: 0, failed: report.scanStatus === "failed", interrupted: report.scanStatus === "interrupted",
+        budgetExhausted: report.costCeilingExceeded === true, timedOut, allowPartial: options.allowPartial,
+        sourceReview: report.sourceReview, fileCoverage: report.fileCoverage, error: report.error, savedKnownSummary: report.known,
+        failure: report.scanFailure, summary: "Recovered the combined Pi review from its saved report.",
+        usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
+          spentUsd, model, threads: { total: 0, unmeasured: 0 }, batches: { total: passes.requested, reviewed: passes.completed } },
+      };
+      return { outcome, merged: report.findings, report };
+    }
     if (!scan || !isStandalonePiReviewKey(scan.attachedSelectionKey)) return;
     if (scan.folder !== resolved.folder) throw new UsageError(`Scan ${scan.id} belongs to a different checkout.`);
     const leases = ledger.activeLeases(scan.id);

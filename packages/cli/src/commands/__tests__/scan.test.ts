@@ -1049,6 +1049,31 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode ?? 0).toBe(allowPartial ? 0 : 3);
   });
 
+  it("recovers the entire local Pi review by latest or report ID without replaying a pass", async () => {
+    const { dir, head, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 15, inputTokens: 12, outputTokens: 3 };
+    });
+    await runScan(dir, options({ dbPath, prepass: "off", skill: "pr-diff-review", diff: base,
+      passes: "2", budget: "0.1" }), f.deps);
+    const original = JSON.parse(String(f.out[0]));
+
+    for (const resume of ["latest", original.threadId]) {
+      await runScan(dir, options({ dbPath, resume, batches: "auto" }), f.deps);
+      expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({
+        status: "complete", costUsd: 0, spentUsd: 0.04, tokens: 0, threadIds: original.threadIds,
+        passes: { requested: 2, completed: 2, failed: 0 }, sourceReview: { runner: "pi", head, base, reviewed: 1 },
+      });
+    }
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("keeps multipass spend incomplete when saving a paid Pi receipt fails", async () => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
@@ -1071,6 +1096,11 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "partial", costUsd: null, costLowerBoundUsd: 0.02,
       passes: { requested: 2, completed: 1, failed: 1 } });
+    expect(process.exitCode).toBe(3);
+    await runScan(dir, options({ dbPath, resume: "latest", batches: "auto" }), f.deps);
+    expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({ status: "partial", costUsd: 0, spentUsd: null,
+      passes: { requested: 2, completed: 1, failed: 1 } });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
     expect(process.exitCode).toBe(3);
   });
 

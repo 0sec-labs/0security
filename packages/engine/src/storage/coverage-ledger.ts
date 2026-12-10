@@ -1,3 +1,4 @@
+import type { ScanReport } from "../shared/scan-report.js";
 import { randomBytes } from "node:crypto";
 import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
@@ -143,6 +144,15 @@ function unitFromRow(row: Row): LedgerUnit {
   return { unitId: String(row["unitId"]), kind: String(row["kind"]), path: String(row["path"]), ...(startLine !== undefined ? { startLine } : {}), ...(name ? { name } : {}), ...(parsed ? { files: parsed } : {}), batch: Number(row["batch"]), status: String(row["status"]) as CoverageStatus, ...(reason ? { reason } : {}), ...(threadId ? { threadId } : {}), updatedAt: String(row["updatedAt"]) };
 }
 
+export interface StandalonePiGroup {
+  report: ScanReport;
+  threadIds: string[];
+  passes: { requested: number; completed: number; failed: number };
+  model: string;
+  spentUsd: number | null;
+  timedOut: boolean;
+}
+
 /** The coverage ledger of batched scans, in the findings database next to the scans it describes. */
 export class CoverageLedger {
   readonly #db: ShimmedDatabase;
@@ -157,6 +167,13 @@ export class CoverageLedger {
       this.#db.exec(COVERAGE_INDEXES_SQL);
       this.#db.exec(COVERAGE_LEASES_SQL);
       this.#db.exec(UNIT_RESULTS_SQL);
+      this.#db.exec(`
+        CREATE TABLE IF NOT EXISTS coverage_pi_groups (id TEXT PRIMARY KEY, reportJson TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS coverage_pi_group_scans (
+          scanId TEXT PRIMARY KEY REFERENCES coverage_scans(id),
+          groupId TEXT NOT NULL REFERENCES coverage_pi_groups(id)
+        );
+      `);
 
       const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
       if (!leaseColumns.includes("attachedReview")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN attachedReview TEXT");
@@ -175,6 +192,23 @@ export class CoverageLedger {
       if (!unitColumns.includes("failureCause")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN failureCause TEXT");
       if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
     });
+  }
+
+  saveStandalonePiGroup(id: string, scanIds: readonly string[], group: StandalonePiGroup): void {
+    this.transaction(() => {
+      this.#db.prepare("INSERT INTO coverage_pi_groups(id, reportJson) VALUES (?, ?)").run(id, JSON.stringify(group));
+      const link = this.#db.prepare("INSERT INTO coverage_pi_group_scans(scanId, groupId) VALUES (?, ?)");
+      for (const scanId of scanIds) link.run(scanId, id);
+    });
+  }
+
+  standalonePiGroup(ref: string, folder: string, byScan: boolean): { id: string; group: StandalonePiGroup } | undefined {
+    const sql = `SELECT g.id, g.reportJson FROM coverage_pi_groups g
+      JOIN coverage_pi_group_scans m ON m.groupId = g.id
+      JOIN coverage_scans s ON s.id = m.scanId
+      WHERE s.folder = ? AND ${byScan ? "s.id" : "g.id"} = ? LIMIT 1`;
+    const row = this.#db.prepare(sql).get(folder, ref) as { id: string; reportJson: string } | undefined;
+    return row && { id: row.id, group: JSON.parse(row.reportJson) as StandalonePiGroup };
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; gitBase?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source"; attachedSessionId?: string; attachedSelectionKey?: string; attachedBatchKey?: string }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
