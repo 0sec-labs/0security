@@ -60,6 +60,7 @@ import { registerEvidenceCommand } from "./evidence.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerEvalCommand } from "./eval.js";
+import { registerPromptsCommand } from "./prompts.js";
 import { registerPolicyCommand } from "./policy.js";
 import { registerAgentBridgeCommand, registerFindingBridgeCommand } from "./agent-bridge.js";
 
@@ -71,6 +72,7 @@ export function registerCommandTree(program: Command): void {
   registerProbeCommand(program);
   registerRedteamCommand(program);
   registerEvalCommand(program);
+  registerPromptsCommand(program);
   // Evidence.
   registerReportsCommand(program);
   registerFindingsCommand(program);

@@ -47,6 +47,7 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "redteam":
       if (second === "setup") return [{ label: "Red team", to: "/redteam" }, { label: "Setup" }];
       return list("Red team", "/redteam", "Run");
+    case "prompts": return second ? [{ label: "Red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Red team", to: "/redteam" }, { label: "Prompts" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;

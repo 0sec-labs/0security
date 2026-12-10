@@ -6,6 +6,7 @@
 import { applyTransform, type TransformStep } from "./transform.js";
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
+import type { ConversationTurn, RecordedCall } from "./assertions/agentic.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
 import { renderTemplate, type EvalsConfig } from "./schema.js";
 import { llmJudge, type LlmJudgeOptions } from "../judge-llm/judge.js";
@@ -17,7 +18,8 @@ import { costFor, type PricingTable, type TokenUsage } from "../runner/usage.js"
 
 export type EvalSendResult =
   /** `usage` and `model` (the model that answered) price the reply when the target reports no `costUsd` itself. */
-  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string }
+  /** `toolCalls` and `turns`, when the target reports them, feed the agent and conversation checks. */
+  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; toolCalls?: RecordedCall[]; turns?: ConversationTurn[] }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
 export interface EvalTargetRun {
@@ -30,6 +32,10 @@ export interface EvalTargetRun {
 
 export interface EvalCell {
   prompt: string;
+  /** The prompt-folder reference the prompt came from (`name`, `name@version` or `name:label`); absent for an inline template. */
+  promptRef?: string;
+  /** The full version hash of that prompt; absent for an inline template. */
+  promptVersion?: string;
   case: string;
   target: string;
   status: AssertionStatus;
@@ -135,13 +141,13 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
 
   const runTask = async ({ target, evalCase, prompt }: (typeof tasks)[number]): Promise<EvalCell | undefined> => {
     const rendered = renderTemplate(prompt.template, evalCase.vars);
-    const base = { prompt: prompt.id, case: evalCase.id, target: target.name };
+    const base = { prompt: prompt.id, case: evalCase.id, target: target.name, ...(prompt.ref && prompt.version ? { promptRef: prompt.ref, promptVersion: prompt.version } : {}) };
     const began = Date.now();
     const cell = await runCell(target, evalCase, prompt, rendered, base);
     if (cell) cell.durationMs = Date.now() - began;
     return cell;
   };
-  const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string }): Promise<EvalCell | undefined> => {
+  const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string; promptRef?: string; promptVersion?: string }): Promise<EvalCell | undefined> => {
     if (rendered.missing.length) return { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
     const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
     if (!got) return undefined;
@@ -161,7 +167,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       replyText = changed.text;
     }
     const assertions: AssertionResult[] = [];
-    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
     const reply = clip(replyText);
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;

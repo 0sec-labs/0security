@@ -339,6 +339,7 @@ export * from "./agentconfig/index.js";
 export * from "./probe/index.js";
 export * from "./findings-events/index.js";
 export * from "./redteam/index.js";
+export * from "./prompts/index.js";
 export { MODEL_FILE_EXTENSIONS, modelScanToSarif, scanModelFile, scanModelPath } from "./modelscan/index.js";
 export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOptions, ModelScanReport, ModelVerdict } from "./modelscan/index.js";
 
