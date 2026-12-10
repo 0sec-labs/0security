@@ -104,10 +104,10 @@ it.each(["\n", "\r\n"])("accepts a split Codex done alias with %j line breaks", 
   expect(network).not.toHaveBeenCalled();
 });
 
-it.each([false, true])("keeps validated relay usage for a failed terminal (operator cancelled=%s)", async cancel => {
+it.each([false, true])("keeps validated Codex relay usage for a failed done alias (operator cancelled=%s)", async cancel => {
   const grant = grants[0]!;
   const abort = new AbortController();
-  const t = transport(grant, () => sse([{ type: "response.failed", response: {
+  const t = transport(grant, () => sse([{ type: "response.done", response: {
     status: "failed", error: { code: "rejected", message: "Provider rejected fixture" },
     usage: { input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: 3 } },
   } }]));

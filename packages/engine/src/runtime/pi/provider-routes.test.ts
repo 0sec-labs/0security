@@ -448,6 +448,19 @@ describe("chatgpt-codex", () => {
     expect(out["pi-ai"]!.tools[0]).toMatchObject({ type: "function", name: "echo", strict: false });
   });
 
+  it("keeps a direct Codex failure and its usage when the backend uses the done alias", async () => {
+    installFetch([() => sse([{ type: "response.done", response: {
+      status: "failed", error: { code: "server_error", message: "Service unavailable" },
+      usage: { input_tokens: 19, output_tokens: 3 },
+    } }])]);
+    const onUsage = vi.fn();
+    const result = await new PiAiRuntime(route.config()).executeNative("SYS", [user("Summarize the fixture.")], [], { onUsage });
+    expect(inference()).toHaveLength(1);
+    expect(result).toMatchObject({ stopReason: "error", error: expect.stringContaining("server_error"),
+      usage: { inputTokens: 19, outputTokens: 3 } });
+    expect(onUsage).toHaveBeenCalledExactlyOnceWith({ inputTokens: 19, outputTokens: 3 });
+  });
+
   it("refreshes an expired access token before the request, rotates the refresh token, and reuses it", async () => {
     for (const impl of implNames) {
       __resetChatGptCodexAuthStateForTests();

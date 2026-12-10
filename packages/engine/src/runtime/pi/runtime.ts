@@ -58,7 +58,7 @@ import { planKeyRoute, sessionHeaders } from "./key-routes.js";
 import { boundedOpenAiChatPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
-import { createUsageObserver, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
+import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
@@ -853,7 +853,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ? planGrantRoute(this.route, authContext) ?? planKeyRoute(this.route, routeContext) ?? planAuthRoute(this.route, authContext)
         : undefined;
       const cyber = this.config.cyberAccessProgram;
-      const planFetch = keyPlan?.baseFetch ?? rawFetch;
+      const upstreamFetch = keyPlan?.baseFetch ?? rawFetch;
+      const planFetch: typeof fetch | undefined = this.route?.zeroProvider === "chatgpt-codex"
+        ? async (input, init) => normalizeCodexSse(await (upstreamFetch ?? modelFetch)(input, init))
+        : upstreamFetch;
       // A program's confirmation is read off the reply stream as it passes; the program itself rides the request body.
       const programFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
       let workbenchRequestId: string | undefined;

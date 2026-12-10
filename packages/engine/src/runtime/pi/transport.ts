@@ -84,38 +84,6 @@ export function guestProxyTransport(proxy: GuestProxy): GrantedProviderTransport
   };
 }
 
-/** The generic Responses SDK needs an explicit completion type for Codex's done alias. */
-function normalizeCodexRelaySse(response: Response): Response {
-  if (!response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) return response;
-  const decoder = new TextDecoder();
-  const encoder = new TextEncoder();
-  let pending = "";
-  const line = (value: string): string => {
-    if (!value.startsWith("data:") || !value.includes('"response.done"')) return value;
-    try {
-      const event = JSON.parse(value.slice(5));
-      const status = event?.response?.status;
-      if (event?.type === "response.done" && (status === "completed" || status === "incomplete")) {
-        return `data: ${JSON.stringify({ ...event, type: `response.${status}` })}${value.endsWith("\r") ? "\r" : ""}`;
-      }
-    } catch { /* Leave unreadable events for the SDK to reject. */ }
-    return value;
-  };
-  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
-      pending = lines.pop() ?? "";
-      if (pending.length > 8 * 1024 * 1024) throw new Error("Codex relay SSE line exceeds response limit");
-      if (lines.length) controller.enqueue(encoder.encode(`${lines.map(line).join("\n")}\n`));
-    },
-    flush(controller) {
-      const tail = pending + decoder.decode();
-      if (tail) controller.enqueue(encoder.encode(line(tail)));
-    },
-  }));
-  return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
-}
-
 /** A fetch that hands the final request body to the transport. It never touches the network itself. */
 export function createRelayFetch(options: { provider: string; model: string; transport: GrantedProviderTransport; blocked?: () => void }): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -124,8 +92,7 @@ export function createRelayFetch(options: { provider: string; model: string; tra
     if (typeof init?.body !== "string") throw new Error("Provider transport request needs a serialized body");
     options.blocked?.();
     init.signal?.throwIfAborted();
-    const response = await options.transport.request({ provider: options.provider, model: options.model, body: init.body }, init.signal ?? undefined);
-    return options.provider === "chatgpt-codex" ? normalizeCodexRelaySse(response) : response;
+    return options.transport.request({ provider: options.provider, model: options.model, body: init.body }, init.signal ?? undefined);
   }) as typeof fetch;
 }
 

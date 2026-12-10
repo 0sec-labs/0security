@@ -34,6 +34,41 @@ export function priceTerminalUsage(model: Model<Api>, usage: NonNullable<UsageOb
 /** The api modules this applies to: the ones whose usage pi would otherwise coerce. */
 export const USAGE_RECEIPT_APIS: ReadonlySet<string> = new Set(["openai-responses", "openai-completions"]);
 
+/** The generic Responses SDK needs an explicit completion type for Codex's done alias. */
+export function normalizeCodexSse(response: Response): Response {
+  if (!response.ok || !response.body || !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")) return response;
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let pending = "";
+  const line = (value: string): string => {
+    if (value.length > 8 * 1024 * 1024) throw new Error("Codex SSE line exceeds response limit");
+    if (!value.startsWith("data:") || !value.includes('"response.done"')) return value;
+    try {
+      const event = JSON.parse(value.slice(5));
+      const status = event?.response?.status;
+      if (event?.type === "response.done" && (status === "completed" || status === "incomplete" || status === "failed")) {
+        return `data: ${JSON.stringify({ ...event, type: `response.${status}` })}${value.endsWith("\r") ? "\r" : ""}`;
+      }
+    } catch { /* Leave unreadable events for the SDK to reject. */ }
+    return value;
+  };
+  const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+      pending = lines.pop() ?? "";
+      if (pending.length > 8 * 1024 * 1024) throw new Error("Codex SSE line exceeds response limit");
+      if (lines.length) controller.enqueue(encoder.encode(`${lines.map(line).join("\n")}\n`));
+    },
+    flush(controller) {
+      const tail = pending + decoder.decode();
+      if (tail) controller.enqueue(encoder.encode(line(tail)));
+    },
+  }));
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
+
 /** One call's observer: `wrap` the dispatching fetch, then read the last terminal receipt of the final attempt. */
 export function createUsageObserver(retainCompaction = false): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
   let observed: UsageObservation | undefined;
