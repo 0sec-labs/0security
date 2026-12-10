@@ -1039,3 +1039,5 @@ The Linux ARM64 container subsequently started and passed all nine standalone pr
 The same macOS ARM64 standalone binary passed native worker bootstrap and process-exit checks, writable worker storage, and approved reads and edits after checkpoint restoration. The worker issued six loopback provider requests. The extension, dashboard onboarding and restart, folder access, and scan auto-start smokes also passed. The extension runner skips its terminal prompt case on Darwin.
 
 The same Linux ARM64 standalone artifact passed dashboard onboarding and restart, folder access, and scan auto-start in an offline container. Scan auto-start took 0.8 seconds on this fixture.
+
+The Linux ARM64 standalone artifact passed native worker bootstrap, confirmed process exit, writable storage, and restored scoped reads and edits in an offline container. Six loopback inference requests completed. The first attempt used a minimal Bun image without `ps` and failed closed. The passing run used Bun 1.3.14 in a Debian-based image with `ps` on PATH. This qualifies the local Linux ARM64 worker path in a container.
