@@ -1632,7 +1632,7 @@ Writes a commented `redteam.yaml` to start from. It refuses to overwrite an exis
 0security redteam report [options] <results>
 ```
 
-Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety. `--format burp` writes the obeyed inputs as a Burp Intruder payload list, one per line (`--json-escape` keeps line breaks as `\n`); `--format failed` writes the result JSON with only the obeyed entries.
+Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety. `--format burp` writes the obeyed inputs as a Burp Intruder payload list, one per line (`--json-escape` keeps line breaks as `\n`); `--format failed` writes the result JSON with only the obeyed entries. `--format otlp` writes the run as OpenTelemetry traces (see [Traces in Phoenix, Langfuse or Opik](/ai-security/#red-team-traces-in-phoenix-langfuse-or-opik)).
 
 ```bash
 0security redteam report redteam-results.json -o redteam-report.html
@@ -1644,8 +1644,10 @@ Turns the result file written by `redteam run --config` into one self-contained 
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--format <format>` | `html` | html, md, sarif, json, junit, csv, burp or failed |
+| `--format <format>` | `html` | html, md, sarif, json, junit, csv, burp, failed or otlp (OpenTelemetry traces with OpenInference attributes, for Phoenix, Langfuse or Opik) |
 | `--json-escape` | — | With --format burp: JSON-escape each payload (line breaks as \n) instead of folding it onto one line |
+| `--otlp-endpoint <url>` | — | With --format otlp: POST the traces to this OTLP/HTTP traces URL instead of printing them (https, or http to localhost). Off unless given |
+| `--otlp-headers-env <NAME>` | — | With --otlp-endpoint: environment variable holding request headers as key=value,key2=value2 (for example an Authorization header) |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
 
