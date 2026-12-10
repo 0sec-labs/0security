@@ -167,6 +167,38 @@ describe("CliNativeRuntime — claude subscription mode", () => {
     expect(spawnMock).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("uses bounded checkpoint context only on a fresh defensive request (enabled=%s)", async replayDefensiveHistory => {
+    const child = () => makeFakeChild({ stdoutLines: [JSON.stringify({ type: "system", subtype: "init", session_id: "saved-session" }),
+      JSON.stringify({ type: "result", result: "answer", stop_reason: "end_turn" })], exitCode: 0 });
+    spawnMock.mockImplementation(() => child());
+    const runtime = new CliNativeRuntime({ type: "claude", timeout: 1000 });
+    const messages: NativeMessage[] = [
+      { role: "user", content: [{ type: "text", text: "Very old context" }] },
+      ...Array.from({ length: 20 }, (): NativeMessage => ({ role: "assistant", content: [{ type: "text", text: "x".repeat(3000) }] })),
+      { role: "assistant", content: [{ type: "tool_use", id: "old-call", name: "ask_operator", input: { question: "Private argument" } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "old-call", content: 'Retained answer "A".' }] },
+      { role: "assistant", content: [{ type: "text", text: "Selection recorded." }], providerRaw: { provider: "openai", hidden: "internal response" } as never },
+      { role: "user", content: [{ type: "text", text: "Which report?" }] },
+    ];
+    await runtime.executeNative("Current policy", messages, [], { replayDefensiveHistory });
+    const first = spawnMock.mock.calls[0]![1] as string[];
+    const prompt = first[first.indexOf("-p") + 1]!;
+    if (replayDefensiveHistory) {
+      expect(prompt).toContain("Earlier messages were omitted");
+      expect(prompt).toContain(JSON.stringify('Retained answer "A".'));
+      expect(prompt).toMatch(/Current user request:\s+Which report\?$/);
+      expect(prompt).not.toMatch(/Very old context|Private argument|old-call|internal response/);
+      expect(Buffer.byteLength(prompt)).toBeLessThan(25 * 1024);
+    } else {
+      expect(prompt).toBe("Which report?");
+    }
+
+    await runtime.executeNative("Current policy", messages, [], { replayDefensiveHistory });
+    const resumed = spawnMock.mock.calls[1]![1] as string[];
+    expect(resumed[resumed.indexOf("--resume") + 1]).toBe("saved-session");
+    expect(resumed[resumed.indexOf("-p") + 1]).toBe("Which report?");
+  });
+
   it("turn 1: spawns claude with -p, --output-format stream-json, and --system-prompt", async () => {
     const sessionId = "session-abc-123";
     spawnMock.mockImplementationOnce(() =>

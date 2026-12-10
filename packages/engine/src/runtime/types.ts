@@ -266,6 +266,8 @@ export interface RetryNotice {
 }
 
 export interface NativeStreamCallbacks {
+  /** Allow a fresh CLI provider process to use bounded conversation history for a defensive planner request. */
+  replayDefensiveHistory?: boolean;
   /** Fired before each backoff wait so a renderer can show "Rate limited, retrying" immediately. */
   onRetry?: (notice: RetryNotice) => void;
   onThinking?: (text: string) => void;

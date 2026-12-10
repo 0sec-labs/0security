@@ -808,7 +808,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         callbacks?.onPlannerTranscript?.(messages, iterations);
         const system = requestSystemPrompt();
         plannerDispatched = true;
-        result = await runtime.executeNative(system, request.messages, tools, streamCallbacks, signal);
+        const plannerCallbacks = defensiveReview && runtime.type === "claude"
+          ? { ...streamCallbacks, replayDefensiveHistory: true } : streamCallbacks;
+        result = await runtime.executeNative(system, request.messages, tools, plannerCallbacks, signal);
       } catch (error) {
         const receipt = plannerReceipt();
         if (plannerDispatched) recordModelUsage("planner", receipt);
