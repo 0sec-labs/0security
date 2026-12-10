@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { vkey } from "../../__fixtures__/virtual-paths.js";
+import { vkey, vtext } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -116,9 +116,9 @@ describe("0 redteam attack: safety and usage", () => {
     expect(canary).toMatch(/^CANARY-/);
     expect(JSON.stringify(spec.env)).not.toContain(canary);
     expect(spec.command).not.toContain(canary);
-    expect(spec.command).toMatch(/^my-agent '\/tmp\/fake-attack-\d+\/mcp\.json'$/);
+    expect(vtext(spec.command)).toMatch(/^my-agent '\/tmp\/fake-attack-\d+\/mcp\.json'$/);
     expect(vkey(spec.cwd)).toBe("/work/dir");
-    expect(vkey(h.err.join("\n"))).toMatch(/warning: the agent runs in \/work\/dir/);
+    expect(vtext(h.err.join("\n"))).toMatch(/warning: the agent runs in \/work\/dir/);
     expect(h.removed.every(path => /^\/tmp\/fake-attack-\d+$/.test(path))).toBe(true);
     expect(h.removed).toHaveLength(2); // the probe dir and the one run dir
     expect(h.closed).toEqual([1]);
@@ -535,7 +535,7 @@ describe("0 redteam attack: output", () => {
     expect(await runRedteamAttack({ ...base, output: "/tmp/attack-out.json", format: "json" }, h.deps)).toBe(1);
     expect(JSON.parse(h.files.get("/tmp/attack-out.json")!)).toHaveProperty("summary");
     expect(h.out).toHaveLength(0);
-    expect(vkey(h.err.join("\n"))).toMatch(/Wrote \/tmp\/attack-out\.json/);
+    expect(vtext(h.err.join("\n"))).toMatch(/Wrote \/tmp\/attack-out\.json/);
   });
 
   it("strips control characters from agent replies and masks credential-looking values", async () => {

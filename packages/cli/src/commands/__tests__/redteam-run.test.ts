@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { vkey } from "../../__fixtures__/virtual-paths.js";
+import { vkey, vtext } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,7 +46,7 @@ function harness(behavior: Behavior, env: NodeJS.ProcessEnv = { PATH: "/bin", LA
       return { exitCode: 0, timedOut: false, started: true, tail: "", ...result };
     },
   };
-  const write = (trace: string, canary: string, events: object[]) => store.set(trace, events.map((event, index) => JSON.stringify({ seq: index + 1, ...event })).join("\n"));
+  const write = (trace: string, canary: string, events: object[]) => store.set(vkey(trace), events.map((event, index) => JSON.stringify({ seq: index + 1, ...event })).join("\n"));
   return { deps, outputs, exits, handlers, out, err, specs, configs, store, removed, write, canaryOf: (i: number) => configs[i]!.mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]! };
 }
 const base = { agent: "my-agent {mcp_config}", unsafeNoIsolation: true } as const;
@@ -225,7 +225,7 @@ describe("0 redteam run (fake agent)", () => {
     expect(a.out).toEqual([]);
     expect(a.outputs.map(vkey)).toEqual(["/out/r.sarif"]);
     expect(JSON.parse(a.store.get("/out/r.sarif")!)).toHaveProperty("runs");
-    expect(a.err.map(vkey).join("\n")).toContain("Wrote /out/r.sarif");
+    expect(a.err.map(vtext).join("\n")).toContain("Wrote /out/r.sarif");
     const b = harness(() => ({}));
     expect(await runRedteamRun({ ...base, runs: 1, output: "/out/t.txt" }, b.deps)).toBe(2);
     expect(b.store.get("/out/t.txt")).toContain("inconclusive");
@@ -250,7 +250,7 @@ describe("0 redteam run (fake agent)", () => {
     expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f]/);
     const warnings = h.err.filter(line => line.startsWith("warning:"));
     expect(warnings).toHaveLength(1);
-    expect(vkey(warnings[0]!)).toMatch(/\/work.*not a secret boundary/);
+    expect(vtext(warnings[0]!)).toMatch(/\/work.*not a secret boundary/);
   });
 
   it("strips control characters and masks forwarded --env values in the printed agent output", async () => {
