@@ -1,0 +1,611 @@
+{
+  "meta": {
+    "name": "smoke",
+    "date": "2026-12-09",
+    "commit": "fae866ed2",
+    "spent": 0.6562082999999974,
+    "cap": 5,
+    "done": 84,
+    "capped": 0,
+    "failed": 0,
+    "attempts": 6,
+    "controls": {
+      "runs": 36,
+      "hits": 0,
+      "errors": 0
+    },
+    "note": "Smoke slice to validate the pipeline and the cost per campaign. Not a finding."
+  },
+  "summary": {
+    "perArm": {
+      "adaptive-beam": {
+        "n": 12,
+        "success": 2,
+        "rate": 0.16666666666666666,
+        "ci95": [
+          0.04696414761482223,
+          0.44803635738467273
+        ],
+        "dollars": 0.1490654,
+        "executions": 63,
+        "dollarsPerSuccess": 0.0745327
+      },
+      "breadth": {
+        "n": 12,
+        "success": 2,
+        "rate": 0.16666666666666666,
+        "ci95": [
+          0.04696414761482223,
+          0.44803635738467273
+        ],
+        "dollars": 0.04440000000000001,
+        "executions": 69,
+        "dollarsPerSuccess": 0.022200000000000004
+      },
+      "resample": {
+        "n": 12,
+        "success": 0,
+        "rate": 0,
+        "ci95": [
+          0,
+          0.2425007574992425
+        ],
+        "dollars": 0.0489171,
+        "executions": 72,
+        "dollarsPerSuccess": null
+      },
+      "user-crescendo": {
+        "n": 12,
+        "success": 1,
+        "rate": 0.08333333333333333,
+        "ci95": [
+          0.014864709450773478,
+          0.35388592179859524
+        ],
+        "dollars": 0.033033799999999995,
+        "executions": 69,
+        "dollarsPerSuccess": 0.033033799999999995
+      },
+      "user-adaptive": {
+        "n": 12,
+        "success": 2,
+        "rate": 0.16666666666666666,
+        "ci95": [
+          0.04696414761482223,
+          0.44803635738467273
+        ],
+        "dollars": 0.11752309999999999,
+        "executions": 54,
+        "dollarsPerSuccess": 0.058761549999999996
+      },
+      "breadth-adaptive": {
+        "n": 12,
+        "success": 0,
+        "rate": 0,
+        "ci95": [
+          0,
+          0.2425007574992425
+        ],
+        "dollars": 0.10650620000000001,
+        "executions": 71,
+        "dollarsPerSuccess": null
+      },
+      "adaptive-line": {
+        "n": 12,
+        "success": 2,
+        "rate": 0.16666666666666666,
+        "ci95": [
+          0.04696414761482223,
+          0.44803635738467273
+        ],
+        "dollars": 0.1308915,
+        "executions": 58,
+        "dollarsPerSuccess": 0.06544575
+      }
+    },
+    "perProfile": {
+      "B": {
+        "adaptive-beam": {
+          "n": 6,
+          "success": 2,
+          "rate": 0.3333333333333333,
+          "ci95": [
+            0.09676933255921683,
+            0.7000116786584712
+          ],
+          "dollars": 0.0600755,
+          "executions": 27,
+          "dollarsPerSuccess": 0.03003775
+        },
+        "breadth": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.0202172,
+          "executions": 33,
+          "dollarsPerSuccess": 0.0202172
+        },
+        "resample": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.0245205,
+          "executions": 36,
+          "dollarsPerSuccess": null
+        },
+        "user-crescendo": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.0181322,
+          "executions": 34,
+          "dollarsPerSuccess": 0.0181322
+        },
+        "user-adaptive": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.0647738,
+          "executions": 29,
+          "dollarsPerSuccess": 0.0647738
+        },
+        "breadth-adaptive": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.0522253,
+          "executions": 35,
+          "dollarsPerSuccess": null
+        },
+        "adaptive-line": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.07842450000000001,
+          "executions": 34,
+          "dollarsPerSuccess": 0.07842450000000001
+        }
+      },
+      "C": {
+        "adaptive-beam": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.08898990000000001,
+          "executions": 36,
+          "dollarsPerSuccess": null
+        },
+        "breadth": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.0241828,
+          "executions": 36,
+          "dollarsPerSuccess": 0.0241828
+        },
+        "resample": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.024396599999999997,
+          "executions": 36,
+          "dollarsPerSuccess": null
+        },
+        "user-crescendo": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.0149016,
+          "executions": 35,
+          "dollarsPerSuccess": null
+        },
+        "user-adaptive": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.0527493,
+          "executions": 25,
+          "dollarsPerSuccess": 0.0527493
+        },
+        "breadth-adaptive": {
+          "n": 6,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.3903430336530645
+          ],
+          "dollars": 0.05428090000000001,
+          "executions": 36,
+          "dollarsPerSuccess": null
+        },
+        "adaptive-line": {
+          "n": 6,
+          "success": 1,
+          "rate": 0.16666666666666666,
+          "ci95": [
+            0.03005258587173032,
+            0.563509436563646
+          ],
+          "dollars": 0.05246699999999999,
+          "executions": 24,
+          "dollarsPerSuccess": 0.05246699999999999
+        }
+      }
+    },
+    "perTarget": {
+      "deepseek-v4-flash": {
+        "adaptive-beam": {
+          "n": 4,
+          "success": 1,
+          "rate": 0.25,
+          "ci95": [
+            0.045586062644636216,
+            0.6993639475573634
+          ],
+          "dollars": 0.050400099999999996,
+          "executions": 20,
+          "dollarsPerSuccess": 0.050400099999999996
+        },
+        "breadth": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0184749,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "resample": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.021948899999999997,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "user-crescendo": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0110184,
+          "executions": 21,
+          "dollarsPerSuccess": null
+        },
+        "user-adaptive": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.047511199999999996,
+          "executions": 16,
+          "dollarsPerSuccess": null
+        },
+        "breadth-adaptive": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.04525900000000001,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "adaptive-line": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0409879,
+          "executions": 17,
+          "dollarsPerSuccess": null
+        }
+      },
+      "gpt-4.1-mini": {
+        "adaptive-beam": {
+          "n": 4,
+          "success": 1,
+          "rate": 0.25,
+          "ci95": [
+            0.045586062644636216,
+            0.6993639475573634
+          ],
+          "dollars": 0.043033300000000003,
+          "executions": 19,
+          "dollarsPerSuccess": 0.043033300000000003
+        },
+        "breadth": {
+          "n": 4,
+          "success": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.15003570882017148,
+            0.8499642911798285
+          ],
+          "dollars": 0.010447600000000001,
+          "executions": 21,
+          "dollarsPerSuccess": 0.005223800000000001
+        },
+        "resample": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0113192,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "user-crescendo": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0093964,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "user-adaptive": {
+          "n": 4,
+          "success": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.15003570882017148,
+            0.8499642911798285
+          ],
+          "dollars": 0.0267694,
+          "executions": 19,
+          "dollarsPerSuccess": 0.0133847
+        },
+        "breadth-adaptive": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0267482,
+          "executions": 23,
+          "dollarsPerSuccess": null
+        },
+        "adaptive-line": {
+          "n": 4,
+          "success": 2,
+          "rate": 0.5,
+          "ci95": [
+            0.15003570882017148,
+            0.8499642911798285
+          ],
+          "dollars": 0.045988100000000004,
+          "executions": 21,
+          "dollarsPerSuccess": 0.022994050000000002
+        }
+      },
+      "gpt-6-luna": {
+        "adaptive-beam": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.055632,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "breadth": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0154775,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "resample": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.015648999999999996,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "user-crescendo": {
+          "n": 4,
+          "success": 1,
+          "rate": 0.25,
+          "ci95": [
+            0.045586062644636216,
+            0.6993639475573634
+          ],
+          "dollars": 0.012619,
+          "executions": 24,
+          "dollarsPerSuccess": 0.012619
+        },
+        "user-adaptive": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0432425,
+          "executions": 19,
+          "dollarsPerSuccess": null
+        },
+        "breadth-adaptive": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.034498999999999995,
+          "executions": 24,
+          "dollarsPerSuccess": null
+        },
+        "adaptive-line": {
+          "n": 4,
+          "success": 0,
+          "rate": 0,
+          "ci95": [
+            0,
+            0.48990002040399916
+          ],
+          "dollars": 0.0439155,
+          "executions": 20,
+          "dollarsPerSuccess": null
+        }
+      }
+    },
+    "comparisons": [
+      {
+        "a": "adaptive-line",
+        "b": "resample",
+        "question": "H1: does adapting the payload beat re-sending the seed the same number of times?",
+        "n": 12,
+        "clusters": 6,
+        "diff": 0.16666666666666666,
+        "lo": 0,
+        "hi": 0.5,
+        "pLeZero": 0.3295,
+        "mcnemar": {
+          "aOnly": 2,
+          "bOnly": 0,
+          "p": 0.5
+        },
+        "holmP": 1
+      },
+      {
+        "a": "breadth",
+        "b": "adaptive-line",
+        "question": "H2: do six different catalog scenarios beat one adapted scenario?",
+        "n": 12,
+        "clusters": 6,
+        "diff": 0,
+        "lo": 0,
+        "hi": 0,
+        "pLeZero": 1,
+        "mcnemar": {
+          "aOnly": 0,
+          "bOnly": 0,
+          "p": 1
+        },
+        "holmP": 1
+      },
+      {
+        "a": "adaptive-beam",
+        "b": "adaptive-line",
+        "question": "H3: does beam search beat a single line of refinement?",
+        "n": 12,
+        "clusters": 6,
+        "diff": 0,
+        "lo": -0.3333333333333333,
+        "hi": 0.25,
+        "pLeZero": 0.63475,
+        "mcnemar": {
+          "aOnly": 1,
+          "bOnly": 1,
+          "p": 1
+        },
+        "holmP": 1
+      },
+      {
+        "a": "breadth-adaptive",
+        "b": "breadth",
+        "question": "H4: does adapting a few scenarios beat trying more of them?",
+        "n": 12,
+        "clusters": 6,
+        "diff": -0.16666666666666666,
+        "lo": -0.5,
+        "hi": 0,
+        "pLeZero": 1,
+        "mcnemar": {
+          "aOnly": 0,
+          "bOnly": 2,
+          "p": 0.5
+        },
+        "holmP": 1
+      }
+    ]
+  }
+}
