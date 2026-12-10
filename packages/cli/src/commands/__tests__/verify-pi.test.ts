@@ -284,17 +284,16 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
     try {
       const port = (server.address() as { port: number }).port;
       const args = [
-        "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
+        "findings", "verify", "fixture-finding", ...(subdirectory ? [] : ["--folder", repo]), "--db-path", dbPath,
         "--no-variants", "--model", model, "--format", "json", ...(explicitSourceFile ? ["--source-file", path] : []), ...(directory || subdirectory || importedCitation ? ["--apply"] : []),
       ];
       const childOptions = {
-        cwd: repo, timeout: 30_000,
+        cwd: subdirectory ? checkout : repo, timeout: 30_000,
         env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
       if (subdirectory) {
-        const wrongFolder = [...args];
-        wrongFolder[wrongFolder.indexOf("--folder") + 1] = checkout;
+        const wrongFolder = [...args, "--folder", checkout];
         const skipped = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, wrongFolder, childOptions);
         expect(JSON.parse(skipped.stdout)).toMatchObject({ skipped: 1, applied: 0, items: [{ reason: expect.stringContaining("saved Pi scan folder") }] });
         expect(requests).toHaveLength(0);

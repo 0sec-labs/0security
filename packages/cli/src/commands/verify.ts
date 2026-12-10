@@ -10,7 +10,7 @@ import { importedSourceCitation } from "./imported-source-citation.js";
  * the code.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
 import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
@@ -450,6 +450,18 @@ function sameVerificationFolder(folder: string, recorded: string): boolean {
   catch { return false; }
 }
 
+function verificationFolder(cwd: string, candidates: readonly VerifyCandidate[]): string {
+  const recorded = candidates[0]?.sourceFolder;
+  if (!recorded || !candidates.every(candidate => candidate.sourceFolder === recorded)) return cwd;
+  try {
+    const source = realpathSync(recorded);
+    const path = relative(realpathSync(cwd), source);
+    return path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path) ? cwd : source;
+  } catch {
+    return cwd;
+  }
+}
+
 async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: VerifyDeps, preset?: { client: ConsoleClient }): Promise<VerifyReport> {
   const concurrency = parseNumber("--concurrency", options.concurrency, n => Number.isInteger(n) && n >= 1 && n <= MAX_VERIFY_CONCURRENCY, `a whole number from 1 to ${MAX_VERIFY_CONCURRENCY}`);
   const total = parseNumber("--budget", options.budget, n => n > 0, "a positive number of USD");
@@ -470,10 +482,11 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     throw new UsageError("Engine receipt recovery requires a valid session ID, an attached engine, and the original finding IDs.");
   }
   if (attached && options.apply) throw new UsageError("Engine verification supports advisory verdicts. Apply requires a local checkout.");
-  const folder = attached ? options.folder! : resolve(options.folder ?? process.cwd());
+  const { run: selected, skipped } = select(deps.loadCandidates(options.dbPath), ids, options);
+  const folder = options.folder !== undefined ? (attached ? options.folder : resolve(options.folder))
+    : options.sourceFile ? process.cwd() : verificationFolder(process.cwd(), selected);
   if (!attached && !deps.exists(folder, ".")) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
 
-  const { run: selected, skipped } = select(deps.loadCandidates(options.dbPath), ids, options);
   let selectedAll = selected;
   if (options.sourceFile !== undefined) {
     if (ids.length !== 1 || options.apply || preset) {
@@ -519,7 +532,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   };
   const localPi = !preset && !attached ? deps.piVerify : undefined;
   const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy || options.sourceFile);
-  if (!options.dryRun && !options.signal?.aborted && groups.length && !localPi && !requirePi && !attached) await getClient();
+  if (!options.dryRun && !options.signal?.aborted && !localPi && !requirePi && !attached
+      && groups.some(group => group.every(candidate => !candidate.sourceFolder))) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
     const policyInput = policies.size ? group.map(candidate => policies.get(candidate.id)!.input) : undefined;
@@ -540,7 +554,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     });
     if (pi) return pi;
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
-    if (requirePi) return { tokens: 0, costUsd: 0, error: options.sourceFile ? "The selected source file could not be pinned for bounded Pi verification." : "The selected provider or reasoning effort requires bounded Pi verification for this source." };
+    if (options.sourceFile || group.some(candidate => candidate.sourceFolder)) {
+      return { tokens: 0, costUsd: 0, error: "The selected source could not be pinned for bounded Pi verification." };
+    }
+    if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
     return runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
 
