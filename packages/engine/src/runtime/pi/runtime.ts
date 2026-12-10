@@ -129,7 +129,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Ordered ZERO_LLM_FALLBACK chain (root runtimes only; forks never get cross-account authority). */
   private fallbackChain: Array<FallbackEntry & { credentials?: ApiProviderConnection }> = [];
   private fallbackIndex = 0;
-  private readonly conversationId = randomUUID();
+  #conversationId: string = randomUUID();
   private reasoningEffort?: string;
   private siwcModelSlugs?: { connection: SiwcConnection; models: Promise<ReadonlySet<string>> };
   private entra?: { env: Readonly<NodeJS.ProcessEnv>; tokens: AzureEntraTokenProvider };
@@ -464,7 +464,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       ...(this.config.serverCompactionTokens !== undefined ? { serverCompactionTokens: Math.max(1000, this.config.serverCompactionTokens) } : {}),
       ...(route.auth?.kind === "codex" ? { codexAuthState: codexAuthState as PrivateWorkerRuntimeBinding["codexAuthState"] } : {}),
       fallbackChain: this.fallbackChain, fallbackIndex: this.fallbackIndex, identity,
-      opencodeConversationId: `ses_${this.conversationId}`, runtimeKind: "pi-ai" as const,
+      opencodeConversationId: `ses_${this.#conversationId}`, runtimeKind: "pi-ai" as const,
       ...(this.accessProgram.lastReceipt ? { accessProgramReceipt: this.accessProgram.lastReceipt } : {}),
     });
   }
@@ -484,7 +484,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       ...(sealed.reasoningEffort ? { reasoningEffort: sealed.reasoningEffort } : {}),
     }, sealed.model);
     const runtime = new PiAiRuntime({ ...sealed.config, ...(sealed.serverCompactionTokens !== undefined ? { serverCompactionTokens: sealed.serverCompactionTokens } : {}), env: sealed.env }, { ...options, route, sealedEnv: true });
-    Object.defineProperty(runtime, "conversationId", { value: sealed.opencodeConversationId.slice(4) });
+    runtime.#conversationId = sealed.opencodeConversationId.slice(4);
     runtime.fallbackChain = sealed.fallbackChain;
     runtime.fallbackIndex = sealed.fallbackIndex;
     runtime.reasoningEffort = sealed.reasoningEffort;
@@ -518,12 +518,12 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (!options?.replaceSelection && (entraChanged || requestRequirementsChanged || candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
       || candidate.resolvedModel() !== this.resolvedModel() || candidate.route?.connWireApi !== this.route?.connWireApi
       || candidate.outputTokenLimit !== this.outputTokenLimit
-      || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
+      || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.#conversationId !== this.#conversationId)) {
       throw new Error("Worker checkpoint does not match the current session connection and model.");
     }
     this.accessProgram.adopt(candidate.accessProgram.lastReceipt, options?.replaceSelection === true);
     if (options?.replaceSelection) {
-      Object.defineProperty(this, "conversationId", { value: candidate.conversationId });
+      this.#conversationId = candidate.#conversationId;
       this.config = candidate.config;
       this.reasoningEffort = candidate.reasoningEffort;
     }
@@ -855,7 +855,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const rawFetch = this.requestOptions.fetch;
       const rawBase = this.route?.rawBaseUrl ?? model.baseUrl;
       const routeContext = this.route && !this.fixedModel ? {
-        env: this.env, system, maxTokens, conversationId: this.conversationId, baseFetch: rawFetch ?? modelFetch,
+        env: this.env, system, maxTokens, conversationId: this.#conversationId, baseFetch: rawFetch ?? modelFetch,
         admit: async (url: URL, init: RequestInit) => {
           if (this.env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1") {
             await checkRequestAdmission({ baseUrl: rawBase, admissionCache: this.admissionCache, signal: call.signal, ...(rawFetch ? { baseFetch: rawFetch } : {}) }, url, init, this.route!.model);
@@ -910,7 +910,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(bedrockChain ? (bedrockToken ? { apiKey: bedrockToken } : {}) : { apiKey }),
         ...(bedrockChain ? { env: awsProviderEnv(this.env, this.route?.baseUrl), ...(bedrockRegion(this.env) ? { region: bedrockRegion(this.env) } : {}) } : {}),
         signal: call.signal,
-        sessionId: this.conversationId,
+        sessionId: this.#conversationId,
         maxTokens,
         // Retry/backoff/failover live in the policy fetch (one budget, our semantics); pi's SDK-level retry is off.
         maxRetries: 0,
@@ -928,7 +928,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(this.route ? { headers: {
           ...this.requestOptions.headers,
           ...(this.route.zeroProvider === "openrouter" ? { "HTTP-Referer": "https://0.security", "X-Title": "0 Security Scanner" } : {}),
-          ...sessionHeaders(this.route, this.conversationId),
+          ...sessionHeaders(this.route, this.#conversationId),
         } } : {}),
         ...(model.reasoning && effort ? { reasoning: effort } : {}),
         ...keyPlan?.options,

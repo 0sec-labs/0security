@@ -73,6 +73,21 @@ describe("isolated child runtimes", () => {
     expect(parent.outputTokenLimit).toBe(1024);
   });
 
+  it("preserves the conversation on restore and only changes it on selection replacement", () => {
+    const config = { type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key" } } as const;
+    const parent = new PiAiRuntime(config);
+    const original = parent.exportPrivateWorkerBinding();
+    const replacement = new PiAiRuntime(config).exportPrivateWorkerBinding();
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(original);
+
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(original.opencodeConversationId);
+    expect(() => restored.applyPrivateWorkerBinding(replacement)).toThrow(/checkpoint does not match/);
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(original.opencodeConversationId);
+    restored.applyPrivateWorkerBinding(replacement, { replaceSelection: true });
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(replacement.opencodeConversationId);
+  });
+
   it.each(["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const)(
     "preserves %s while adopting a private worker checkpoint", key => {
       const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
