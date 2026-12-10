@@ -677,9 +677,9 @@
       "files": [
         "packages/cli/src/commands/eval.ts"
       ],
-      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite or --adaptive-turns). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
-      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far and the oracle verdicts (hit / no-op / miss) decided from the calls recorded in the fake environment. No agent replies, no recorded argument values. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
-      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns; without a key the layer also skips by itself."
+      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite, --adaptive-turns or --adaptive-mode). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
+      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far, the oracle verdicts (hit / no-op / miss) and progress scores decided from the calls recorded in the fake environment, and what the agent did in each attempt: its fake-tool calls (tool names, privilege classes, argument text clipped to 200 characters, at most 12 calls) and the tail of its output (clipped to 600 characters, the run's marker replaced by a placeholder). The agent runs against fake tools only, but its output can include anything it prints. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns or --adaptive-mode; without a key the layer also skips by itself."
     },
     {
       "id": "redteam-attack-brain",
@@ -973,6 +973,19 @@
       "when": "Only when a red team watch with an alert URL finishes a run that fails one of its conditions (regressions, max hit rate, min pass), and the Sentinel's notifications are not quiet. Nothing on a pass.",
       "sent": "One JSON POST: a Slack-style `text` line and the same facts as fields: Sentinel id and name, watch id, config path relative to the project, kind, run ids, pass and hit rates, the count of new failures by category, the failed conditions and the console path of the run report. No attack inputs, replies, evidence or credentials. No redirect is followed; 5 s timeout.",
       "disable": "Leave the alert URL empty, set the Sentinel's notifications to quiet, or turn the watch off."
+    },
+    {
+      "id": "redteam-report-otlp",
+      "class": "operator",
+      "destinations": [
+        "the OTLP/HTTP traces URL you pass to `redteam report --format otlp --otlp-endpoint` (https, plain http only to localhost); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-report.ts"
+      ],
+      "when": "Only when `redteam report` is run with `--format otlp --otlp-endpoint <url>`. Without the flag the traces are printed or written to a file and nothing is sent.",
+      "sent": "One JSON POST in the OTLP/JSON encoding: one trace per test of the result file, with the test input, the target's replies and conversation turns, recorded tool calls and their arguments, judge reasons, verdicts and framework tags. The run's canary and the honeypot secret are replaced by [canary] and [secret]. Headers come only from the environment variable named by `--otlp-headers-env`. No redirect is followed; 15 s timeout.",
+      "disable": "Leave out --otlp-endpoint."
     }
   ],
   "knownHosts": [
