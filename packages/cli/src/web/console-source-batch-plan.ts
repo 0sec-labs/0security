@@ -9,7 +9,7 @@ import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
 import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
-import { isReviewableDeletedPrPath } from "../scan-pinned-pr-diff.js";
+import { canReviewDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
@@ -50,7 +50,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
   const deletedPaths = removed?.paths ?? [];
-  if (deletedPaths.some(path => !isReviewableDeletedPrPath(path))) {
+  if (removed && !await canReviewDeletedPrPaths(workspacePath, removed.base, deletedPaths)) {
     throw new ConsoleGatewayError("The engine could not review every deleted path in the selected scope.", 403);
   }
   const deleted = new Set(deletedPaths);

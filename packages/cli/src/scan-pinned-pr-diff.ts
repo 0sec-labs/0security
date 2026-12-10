@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { basename } from "node:path";
 import { promisify } from "node:util";
-import { isGitHubWorkflowPath, isInventorySourceFile, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
+import { isGitHubWorkflowPath, isIaCYamlPath, isInventorySourceFile, isReviewableIaCYaml, MAX_IAC_YAML_BYTES, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, readPinnedCommitText, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 
 const exec = promisify(execFile);
@@ -14,10 +14,23 @@ export interface PinnedPrDiff {
   files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[]; baseLines?: readonly AddedLineRange[] }[];
 }
 
-export function isReviewableDeletedPrPath(path: string): boolean {
+function isReviewableDeletedPrPath(path: string): boolean {
   // A removed path cannot use head-side inventory. Apply source and directory exclusions here.
-  return isGitHubWorkflowPath(path) || (isInventorySourceFile(basename(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
+  return isGitHubWorkflowPath(path) || ((isInventorySourceFile(basename(path)) || isIaCYamlPath(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
     && path.split("/").every(part => part && !part.startsWith(".") && !/^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)));
+}
+
+function needsDeletedYamlClassification(path: string): boolean {
+  return isIaCYamlPath(path) && !isGitHubWorkflowPath(path);
+}
+
+/** Batch planning admits deleted infrastructure only after classifying the pinned base blobs. */
+export async function canReviewDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<boolean> {
+  if (!paths.every(isReviewableDeletedPrPath)) return false;
+  const yaml = paths.filter(needsDeletedYamlClassification);
+  if (!yaml.length) return true;
+  const files = await readPinnedCommitText(folder, base, yaml, yaml.length * MAX_IAC_YAML_BYTES).catch(() => undefined);
+  return files?.size === yaml.length && yaml.every(path => isReviewableIaCYaml(files.get(path)!));
 }
 
 export async function includeDeletedPrFiles(
@@ -31,7 +44,7 @@ export async function includeDeletedPrFiles(
     || paths.some(path => !removedPaths.has(path) || !isReviewableDeletedPrPath(path))) return source;
   try {
     const removed = await readPinnedCommitText(folder, revision.base, paths, MAX_PINNED_SOURCE_BYTES);
-    if (removed.size !== paths.length) return source;
+    if (removed.size !== paths.length || paths.some(path => needsDeletedYamlClassification(path) && !isReviewableIaCYaml(removed.get(path)!))) return source;
     const files = [...source.files, ...paths.map(path => ({ path, content: removed.get(path)!, baseRevision: revision.base }))];
     return fitsPinnedInferenceSource(files) ? { ...source, files } : source;
   } catch {

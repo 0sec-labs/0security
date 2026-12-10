@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff } from "./scan-pinned-pr-diff.js";
 import { pinScanSource, pinWorktreeSource, worktreeSnapshotMatches } from "./scan-pinned-source.js";
 
 const folders: string[] = [];
@@ -17,6 +18,25 @@ function repo() {
   return { folder, write, commit, git };
 }
 afterEach(() => { while (folders.length) rmSync(folders.pop()!, { recursive: true, force: true }); });
+
+it.each(["Pod", "Secret"])("classifies a deleted Kubernetes %s using pinned base bytes", async kind => {
+  const { folder, write, commit, git } = repo();
+  const path = "workload.yaml";
+  const content = `apiVersion: v1\nkind: ${kind}\nmetadata: { name: fixture }\n`;
+  write(path, content);
+  const base = commit();
+  git("rm", path);
+  const head = commit();
+  const source = { head, base, files: [] };
+  const selected = await includeDeletedPrFiles(folder, base, source);
+  expect(await canReviewDeletedPrPaths(folder, base, [path])).toBe(kind === "Pod");
+  if (kind === "Secret") {
+    expect(selected).toEqual(source);
+  } else {
+    expect(selected.files).toEqual([{ path, content, baseRevision: base }]);
+    expect(await pinPrDiff(folder, selected)).toMatchObject({ base, head, files: [{ path, addedLines: [], baseLines: [[1, 3]] }] });
+  }
+});
 
 describe("pinScanSource", () => {
   it("pins exact head and base and reads only requested committed paths", async () => {

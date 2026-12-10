@@ -17,7 +17,7 @@ import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { includeDeletedPrFiles, isReviewableDeletedPrPath, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
@@ -71,10 +71,11 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   const deletedPaths = diff.paths.filter(path => !selected.has(path));
   if (!deletedPaths.length) return { ...diff, deletedPaths, sizes: undefined };
   if (options.skill !== "pr-diff-review" || options.matchers || options.repoMatchers
-    || options.batches === "off" || deletedPaths.some(path => !isReviewableDeletedPrPath(path))) return;
+    || options.batches === "off") return;
   const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
   const removedPaths = new Set(removed?.paths);
-  if (removed?.head !== diff.head || removed.base !== diff.base || deletedPaths.some(path => !removedPaths.has(path))) return;
+  if (removed?.head !== diff.head || removed.base !== diff.base || deletedPaths.some(path => !removedPaths.has(path))
+    || !await canReviewDeletedPrPaths(folder, diff.base, deletedPaths)) return;
   const sizes = await Promise.all([
     pinnedCommitFileSizes(folder, diff.head, selected), pinnedCommitFileSizes(folder, diff.base, new Set(deletedPaths)),
   ]).then(parts => new Map(parts.flatMap(part => [...part]))).catch(() => undefined);

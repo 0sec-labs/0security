@@ -994,9 +994,17 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("plans and preflights engine-owned deleted source (mixed %s)", async mixed => {
-    const { managed, fetch, workspacePath, git, head: base } = fixture();
-    git("rm", "review.ts");
+  it.each(["single", "mixed", "infrastructure"])("plans and preflights engine-owned deleted source (%s)", async mode => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    const mixed = mode === "mixed";
+    const path = mode === "infrastructure" ? "deployment.yaml" : "review.ts";
+    if (mode === "infrastructure") {
+      writeFileSync(join(workspacePath, path), "apiVersion: v1\nkind: Pod\nmetadata: { name: fixture }\n");
+      git("add", path);
+      git("commit", "-m", "add deployment");
+    }
+    const base = git("rev-parse", "HEAD");
+    git("rm", path);
     if (mixed) {
       writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
       git("add", "added.ts");
@@ -1008,15 +1016,15 @@ describe("durable server-owned bounded source review", () => {
     await expect(planConsoleSourceBatches(managed, request, options)).rejects.toMatchObject({ statusCode: 403 });
     const selection = { ...request, diff: { ...request.diff, includeDeletions: true } };
     const plan = await planConsoleSourceBatches(managed, selection, options);
-    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: ["review.ts"] });
+    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: [path] });
     if (plan.mode !== "batched") throw new Error("Missing batch plan");
     expect(plan.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
-      .toEqual(mixed ? ["added.ts", "review.ts"] : ["review.ts"]);
+      .toEqual(mixed ? ["added.ts", path] : [path]);
     await expect(preflightConsoleSourceReview(managed, {
-      version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: ["review.ts"], deletedPaths: ["review.ts"],
+      version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: [path], deletedPaths: [path],
     }, options)).resolves.toMatchObject({ head, base, files: 1 });
     expect(fetch).not.toHaveBeenCalled();
-    if (!mixed) {
+    if (mode === "single") {
       fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":2}]'));
       const triage = await scoreConsoleSourceBatches(managed, { selection, head, base, budgetUsd: 0.03, min: 0, skipHighRisk: false }, options);
       expect(triage).toMatchObject({ ok: true, calls: 1, decisions: [{ score: 2, skipped: false }] });
