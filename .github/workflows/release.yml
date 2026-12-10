@@ -53,6 +53,8 @@ on:
       - "packages/cli/src/commands/fix-*.ts"
       - "packages/cli/src/commands/review-source-paths.ts"
       - "packages/cli/src/commands/imported-source-citation.ts"
+      - "packages/cli/src/commands/recorded-pi-source.ts"
+      - "packages/cli/src/commands/verify.ts"
       - "packages/cli/src/web/console-source-verification.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
       - "packages/cli/src/commands/scan-remote-batch-run.ts"

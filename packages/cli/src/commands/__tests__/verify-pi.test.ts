@@ -224,7 +224,10 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
     const setting = apache ? "Options -Indexes" : "export const retentionDays = 20;";
     writeFileSync(join(repo, path), padding + setting + "\n");
     if (!directory) {
-      if (subdirectory) writeFileSync(join(checkout, "outside.ts"), "// SIBLING_FIXTURE\n");
+      if (subdirectory) {
+        writeFileSync(join(checkout, "outside.ts"), "// SIBLING_FIXTURE\n");
+        writeFileSync(join(checkout, path), "// ROOT_COLLISION\n");
+      }
       git("add", subdirectory ? "." : path);
       git("commit", "-qm", "Settings");
       if (subdirectory) writeFileSync(join(checkout, "outside.ts"), "// DIRTY_SIBLING_FIXTURE\n");
@@ -245,7 +248,9 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         evidence: { request: githubCitation ? path : historicalSarif ? citation : "", response: "",
           ...(githubCitation ? { analysis: "Imported from GitHub Code Scanning (fixture)." } : {}) },
       });
-      db.completeScan("fixture-scan", { totalAttacks: 0, ...(importedCitation ? { ciImport: { source: githubCitation ? "github-alerts" : "sarif" } } : {}) });
+      db.completeScan("fixture-scan", { totalAttacks: 0, ...(subdirectory ? {
+        source: "pi-committed-review", folder: repo, originalReport: { sourceReview: { runner: "pi", head: git("rev-parse", "HEAD"), worktreeDigest: "a".repeat(64) } },
+      } : {}), ...(importedCitation ? { ciImport: { source: githubCitation ? "github-alerts" : "sarif" } } : {}) });
     } finally { db.close(); }
 
     const model = "gpt-4o-mini";
@@ -287,6 +292,13 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         env: { PATH: process.env.PATH, HOME: root, USERPROFILE: root, SystemRoot: process.env.SystemRoot, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
+      if (subdirectory) {
+        const wrongFolder = [...args];
+        wrongFolder[wrongFolder.indexOf("--folder") + 1] = checkout;
+        const skipped = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, wrongFolder, childOptions);
+        expect(JSON.parse(skipped.stdout)).toMatchObject({ skipped: 1, applied: 0, items: [{ reason: expect.stringContaining("saved Pi scan folder") }] });
+        expect(requests).toHaveLength(0);
+      }
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" }] });
       if (directory || subdirectory || importedCitation) expect(JSON.parse(stdout).applied).toBe(0);

@@ -1,3 +1,4 @@
+import { recordedPiSourceReview } from "./recorded-pi-source.js";
 import { importedSourceCitation } from "./imported-source-citation.js";
 /**
  * `0 findings verify`: a second look at findings, one fresh thread each (or a few findings in one file).
@@ -47,7 +48,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
   scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
-  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true;
+  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true; sourceFolder?: string;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
   live?: FindingLiveVerification;
@@ -146,12 +147,17 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
     if (!existsSync(path)) continue;
     const ledgerOf = ledgerScanOfThreads(path);
     const db = new osecDB(path);
+    const scanSummaries = new Map<string, string | null>();
     try {
       for (const row of db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>) {
         const id = String(row.id);
         const recorded = db.getFindingReviewFields(id).reviewAnnotation;
-        const annotation = recorded ?? (typeof row.scanId === "string"
-          ? importedSourceCitation(db.getScan(row.scanId)?.summary, row.evidenceRequest, row.evidenceAnalysis) : undefined);
+        if (typeof row.scanId === "string" && !scanSummaries.has(row.scanId)) {
+          scanSummaries.set(row.scanId, db.getScan(row.scanId)?.summary ?? null);
+        }
+        const scanSummary = typeof row.scanId === "string" ? scanSummaries.get(row.scanId) : undefined;
+        const annotation = recorded ?? importedSourceCitation(scanSummary, row.evidenceRequest, row.evidenceAnalysis);
+        const source = recordedPiSourceReview(scanSummary);
         let impact: string | undefined;
         try { impact = row.impactAssessment ? attackerImpactSentence({ impactAssessment: JSON.parse(String(row.impactAssessment)), category: String(row.category) }) : undefined; } catch { /* unreadable assessment: no impact text */ }
         const verification = db.getFindingModelVerification(id);
@@ -163,6 +169,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
           triage: String(row.triageStatus ?? "new"), timestamp: Number(row.timestamp ?? 0),
           ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...("endLine" in annotation && typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
           ...(!recorded && annotation ? { recoveredImportCitation: true as const } : {}),
+          ...(source?.relativePaths && source.folder ? { sourceFolder: source.folder } : {}),
           ...(impact ? { impact } : {}),
           ...(verification ? { verification } : {}),
           ...(rootCause ? { rootCause } : {}),
@@ -437,6 +444,12 @@ export async function runVerify(ids: string[], options: VerifyOptions, deps: Ver
   return report;
 }
 
+function sameVerificationFolder(folder: string, recorded: string): boolean {
+  if (folder === recorded) return true;
+  try { return realpathSync(folder) === realpathSync(recorded); }
+  catch { return false; }
+}
+
 async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: VerifyDeps, preset?: { client: ConsoleClient }): Promise<VerifyReport> {
   const concurrency = parseNumber("--concurrency", options.concurrency, n => Number.isInteger(n) && n >= 1 && n <= MAX_VERIFY_CONCURRENCY, `a whole number from 1 to ${MAX_VERIFY_CONCURRENCY}`);
   const total = parseNumber("--budget", options.budget, n => n > 0, "a positive number of USD");
@@ -480,6 +493,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const base = (c: VerifyCandidate) => ({ finding: c.id, title: c.title, severity: c.severity });
   const queue: VerifyCandidate[] = [];
   for (const c of selectedAll) {
+    if (!attached && !options.sourceFile && c.sourceFolder && !sameVerificationFolder(folder, c.sourceFolder)) {
+      items.set(c.id, { ...base(c), result: "skipped", reason: "This finding uses paths relative to its saved Pi scan folder. Pass that directory with --folder." });
+      continue;
+    }
     if (!attached && c.path && !deps.exists(folder, c.path)) { items.set(c.id, { ...base(c), result: "skipped", reason: `${c.path} is not in ${folder}; pass the scanned folder with --folder` }); continue; }
     if (queue.length >= limit) { items.set(c.id, { ...base(c), result: "skipped", reason: "beyond --limit; the next run continues here" }); continue; }
     queue.push(c);
