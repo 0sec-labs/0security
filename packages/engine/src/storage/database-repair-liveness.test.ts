@@ -8,14 +8,17 @@ import { backupCorruptDatabase } from "./database-lifecycle.js";
 import { listLiveDatabaseOwners, processStartTime } from "./database-ownership.js";
 
 const pkgDir = resolve(import.meta.dirname, "../..");
-const tsx = resolve(pkgDir, "node_modules/.bin/tsx");
+// node + the tsx CLI: node_modules/.bin/tsx is a .cmd shim on Windows, which spawn cannot start without a shell.
+const tsx = process.execPath;
+const tsxCli = resolve(pkgDir, "node_modules/tsx/dist/cli.mjs");
+const winEnv = (home: string): Record<string, string> => ({ USERPROFILE: home, ...(process.env["SystemRoot"] ? { SystemRoot: process.env["SystemRoot"] } : {}) });
 const fixture = resolve(import.meta.dirname, "__fixtures__/database-owner-child.ts");
 const esrch = () => { throw Object.assign(new Error("gone"), { code: "ESRCH" }); };
 
 type Owner = { child: ChildProcess; pid: number };
 const children: ChildProcess[] = [];
 function startChild(db: string, mode: "idle" | "txn", home: string): Promise<Owner> {
-  const child = spawn(tsx, [fixture, db, mode], { env: { PATH: process.env["PATH"] ?? "", HOME: home }, cwd: pkgDir });
+  const child = spawn(tsx, [tsxCli, fixture, db, mode], { env: { PATH: process.env["PATH"] ?? "", HOME: home, ...winEnv(home) }, cwd: pkgDir });
   children.push(child);
   return new Promise((ok, bad) => {
     let err = "";

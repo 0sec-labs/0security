@@ -6,7 +6,8 @@ import { snapshotSmolvmWorkspace, exportSmolvmWorkbenchArtifacts } from "./smolv
 const roots: string[] = [];
 async function fixture() { const root = await realpath(await mkdtemp("/tmp/0-workspace-test-")); roots.push(root); const source = join(root, "source"); await mkdir(source, { mode: 0o700 }); return { root, source }; }
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
-describe("controller source snapshots", () => {
+// SmolVM workbenches run on Linux and macOS only, and the snapshot demands POSIX private modes (0700, owner uid), so there is nothing to snapshot on Windows.
+describe.skipIf(process.platform === "win32")("controller source snapshots", () => {
   it("allows guest mutations only on a copied workspace and exports independent evidence", async () => {
     const { root, source } = await fixture();
     await writeFile(join(source, "target.ts"), "original");

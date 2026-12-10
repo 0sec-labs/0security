@@ -1448,7 +1448,8 @@ describe("ToolExecutor", () => {
       expect(elapsed).toBeLessThan(8_000);
     }, 15_000);
 
-    it("reaps a forked grandchild that holds the stdout pipe", async () => {
+    // python3 is not a given on Windows runners, and the SIGTERM-ignoring grandchild is a POSIX signal case.
+    it.skipIf(process.platform === "win32")("reaps a forked grandchild that holds the stdout pipe", async () => {
       // Reproduces the original bug shape: a python subprocess that ignores
       // SIGTERM on the parent shell would keep stdout open and wedge
       // execSync. With the new spawn-detached + process-group kill, the

@@ -102,7 +102,8 @@ describe("commandChatDriver close", () => {
     await driver.close?.();
     expect(isAlive(pid)).toBe(false);
   });
-  it("kills the whole group, including a grandchild that a shell wrapper started and that ignores SIGTERM", async () => {
+  // Skipped on Windows: it relies on POSIX process groups and SIGTERM being ignored.
+  it.skipIf(process.platform === "win32")("kills the whole group, including a grandchild that a shell wrapper started and that ignores SIGTERM", async () => {
     const dir = await mkdtemp(join(tmpdir(), "attacker-driver-"));
     const pidFile = join(dir, "grandchild.pid");
     const script = `trap '' TERM; sleep 60 & echo $! > "$0"; while read l; do echo '{"type":"reply","text":"ok"}'; done`;

@@ -20,7 +20,7 @@ describe("sealed approvals (defence in depth)", () => {
   it("writes a 0600 key and verifies seals on read", async () => {
     const { home, svc } = await installed();
     const key = join(home, ".0", "extensions", ".seal-key");
-    expect(statSync(key).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(key).mode & 0o777).toBe(0o600);
     expect(svc.list().rows.find(r => r.name === "demo")).toMatchObject({ status: "enabled" });
   });
   it("an edited approval is treated as unapproved and not loaded", async () => {

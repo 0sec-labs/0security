@@ -48,7 +48,8 @@ const binary = findBinary();
 const inCi = Boolean(process.env["CI"]);
 
 describe("Java code index through the real foxguard binary", () => {
-  if (!binary && inCi) {
+  // The Windows CI job does not build the Rust foxguard binary, so it skips this suite instead of demanding one.
+  if (!binary && inCi && process.platform !== "win32") {
     it("has a foxguard binary with `graph` in CI", () => { throw new Error("no foxguard binary with `graph` (schema version 1) found on PATH or in target/"); });
     return;
   }

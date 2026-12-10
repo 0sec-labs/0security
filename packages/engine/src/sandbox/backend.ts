@@ -61,7 +61,9 @@ const defaultHost = (env: Readonly<Record<string, string | undefined>>): DetectH
 });
 
 export function whichIn(name: string, pathEnv: string, exists: (f: string) => boolean = f => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch { return false; } }): string | null {
-  for (const dir of pathEnv.split(path.delimiter)) { if (!dir || !path.isAbsolute(dir)) continue; const f = path.join(dir, name); if (exists(f)) return f; }
+  // Windows starts `node` as node.exe: try the PATHEXT extensions first, then the bare name.
+  const exts = process.platform === "win32" ? [...(process.env["PATHEXT"] ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean), ""] : [""];
+  for (const dir of pathEnv.split(path.delimiter)) { if (!dir || !path.isAbsolute(dir)) continue; for (const ext of exts) { const f = path.join(dir, name + ext); if (exists(f)) return f; } }
   return null;
 }
 

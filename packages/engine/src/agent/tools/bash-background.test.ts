@@ -9,7 +9,8 @@ const pids: number[] = [];
 afterEach(() => { for (const pid of pids.splice(0)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } });
 
 describe("bash background processes", () => {
-  it("returns at once for a nohup, redirected process that then survives the call and can be killed", async () => {
+  // Skipped on Windows: nohup and POSIX process groups do not exist there.
+  it.skipIf(process.platform === "win32")("returns at once for a nohup, redirected process that then survives the call and can be killed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "0-bg-"));
     const log = join(dir, "x.log");
     try {

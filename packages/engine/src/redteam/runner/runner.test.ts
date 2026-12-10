@@ -228,8 +228,8 @@ describe("cache", () => {
     cache.set(key, { reply: "hi there" });
     expect(cache.get(key)).toEqual({ reply: "hi there" });
     const file = join(dir, `${key}.json`);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8"))).sort()).toEqual(["createdAt", "reply", "v"]);
     now += 1001;
     expect(cache.get(key)).toBeUndefined();

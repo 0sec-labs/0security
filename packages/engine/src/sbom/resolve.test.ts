@@ -110,7 +110,8 @@ const project = (files: Record<string, string>): string => {
   return dir;
 };
 
-describe("resolveJvmDependencies with fake tools", () => {
+// Skipped on Windows: the fake mvn and gradle are POSIX shell scripts on PATH, and Windows only starts .exe files from PATH without a shell.
+describe.skipIf(process.platform === "win32")("resolveJvmDependencies with fake tools", () => {
   it("runs mvn with an argument array and a filtered environment, and parses the tree", async () => {
     const { bin, log } = fakeTools();
     const dir = project({ "pom.xml": "<project/>" });
