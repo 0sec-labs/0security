@@ -1,0 +1,8 @@
+# The Foxguard scanner release that 0 ships next to the CLI.
+#
+# `tag none` means no foxguard release is pinned yet: release.yml then builds Foxguard from
+# packages/foxguard, as it always did. Once a `foxguard-release.yml` run has published a release,
+# replace the line below with `tag foxguard-vX.Y.Z` and add one `sha256 <hex> <asset>` line per asset,
+# copied from that release's checksums.txt. scripts/fetch-foxguard.sh refuses any download whose
+# SHA-256 differs from these lines, so a changed or re-uploaded release asset cannot reach a build.
+tag none
