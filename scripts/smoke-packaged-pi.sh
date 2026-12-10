@@ -8,6 +8,11 @@ export ZERO_SCAN_RELEASE_CLI="$binary"
 export ZERO_FIX_REHEARSAL_CLI="$binary"
 export ZERO_VERIFY_RELEASE_CLI="$binary"
 
+# Exercise Azure identity fixtures on every release runner without cloud credentials.
+pnpm --filter @0/engine exec vitest run \
+  src/runtime/providers/azure-entra.test.ts \
+  src/runtime/pi/provider-routes.test.ts
+
 cases='through the (release|packaged) CLI'
 platform="$(node -p 'process.platform')"
 if [[ "$platform" == win32 ]]; then
