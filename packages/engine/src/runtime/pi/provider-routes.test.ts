@@ -713,12 +713,16 @@ it.each([true, false])("settles Azure DeepSeek SSE usage only at the terminator 
     { ...chunk, choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } },
     ...(terminated ? ["[DONE]"] : []),
   ])]);
-  const runtime = new PiAiRuntime(route.config({ model: "DeepSeek-V4-Pro" }, { AZURE_OPENAI_BASE_URL: baseUrl }));
+  const runtime = new PiAiRuntime(route.config({ model: "DeepSeek-V4-Pro" }, {
+    AZURE_OPENAI_BASE_URL: baseUrl, ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24",
+  }));
   const result = await runtime.executeNative("", [user("fixture")], []);
   expect(result).toMatchObject({ content: [{ type: "text", text: "streamed" }] });
   expect(result.usage).toEqual(terminated ? { inputTokens: 12, outputTokens: 5 } : undefined);
   expect(inference()).toHaveLength(1);
-  expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true } } });
+  expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true }, max_tokens: 24 } });
+  expect(inference()[0]?.body).not.toHaveProperty("max_completion_tokens");
+  expect(inference()[0]?.body).not.toHaveProperty("max_output_tokens");
   expect(inference()[0]?.headers.get("api-key")).toBe("az-key");
 });
 
