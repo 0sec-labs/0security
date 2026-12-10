@@ -128,6 +128,24 @@ export function boundedOpenAiChatPayload(payload: unknown, maxTokens: number) {
   return { ...boundedChatPayload(payload, maxTokens, "max_completion_tokens"), stream_options: { include_usage: true } };
 }
 
+/** Reapply the cap after the Gemini SDK merges per-request HTTP body options. */
+export function boundedGoogleFetch(fetchImpl: typeof fetch, maxTokens: number): typeof fetch {
+  return async (input, init) => {
+    if (init?.method?.toUpperCase() !== "POST") return fetchImpl(input, init);
+    if (typeof init.body !== "string") throw new Error("Invalid bounded Gemini request body.");
+    const payload: unknown = JSON.parse(init.body);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Gemini request.");
+    const { generationConfig, generation_config: _alternateConfig, ...fields } = payload as Record<string, unknown>;
+    if (generationConfig !== undefined && (!generationConfig || typeof generationConfig !== "object" || Array.isArray(generationConfig))) {
+      throw new Error("Invalid bounded Gemini generation configuration.");
+    }
+    const { max_output_tokens: _alternateCap, ...config } = (generationConfig ?? {}) as Record<string, unknown>;
+    const headers = new Headers(init.headers);
+    headers.delete("content-length");
+    return fetchImpl(input, { ...init, headers, body: JSON.stringify({ ...fields, generationConfig: { ...config, maxOutputTokens: maxTokens } }) });
+  };
+}
+
 /** The plan for a relayed route; undefined for any other route. */
 export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePlan | undefined {
   const auth = route.auth;

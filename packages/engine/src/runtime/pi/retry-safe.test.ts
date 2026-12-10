@@ -65,6 +65,26 @@ it.each([undefined, 4096])("preserves the reserved cap on a bounded Chat Complet
   expect(body).not.toHaveProperty("max_output_tokens");
 });
 
+it.each(["omit", "raise", "extra body"] as const)("preserves the reserved Gemini cap after a request adapter changes %s", async mode => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(
+    'data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":2}}\n\n',
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+  const runtime = new PiAiRuntime({ type: "api", provider: "google", apiKey: "fixture-only", model: "gemini-2.5-flash", timeout: 1000, env: {
+    ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch, onPayload: payload => {
+    const body = payload as { config?: Record<string, unknown> };
+    return { ...body, config: {
+      ...body.config, maxOutputTokens: mode === "omit" ? undefined : 4096, temperature: 0.2,
+      ...(mode === "extra body" ? { httpOptions: { extraBody: { generationConfig: { maxOutputTokens: 8192, topP: 0.9 } } } } : {}),
+    } };
+  } } });
+  expect(await run(runtime)).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } });
+  expect(fetch).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(body.generationConfig).toMatchObject({ maxOutputTokens: 24, temperature: 0.2, ...(mode === "extra body" ? { topP: 0.9 } : {}) });
+});
+
 it.each([undefined, 4096])("keeps a bounded Anthropic request's final output cap (adapter cap %s)", async adapterCap => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("fixture", { status: 400 }));
   const rt = new PiAiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-5", timeout: 1000, env: {
