@@ -535,14 +535,22 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("admits the qualified Azure Chat deployment and refuses a model switch outside that qualification", async () => {
+  it.each([
+    ["key", "https://fixture.services.ai.azure.com/openai/v1", true],
+    ["entra", "https://fixture.cognitiveservices.azure.com/openai/v1", true],
+    ["entra", "https://fixture.services.ai.azure.com/openai/v1", false],
+  ] as const)("checks Azure Chat source review for %s at %s", async (auth, baseUrl, qualified) => {
     const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: "DeepSeek-V4-Pro", timeout: 1000,
-      env: { AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_BASE_URL: "https://fixture.services.ai.azure.com/openai/v1",
-        AZURE_OPENAI_WIRE_API: "chat_completions", AZURE_OPENAI_AUTH: "key", ZERO_LLM_FALLBACK: "" } });
+      env: { ...(auth === "key" ? { AZURE_OPENAI_API_KEY: "fixture-azure-key" } : {}), AZURE_OPENAI_BASE_URL: baseUrl,
+        AZURE_OPENAI_WIRE_API: "chat_completions", AZURE_OPENAI_AUTH: auth, ZERO_LLM_FALLBACK: "" } });
     const { managed, request, fetch } = fixture({ runtime });
-    await expect(preflightConsoleSourceReview(managed, request)).resolves.toMatchObject({
-      model: "DeepSeek-V4-Pro", maximumCostUsd: expect.any(Number),
-    });
+    const result = preflightConsoleSourceReview(managed, request);
+    if (!qualified) {
+      await expect(result).rejects.toMatchObject({ statusCode: 409 });
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    await expect(result).resolves.toMatchObject({ model: "DeepSeek-V4-Pro", maximumCostUsd: expect.any(Number) });
     const bounded = boundedConsoleSourceRuntime(runtime, undefined, 72);
     expect(bounded.resolvedWireApi()).toBe("chat_completions");
     expect(bounded.outputTokenLimit).toBe(72);

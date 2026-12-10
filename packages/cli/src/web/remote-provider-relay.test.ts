@@ -304,7 +304,8 @@ describe("remote execution / local provider relay", () => {
     const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" }); brokers.push(broker);
     const grant = broker.create({ epoch: "epoch-1", provider: "chatgpt-codex", models: ["gpt-6.1-sol"], model: "gpt-6.1-sol" });
     const home = mkdtempSync(join(tmpdir(), "0-relay-gateway-"));
-    const gateway = new ConsoleGateway({ homeDir: home, remoteProviderRelays: broker, createSession: input => createConsoleSession({ ...input, runtime: broker.runtime(grant.id, input.scanId) }) });
+    const dbPath = join(home, "relay.sqlite");
+    const gateway = new ConsoleGateway({ homeDir: home, dbPath, remoteProviderRelays: broker, createSession: input => createConsoleSession({ ...input, runtime: broker.runtime(grant.id, input.scanId) }) });
     try {
       const session = gateway.create({ modelSource: { kind: "local", grantId: grant.id } });
       expect(session.runtime).toMatchObject({ providerId: "chatgpt-codex", model: "gpt-6.1-sol", modelSource: "local", configured: true });
@@ -319,7 +320,7 @@ describe("remote execution / local provider relay", () => {
       expect(JSON.stringify(retained)).not.toContain(grant.id);
       await gateway.closeAll();
       const createHostSession = vi.fn(() => { throw new Error("Must not fall back to remote credentials"); });
-      const restarted = new ConsoleGateway({ homeDir: home, remoteProviderRelays: broker, createSession: createHostSession });
+      const restarted = new ConsoleGateway({ homeDir: home, dbPath, remoteProviderRelays: broker, createSession: createHostSession });
       try {
         const resumed = await restarted.resume(saved.id);
         expect(resumed.runtime).toMatchObject({ modelSource: "local", configured: false });

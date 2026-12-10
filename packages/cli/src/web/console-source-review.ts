@@ -1,5 +1,5 @@
 import { applyEngineSourcePolicy, attachedSourceBatchKey } from "./console-source-central-policy.js";
-import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
+import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedAzureEntraChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
 import { attachedBatchId, attachedPolicyEnvelopeSchema, engineReportPolicy, engineRulesDigest } from "../remote-batch-plan.js";
@@ -207,7 +207,7 @@ type SourceReviewBinding = ReturnType<NonNullable<ManagedSession["runtime"]>["ex
 
 function isQualifiedSourceReviewRoute(binding: SourceReviewBinding): boolean {
   return isCanonicalResponsesRoute(binding.provider, binding) || isQualifiedAzureChatRoute(binding)
-    || isQualifiedOpenAiChatRoute(binding)
+    || isQualifiedAzureEntraChatRoute(binding) || isQualifiedOpenAiChatRoute(binding)
     || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages"
       && binding.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com");
 }
