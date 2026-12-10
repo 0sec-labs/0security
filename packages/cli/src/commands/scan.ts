@@ -378,6 +378,9 @@ function threadFailure(done: FinishedThread, budgetExhausted: boolean, timedOut:
 interface PassExtra { /** The files this thread is expected to open (a batch's files); default: every in-scope file. */ files?: readonly string[]; batch?: BatchPromptInfo; budget?: number; prePass?: PrePassLeads | undefined; known?: KnownItem[] }
 async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): Promise<PassResult> {
   const { deps, resolved, options, total, deadline } = ctx;
+  // A batch has its own limit, so one stuck thread cannot use the time of the whole scan.
+  const batchDeadline = extra.batch ? Date.now() + Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) * 1000 : Infinity;
+  const limit = Math.min(deadline, batchDeadline);
   const client = await ctx.openClient();
   const budget = extra.budget ?? ctx.budget;
   const prePass = "prePass" in extra ? extra.prePass : ctx.prePass;
@@ -388,7 +391,21 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   try {
-    await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
+    if (Date.now() < limit && !ctx.interrupt?.requested()) {
+      await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
+    }
+    const interrupted = ctx.interrupt?.requested() === true;
+    if (interrupted || Date.now() >= limit) {
+      await client.request("POST", `${path}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
+      const expected = extra.files ?? ctx.scopeFiles;
+      const batchTimedOut = !interrupted && batchDeadline < deadline;
+      return {
+        threadId: id, done: { ...finishedThread({}), usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } },
+        stored: emptyStoredReport(deps.now().toISOString()), budgetExhausted: false,
+        timedOut: !interrupted && !batchTimedOut, batchTimedOut, ...(interrupted ? { interrupted: true } : {}),
+        costUsd: 0, toolCalls: "", files: { expected, unopened: expected, rounds: 0 }, children: [],
+      };
+    }
     if (eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
       const remote = await startAttachedSourcePass(client, id, ctx, budget, prePass);
       if (remote) return remote;
@@ -405,9 +422,6 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   }
   deps.err(`scanning ${resolved.label} in thread ${id} (${part ? `${part}, ` : ""}budget $${Number(budget.toFixed(4))})`);
 
-  // A batch has its own limit, so one stuck thread cannot use the time of the whole scan.
-  const batchDeadline = extra.batch ? Date.now() + Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) * 1000 : Infinity;
-  const limit = Math.min(deadline, batchDeadline);
   let waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
   let resumed = false;
   // A thread that is not a batch has no retry loop around it. When the connection or the provider fails it once, ask it to

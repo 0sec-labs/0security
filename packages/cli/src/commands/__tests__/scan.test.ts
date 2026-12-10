@@ -2853,9 +2853,34 @@ describe("runScan", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("reports zero usage when scan session setup consumes the deadline", async () => {
+    const { deps, client, requests, out } = fakes(finishedSnapshot());
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const handle = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method, path, body) => {
+      if (path.endsWith("/configuration")) now += 1000;
+      return handle(method, path, body);
+    });
+    try {
+      await runScan(folder(), options({ timeout: "1" }), deps);
+      expect(requests.some(([method, path]) => method === "POST" && path.endsWith("/delete"))).toBe(true);
+      expect(requests.some(([method, path]) => method === "POST" && path.endsWith("/messages"))).toBe(false);
+      expect(JSON.parse(String(out[0]))).toMatchObject({ status: "timed_out", costUsd: 0, tokens: 0 });
+    } finally { clock.mockRestore(); }
+  });
+
   it("cancels a thread that outlives --timeout and still reports what it stored, exit 3", async () => {
-    const { deps, requests, out } = fakes({ session: { id: "t1", status: "working" }, usage: { costUsd: 0.01, inputTokens: 10, outputTokens: 5 }, messages: [] });
-    await runScan(folder(), options({ timeout: "0.001" }), deps);
+    const { deps, client, requests, out } = fakes({ session: { id: "t1", status: "working" }, usage: { costUsd: 0.01, inputTokens: 10, outputTokens: 5 }, messages: [] });
+    const handle = client.request.getMockImplementation()!;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    client.request.mockImplementation(async (method, path, body) => {
+      if (path.endsWith("/messages")) now += 1000;
+      return handle(method, path, body);
+    });
+    try { await runScan(folder(), options({ timeout: "1" }), deps); }
+    finally { clock.mockRestore(); }
     expect(requests.some(([method, path]) => method === "POST" && path.endsWith("/cancel"))).toBe(true);
     const report = JSON.parse(String(out[0]));
     expect(report).toMatchObject({ status: "timed_out", counts: { total: 1 } });
