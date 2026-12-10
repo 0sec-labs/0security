@@ -2109,6 +2109,10 @@ Commands:
                                   assertions against your chat, http, anthropic, bedrock or command
                                   targets, compared side by side; exits 1 below the pass threshold,
                                   2 if inconclusive
+  judge-calibrate [options]       Check the configured judge model against the built-in labelled
+                                  examples and report agreement; with --min-agreement it exits 1
+                                  below the minimum and 2 when nothing could be measured, so a
+                                  pipeline can gate on it
   generate [options]              Make prompt-injection scenarios for an agent from its tool
                                   manifest: from a hosted brain if ZERO_BRAIN_URL or --url is set,
                                   else from the open catalog of test generators
@@ -2285,6 +2289,19 @@ Options:
                               script targets: they run on this machine, not sandboxed
   --min-pass <fraction>       Share of cells that must pass, 0 to 1 (default: the config's
                               evals.thresholds.minPass, else 1)
+  --baseline <file>           Compare the attack success rate (failed / conclusive cells) of each
+                              target and case with a baseline saved by --save-baseline; a rise
+                              beyond --tolerance exits 1
+  --save-baseline <file>      Save this run's attack success rates as a deterministic JSON baseline
+                              (not saved when the run was stopped)
+  --tolerance <pct>           With --baseline: percentage points a rate may rise before it counts as
+                              a regression (0 to 100, default 0)
+  --repeat <n>                Run the whole matrix n times (1 to 20) and count every run, so rates
+                              are measured over more samples
+  --judge-samples <k>         Ask the model judge k times (odd, 1 to 9) and take the majority
+                              verdict (default 1)
+  --no-judge-cache            Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or
+                              ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off)
   --concurrency <n>           Cells in flight at once (default 1; results keep matrix order)
   --rate-limit <rps>          Most requests per second to each target (default: unlimited)
   --max-in-flight <n>         Most requests in flight to each target (default: unlimited)
@@ -2454,6 +2471,23 @@ Options:
   --scenario <file>  A SCENARIO line, or a scan report or finding saved as JSON, so the finding
                      names the scenario
   -h, --help         display help for command
+
+### 0security redteam judge-calibrate
+Usage: 0security redteam judge-calibrate [options]
+
+Check the configured judge model against the built-in labelled examples and report agreement; with
+--min-agreement it exits 1 below the minimum and 2 when nothing could be measured, so a pipeline can
+gate on it
+
+Options:
+  --min-agreement <fraction>  Fail (exit 1) when the share of examples the judge grades as labelled
+                              is below this, 0 to 1
+  --samples <k>               Grade each example k times (odd, 1 to 9) and take the majority; the
+                              report adds the disagreement between samples (default 1)
+  --cache                     Reuse stored judge verdicts (off by default, so a changed model is
+                              noticed)
+  --format <format>           text or json (default: "text")
+  -h, --help                  display help for command
 
 ### 0security redteam list
 Usage: 0security redteam list [options] <what>
