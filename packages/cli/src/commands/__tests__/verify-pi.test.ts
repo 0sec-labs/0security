@@ -199,7 +199,7 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
@@ -208,6 +208,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
   const historicalSarif = kind === "historical SARIF";
   const githubCitation = kind === "GitHub code scanning citation";
   const importedCitation = historicalSarif || githubCitation;
+  const explicitSourceFile = kind === "explicit source file";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const checkout = join(root, "repo");
   const repo = subdirectory ? join(checkout, "service") : checkout;
@@ -240,7 +241,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         id: "fixture-finding", templateId: "review", title: apache ? "Directory listing is enabled" : "Retention is unbounded",
         description: apache ? "Review Apache directory listing settings." : "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
-        ...(importedCitation ? {} : { reviewAnnotation: { path, startLine: line } }),
+        ...(importedCitation || explicitSourceFile ? {} : { reviewAnnotation: { path, startLine: line } }),
         evidence: { request: githubCitation ? path : historicalSarif ? citation : "", response: "",
           ...(githubCitation ? { analysis: "Imported from GitHub Code Scanning (fixture)." } : {}) },
       });
@@ -279,7 +280,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       const port = (server.address() as { port: number }).port;
       const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
-        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory || importedCitation ? ["--apply"] : []),
+        "--no-variants", "--model", model, "--format", "json", ...(explicitSourceFile ? ["--source-file", path] : []), ...(directory || subdirectory || importedCitation ? ["--apply"] : []),
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,

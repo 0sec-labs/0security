@@ -3389,6 +3389,7 @@ Exit codes:
 | `--model <model>` | — | Model for the threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--provider <id>` | — | Provider to use for code verification |
 | `--reasoning <effort>` | — | Reasoning effort for code verification on a model that supports it |
+| `--source-file <path>` | — | Select a repository-relative file for one uncited finding using advisory Pi verification |
 | `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |

@@ -85,6 +85,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 }
 
 export interface VerifyOptions extends ConsoleTransportOptions {
+  sourceFile?: string;
   centralPolicyDigest?: string; attachedPolicyEnvelope?: string; folder?: string; policy?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
@@ -373,6 +374,7 @@ const MAX_LIVE_FILE_BYTES = 256 * 1024;
  * live verdict apart from the static one.
  */
 export async function runVerifyLive(ids: string[], options: VerifyOptions, deps: VerifyDeps): Promise<LiveReport> {
+  if (options.sourceFile !== undefined) throw new UsageError("--source-file is for advisory source verification.");
   const conflicting = (["apply", "force", "dryRun"] as const).filter(name => options[name]);
   if (conflicting.length) throw new UsageError(`--live does not take ${conflicting.map(name => `--${name === "dryRun" ? "dry-run" : name}`).join(", ")}.`);
   if (!options.targets) throw new UsageError("--live needs --targets <file>: the file that lists the origins you may test.");
@@ -450,7 +452,22 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const folder = attached ? options.folder! : resolve(options.folder ?? process.cwd());
   if (!attached && !deps.exists(folder, ".")) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
 
-  const { run: selectedAll, skipped } = select(deps.loadCandidates(options.dbPath), ids, options);
+  const { run: selected, skipped } = select(deps.loadCandidates(options.dbPath), ids, options);
+  let selectedAll = selected;
+  if (options.sourceFile !== undefined) {
+    if (ids.length !== 1 || options.apply || preset) {
+      throw new UsageError("--source-file requires one finding ID and advisory Pi verification.");
+    }
+    if (!options.sourceFile || /[:\\\u0000-\u001f\u007f]/u.test(options.sourceFile)
+        || options.sourceFile.split("/").some(part => !part || part === "." || part === "..")) {
+      throw new UsageError("--source-file requires a repository-relative source path.");
+    }
+    if (selected.some(candidate => candidate.path && !candidate.recoveredImportCitation)) {
+      throw new UsageError("--source-file is for findings without a structured source citation.");
+    }
+    selectedAll = selected.map(candidate => ({ ...candidate, path: options.sourceFile, startLine: undefined, endLine: undefined }));
+    options = { ...options, variants: false };
+  }
   const items = new Map<string, VerifyItem>();
   const base = (c: VerifyCandidate) => ({ finding: c.id, title: c.title, severity: c.severity });
   const queue: VerifyCandidate[] = [];
@@ -476,7 +493,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     return connected.client;
   };
   const localPi = !preset && !attached ? deps.piVerify : undefined;
-  const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy);
+  const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy || options.sourceFile);
   if (!options.dryRun && !options.signal?.aborted && groups.length && !localPi && !requirePi && !attached) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
@@ -498,7 +515,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     });
     if (pi) return pi;
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
-    if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
+    if (requirePi) return { tokens: 0, costUsd: 0, error: options.sourceFile ? "The selected source file could not be pinned for bounded Pi verification." : "The selected provider or reasoning effort requires bounded Pi verification for this source." };
     return runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
 
@@ -738,6 +755,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--model <model>", `Model for the threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--provider <id>", "Provider to use for code verification")
     .option("--reasoning <effort>", "Reasoning effort for code verification on a model that supports it")
+    .option("--source-file <path>", "Select a repository-relative file for one uncited finding (advisory Pi verification)")
     .option("--triage-model <model>", "Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run")
     .option("--timeout <seconds>", "Maximum seconds to wait for one thread", "600")
     .option("--no-variants", "Do not hunt for the same bug at other sites after a true-positive verdict")
