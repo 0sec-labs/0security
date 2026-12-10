@@ -41,11 +41,11 @@ it.skipIf(process.platform === "win32" || !bunAvailable)("qualifies Bun gateway 
   const entry = join(root, "qualification.ts"), sentinel = join(root, "effects");
   const aliases = Object.fromEntries([["@0/engine", "index.ts"], ["@0/engine/storage", "storage/index.ts"], ["@0/engine/shared", "shared/index.ts"]].map(([name, file]) => [name, resolve(repository, `packages/engine/src/${file}`)]));
   writeFileSync(entry, `
-import{existsSync,readFileSync}from'node:fs';import assert from'node:assert/strict';
+import{appendFileSync,existsSync,readFileSync}from'node:fs';import assert from'node:assert/strict';
 
 const root=${JSON.stringify(root)},sentinel=${JSON.stringify(sentinel)};
 // Installed independently in both processes. No real fetch remains reachable.
-globalThis.fetch=async(url,init)=>{const body=init?.body?JSON.parse(String(init.body)):{};
+const realFetchFixture=async(url,init)=>{const body=init?.body?JSON.parse(String(init.body)):{};
  if(String(url).endsWith('/models'))return Response.json({data:[{id:'gpt-fixture'},{id:'gpt-fixture-two'}]});
  assert.equal(String(url),'https://api.openai.com/v1/responses');
  const transcript=JSON.stringify(body.input??[]),hang=transcript.includes('OWNED-HANG')&&!transcript.includes('CONTINUE-SAFELY');
@@ -64,12 +64,13 @@ globalThis.fetch=async(url,init)=>{const body=init?.body?JSON.parse(String(init.
   events.push({type:'response.output_item.done',output_index:index,item:{...full,role:'assistant'}})});
  events.push({type:'response.completed',response:{id:'synthetic',status:'completed',output,...(body.access_programs?{access_programs:body.access_programs}:{}),usage:{input_tokens:7,output_tokens:2}}});
  return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\\n\\n').join(''),{headers:{'content-type':'text/event-stream'}})};
+globalThis.fetch=async(url,init)=>{try{return await realFetchFixture(url,init)}catch(error){appendFileSync(root+'/fetch-errors',process.pid+' '+String(url)+' '+String(error&&error.stack||error)+'\\n');throw error}};
 if(process.argv.includes('--host-console-worker')){await(await import(${JSON.stringify(resolve(repository, "packages/cli/src/host-console-worker.ts"))})).runHostConsoleWorker()}
 else{
  const{ConsoleGateway}=await import(${JSON.stringify(resolve(repository, "packages/cli/src/web/console-gateway.ts"))});const{osecDB}=await import('@0/engine/storage');
  const g=new ConsoleGateway({homeDir:root,projectPath:root,dbPath:root+'/selected.db'});
  process.once('SIGTERM',()=>{void g.closeAll().finally(()=>process.exit(1))});
- const wait=async(check)=>{const end=Date.now()+15000;while(!check()){if(Date.now()>end)throw Error('qualification timed out: '+JSON.stringify(g.list())+' failures: '+JSON.stringify(g.list().filter(x=>x.status==='failed'||x.lastTurnFailed).map(x=>{try{const v=g.get(x.id);return{id:x.id,outcome:v.lastOutcome,error:v.session.error,errors:v.events.filter(e=>e.type==='error').map(e=>e.message)}}catch(e){return{id:x.id,read:String(e)}}})));await Bun.sleep(20)}};
+ const wait=async(check)=>{const end=Date.now()+15000;while(!check()){if(Date.now()>end)throw Error('qualification timed out: '+JSON.stringify(g.list())+' fetch-errors: '+(existsSync(root+'/fetch-errors')?readFileSync(root+'/fetch-errors','utf8'):'none')+' failures: '+JSON.stringify(g.list().filter(x=>x.status==='failed'||x.lastTurnFailed).map(x=>{try{const v=g.get(x.id);return{id:x.id,outcome:v.lastOutcome,error:v.session.error,errors:v.events.filter(e=>e.type==='error').map(e=>e.message)}}catch(e){return{id:x.id,read:String(e)}}})));await Bun.sleep(20)}};
  const runtime={providerId:'openai',model:'gpt-fixture',singleModel:true,cyberAccessProgram:'daybreak_blue'};
  const chat=g.create({title:'Retain chat',autonomyMode:'yolo',runtime}),other=g.create({title:'Other chat',runtime});
  try{await g.send(chat.id,'OWNED-HANG');await wait(()=>existsSync(sentinel));
