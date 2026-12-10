@@ -153,15 +153,21 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const includeDeletions = pr && !customMatchers && await client.supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY);
   const captureSelection = async (paths: readonly string[]) => {
     if (ctx.emptyMirroredPr) return includeDeletions ? ctx.emptyMirroredPr : undefined;
-    const source = await pinSelection(paths);
-    if (!source || !source.base || !includeDeletions) return source;
-    return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges, { allowPartial: ctx.options.allowPartial });
+    const pinned = await pinSelection(paths);
+    if (!pinned?.base) return pinned;
+    const source = includeDeletions
+      ? await includeDeletedPrFiles(ctx.resolved.folder, pinned.base, pinned, allowUnrelatedChanges, { allowPartial: ctx.options.allowPartial }) : pinned;
+    if (!pr || !ctx.options.allowPartial) return source;
+    const patch = await pinPrDiff(ctx.resolved.folder, source, { allowSubset: true, omitUncitable: true });
+    if (!patch?.files.length || patch.files.length === source.files.length) return source;
+    const citable = new Set(patch.files.map(file => file.path));
+    return { ...source, files: source.files.filter(file => citable.has(file.path)) };
   };
   const selectionForDiff = async (source: PinnedScanSource, paths: readonly string[]): Promise<SourceSelection> => {
     const partial = pr && ((customMatchers && source.files.length < new Set(ctx.scope).size)
       || (ctx.options.allowPartial && Boolean((await pinPrDiff(ctx.resolved.folder, source, { allowSubset: true }))?.omittedPaths?.length)));
     return {
-      head: source.head, base: source.base, paths: source.files.length > paths.length ? source.files.map(file => file.path) : paths,
+      head: source.head, base: source.base, paths: source.files.length !== paths.length || partial ? source.files.map(file => file.path) : paths,
       ...(source.files.some(file => file.baseRevision) ? { deletedPaths: source.files.filter(file => file.baseRevision).map(file => file.path) } : {}),
       ...(committedDiff ? { committedDiff: true } : {}),
       ...(partial ? { partialPr: true } : {}),

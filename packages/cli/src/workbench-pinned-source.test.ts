@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -166,6 +166,16 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
     expect(workbenchEmptyPrRevision("/workspace", metadataBase)).toEqual({
       head: partialHead, base: metadataBase, partialPr: true, omittedPaths: ["other.yaml"],
     });
+
+    if (process.platform !== "win32") {
+      git("config", "core.filemode", "true");
+      chmodSync(join(folder, "archive.ts"), 0o755);
+      git("commit", "-qam", "mark archive executable");
+      const modeOnly = await captureWorkbenchSource(folder, [...prArgs, partialHead, "--allow-partial"]);
+      expect(modeOnly).toMatchObject({
+        diff: { base: partialHead, partialPr: true, omittedPaths: ["archive.ts"] }, files: [],
+      });
+    }
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

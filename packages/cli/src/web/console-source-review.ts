@@ -345,7 +345,7 @@ export async function prepareConsoleSourceReview(
     : await pinScanSource(workspacePath, paths, diff?.base ?? base, {
       changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
     });
-  const source = headSource && diff && remoteDiff?.includeDeletions
+  let source = headSource && diff && remoteDiff?.includeDeletions
     ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true, { allowPartial: remoteDiff.allowPartial })
     : headSource && deletedPaths && base ? await includeDeletedPrFiles(workspacePath, base, headSource, true, { selection: deletedPaths }) : headSource;
   if (deletedPaths && source?.files.length !== requestedPaths?.length) throw notReady();
@@ -361,8 +361,18 @@ export async function prepareConsoleSourceReview(
   if (!source || !ready() || options.signal?.aborted) throw notReady();
 
   const requiresPatch = Boolean((base && !request.remoteBatch && !request.committedDiff) || request.remoteBatchPr || remoteDiff?.pr);
-  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr || remoteDiff?.allowPartial }) : undefined;
+  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, {
+    allowSubset: request.remoteBatchPr || request.partialPr || remoteDiff?.allowPartial,
+    omitUncitable: remoteDiff?.allowPartial,
+  }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
+  if (remoteDiff?.allowPartial && prDiff && prDiff.files.length !== source.files.length) {
+    const full = await resolvePinnedSourceDiff(workspacePath, prDiff.base, { allChanges: true, allowUnrelatedChanges: true });
+    if (!full || full.head !== prDiff.head || full.base !== prDiff.base || !ready() || options.signal?.aborted) throw notReady();
+    if (!prDiff.files.length) throw new EmptyRemoteSourceDiff(prDiff.head, prDiff.base, full.paths);
+    const citable = new Set(prDiff.files.map(file => file.path));
+    source = { ...source, files: source.files.filter(file => citable.has(file.path)) };
+  }
 
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
   const known = request.known ? knownIn(request.known, new Set(lines.keys())) : undefined;

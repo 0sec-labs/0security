@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { enforceCentralPolicy, scopedPolicyDigest } from "../central-policy/enforce.js";
 import { CENTRAL_BUNDLE_FORMAT, centralSignedBytes } from "../central-policy/bundle.js";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
@@ -1631,6 +1631,35 @@ describe("durable server-owned bounded source review", () => {
       findings: [{ reviewAnnotation: { path, startLine: 1, baseRevision: base } }],
     });
     expect(String(fetch.mock.lastCall?.[1]?.body)).not.toContain("private.yaml");
+  });
+
+  it.skipIf(process.platform === "win32").each([false, true])("omits permission-only paths in a standalone engine PR (citable file %s)", async mixed => {
+    const { managed, head: base, fetch, workspacePath, git } = fixture();
+    git("config", "core.filemode", "true");
+    chmodSync(join(workspacePath, "review.ts"), 0o755);
+    if (mixed) writeFileSync(join(workspacePath, "retention.ts"), "export const retentionDays = 14;\n");
+    git("add", ".");
+    git("commit", "-m", "change regular files");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true, allowPartial: true } };
+    if (!mixed) {
+      expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({
+        state: "empty", head, base, partialPr: true, fileCoverage: { inScope: 1, opened: 0, unopened: ["review.ts"] },
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["retention.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { head, base, partialPr: true, files: 1 }, fileCoverage: { inScope: 2, opened: 1, unopened: ["review.ts"] },
+    });
+    expect(String(fetch.mock.lastCall?.[1]?.body)).not.toContain("review.ts");
   });
 
   it("reports zero coverage when all committed PR changes are deletions", async () => {

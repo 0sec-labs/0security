@@ -68,12 +68,7 @@ export async function captureWorkbenchSource(
   const deleted = diff && includeDeletions && paths.length !== diff.paths.length
     ? await includeDeletedPrFiles(folder, diff.base, { head, base: diff.base, files: [] }, false, { allowPartial }) : undefined;
   const selected = new Set([...paths, ...(deleted?.files.map(file => file.path) ?? [])]);
-  const omittedPaths = allowPartial ? diff?.paths.filter(path => !selected.has(path)) : undefined;
-  if (omittedPaths?.length && !selected.size && diff && ref) {
-    const empty = manifestSchema.safeParse({ head, diff: { ref, base: diff.base, partialPr: true, omittedPaths }, files: [] });
-    if (empty.success && Buffer.byteLength(JSON.stringify(empty.data)) <= MAX_MANIFEST_BYTES) return empty.data;
-    return;
-  }
+  const omittedPaths = allowPartial ? diff?.paths.filter(path => !selected.has(path)) ?? [] : [];
   if (!allowPartial && diff && paths.length + (deleted?.files.length ?? 0) !== diff.paths.length) {
     if (pr && ref && !paths.length) {
       const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true });
@@ -83,7 +78,7 @@ export async function captureWorkbenchSource(
     }
     return;
   }
-  if (!selected.size && !options.sourceVerification) return;
+  if (!selected.size && !omittedPaths.length && !options.sourceVerification) return;
   const sizes = await pinnedCommitFileSizes(folder, head, new Set(paths)).catch(() => undefined);
   if (sizes?.size !== paths.length) return;
   const groups: string[][] = [];
@@ -115,19 +110,31 @@ export async function captureWorkbenchSource(
     })));
   }
   for (const group of groups) {
-    const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff && !omittedPaths?.length ? paths : undefined });
+    const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff && !omittedPaths.length ? paths : undefined });
     if (!source || source.head !== head || source.base !== diff?.base) return;
-    files.push(...source.files.map(file => ({ path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content) })));
+    let captured = source.files;
     if (pr) {
-      const patch = await pinPrDiff(folder, source, { allowSubset: true });
+      const patch = await pinPrDiff(folder, source, { allowSubset: true, omitUncitable: allowPartial });
       if (!patch) return;
       prFiles.push(...patch.files);
       patchBytes += patch.files.reduce((total, file) => total + Buffer.byteLength(file.patch), 0);
       if (patchBytes > MAX_MANIFEST_BYTES) return;
+      if (allowPartial) {
+        const citable = new Set(patch.files.map(file => file.path));
+        captured = source.files.filter(file => {
+          if (citable.has(file.path)) return true;
+          omittedPaths.push(file.path);
+          return false;
+        });
+      }
     }
+    files.push(...captured.map(file => ({ path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content) })));
   }
+  omittedPaths.sort();
+  const prEvidence = files.length ? { prFiles } : { partialPr: true as const };
   const manifest = { head, files,
-    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}), ...(omittedPaths?.length ? { omittedPaths } : {}) } } : {}) };
+    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? prEvidence : {}),
+      ...(omittedPaths.length ? { omittedPaths } : {}) } } : {}) };
   if (options.sourceVerification && !diff) {
     const candidates = await pinnedCommitFileSizes(folder, head).catch(() => undefined);
     const selected = new Set(paths);

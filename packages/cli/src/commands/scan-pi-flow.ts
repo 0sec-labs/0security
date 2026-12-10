@@ -100,7 +100,8 @@ export async function tryPiSourceReview(input: {
     ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined)
     ?? (input.eligible && input.directoryEligible ? await pinDirectorySource(resolved.folder, files) : undefined);
   if (!pinned) return prReview ? { fallbackReason: "the selected source could not be pinned to the PR head" } : {};
-  const source = pinned;
+  const capturedFiles = pinned.files;
+  let source = pinned;
   const snapshotDigest = source.head === undefined ? source.worktreeDigest : undefined;
   const sourceIdentity = snapshotDigest ? { snapshotDigest } : { gitHead: source.head };
   let partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
@@ -112,18 +113,26 @@ export async function tryPiSourceReview(input: {
   if (options.allowPartial && prReview && committed && options.diff && (!prDiff || partialPr)) {
     const diff = await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges });
     if (diff && diff.head === source.head && diff.base === source.base) {
-      const selected = new Set(source.files.map(file => file.path));
-      const omitted = diff.paths.filter(path => !selected.has(path));
-      if (omitted.length) {
-        prDiff ??= await pinPrDiff(resolved.folder, committed, { allowSubset: true });
-        if (prDiff) {
-          partialPr = true;
-          omittedPrPaths = omitted;
-        }
+      prDiff ??= await pinPrDiff(resolved.folder, committed, { allowSubset: true, omitUncitable: true });
+      if (prDiff?.omittedPaths?.length) {
+        partialPr = true;
+        omittedPrPaths = [...prDiff.omittedPaths];
+        const reviewedPaths = new Set(prDiff.files.map(file => file.path));
+        source = { ...source, files: source.files.filter(file => reviewedPaths.has(file.path)) };
       }
     }
   }
   if (prReview && !prDiff) return { fallbackReason: "the selected diff could not be pinned to supported head lines" };
+  if (prDiff && !source.files.length) {
+    const outcome: ScanOutcome = {
+      ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId: "none",
+      startedAt, completedAt: startedAt, budgetUsd: scanBudget, budgetExhausted: false, failed: false,
+      allowPartial: true, costUsd: 0, tokens: 0, summary: "The pinned PR has no files with citable source changes.",
+      sourceReview: { runner: "pi", head: prDiff.head, base: prDiff.base, files: 0, reviewed: 0, partialPr: true },
+      fileCoverage: emptyPinnedPrCoverage(omittedPrPaths),
+    };
+    return { review: { outcome, merged: [], report: toScanReport(outcome, emptyStoredReport(startedAt)) } };
+  }
   const rules = options.rules?.length ? rulePackDigests(options.rules) : undefined;
   if (options.rules?.length && !rules) return {};
   const context = boundedSteeringContext(steering.context);
@@ -192,7 +201,7 @@ export async function tryPiSourceReview(input: {
       const current = committed ? await pinCommitted(selected) : snapshotDigest
         ? await pinDirectorySource(resolved.folder, selected) : await pinWorktreeSource(resolved.folder, selected);
       if (!current || current.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
-        || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
+        || current.files.length !== capturedFiles.length || current.files.some((file, i) => file.path !== capturedFiles[i]?.path)) {
         return { prePass, error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
           : "Selected source changed during the prepass. Pi review did not start." };
       }

@@ -3,7 +3,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { sourceReviewPathsDigest } from "../../source-review-selection.js";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1379,6 +1379,40 @@ describe("bounded committed-source scan", () => {
     expect(report.sourceReview.partialPr).toBe(partial ? true : undefined);
     expect(retainedScanSnapshot(report.threadId, dbPath).sourceReview?.partialPr).toBe(partial ? true : undefined);
   });
+
+  it.skipIf(process.platform === "win32").each(["mode and text", "mixed files", "mode only"] as const)(
+    "pins PRs with regular-file permission changes (%s)", async variant => {
+      const { dir, head: base, dbPath, commit } = committed(1);
+      execFileSync("git", ["config", "core.filemode", "true"], { cwd: dir });
+      chmodSync(join(dir, "app.js"), 0o755);
+      if (variant === "mode and text") writeFileSync(join(dir, "app.js"), "export const authRequired = true;\n");
+      if (variant === "mixed files") writeFileSync(join(dir, "route-0.js"), "export const retentionDays = 14;\n");
+      const head = commit();
+      const changed = variant === "mixed files" ? ["app.js", "route-0.js"] : ["app.js"];
+      const reviewed = variant === "mixed files" ? ["route-0.js"] : ["app.js"];
+      const f = fakes(finishedSnapshot());
+      f.deps.changedFiles = async () => new Set();
+      f.deps.diffFiles = async () => changed;
+      f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+        expect(input.source.files.map(file => file.path)).toEqual(reviewed);
+        if (variant === "mode and text") expect(input.prDiff?.files[0]).toMatchObject({
+          patch: expect.stringContaining("old mode 100644\nnew mode 100755"), addedLines: [[1, 1]],
+        });
+        return { findings: [], reviewed, costUsd: 0.01 };
+      });
+      await runScan(dir, options({
+        dbPath, diff: base, skill: "pr-diff-review", allowPartial: variant !== "mode and text",
+      }), f.deps);
+      expect(f.client.request).not.toHaveBeenCalled();
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(variant === "mode only" ? 0 : 1);
+      const opened = variant === "mode only" ? 0 : 1;
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({
+        status: variant === "mode and text" ? "complete" : "partial",
+        sourceReview: { runner: "pi", base, head, files: opened, reviewed: opened },
+        fileCoverage: { inScope: changed.length, opened, unopened: variant === "mode and text" ? [] : ["app.js"] },
+      });
+    },
+  );
 
   it("reviews mixed addition and removal hunks through Pi with added-line citations only", async () => {
     const { dir, dbPath, commit } = committed();
