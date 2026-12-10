@@ -15,6 +15,19 @@ afterEach(() => {
 });
 
 describe("isolated child runtimes", () => {
+  it("requires a usable Azure Entra route before approving an automatic child model", async () => {
+    const parent = (endpoint: string) => new PiAiRuntime({
+      type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, autoRoute: true,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-openai-key", AZURE_OPENAI_AUTH: "entra",
+        AZURE_OPENAI_BASE_URL: endpoint },
+    }, { sealedEnv: true });
+    const selection = { model: "DeepSeek-V4-Pro" };
+    await expect(parent("https://gateway.example.test/v1").forkForSubagent(1000, selection)).rejects.toThrow(/is not reachable/);
+    const child = await parent("https://fixture.openai.azure.com/openai/v1").forkForSubagent(1000, selection);
+    expect(child.resolvedProvider()).toBe("azure");
+    expect(child.getConfigurationDiagnostics().valid).toBe(true);
+  });
+
   it("restores the configured wire for a worker that changes models", async () => {
     const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
       env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });

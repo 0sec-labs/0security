@@ -240,7 +240,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Whether `model` routes to a provider whose credentials are already present in this runtime's environment. */
   private isModelAccessible(model: string): boolean {
     if (this.relay) return this.relay.transport.models.includes(model);
-    return providerForModel(model, this.env) !== undefined || this.accessibleModels().includes(model);
+    const provider = providerForModel(model, this.env);
+    if (provider === "azure") return this.route?.zeroProvider === "azure" || this.canRouteAzureModel(model);
+    return provider !== undefined || this.accessibleModels().includes(model);
   }
 
   /** pi's own cost estimate for the most recent request (USD). Diagnostic; billing stays on our ledger. */
@@ -343,16 +345,23 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
           continue;
         }
         const model = this.env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(this.env).model;
-        if (!model) continue;
-        const connection = resolveFailoverProvider(provider, model, this.env);
-        if (!connection) continue;
-        try { buildPiRoute(provider, connection, model, this.env); } catch { continue; }
-        out.push(provider);
+        if (model && this.canRouteAzureModel(model)) out.push(provider);
       } else if (resolveFailoverProvider(provider, DEFAULT_PROVIDER_MODELS[provider] || "probe", this.env)) {
         out.push(provider);
       }
     }
     return out;
+  }
+
+  private canRouteAzureModel(model: string): boolean {
+    const connection = resolveFailoverProvider("azure", model, this.env);
+    if (!connection) return false;
+    try {
+      buildPiRoute("azure", connection, model, this.env);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   refreshConnection(env: NodeJS.ProcessEnv): void {
@@ -627,7 +636,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const approvedByAuto = !approved && autoInEffect && this.isModelAccessible(selectedModel);
     if (!approved && !approvedByAuto) {
       throw new Error(autoInEffect
-        ? `Subagent model "${selectedModel}" is not reachable: its provider has no configured credentials.`
+        ? `Subagent model "${selectedModel}" is not reachable with the configured provider connection.`
         : `Subagent model "${selectedModel}" is not operator-approved. Configure agentModels before selecting it.`);
     }
     // A child may pin a model another provider serves (an `openrouter/` or `opencode/` routing prefix, or an auto
