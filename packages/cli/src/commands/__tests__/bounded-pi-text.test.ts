@@ -1,9 +1,33 @@
+import { getRates, registerModelPricing } from "@0/engine/shared";
 import { afterEach, expect, it, vi } from "vitest";
 import { runBoundedPiText, supportsBoundedPiOutputCap } from "../bounded-pi-text.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: () => true }));
 afterEach(() => vi.unstubAllEnvs());
+
+it("settles a bounded request at its reserved rates after a catalog update", async () => {
+  const model = "fixture-price-update";
+  expect(registerModelPricing(model, { input: 1, output: 2 })).toBe(true);
+  const executeNative = vi.fn(async () => {
+    expect(registerModelPricing(model, { input: 100, output: 200 })).toBe(true);
+    return { stopReason: "end_turn", content: [{ type: "text", text: "Reviewed." }],
+      usage: { inputTokens: 100, outputTokens: 10 } };
+  });
+  const beforeDispatch = vi.fn(() => true);
+  const result = await runBoundedPiText({
+    provider: "openai", model, system: "Review configuration.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 0.025, timeoutMs: 5000, maxOutputTokens: 128, beforeDispatch,
+  }, (() => ({
+    resolvedModel: () => model, resolvedPricingModel: () => model, resolvedProvider: () => "openai",
+    connectionIdentity: () => "fixture", outputTokenLimit: 128, isAvailable: async () => true, executeNative,
+  })) as never);
+  expect(beforeDispatch).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+  expect(executeNative).toHaveBeenCalledOnce();
+  expect(getRates(model)).toMatchObject({ input: 100, output: 200 });
+  expect(result).toMatchObject({ reply: "Reviewed.", tokens: 110 });
+  expect(result?.costUsd).toBeCloseTo(0.00012, 10);
+});
 
 it.each(["availability", "reservation", "declined reservation", "selection changed"] as const)(
   "keeps bounded Pi inference undispatched and uncharged (%s)", async stage => {

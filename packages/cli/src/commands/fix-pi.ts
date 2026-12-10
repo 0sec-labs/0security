@@ -393,7 +393,7 @@ export async function inferPiFix(
         || (usage.cachedInputTokens ?? 0) + (usage.cacheWriteTokens ?? 0) > usage.inputTokens) {
       return { ...(stopped ? interrupted() : refused("The Pi proposal did not return valid usage for the budget.")), ...priorUsage, costUnknown: true };
     }
-    const split = splitCost(usage, model);
+    const split = splitCost(usage, rates);
     measured.costUsd += split.cost_in + split.cost_out + (split.cost_cache_read ?? 0);
     measured.tokens += usage.inputTokens + usage.outputTokens;
     if (measured.costUsd > input.budget) return { ...refused("The Pi proposal exceeded the supplied budget."), ...measured, budgetExhausted: true };

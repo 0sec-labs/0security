@@ -155,7 +155,7 @@ export async function runBoundedPiText(input: {
       ...(authRejected ? { failure: classifyFailure(undefined, "provider_auth") } : {}),
       error: `${input.label} did not return a valid usage receipt.` };
   }
-  const cost = splitCost(usage, pricing);
+  const cost = splitCost(usage, rates);
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
   const tokens = usage.inputTokens + usage.outputTokens;
   if (!Number.isFinite(costUsd) || costUsd < 0) return { costUnknown: true, error: `${input.label} spend could not be measured.` };
