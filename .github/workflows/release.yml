@@ -38,6 +38,11 @@ on:
       - "scripts/smoke-scan-autostart.mjs"
       - "scripts/smoke-provider-routes.mjs"
       - "packages/engine/src/runtime/pi/**"
+      - "packages/engine/src/runtime/cli-native.ts"
+      - "packages/engine/src/runtime/native-api.ts"
+      - "packages/engine/src/runtime/providers/codex-auth.ts"
+      - "packages/engine/src/runtime/codex-models.ts"
+      - "packages/engine/src/agent/native-loop/**"
       - "packages/engine/src/console/turn-engine/**"
       - "packages/cli/src/commands/scan-pi-*.ts"
       - "packages/cli/src/scan-pinned-pr-diff.ts"
@@ -46,6 +51,10 @@ on:
       - "packages/cli/src/commands/review-source-paths.ts"
       - "packages/cli/src/web/console-source-verification.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
+      - "packages/cli/src/commands/scan-remote-batch-run.ts"
+      - "packages/cli/src/remote-batch-plan.ts"
+      - "packages/cli/src/web/console-source-batch-plan.ts"
+      - "packages/cli/src/web/console-source-central-policy.ts"
       - "packages/cli/src/web/console-source-review*.ts"
       - "packages/cli/src/workbench.ts"
       - "packages/cli/src/workbench-pinned-source*.ts"
@@ -147,6 +156,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Node 24 is the supported runtime; tree-sitter ships N-API prebuilds.
@@ -177,7 +187,7 @@ jobs:
         env:
           # Release-only. Empty when the secret is unset (treated as unprovisioned).
           # A malformed value fails scripts/built-in-sentry-dsn.mjs before compiling.
-          ZERO_RELEASE_SENTRY_DSN: ${{ secrets.ZERO_RELEASE_SENTRY_DSN }}
+          ZERO_RELEASE_SENTRY_DSN: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && secrets.ZERO_RELEASE_SENTRY_DSN || '' }}
           # Release-only public PostHog ingestion key; same rules (unset = no analytics,
           # malformed fails scripts/built-in-posthog-key.mjs before compiling).
           # Embedded only for a real release (a tag push, or a non-dry-run dispatch). Dry runs and

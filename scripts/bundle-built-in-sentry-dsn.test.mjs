@@ -52,3 +52,12 @@ test("bundle-cli validates before bundling and embeds via define", () => {
   assert.match(source, /__ZERO_BUILT_IN_SENTRY_DSN__: JSON\.stringify\(BUILT_IN_SENTRY_DSN\)/);
   assert.ok(source.indexOf("resolveBuildSentryDsn()") < source.indexOf("await build("));
 });
+
+test("the native release matrix provisions a DSN only for publishing runs", () => {
+  const release = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const dsn = release.split("\n").find(line => line.includes("secrets.ZERO_RELEASE_SENTRY_DSN"));
+  const posthog = release.split("\n").find(line => line.includes("secrets.ZERO_RELEASE_POSTHOG_KEY"));
+  assert.ok(dsn && posthog);
+  assert.equal(dsn.replaceAll("ZERO_RELEASE_SENTRY_DSN", "ZERO_RELEASE_POSTHOG_KEY"), posthog);
+  assert.match(dsn, /workflow_dispatch' && !inputs\.dry_run/);
+});
