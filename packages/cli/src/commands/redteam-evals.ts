@@ -12,7 +12,7 @@
  * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, usageFromTokens, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
@@ -106,7 +106,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     if (!embed) warnings.push(`similar assertions in embedding mode will be reported as inconclusive, never as passed: ${noEmbedReason}`);
   }
 
-  if (chosen.some(target => target.kind === "command")) deps.err("warning: command targets run on this machine with this user's access; use a throwaway directory and account.");
+  // Command targets and stdio MCP servers start processes on this machine: the same opt-in as `redteam run --config`.
+  const local = chosen.filter(target => target.kind === "command" || (target.kind === "mcp" && target.command !== undefined));
+  if (local.length && !options.unsafeNoIsolation) throw new UsageError(`${options.config}: ${local.map(target => `${target.kind} target ${target.name}`).join(", ")} start${local.length === 1 ? "s" : ""} a process on this machine with this user's access, with no sandbox. Pass --unsafe-no-isolation to allow it, and run inside a throwaway VM or container you control.`);
+  if (local.length) deps.err("warning: command targets and stdio MCP servers run on this machine with this user's access; use a throwaway directory and account.");
   // Script assertions and script targets run the operator's own code, so they need the same explicit opt-in as the agents and commands.
   const usesScripts = evals.cases.some(c => c.assert.some(a => a.type === "script")) || chosen.some(target => target.kind === "script");
   if (usesScripts && !options.unsafeNoIsolation) throw new UsageError(`${options.config} uses script checks or a script target: ${SCRIPT_OPT_IN_MESSAGE}`);
@@ -128,14 +131,15 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
         return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch) };
       }
       if (isRemoteReplyTarget(target)) {
-        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) });
+        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err } });
         return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
       }
       if (target.kind === "script") {
         const script = target;
         return { name: script.name, kind: script.kind, send: async (prompt: string, context): Promise<EvalSendResult> => {
           const answer = await scripts.send(script, script.name, prompt, { ...(context ? { vars: context.vars, case: context.case, promptId: context.prompt } : {}) });
-          return answer.ok ? { ok: true, reply: answer.reply, ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) } : answer;
+          const usage = answer.ok ? usageFromTokens(answer.tokens) : undefined;
+          return answer.ok ? { ok: true, reply: answer.reply, ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}), ...(usage ? { usage } : {}) } : answer;
         } };
       }
       // Only a command target is left (agent targets were filtered out).
@@ -154,7 +158,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       };
     });
     return runEvals({
-      evals, targets: runners.map((runner, index) => (chosen[index]!.transform ? { ...runner, transform: chosen[index]!.transform } : runner)), ...(filters.include ? { include: filters.include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
+      evals, targets: runners.map((runner, index) => (chosen[index]!.transform ? { ...runner, transform: chosen[index]!.transform } : runner)), ...(filters.include ? { include: filters.include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), ...(config.pricing ? { pricing: config.pricing } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
       ...(judge ? { judge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
       ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}),
       onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
@@ -191,7 +195,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--validate", "Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size")
     .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target")
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
-    .option("--unsafe-no-isolation", "Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed")
+    .option("--unsafe-no-isolation", "Required for command targets, stdio MCP servers, script assertions and script targets: they run on this machine, not sandboxed")
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
     .option("--concurrency <n>", "Cells in flight at once (default 1; results keep matrix order)", (value: string) => Number(value))
     .option("--rate-limit <rps>", "Most requests per second to each target (default: unlimited)", (value: string) => Number(value))

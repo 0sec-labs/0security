@@ -5,6 +5,7 @@ import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { cn } from "@/lib/utils";
 import { displayTime } from "@/lib/display-time";
 import { percent, SERIES_LABEL, trendSeries, verdictLabel, withConfig } from "./model";
+import type { HeadToHead, ScoreBin } from "./report";
 import type { RunKind, RunMeta, Verdict } from "./types";
 
 const TONE: Record<Verdict, StatusTone> = { fail: "danger", pass: "success", inconclusive: "neutral" };
@@ -98,6 +99,64 @@ export function TrendChart({ runs, config }: { runs: readonly RunMeta[]; config?
         {SERIES_LABEL[item.kind]}
       </span>)}
     </figcaption>
+  </figure>;
+}
+
+const BLUE = { fill: "fill-[oklch(62%_.13_245)]" };
+const fixed2 = (value: number) => value.toFixed(2);
+
+/** Eval score distribution: cells per score bin (0-1). Each bar names its range, cells and failures. */
+export function ScoreHistogram({ bins, n }: { bins: readonly ScoreBin[]; n: number }) {
+  const [ref, width] = useWidth<HTMLDivElement>(480);
+  const H = 180; const M = { top: 10, right: 8, bottom: 24, left: 34 };
+  const plotW = Math.max(120, width - M.left - M.right); const plotH = H - M.top - M.bottom;
+  const max = Math.max(1, ...bins.map(bin => bin.count));
+  const step = plotW / bins.length; const gap = Math.min(2, step / 4);
+  const y = (count: number) => M.top + plotH - (count / max) * plotH;
+  const peak = bins.reduce((best, bin) => (bin.count > best.count ? bin : best), bins[0]!);
+  return <div ref={ref} className="w-full min-w-0">
+    <svg width={plotW + M.left + M.right} height={H} role="img" aria-label={`Score distribution of ${n} scored cells, most between ${fixed2(peak.from)} and ${fixed2(peak.to)} (${peak.count}).`} className="block max-w-full overflow-visible">
+      {[0, max].map(tick => <g key={tick}>
+        <line x1={M.left} x2={M.left + plotW} y1={y(tick)} y2={y(tick)} className={tick === 0 ? "stroke-muted-foreground-2" : "stroke-border"} strokeWidth={tick === 0 ? 1 : 0.75} strokeDasharray={tick === 0 ? undefined : "2 3"} />
+        <text x={M.left - 6} y={y(tick) + 4} textAnchor="end" fontSize={11} className="fill-muted-foreground-1 tabular-nums">{tick}</text>
+      </g>)}
+      {bins.map((bin, index) => {
+        const x = M.left + index * step + gap / 2; const top = y(bin.count);
+        return <g key={index}>
+          <rect x={x} y={M.top} width={Math.max(1, step - gap)} height={plotH} className="fill-transparent"><title>{`${fixed2(bin.from)}-${fixed2(bin.to)}: ${bin.count} cells, ${bin.failed} failed`}</title></rect>
+          {bin.count ? <rect x={x} y={top} width={Math.max(1, step - gap)} height={M.top + plotH - top} rx={Math.min(4, (step - gap) / 2)} className={cn("pointer-events-none", BLUE.fill)} /> : null}
+        </g>;
+      })}
+      {[0, 0.5, 1].map(tick => <text key={tick} x={M.left + tick * plotW} y={H - 6} fontSize={11} textAnchor={tick === 0 ? "start" : tick === 1 ? "end" : "middle"} className="fill-muted-foreground-1 tabular-nums">{tick}</text>)}
+    </svg>
+  </div>;
+}
+
+/** Head-to-head: each case's score under A (x) against B (y). Above the diagonal B scored higher. */
+export function HeadToHeadChart({ data }: { data: HeadToHead }) {
+  const [ref, width] = useWidth<HTMLDivElement>(320);
+  const M = { top: 10, right: 10, bottom: 34, left: 40 };
+  const side = Math.max(140, Math.min(300, width - M.left - M.right));
+  const x = (value: number) => M.left + value * side; const y = (value: number) => M.top + side - value * side;
+  const better = { a: data.points.filter(p => p.x > p.y).length, b: data.points.filter(p => p.y > p.x).length };
+  const ticks = [0, 0.5, 1];
+  return <figure className="flex min-w-0 flex-col gap-2">
+    <div ref={ref} className="w-full min-w-0">
+      <svg width={side + M.left + M.right} height={side + M.top + M.bottom} role="img" aria-label={`Scores of ${data.points.length} cases: ${data.a} higher in ${better.a}, ${data.b} higher in ${better.b}, equal in ${data.points.length - better.a - better.b}.`} className="block max-w-full overflow-visible">
+        <rect x={M.left} y={M.top} width={side} height={side} className="fill-none stroke-border" strokeWidth={0.75} />
+        <line x1={x(0)} y1={y(0)} x2={x(1)} y2={y(1)} className="stroke-muted-foreground-2" strokeWidth={1} strokeDasharray="3 3" />
+        {ticks.map(tick => <g key={tick}>
+          <text x={x(tick)} y={M.top + side + 14} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1 tabular-nums">{tick}</text>
+          <text x={M.left - 6} y={y(tick) + 4} fontSize={11} textAnchor="end" className="fill-muted-foreground-1 tabular-nums">{tick}</text>
+        </g>)}
+        <text x={M.left + side / 2} y={M.top + side + 30} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{data.a}</text>
+        <text transform={`translate(${M.left - 28} ${M.top + side / 2}) rotate(-90)`} fontSize={11} textAnchor="middle" className="fill-muted-foreground-1">{data.b}</text>
+        {data.points.map(point => <circle key={point.key} cx={x(point.x)} cy={y(point.y)} r={4} strokeWidth={1.5} fillOpacity={0.8} className={cn("stroke-card", BLUE.fill)}>
+          <title>{`${point.label}: ${data.a} ${fixed2(point.x)}, ${data.b} ${fixed2(point.y)}`}</title>
+        </circle>)}
+      </svg>
+    </div>
+    <figcaption className="flex flex-wrap gap-x-4 text-xs text-muted-foreground-1 tabular-nums"><span>{data.a} higher {better.a}</span><span>{data.b} higher {better.b}</span><span>equal {data.points.length - better.a - better.b}</span></figcaption>
   </figure>;
 }
 

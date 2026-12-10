@@ -22,6 +22,7 @@ import { eventBus, type SubagentLifecyclePayload } from "../events/bus.js";
 
 import { estimateCost, DEFAULT_SECURITY_WORKFLOW_PLAN, type SecurityWorkflow, type SecurityWorkflowInput } from "../shared/index.js";
 import { ExtensionMcpHost, type McpConnector } from "../plugins/extensions/index.js";
+import { registerFixtureModel } from "../shared/pricing-fixtures.js";
 import { MemoryObserved, MemoryPins, allow, stdioExtension } from "../plugins/extensions/__tests__/mcp-fixtures.js";
 
 /**
@@ -820,8 +821,10 @@ describe("Console turn budget — token guard and iteration backstop", () => {
     expect(outcome.budget.tokensUsed).toBe(1100);
     // The gateway prices this exact callback. Cache reads/writes are included
     // in prompt tokens, and must not silently be charged at full input rates.
-    expect(estimateCost(samples[0], "gpt-5.6-sol")).toBeCloseTo(0.004525, 10);
-    expect(estimateCost(samples[0], "gpt-5.6-sol")).toBeLessThan(estimateCost({ inputTokens: 1000, outputTokens: 100 }, "gpt-5.6-sol"));
+    // Fixture rates: 100 uncached x $3 + 800 cached x $0.30 + 100 written x $3.75 + 100 out x $15 per 1M.
+    const model = registerFixtureModel();
+    expect(estimateCost(samples[0], model)).toBeCloseTo(0.002415, 10);
+    expect(estimateCost(samples[0], model)).toBeLessThan(estimateCost({ inputTokens: 1000, outputTokens: 100 }, model));
   });
 
   it("counts usage a runtime reports only through the stream callback, without double-counting", async () => {
@@ -1538,10 +1541,10 @@ describe("createConsoleSession — context compaction", () => {
 
 describe("operator-approved workspace configuration", () => {
   it("binds shell cwd and checkpoint context to the approved folder while keeping action approval", async () => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
     const approveTool = vi.fn(async () => true);
     const runtime = new ScriptedRuntime([
-      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: "pwd" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: process.platform === "win32" ? "cygpath -w \"$PWD\"" : "pwd" } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("Done"),
     ]);
     const session = createConsoleSession({ runtime, role: "discovery", autonomyMode: "standard", refineObjective: false, approveTool });

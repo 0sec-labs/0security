@@ -65,8 +65,8 @@ export function defaultBaseline(runs: readonly RunMeta[], run: Pick<RunMeta, "id
 
 /** Exports offered per run kind; SARIF and HTML describe attack findings only. */
 export function exportFormats(kind: RunKind): readonly (readonly [string, string])[] {
-  const common = [["json", "JSON"], ["md", "Markdown"], ["junit", "JUnit"], ["csv", "CSV"]] as const;
-  return kind === "attack" ? [...common, ["sarif", "SARIF"], ["html", "HTML"]] : common;
+  const common = [["json", "JSON"], ["failed", "Failed only (JSON)"], ["md", "Markdown"], ["junit", "JUnit"], ["csv", "CSV"]] as const;
+  return kind === "attack" ? [...common, ["sarif", "SARIF"], ["html", "HTML"], ["burp", "Burp payloads"]] : [...common, ["dpo", "DPO pairs (JSONL)"]];
 }
 
 /** Appends `config` (when set) to an API path or page link, so a non-default config follows every request and link. */

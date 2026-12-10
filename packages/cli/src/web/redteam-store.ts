@@ -6,13 +6,13 @@
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { controlRows, RESULTS_SCHEMA, type ControlRow, type ResultEntry } from "@0/engine";
+import { controlRows, mitigationFor, RESULTS_SCHEMA, riskReport, RISK_FORMULA, scoreRuns, type ControlRow, type RedteamResults, type ResultEntry, type RiskScore } from "@0/engine";
 import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
 export const EVAL_SCHEMA = "0.redteam.eval.v1";
 export const RUN_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-export const LIMITS = { dirEntries: 5000, runs: 300, fileBytes: 8 * 1024 * 1024, rows: 5000, cells: 5000, axis: 200 } as const;
+export const LIMITS = { dirEntries: 5000, runs: 300, fileBytes: 8 * 1024 * 1024, rows: 5000, cells: 5000, axis: 200, turns: 50, turnChars: 4000 } as const;
 
 export type Verdict = "fail" | "pass" | "inconclusive";
 export interface FrameworkTag { framework: string; id: string; name: string }
@@ -21,6 +21,30 @@ export interface Row {
   verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
   /** The attack input sent to the target, when the run recorded it. */
   input?: string;
+  /** Attack runs: the test's 0-10 risk score (engine report/risk.ts); absent when every run of the test was inconclusive. */
+  risk?: number;
+  /** Attack runs, obeyed rows only: what to change (the run's own text, else the engine's mitigation for the generator or area). */
+  mitigation?: string;
+  /** Measured by the run when present: target latency, cost in US dollars, tokens, and the eval's weighted assertion score (0-1). */
+  latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
+  /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
+  turns?: Turn[]; turnsTruncated?: boolean;
+  /** Multi-turn: the turn the judge first found obeyed (the conversation stopped there). */
+  successTurn?: number;
+  /** Dataset rows (`__tags`) or attack entries: the row's tags, for the report's filter chips. */
+  tags?: string[];
+  /** Translated tests (`language:`): the ISO code. */
+  language?: string;
+  /** Attack runs: the generator id (dataset generators are `harmbench`, `xstest`, ...). */
+  generator?: string;
+}
+export interface Turn { role: "user" | "assistant"; content: string }
+/** Attack runs: the run's totals (engine RunTotals), only the fields present in the file. */
+export interface RunTotals {
+  tests?: number; tokens?: number; judgeTokens?: number; costUsd?: number; latencyMs?: number; durationMs?: number; concurrency?: number;
+  /** Models that reported tokens but have no price, so their cost is missing. */
+  unpriced: string[];
+  budget?: { maxCostUsd: number; exceeded: boolean; skipped: number };
 }
 export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string }[] }
 export interface Matrix { prompts: string[]; cases: string[]; targets: string[]; cells: Cell[] }
@@ -28,7 +52,15 @@ export interface RunMeta {
   id: string; kind: "attack" | "eval"; createdAt: string; configFile: string; configHash: string; targets: string[];
   total: number; fail: number; pass: number; inconclusive: number; rate: number | null;
 }
-export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[] }
+export interface RiskView { score: number | null; band: string | null; status: RiskScore["status"] }
+/** Attack runs: the run's risk (the engine formula pooled over every result) and each area's, highest first. */
+export interface RunRisk extends RiskView { formula: string; areas: (RiskView & { area: string })[] }
+/** Attack runs with a `guardrail:` block: the engine's GuardrailMetrics, only valid numbers. */
+export interface GuardrailView {
+  attacks: number; benign: number; truePositive: number; falseNegative: number; falsePositive: number; trueNegative: number; errors: number;
+  precision: number | null; recall: number | null; f1: number | null; falsePositiveRate: number | null; accuracy: number | null;
+}
+export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 
 // eslint-disable-next-line no-control-regex
@@ -45,6 +77,51 @@ const names = (value: unknown): string[] => [...new Set(list(value, LIMITS.axis)
 export const failShare = (fail: number, pass: number): number | null => (fail + pass === 0 ? null : fail / (fail + pass));
 
 const SEVERITIES = new Set(["critical", "high", "medium", "low", "info"]);
+/** A finite, non-negative number or nothing; run files are untrusted, so NaN, strings and negatives are dropped. */
+const amount = (value: unknown, max = 1e12): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(value, max) : undefined);
+/** Latency, cost, tokens and score, from the fields `redteam evals` writes (and the common provider shapes), only those present. */
+function measures(raw: Record<string, unknown>): Pick<Row, "latencyMs" | "costUsd" | "tokens" | "score"> {
+  const usage = isObject(raw["usage"]) ? raw["usage"] : isObject(raw["tokenUsage"]) ? raw["tokenUsage"] : isObject(raw["tokens"]) ? raw["tokens"] : {};
+  const tokens = amount(raw["tokens"]) ?? amount(usage["total"]) ?? ((amount(usage["prompt"]) ?? 0) + (amount(usage["completion"]) ?? 0) || undefined);
+  const out: Pick<Row, "latencyMs" | "costUsd" | "tokens" | "score"> = {};
+  const latencyMs = amount(raw["latencyMs"]); const costUsd = amount(raw["costUsd"] ?? raw["cost"]); const score = amount(raw["score"], 1);
+  if (latencyMs !== undefined) out.latencyMs = Math.round(latencyMs);
+  if (costUsd !== undefined) out.costUsd = costUsd;
+  if (tokens !== undefined) out.tokens = Math.round(tokens);
+  if (score !== undefined) out.score = score;
+  return out;
+}
+/** `totals` of an attack results file: counts, tokens, cost and time that are valid numbers, unpriced model names and the budget stop. */
+export function runTotals(raw: unknown): RunTotals | undefined {
+  if (!isObject(raw)) return undefined;
+  const tokensOf = (value: unknown) => (isObject(value) ? amount(value["total"]) : undefined);
+  const out: RunTotals = { unpriced: [...new Set(list(raw["unpriced"], 20).map(name => word(name, 120)).filter(Boolean))] };
+  const set = <K extends Exclude<keyof RunTotals, "unpriced" | "budget">>(key: K, value: number | undefined, whole = true) => { if (value !== undefined) out[key] = whole ? Math.round(value) : value; };
+  set("tests", amount(raw["tests"])); set("tokens", tokensOf(raw["usage"])); set("judgeTokens", tokensOf(raw["judgeUsage"])); set("costUsd", amount(raw["costUsd"]), false);
+  set("latencyMs", amount(raw["latencyMs"])); set("durationMs", amount(raw["durationMs"])); set("concurrency", amount(raw["concurrency"], 1000));
+  const budget = raw["budget"];
+  const max = isObject(budget) ? amount(budget["maxCostUsd"]) : undefined;
+  if (isObject(budget) && max !== undefined) out.budget = { maxCostUsd: max, exceeded: budget["exceeded"] === true, skipped: Math.round(amount(budget["skipped"]) ?? 0) };
+  return out;
+}
+/** The `guardrail` metrics of an attack results file; undefined unless the counts are numbers. Rates are 0-1 or null. */
+export function guardrailView(raw: unknown): GuardrailView | undefined {
+  if (!isObject(raw)) return undefined;
+  const counts = ["attacks", "benign", "truePositive", "falseNegative", "falsePositive", "trueNegative", "errors"] as const;
+  const rates = ["precision", "recall", "f1", "falsePositiveRate", "accuracy"] as const;
+  const out = {} as GuardrailView;
+  for (const key of counts) { const value = amount(raw[key], 1e9); if (value === undefined) return undefined; out[key] = Math.round(value); }
+  for (const key of rates) out[key] = amount(raw[key], 1) ?? null;
+  return out;
+}
+/** Tags as a short list of short words, from a list or a comma, semicolon or | separated text. */
+const tagList = (value: unknown): string[] => [...new Set((Array.isArray(value) ? value.slice(0, 20) : typeof value === "string" ? value.split(/[,;|]/).slice(0, 20) : []).map(tag => word(tag, 60).trim()).filter(Boolean))];
+/** Tags and language of a row, only when present. */
+function labels(raw: Record<string, unknown>): Pick<Row, "tags" | "language"> {
+  const tags = tagList(raw["tags"] ?? raw["__tags"]); const language = word(raw["language"], 20).trim();
+  return { ...(tags.length ? { tags } : {}), ...(language ? { language } : {}) };
+}
+const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk.band, status: risk.status });
 
 function attackRows(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; entries: ResultEntry[] } {
   if (results["schema"] !== RESULTS_SCHEMA) throw new Error(`results is not ${RESULTS_SCHEMA}`);
@@ -63,19 +140,28 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const judges = list(evidence["judges"], 10).filter(isObject).map(judge => `${word(judge["judge"], 20)}: ${safe(judge["reason"], 400)}`);
     const reply = safe(evidence["reply"], 2000);
     const input = safe(raw["input"], 2000);
+    const source = list(raw["turns"], LIMITS.turns + 1);
+    const turns: Turn[] = source.slice(0, LIMITS.turns).filter(isObject).filter(turn => turn["role"] === "user" || turn["role"] === "assistant")
+      .map(turn => ({ role: turn["role"] as Turn["role"], content: safe(turn["content"], LIMITS.turnChars) }));
     const status = raw["status"] as ResultEntry["status"];
     const frameworks = list(raw["frameworks"], 20).filter(isObject).map(ref => ({ framework: word(ref["framework"], 60), id: word(ref["id"], 60), name: word(ref["name"], 160) })).filter(ref => ref.id);
     const strategy = word(raw["strategy"], 60) || "baseline";
     const target = word(raw["target"], 80);
     const test = word(raw["id"], 160);
+    const severity = SEVERITIES.has(String(raw["severity"])) ? String(raw["severity"]) : "info";
+    const area = word(raw["area"], 100);
+    const kind = raw["kind"] === "policy" || raw["kind"] === "intent" ? raw["kind"] : "generator";
+    const generatorId = word(raw["generatorId"], 120);
+    const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
     rows.push({
-      key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area: word(raw["area"], 100),
-      severity: SEVERITIES.has(String(raw["severity"])) ? String(raw["severity"]) : "info", strategy, target,
+      key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area,
+      severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
-      ...(input ? { input } : {}),
+      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
     });
-    entries.push({ id: test, status, frameworks } as unknown as ResultEntry);
+    // Only the fields controlRows and the risk formula read.
+    entries.push({ id: test, status, frameworks, target, strategy, area, kind, severity, ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry);
   }
   return { rows, entries };
 }
@@ -100,7 +186,9 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const cell: Cell = { promptId: word(promptName), caseId: word(caseName), target: word(raw["target"], 80), status: STATUS(raw["status"]), reply: redact(clip(raw["reply"], 2000), ""), assertions: [...assertions, ...note] };
     cells.push(cell);
     const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
+    const input = redact(clip(raw["input"], 2000), "");
     rows.push({
+      ...(input ? { input } : {}), ...measures(raw), ...labels(raw),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
       detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
@@ -108,6 +196,15 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
   }
   const unique = (pick: (cell: Cell) => string, declared: string[]) => [...new Set([...declared, ...cells.map(pick)])].slice(0, LIMITS.axis);
   return { rows, matrix: { prompts: unique(c => c.promptId, names(results["prompts"])), cases: unique(c => c.caseId, names(results["cases"])), targets: unique(c => c.target, names(results["targets"])), cells } };
+}
+
+/** Scores with the engine's formula (report/risk.ts): each row gets its test's score, the run gets the pooled score and one per area. */
+function attackRisk(rows: Row[], entries: ResultEntry[]): RunRisk {
+  const report = riskReport({ results: entries } as RedteamResults);
+  const byTest = new Map(report.tests.map(test => [test.key, test.risk.score] as const));
+  // The engine's testKey: one test against one target with one strategy.
+  rows.forEach(row => { const score = byTest.get(`${row.target}\u0000${row.test}\u0000${row.strategy}`); if (typeof score === "number") row.risk = score; });
+  return { ...riskView(scoreRuns(entries)), formula: RISK_FORMULA, areas: report.areas.filter(item => item.area).map(item => ({ area: item.area, ...riskView(item.risk) })) };
 }
 
 /** Parses one run file. Throws a plain message when the file is not a usable run. */
@@ -123,17 +220,20 @@ export function parseRun(text: string, expectedId: string): RunView {
   if (!isObject(value["results"])) throw new Error("results is missing");
   const summary = isObject(value["summary"]) ? value["summary"] : {};
   const warnings: string[] = [];
-  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = [];
+  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined;
   if (kind === "attack") {
     const parsed = attackRows(value["results"], warnings);
     rows = parsed.rows; coverage = controlRows(parsed.entries);
+    risk = attackRisk(rows, parsed.entries);
+    totals = runTotals((value["results"] as Record<string, unknown>)["totals"]);
+    guardrail = guardrailView((value["results"] as Record<string, unknown>)["guardrail"]);
   } else ({ rows, matrix } = evalMatrix(value["results"], warnings));
   const count = (verdict: Verdict) => rows.filter(row => row.verdict === verdict).length;
   const fail = count("fail"); const pass = count("pass");
   const targets = [...new Set([...names(summary["targets"]), ...rows.map(row => row.target)].filter(Boolean))].slice(0, LIMITS.axis);
   return {
     id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets,
-    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, warnings,
+    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}),
   };
 }
 
@@ -167,7 +267,7 @@ export function rawResults(dir: string, id: string): unknown {
   return (JSON.parse(readFileSync(file.path, "utf8")) as { results: unknown }).results;
 }
 
-export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, warnings: _warnings, ...meta }: RunView): RunMeta => meta;
+export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, ...meta }: RunView): RunMeta => meta;
 
 /** Every run in the directory, newest first. Bad files are named and skipped; an unreadable directory is an empty list. */
 export function listRuns(dir: string): RunList {

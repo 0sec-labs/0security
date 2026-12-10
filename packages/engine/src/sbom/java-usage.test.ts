@@ -62,7 +62,8 @@ describe("scanJavaUsage", () => {
   });
 });
 
-describe("resolve options for mirrors", () => {
+// Skipped on Windows: the fake mvn and gradle are POSIX shell scripts on PATH, and Windows only starts .exe files from PATH without a shell.
+describe.skipIf(process.platform === "win32")("resolve options for mirrors", () => {
   it("passes the operator's settings file to mvn and init script to gradle", async () => {
     const root = mkdtempSync(join(tmpdir(), "0-mirror-"));
     const bin = join(root, "bin"); mkdirSync(bin);

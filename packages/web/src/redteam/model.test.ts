@@ -48,7 +48,7 @@ describe("red team run list", () => {
 
 describe("red team results", () => {
   it("offers SARIF and HTML only for attack runs", () => {
-    expect(exportFormats("eval").map(([format]) => format)).toEqual(["json", "md", "junit", "csv"]);
+    expect(exportFormats("eval").map(([format]) => format)).toEqual(["json", "failed", "md", "junit", "csv", "dpo"]);
     expect(exportFormats("attack").map(([format]) => format)).toContain("sarif");
   });
 

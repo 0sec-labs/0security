@@ -14,9 +14,20 @@ import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { RedteamFrame, TextBlock, TrendChart } from "@/redteam/components";
+import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
 import { filterRuns, NO_FILTERS, percent, runTargets, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
-export { RedteamRunPage } from "@/redteam/run-page";
+import { RedteamRunPage as RunReport } from "@/redteam/run-page";
+import { ReviewPanel, SendToFindingsButton } from "@/redteam/review";
+
+/** `/redteam/runs/:id`: the run report, with re-run, Send to Findings and per-result triage. */
+export function RedteamRunPage() {
+  const config = useRedteamConfig();
+  return <RunReport
+    headerActions={run => <><RerunButton config={config} kind={run.kind} />{run.kind === "attack" ? <>{run.fail > 0 ? <RerunFailedButton config={config} runId={run.id} /> : null}<ResumeButton config={config} runId={run.id} stopped={Boolean(run.totals?.budget?.exceeded)} /></> : null}<SendToFindingsButton runId={run.id} /></>}
+    renderCellExtra={(row, run) => <ReviewPanel runId={run.id} row={row} />}
+  />;
+}
 
 /** `/redteam`: saved red team runs, read from the project's `.redteam/runs` folder. */
 export function RedteamRunsPage() {
@@ -24,23 +35,24 @@ export function RedteamRunsPage() {
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
   const setupHref = withConfig("/redteam/setup", config);
-  const actions = <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button>;
+  const actions = <><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} /></>;
   return <RedteamFrame>
     <PageHeader title="Red team" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
+      <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
-        : query.data.runs.length === 0 ? <FirstRun data={query.data} setupHref={setupHref} />
+        : query.data.runs.length === 0 ? <FirstRun data={query.data} setupHref={setupHref} config={config} />
         : <RunsBody data={query.data} config={config} />}
     </div>
   </RedteamFrame>;
 }
 
-function FirstRun({ data, setupHref }: { data: RunsResponse; setupHref: string }) {
+function FirstRun({ data, setupHref, config }: { data: RunsResponse; setupHref: string; config: string | undefined }) {
   const configName = data.configPath || "redteam.yaml";
   return <>
     <EmptyState icon={<CapyShieldIcon />} title="No red team runs yet"
-      action={data.configExists ? undefined : <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up {configName.split(/[\\/]/).at(-1)}</Button>} />
+      action={data.configExists ? <RunButton config={config} size="default" /> : <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up {configName.split(/[\\/]/).at(-1)}</Button>} />
     <Card className="gap-3 p-5">
       <p className="text-sm font-medium">Make a first run</p>
       <TextBlock>{`0security redteam run --config ${data.configExists ? configName : "redteam.yaml"}`}</TextBlock>

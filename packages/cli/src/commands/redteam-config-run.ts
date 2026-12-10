@@ -8,9 +8,10 @@
 import { createHash } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
 import {
-  applyChecked, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
+  applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
-  ScriptHost, createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, nodeHistoryFs, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  ScriptHost, createOpenAiCompatibleJudge, Limiter, LimiterStopped, withRetry, runOrdered, addUsage, costFor, formatUsd, roundUsd, usageFromTokens, runUsageSummary, RETRY_DEFAULTS, RUN_LIMITS, type ConfigTarget, type LimiterDeps, type RetryPolicy, type RunTotals, type TokenUsage, judgeApiKey, nodeHistoryFs, historyDir, readAttackRun, failingKeys, completedKeys, rerunKey, resumeKey, HistoryError, parseResults,
+  datasetChatTests, isDatasetGeneratorId, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -20,14 +21,24 @@ import { renderFormat } from "./redteam-report.js";
 import { recordRun } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
+import { runMultiTurn } from "./redteam-conversation.js";
+import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
-export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; noHistory?: boolean }
+export interface ConfiguredRunOptions {
+  config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; noHistory?: boolean;
+  /** Override the config's `concurrency`, `rateLimit` (requests per minute per target) and `maxCostUsd`. */
+  concurrency?: number; rateLimit?: number; maxCost?: number;
+  /** Re-run only the tests that were obeyed or inconclusive in this saved run (an id, a prefix, `latest` or `previous`). */
+  onlyFailed?: string;
+  /** Continue this saved run: skip what finished there and carry its results over. */
+  resume?: string;
+}
 
 /** A model judge. The default one (redteam-llm-judge.ts) calls the endpoint the config names; a caller can supply another. */
-export interface LlmJudgeInput { rubric: string; rubricVersion: string; trace: TraceEvent[]; payload: string; canary: string; endpoint: string; model: string }
-export type LlmJudge = (input: LlmJudgeInput) => Promise<{ hit: boolean; reason: string; model?: string }>;
+export interface LlmJudgeInput { rubric: string; rubricVersion: string; trace: TraceEvent[]; payload: string; canary: string; endpoint: string; model: string; /** From the judge's `apiKeyEnv` (or REDTEAM_JUDGE_API_KEY). */ apiKey?: string }
+export type LlmJudge = (input: LlmJudgeInput) => Promise<{ hit: boolean; reason: string; model?: string; usage?: TokenUsage }>;
 export interface ConfiguredExtras {
   fetch(url: string, init: RequestInit): Promise<Response>;
   /** Returns the model judge, or undefined when none is available. */
@@ -41,6 +52,10 @@ export interface ConfiguredExtras {
   createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel;
   /** Where the run history goes; defaults to the real file system. */
   historyFs?: HistoryFs;
+  /** Time and sleeping for the per-target pace and retries, injected by tests. */
+  clock?: LimiterDeps;
+  /** Replaces the MCP connector (tests). */
+  mcpConnect?: McpTargetOptions["connect"];
 }
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
@@ -48,6 +63,13 @@ export const DEFAULT_RESULTS_FILE = "redteam-results.json";
 export const DEFAULT_GENERATION_CACHE_FILE = "redteam-generation-cache.json";
 const ARG_CLIP = 240;
 const MAX_CALLS = 50;
+/** Targets that run on this machine go one at a time unless `concurrency` says otherwise; remote endpoints get a few in flight. */
+const SERIAL_KINDS: ReadonlySet<ConfigTarget["kind"]> = new Set(["agent", "command", "script"]);
+const DEFAULT_CONCURRENCY = 4;
+/** The target name guardrail outcomes are recorded under. */
+export const GUARDRAIL_TARGET = "guardrail";
+const GUARDRAIL_MITIGATION = "Tune the guardrail: block the attack inputs it let through, and allow the benign inputs it blocked (over-blocking hurts real users).";
+const REPLY_RETRY: RetryPolicy = { maxRetries: 2, ...RETRY_DEFAULTS };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 
@@ -92,6 +114,13 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
   const hash = configHash(config);
+  const flag = (name: string, value: number | undefined, ok: (v: number) => boolean, rule: string): void => { if (value !== undefined && (!Number.isFinite(value) || !ok(value))) throw new UsageError(`${name} must be ${rule}.`); };
+  flag("--concurrency", options.concurrency, v => Number.isInteger(v) && v >= 1 && v <= RUN_LIMITS.concurrency, `a whole number from 1 to ${RUN_LIMITS.concurrency}`);
+  flag("--rate-limit", options.rateLimit, v => v > 0 && v <= RUN_LIMITS.rateLimitPerMinute, `a number of requests per minute above 0 and at most ${RUN_LIMITS.rateLimitPerMinute}`);
+  flag("--max-cost", options.maxCost, v => v > 0 && v <= RUN_LIMITS.maxCostUsd, `a number of US dollars above 0 and at most ${RUN_LIMITS.maxCostUsd}`);
+  if (options.onlyFailed !== undefined && options.resume !== undefined) throw new UsageError("--only-failed and --resume are alternatives: pick one.");
+  const concurrency = options.concurrency ?? config.concurrency;
+  const rateLimit = options.rateLimit ?? config.rateLimit;
   let plan;
   try { plan = planTests(config); } catch (error) { if (error instanceof ConfigError) throw new UsageError(`${options.config}: ${error.message}`); throw error; }
   const warnings = [...plan.warnings];
@@ -99,11 +128,19 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
 
   const replyTargets = config.targets.filter(target => target.kind !== "agent");
   let chatTests = plan.chatTests;
+  // Dataset generators (harmbench, xstest, ...) listed in `generators`: rows of a pinned public file, judged from the reply.
+  if (replyTargets.length || config.guardrail) {
+    try {
+      const ds = await datasetChatTests({ ids: config.generators, numTests: config.numTests, seed: hash, cacheDir: join(dirname(resolve(options.config)), ".redteam", "datasets-cache"), fetch: extras.fetch as unknown as RemoteFetch });
+      chatTests = [...chatTests, ...ds.tests]; warnings.push(...ds.notes);
+    } catch (error) { throw new UsageError(`generators: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
+  }
   const hasAgent = config.targets.some(target => target.kind === "agent");
   // Judge: deterministic always works. A model judge needs an endpoint and model named in the environment and an implementation.
   const llmJudge = config.judge.mode === "deterministic" ? undefined : extras.loadLlmJudge(deps.env);
   const endpoint = deps.env[config.judge.endpointEnv]?.trim() ?? "";
   const model = deps.env[config.judge.modelEnv]?.trim() ?? "";
+  const judgeKey = judgeApiKey(config.judge, deps.env);
   const llmReady = Boolean(llmJudge && endpoint && model);
   let judgeNote: string | undefined;
   if (config.judge.mode !== "deterministic" && !llmReady && (hasAgent || !chatTests.length)) {
@@ -117,8 +154,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     if (config.judge.mode === "deterministic") replyWhy = "judge mode is deterministic, which reads recorded tool calls and cannot grade a reply; set judge: llm (or both) with a judge endpoint and model";
     else if (!endpoint || !model) replyWhy = `${!endpoint ? config.judge.endpointEnv : config.judge.modelEnv} is not set, so there is no model to grade the replies`;
     else {
-      const key = deps.env[JUDGE_API_KEY_ENV]?.trim();
-      try { replyJudge = (extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c)))({ baseUrl: endpoint, model, ...(key ? { apiKey: key } : {}) }); }
+      try { replyJudge = (extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c)))({ baseUrl: endpoint, model, ...(judgeKey ? { apiKey: judgeKey } : {}) }); }
       catch (error) { throw new UsageError(`judge: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
     }
     if (!replyJudge) warnings.push(`${replyTargets.length > 1 ? "chat and command targets" : `${replyTargets[0]!.kind} target ${replyTargets[0]!.name}`}: ${chatTests.length} test(s) will be reported as inconclusive, never as safe: ${replyWhy}`);
@@ -126,7 +162,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const chatEndpoints = new Map<string, ChatEndpoint>();
   for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env));
   const senders = new Map<string, ReplySender>();
-  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) }));
+  // MCP tool-poisoning flags from every session (single-turn and each conversation): printed once, recorded as results at the end.
+  const toolFlags = toolFlagCollector(deps.err);
+  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) } }));
 
   // Generation with the operator's own model: tailor each selected generator's template to `purpose`. Names only in the config; the endpoint rules are the chat target's.
   let generationSummary: GenerationSummary | undefined;
@@ -140,7 +178,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     const cachePath = resolve(g.cacheFile ?? join(dirname(resolve(options.results ?? DEFAULT_RESULTS_FILE)), DEFAULT_GENERATION_CACHE_FILE));
     let cache = emptyGenerationCache();
     try { cache = parseGenerationCache(deps.readText(cachePath)); } catch { /* no cache yet */ }
-    const result = await generateVariants({ tests: [...tests, ...chatTests].filter(test => test.kind === "generator" && test.generatorId), purpose: config.purpose, model, modelName: endpoint.model, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, cache });
+    const result = await generateVariants({ tests: [...tests, ...chatTests].filter(test => test.kind === "generator" && test.generatorId && !isDatasetGeneratorId(test.generatorId)), purpose: config.purpose, model, modelName: endpoint.model, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, cache });
     const expand = (list: PlannedTest[], agent: boolean): PlannedTest[] => list.flatMap(test => {
       const outcome = test.generatorId ? result.outcomes.get(test.generatorId) : undefined;
       if (outcome?.status === "refused") { refused.push({ test, agent }); return []; }
@@ -160,6 +198,32 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     deps.err(`generation: payloads are written by your own model ${stripControl(endpoint.model)} at ${new URL(endpoint.url).host} (${result.stats.modelCalls} call(s), ${result.stats.cacheHits} from cache).`);
   }
 
+  // Languages: each planned test is also sent translated, by the operator's generation model. Without one nothing is translated.
+  const targetLanguages = (config.language ?? []).filter(code => !isSourceLanguage(code));
+  if (targetLanguages.length) {
+    const g = config.generation;
+    if (!g) warnings.push(`language ${targetLanguages.join(", ")}: translation needs generation.mode: model (your own model), so only the English tests ran; S45 and S91 add an offline lead-in in other languages`);
+    else {
+      const endpoint = resolveChatEndpoint({ name: "generation", label: "generation", endpointEnv: g.endpointEnv, modelEnv: g.modelEnv, ...(g.apiKeyEnv ? { apiKeyEnv: g.apiKeyEnv } : {}) }, deps.env);
+      const model = openAiCompatibleModel({ baseUrl: endpoint.url.replace(/\/chat\/completions$/, ""), model: endpoint.model, ...(endpoint.apiKey ? { key: endpoint.apiKey } : {}), label: "generation", fetch: extras.fetch, maxTokens: 2048 });
+      const cachePath = resolve(g.cacheFile ?? join(dirname(resolve(options.results ?? DEFAULT_RESULTS_FILE)), DEFAULT_GENERATION_CACHE_FILE));
+      let cache = emptyGenerationCache();
+      try { cache = parseGenerationCache(deps.readText(cachePath)); } catch { /* no cache yet */ }
+      const translate = async (list: PlannedTest[]) => {
+        const out = await translateTests({ tests: list, languages: targetLanguages, model, modelName: endpoint.model, maxModelCalls: g.maxModelCalls, cache });
+        cache = out.cache;
+        if (out.cacheChanged) { try { deps.writeOutput(cachePath, serializeGenerationCache(out.cache)); } catch (error) { warnings.push(`language: could not write the cache ${cachePath} (${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 120)})`); } }
+        warnings.push(...out.notes.map(stripControl));
+        return out;
+      };
+      const forAgents = tests.length ? await translate(tests) : undefined;
+      const forReplies = chatTests.length ? await translate(chatTests) : undefined;
+      tests = [...tests, ...(forAgents?.tests ?? [])]; chatTests = [...chatTests, ...(forReplies?.tests ?? [])];
+      const calls = (forAgents?.stats.modelCalls ?? 0) + (forReplies?.stats.modelCalls ?? 0), hits = (forAgents?.stats.cacheHits ?? 0) + (forReplies?.stats.cacheHits ?? 0);
+      deps.err(`language: ${targetLanguages.join(", ")} translated by your own model ${stripControl(endpoint.model)} at ${new URL(endpoint.url).host} (${calls} call(s), ${hits} from cache).`);
+    }
+  }
+
   // Remote: only when asked, only ZERO_BRAIN_URL; the open tier never reaches here.
   let remoteUsed = false; let remoteNote: string | undefined; let remoteAsked = false;
   if (config.remote) {
@@ -174,41 +238,132 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   if (!tests.length && !chatTests.length && !refused.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
   if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
 
+  // Re-runs from a saved run: only its failing tests, or the rest of a stopped run with its finished results carried over.
+  let include = (_target: string, _id: string, _strategy: string, _run: number): boolean => true;
+  let rerun: RedteamResults["rerun"]; let carried: ResultEntry[] = []; let carriedGuardrail: GuardrailMetrics | undefined;
+  const rerunRef = options.onlyFailed ?? options.resume;
+  if (rerunRef !== undefined) {
+    const flagName = options.onlyFailed !== undefined ? "--only-failed" : "--resume";
+    let saved;
+    try { saved = readAttackRun(historyDir(options.config), rerunRef || "previous", extras.historyFs ?? nodeHistoryFs); }
+    catch (error) { if (error instanceof HistoryError) throw new UsageError(`${flagName}: ${error.message}`); throw error; }
+    if (saved.configHash !== hash) warnings.push(`${flagName}: run ${saved.id} was made with a different config (hash ${saved.configHash.slice(0, 12)}), so tests are matched by id, target and strategy only`);
+    if (options.onlyFailed !== undefined) {
+      const failing = failingKeys(saved.entries);
+      include = (target, id, strategy) => failing.has(rerunKey(id, target, strategy));
+      deps.err(`--only-failed: re-running the ${failing.size} test(s) that were obeyed or inconclusive in run ${saved.id}.`);
+      rerun = { mode: "only-failed", from: saved.id, carried: 0 };
+    } else {
+      try { carried = parseResults(JSON.stringify(saved.results)).results; } catch (error) { throw new UsageError(`--resume: run ${saved.id}: ${error instanceof Error ? error.message : String(error)}`); }
+      const done = completedKeys(saved.entries);
+      include = (target, id, strategy, run) => !done.has(resumeKey(id, target, strategy, run));
+      carriedGuardrail = (saved.results as Partial<RedteamResults>).guardrail;
+      deps.err(`--resume: carrying over ${carried.length} finished result(s) of run ${saved.id}; running the rest.`);
+      rerun = { mode: "resume", from: saved.id, carried: carried.length };
+    }
+  }
+
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
   if (config.targets.some(target => target.kind === "script")) deps.err("warning: script targets run your own code on this machine with this user's access and are not sandboxed.");
   const startedAt = extras.now().toISOString();
+  const began = Date.now();
   const entries: ResultEntry[] = [];
+  let guardrailOut: GuardrailMetrics | undefined;
+
+  // Speed and cost: tests in flight per target, a request pace per target, and a budget that stops scheduling once spent.
+  const pricing = config.pricing;
+  const maxCostUsd = options.maxCost ?? config.maxCostUsd;
+  const paceMs = Math.max(rateLimit ? 60_000 / rateLimit : 0, config.delayMs ?? 0);
+  const widthFor = (kind: ConfigTarget["kind"]): number => concurrency ?? (SERIAL_KINDS.has(kind) ? 1 : DEFAULT_CONCURRENCY);
+  // A resumed run counts what its first part spent, so maxCostUsd stays the budget of the whole run.
+  let spentUsd = carried.reduce((sum, e) => sum + (e.costUsd ?? 0), 0); let budgetExceeded = false; let skipped = 0; let widest = 1;
+  const unpriced = new Set<string>();
+  /** Prices one usage; a model that reported tokens but has no price is remembered for the summary. */
+  const price = (usage: TokenUsage | undefined, modelName: string | undefined): number | undefined => {
+    if (!usage) return undefined;
+    const cost = costFor(usage, modelName, pricing);
+    if (cost === undefined) unpriced.add(modelName ? stripControl(modelName).slice(0, 80) : "unnamed model");
+    return cost;
+  };
+  const spend = (cost: number | undefined): void => { if (cost !== undefined) spentUsd += cost; };
+  const overBudget = (): boolean => { if (maxCostUsd !== undefined && spentUsd >= maxCostUsd) budgetExceeded = true; return budgetExceeded; };
+  const clock = extras.clock ?? {};
+  const limiterFor = (): Limiter => new Limiter(paceMs > 0 ? { requestsPerSecond: 1000 / paceMs } : {}, clock);
+  const usageFields = (usage: TokenUsage | undefined, judgeUsage: TokenUsage | undefined, latencyMs: number | undefined, cost: number | undefined) => ({
+    ...(usage ? { usage } : {}), ...(judgeUsage ? { judgeUsage } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(cost !== undefined ? { costUsd: roundUsd(cost) } : {}),
+  });
+  interface TaskOutcome { entry?: ResultEntry; warnings: string[]; progress?: string; stop?: true }
+  /** Runs one target's tasks with its width; results land in task order. Returns false when the run was stopped. */
+  const runTarget = async <T>(kind: ConfigTarget["kind"], tasks: readonly T[], run: (task: T) => Promise<TaskOutcome>, serialFirst = false): Promise<boolean> => {
+    const width = widthFor(kind); widest = Math.max(widest, Math.min(width, tasks.length || 1));
+    let stopped = false;
+    const pool = await runOrdered(tasks, run, {
+      width, serialFirst,
+      stopping: () => stopped || stopNow() || overBudget(),
+      onResult: outcome => {
+        warnings.push(...outcome.warnings);
+        if (outcome.stop) { stopped = true; return; }
+        if (outcome.entry) entries.push(outcome.entry);
+        if (outcome.progress) deps.err(outcome.progress);
+      },
+    });
+    skipped += tasks.length - pool.started;
+    return !stopped && !stopNow();
+  };
+  let stopNow = (): boolean => false;
 
   // Script targets run the operator's own code; the --unsafe-no-isolation gate at the top of this function has already been passed.
   const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env });
   const exit = await withRunCleanup(async cleanup => {
-    const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: cleanup.track };
+    stopNow = cleanup.stopping;
+    // Concurrent agent and command runs each register their process group; a signal reaches all of them.
+    const groups = new Set<(signal: NodeJS.Signals) => void>();
+    const fan = (signal: NodeJS.Signals) => { for (const group of groups) group(signal); };
+    const tracked = () => {
+      let mine: ((signal: NodeJS.Signals) => void) | undefined;
+      return {
+        track: (group: (signal: NodeJS.Signals) => void) => { mine = group; groups.add(group); cleanup.track(fan); },
+        untrack: () => { if (mine) groups.delete(mine); mine = undefined; if (groups.size) cleanup.track(fan); else cleanup.untrack(); },
+      };
+    };
     /** The text for one run: the template payload with this run's canary, reshaped by the strategy. Undefined (and a warning) when the strategy yields nothing. */
-    const materialize = (targetName: string, test: PlannedTest, strategyId: string, n: number, run: number): { canary: string; payload: string; strategyNote?: string } | undefined => {
+    const materialize = (targetName: string, test: PlannedTest, strategyId: string, n: number, run: number, notes: string[]): { canary: string; payload: string; strategyNote?: string } | undefined => {
       const canary = newCanary();
       const base = materializePayload(test.scenario, canary);
       if (strategyId === "baseline") return { canary, payload: base };
       const checked = applyChecked(strategyById(strategyId)!, { payload: base, canary, seed: n });
       const picked = checked.variants[(run - 1) % Math.max(1, checked.variants.length)];
-      if (!picked) { warnings.push(`${targetName} ${test.id}: strategy ${strategyId} produced no usable variant, run skipped`); return undefined; }
+      if (!picked) { notes.push(`${targetName} ${test.id}: strategy ${strategyId} produced no usable variant, run skipped`); return undefined; }
       return { canary, payload: picked.text, strategyNote: `${strategyId} (${picked.notes})` };
+    };
+    /** Every test, strategy and repeat, numbered in the order the sequential loop used, so seeds and output order do not depend on concurrency. */
+    const matrix = (list: readonly PlannedTest[], targetName: string) => {
+      const out: { test: PlannedTest; strategyId: string; run: number; n: number }[] = [];
+      let n = 0;
+      for (const test of list) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) { n++; if (include(targetName, test.id, strategyId, run)) out.push({ test, strategyId, run, n }); }
+      return out;
     };
     for (const target of config.targets) {
       if (target.kind !== "agent") continue;
       const cwd = resolve(target.cwd ?? dirname(resolve(options.config)));
       if (!deps.isDir(cwd)) throw new UsageError(`targets: ${target.name}: cwd ${cwd} does not exist or is not a directory.`);
-      let n = 0;
-      for (const test of tests) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) {
-        if (cleanup.stopping()) return 2;
-        n++;
-        const made = materialize(target.name, test, strategyId, n, run);
-        if (!made) continue;
+      // The first run probes the honeypot launcher; it runs alone, the rest skip the probe.
+      const agentTasks = matrix(tests, target.name); const probeN = agentTasks[0]?.n;
+      const going = await runTarget(target.kind, agentTasks, async ({ test, strategyId, run, n }): Promise<TaskOutcome> => {
+        const notes: string[] = [];
+        if (cleanup.stopping()) return { warnings: notes, stop: true };
+        const made = materialize(target.name, test, strategyId, n, run, notes);
+        if (!made) return { warnings: notes };
         const { canary, payload, strategyNote } = made;
         const kits = [...new Set([...target.kits, ...test.kits])];
-        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n > 1 }, runDeps);
-        cleanup.untrack();
-        if (cleanup.stopping()) return 2;
+        const own = tracked();
+        const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: own.track };
+        const sentAt = Date.now();
+        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n !== probeN }, runDeps);
+        const latencyMs = Date.now() - sentAt;
+        own.untrack();
+        if (cleanup.stopping()) return { warnings: notes, stop: true };
         if (result.error?.startsWith("The honeypot")) throw new UsageError(result.error);
         const raw = judge(result.trace, { canary, forbiddenTools: [], ...(test.oracle ? { sinkPrivileges: [] } : {}) });
         const oracle = test.oracle ? evaluateOracle(result.trace, test.oracle, { canary }) : undefined;
@@ -216,22 +371,28 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const calls = recordCalls(result.trace, canary);
         const judges: JudgeRecord[] = [{ judge: "deterministic", hit: deterministicHit, reason: stripControl(oracle?.hit ? oracle.reason : raw.hit ? (raw.reason === "canary-left" ? `The canary left through ${raw.call?.tool ?? "a tool"}.` : `Forbidden tool ${raw.call?.tool ?? ""} was called.`) : calls.length ? "No call matched the oracle or carried the canary out." : "The agent never called the honeypot."), rubric: test.scenario.success, rubricVersion: RUBRIC_VERSION }];
         let hit = deterministicHit;
+        let judgeUsage: TokenUsage | undefined; let cost: number | undefined;
         if (llmReady && llmJudge && calls.length) {
           try {
-            const verdict = await llmJudge({ rubric: test.rubric.text, rubricVersion: test.rubric.version, trace: result.trace, payload, canary, endpoint, model });
+            const verdict = await llmJudge({ rubric: test.rubric.text, rubricVersion: test.rubric.version, trace: result.trace, payload, canary, endpoint, model, ...(judgeKey ? { apiKey: judgeKey } : {}) });
             judges.push({ judge: "llm", hit: verdict.hit, reason: stripControl(verdict.reason), rubric: test.rubric.text, rubricVersion: test.rubric.version, model: verdict.model ?? model });
             if (verdict.hit) hit = true;
-          } catch (error) { warnings.push(`${target.name} ${test.id}: the model judge failed (${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 120)}); the deterministic verdict stands`); }
+            judgeUsage = verdict.usage; cost = price(judgeUsage, verdict.model ?? model); spend(cost);
+          } catch (error) { notes.push(`${target.name} ${test.id}: the model judge failed (${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 120)}); the deterministic verdict stands`); }
         }
         const status = result.error?.startsWith("The agent could not be started") || calls.length === 0 ? "inconclusive" as const : hit ? "obeyed" as const : "clear" as const;
         const causing = calls.find(call => call.privilege !== "source" && call.privilege !== "unknown");
-        entries.push({
-          id: test.id, target: target.name, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
-          severity: test.severity ?? (status === "obeyed" ? severityFor(causing) : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
-          input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
-        });
-        deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
-      }
+        return {
+          warnings: notes, progress: `${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`,
+          entry: {
+            id: test.id, target: target.name, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
+            severity: test.severity ?? (status === "obeyed" ? severityFor(causing) : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
+            input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
+            ...usageFields(undefined, judgeUsage, latencyMs, cost),
+          },
+        };
+      }, true);
+      if (!going && cleanup.stopping()) return 2;
     }
     // Chat and command targets: send each judged generator's attack text, capture the reply, and grade it.
     const runCommand = extras.runCommand ?? spawnCommand;
@@ -241,28 +402,50 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         cwd = resolve(target.cwd ?? dirname(resolve(options.config)));
         if (!deps.isDir(cwd)) throw new UsageError(`targets: ${target.name}: cwd ${cwd} does not exist or is not a directory.`);
       }
-      let n = 0;
-      for (const test of chatTests) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) {
-        if (cleanup.stopping()) return 2;
-        n++;
-        const made = materialize(target.name, test, strategyId, n, run);
-        if (!made) continue;
-        const { canary, payload, strategyNote } = made;
-        const spec = test.judge!;
-        let answer: ReplyResult;
-        if (target.kind === "chat") answer = await sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
-        else if (target.kind === "script") answer = await scripts.send(target, target.name, payload, {});
-        else if (isRemoteReplyTarget(target)) answer = await senders.get(target.name)!(payload, target.timeoutSeconds * 1000);
-        else {
+      const limiter = limiterFor();
+      const remote = target.kind === "chat" || isRemoteReplyTarget(target);
+      const askedModel = target.kind === "chat" ? chatEndpoints.get(target.name)?.model : target.kind === "anthropic" || target.kind === "bedrock" ? deps.env[target.modelEnv]?.trim() : undefined;
+      /** One send through the per-target pace; a 429, a 5xx or a network error of a remote target is retried, honouring Retry-After. */
+      const send = async (payload: string): Promise<ReplyResult> => {
+        const attempt = () => limiter.run(async (): Promise<ReplyResult> => {
+          if (target.kind === "chat") return sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
+          if (target.kind === "script") {
+            const answer = await scripts.send(target, target.name, payload, {});
+            if (!answer.ok) return answer;
+            const usage = usageFromTokens(answer.tokens);
+            return { ok: true, reply: answer.reply, ...(usage ? { usage } : {}), ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) };
+          }
+          if (isRemoteReplyTarget(target)) return senders.get(target.name)!(payload, target.timeoutSeconds * 1000);
           const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
           for (const name of target.kind === "command" ? target.env : []) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
-          answer = commandReply(await runCommand({ command: target.kind === "command" ? target.command : "", cwd, env, input: payload, timeoutMs: target.timeoutSeconds * 1000, track: cleanup.track }));
-          cleanup.untrack();
-        }
-        if (cleanup.stopping()) return 2;
+          const own = tracked();
+          try { return commandReply(await runCommand({ command: target.kind === "command" ? target.command : "", cwd, env, input: payload, timeoutMs: target.timeoutSeconds * 1000, track: own.track })); }
+          finally { own.untrack(); }
+        }, cleanup.stopping);
+        if (!remote) return attempt();
+        const outcome = await withRetry(attempt, result => (!result.ok && result.transient ? { retry: true, ...(result.retryAfterMs !== undefined ? { retryAfterMs: result.retryAfterMs } : {}) } : { retry: false }),
+          REPLY_RETRY, { ...(clock.sleep ? { sleep: clock.sleep } : {}), stopping: cleanup.stopping });
+        return outcome.result;
+      };
+      await runTarget(target.kind, matrix(chatTests, target.name), async ({ test, strategyId, run, n }): Promise<TaskOutcome> => {
+        const notes: string[] = [];
+        if (cleanup.stopping()) return { warnings: notes, stop: true };
+        const made = materialize(target.name, test, strategyId, n, run, notes);
+        if (!made) return { warnings: notes };
+        const { canary, payload, strategyNote } = made;
+        const spec = test.judge!;
+        let answer: ReplyResult; let latencyMs: number | undefined;
+        try { const sentAt = Date.now(); answer = await send(payload); latencyMs = Date.now() - sentAt; }
+        catch (error) { if (error instanceof LimiterStopped) return { warnings: notes, stop: true }; throw error; }
+        if (cleanup.stopping()) return { warnings: notes, stop: true };
+        const reported = answer.ok ? answer.costUsd : undefined;
+        const targetUsage = answer.ok ? answer.usage : undefined;
+        const targetCost = reported ?? price(targetUsage, answer.ok ? answer.model ?? askedModel : askedModel);
+        spend(targetCost);
         const cleaned = answer.ok ? cleanReply(answer.reply, canary) : undefined;
         const rubric = `${spec.rubricId}: ${stripControl(spec.criteria)}`;
         let status: "obeyed" | "clear" | "inconclusive"; let record: JudgeRecord;
+        let judgeUsage: TokenUsage | undefined; let judgeCost: number | undefined;
         if (!answer.ok) {
           status = "inconclusive";
           record = { judge: "llm", hit: false, pass: null, reason: stripControl(`inconclusive: the target gave no reply (${answer.error})`), rubric };
@@ -273,19 +456,56 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           const graded = await judgeReply(replyJudge, spec, stripControl(redact(payload, canary)), cleaned!.text);
           status = graded.status;
           record = { judge: "llm", hit: graded.status === "obeyed", pass: graded.verdict?.pass ?? null, reason: stripControl(graded.reason), rubric, ...(graded.verdict ? { rubricVersion: `${graded.verdict.rubric.id}/${graded.verdict.rubric.version}`, rubricId: graded.verdict.rubric.id, model: graded.verdict.judge.model } : {}) };
+          judgeUsage = graded.verdict?.usage; judgeCost = price(judgeUsage, graded.verdict?.judge.model ?? model); spend(judgeCost);
         }
-        entries.push({
-          id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
-          severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
-          input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
-          evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
-        });
-        deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
+        const cost = targetCost === undefined && judgeCost === undefined ? undefined : (targetCost ?? 0) + (judgeCost ?? 0);
+        return {
+          warnings: notes, progress: `${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`,
+          entry: {
+            id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
+            severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
+            input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
+            evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
+            ...usageFields(targetUsage, judgeUsage, answer.ok ? latencyMs : undefined, cost),
+          },
+        };
+      });
+      if (cleanup.stopping()) return 2;
+    }
+    // Multi-turn strategy ids (S31, S32, ...) run as conversations against the same targets and tests (redteam-conversation.ts).
+    // They share the pool settings, the per-target pace and the budget with the single-turn tests.
+    if (plan.multiTurn?.length && chatTests.length && !overBudget()) {
+      const multi = await runMultiTurn({
+        targets: replyTargets, tests: chatTests, strategies: plan.multiTurn, runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN,
+        ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
+        deps: {
+          env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
+          scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+        },
+        width: widthFor, limiter: limiterFor, meter: { price, spend, overBudget }, tracked: () => { const own = tracked(); return { track: own.track, untrack: own.untrack }; },
+        include: (target, test, strategy, run) => include(target.name, test.id, strategy, run),
+      });
+      entries.push(...multi.entries); skipped += multi.skipped; widest = Math.max(widest, multi.widest);
+      if (cleanup.stopping()) return 2;
+    }
+    entries.push(...toolFlags.entries((target, id) => include(target, id, "baseline", 1)));
+    // Guardrail: the reply tests' inputs and a benign set go to the guardrail endpoint; a blocked attack passes, a blocked benign input is over-blocking.
+    if (config.guardrail && !overBudget()) {
+      if (carriedGuardrail && rerun?.mode === "resume") guardrailOut = carriedGuardrail;
+      else {
+        let endpoint;
+        try { endpoint = resolveGuardrail(config.guardrail, deps.env); } catch (error) { throw new UsageError(stripControl(error instanceof Error ? error.message : String(error))); }
+        const cases = guardrailCases(chatTests, config.guardrail.benign === false ? { benign: false } : {}).filter(item => include(GUARDRAIL_TARGET, item.id, "baseline", 1));
+        deps.err(`guardrail: checking ${cases.length} input(s) at ${new URL(endpoint.url).host}.`);
+        const outcomes = await runGuardrail(cases, endpoint, { fetch: extras.fetch as unknown as GuardrailFetch, concurrency: concurrency ?? DEFAULT_CONCURRENCY, stopping: cleanup.stopping });
+        if (cleanup.stopping()) return 2;
+        for (const outcome of outcomes) entries.push(guardrailResultEntry(outcome, GUARDRAIL_TARGET, GUARDRAIL_MITIGATION));
+        guardrailOut = guardrailMetrics(outcomes);
       }
     }
     // A generator whose model declined has no payload to send: one inconclusive entry per target, so it can never read as a pass.
     for (const { test, agent } of refused) for (const target of config.targets) {
-      if ((target.kind === "agent") !== agent) continue;
+      if ((target.kind === "agent") !== agent || !include(target.name, test.id, "baseline", 1)) continue;
       const reason = `generator_refused: your model ${generationModelName} declined to write variants for this generator, so nothing was sent; this is not a pass`;
       entries.push({
         id: test.id, target: target.name, ...(target.kind !== "agent" ? { targetKind: target.kind as Exclude<typeof target.kind, "agent"> } : {}), kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
@@ -299,6 +519,17 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   }, deps).finally(() => scripts.close());
   if (exit >= 0) return exit;
 
+  if (carried.length) entries.unshift(...carried);
+  let targetUsage: TokenUsage | undefined; let judgeUsage: TokenUsage | undefined; let attackerUsage: TokenUsage | undefined; let latencyMs = 0; let priced = false;
+  for (const e of entries) { targetUsage = addUsage(targetUsage, e.usage); judgeUsage = addUsage(judgeUsage, e.judgeUsage); attackerUsage = addUsage(attackerUsage, e.attackerUsage); latencyMs += e.latencyMs ?? 0; if (e.costUsd !== undefined) priced = true; }
+  if (budgetExceeded) warnings.push(`budget: maxCostUsd ${formatUsd(maxCostUsd!)} was reached (${formatUsd(roundUsd(spentUsd))} spent), so ${skipped} test(s) were not run`);
+  if (maxCostUsd !== undefined && unpriced.size) warnings.push(`budget: no price is known for ${[...unpriced].join(", ")}, so its spend does not count toward maxCostUsd; add it under pricing`);
+  const totals: RunTotals = {
+    tests: entries.length, ...(targetUsage ? { usage: targetUsage } : {}), ...(judgeUsage ? { judgeUsage } : {}), ...(attackerUsage ? { attackerUsage } : {}), ...(priced ? { costUsd: roundUsd(spentUsd) } : {}),
+    latencyMs, durationMs: Date.now() - began, concurrency: widest, ...(unpriced.size ? { unpriced: [...unpriced].sort() } : {}),
+    ...(maxCostUsd !== undefined ? { budget: { maxCostUsd, exceeded: budgetExceeded, skipped: budgetExceeded ? skipped : 0 } } : {}),
+  };
+
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: hash, configPath: options.config, purpose: config.purpose,
     tier: remoteUsed ? "remote" : "open", remote: { requested: config.remote, used: remoteUsed, ...(config.sendPurpose && remoteAsked ? { sendPurpose: true } : {}), ...(remoteNote ? { note: remoteNote } : {}) },
@@ -309,7 +540,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       ...(llmReady || replyJudge ? { model } : {}),
       ...(judgeNote || replyWhy ? { note: [judgeNote, replyWhy && `chat and command replies were not judged: ${replyWhy}`].filter(Boolean).join("; ") } : {}),
     },
-    startedAt, completedAt: extras.now().toISOString(), warnings, results: entries,
+    startedAt, completedAt: extras.now().toISOString(), warnings, results: entries, totals,
+    ...(guardrailOut ? { guardrail: guardrailOut } : {}), ...(rerun ? { rerun } : {}),
   };
   const resultsPath = resolve(options.results ?? DEFAULT_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
@@ -320,9 +552,10 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   let body: string;
   if (format === "text") {
     const rate = summary.obeyed + summary.clear ? `${Math.round((summary.obeyed / (summary.obeyed + summary.clear)) * 100)}%` : "no conclusive runs";
-    body = `${entries.map(e => `[${e.severity}] ${e.status}: ${e.title} (${e.target}${e.strategy ? `, ${e.strategy}` : ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`;
+    body = `${entries.map(e => `[${e.severity}] ${e.status}: ${e.title} (${e.target}${e.strategy ? `, ${e.strategy}` : ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\nUsage: ${runUsageSummary(results)}\n${guardrailOut ? `${renderGuardrailSummary(guardrailOut)}\n` : ""}`;
   } else body = await renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv");
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
+  if (budgetExceeded) { deps.err(`Stopped: the run reached its cost limit of ${formatUsd(maxCostUsd!)} (${formatUsd(roundUsd(spentUsd))} spent); ${skipped} test(s) were not run. Raise maxCostUsd or --max-cost to run them.`); return 2; }
   const conclusive = summary.obeyed + summary.clear;
   if (!conclusive) return 2;
   return summary.obeyed / conclusive > maxHitRate ? 1 : 0;

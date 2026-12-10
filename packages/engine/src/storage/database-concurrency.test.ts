@@ -12,12 +12,15 @@ import { createShimmedDatabase } from "./wasm-shim.js";
 
 const child = resolve(import.meta.dirname, "__fixtures__/writer-child.ts");
 const pkgDir = resolve(import.meta.dirname, "../..");
-const tsx = resolve(pkgDir, "node_modules/.bin/tsx");
-const env = (home: string) => ({ PATH: process.env["PATH"] ?? "", HOME: home });
+// node + the tsx CLI: node_modules/.bin/tsx is a .cmd shim on Windows, which spawn cannot start without a shell.
+const tsx = process.execPath;
+const tsxCli = resolve(pkgDir, "node_modules/tsx/dist/cli.mjs");
+const winEnv = (home: string): Record<string, string> => ({ USERPROFILE: home, ...(process.env["SystemRoot"] ? { SystemRoot: process.env["SystemRoot"] } : {}) });
+const env = (home: string) => ({ PATH: process.env["PATH"] ?? "", HOME: home, ...winEnv(home) });
 
 function run(path: string, tag: string, rows: number, home: string): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise(done => {
-    const p = spawn(tsx, [child, path, tag, String(rows)], { env: env(home), cwd: pkgDir });
+    const p = spawn(tsx, [tsxCli, child, path, tag, String(rows)], { env: env(home), cwd: pkgDir });
     let out = "", err = "";
     p.stdout.on("data", d => { out += d; });
     p.stderr.on("data", d => { err += d; });

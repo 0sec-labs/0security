@@ -23,7 +23,7 @@ const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__/pat
 const IMAGE = `node:24-bookworm-slim@sha256:${"c".repeat(64)}`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const scratch: string[] = [];
-afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); /* Windows holds a folder while the app that ran in it exits */ });
 
 /** NOT a container: runs the command on the host in a scratch copy whose parent is also scratch. */
 class HostBackedRunner implements ContainerRunner {

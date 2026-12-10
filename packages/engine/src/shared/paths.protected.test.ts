@@ -58,7 +58,7 @@ describe("tmp and state helpers", () => {
   it("tmpWorkdir creates a private directory with the given prefix", async () => {
     const dir = await tmpWorkdir("0w-test-"); cleanup.push(dir);
     expect(dir.startsWith(join(tmpdir(), "0w-test-"))).toBe(true);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(dir).mode & 0o777).toBe(0o700);
   });
   it("tmpWorkdir honours an explicit base", async () => {
     const base = mkdtempSync(join(tmpdir(), "paths-base-")); cleanup.push(base);

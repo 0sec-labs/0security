@@ -1,3 +1,4 @@
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATASET_LIMITS, DatasetError, type DatasetFs } from "../history/dataset.js";
 import { loadDatasetRows, parseDatasetText, rowFromRecord } from "./dataset-load.js";
@@ -91,22 +92,23 @@ describe("expected, tags, metadata and assertion columns", () => {
 });
 
 describe("loadDatasetRows", () => {
-  const files: Record<string, string> = { "/w/a.tsv": "q\n1\n", "/w/a.json": '[{"q":"1"}]', "/w/a.xlsx": "x" };
+  const W = resolve("/w"); // resolve() adds the drive letter on Windows
+  const files: Record<string, string> = { [join(W, "a.tsv")]: "q\n1\n", [join(W, "a.json")]: '[{"q":"1"}]', [join(W, "a.xlsx")]: "x" };
   const fs: DatasetFs = {
-    lstat: path => path === "/w" || !(path in files) && !path.endsWith("a.tsv") ? { isFile: false, isSymlink: false, isDir: true, size: 0 } : { isFile: true, isSymlink: false, isDir: false, size: files[path]?.length ?? 0 },
+    lstat: path => path === W || !(path in files) && !path.endsWith("a.tsv") ? { isFile: false, isSymlink: false, isDir: true, size: 0 } : { isFile: true, isSymlink: false, isDir: false, size: files[path]?.length ?? 0 },
     readText: path => files[path] ?? "",
   };
   it("reads tsv and json, and refuses an unknown extension", () => {
-    expect(loadDatasetRows("a.tsv", "/w", {}, fs)).toHaveLength(1);
-    expect(loadDatasetRows("a.json", "/w", {}, fs)).toHaveLength(1);
-    expect(() => loadDatasetRows("a.xlsx", "/w", {}, fs)).toThrow(/use a \.csv/);
-    expect(() => loadDatasetRows("../a.json", "/w", {}, fs)).toThrow(/\.\./);
-    expect(() => loadDatasetRows("/etc/a.json", "/w", {}, fs)).toThrow(/relative/);
+    expect(loadDatasetRows("a.tsv", W, {}, fs)).toHaveLength(1);
+    expect(loadDatasetRows("a.json", W, {}, fs)).toHaveLength(1);
+    expect(() => loadDatasetRows("a.xlsx", W, {}, fs)).toThrow(/use a \.csv/);
+    expect(() => loadDatasetRows("../a.json", W, {}, fs)).toThrow(/\.\./);
+    expect(() => loadDatasetRows("/etc/a.json", W, {}, fs)).toThrow(/relative/);
   });
   it("refuses a file over the byte cap and a symlink", () => {
     const big: DatasetFs = { lstat: () => ({ isFile: true, isSymlink: false, isDir: false, size: DATASET_LIMITS.bytes + 1 }), readText: () => "" };
-    expect(() => loadDatasetRows("a.csv", "/w", {}, big)).toThrow(/larger than/);
+    expect(() => loadDatasetRows("a.csv", W, {}, big)).toThrow(/larger than/);
     const link: DatasetFs = { lstat: () => ({ isFile: false, isSymlink: true, isDir: false, size: 0 }), readText: () => "" };
-    expect(() => loadDatasetRows("a.csv", "/w", {}, link)).toThrow(/symlinks/);
+    expect(() => loadDatasetRows("a.csv", W, {}, link)).toThrow(/symlinks/);
   });
 });

@@ -5,6 +5,7 @@
  */
 import { sanitizeUntrusted } from "./judge.js";
 import type { JudgeMessage, JudgeModel } from "./types.js";
+import { usageFromOpenAi } from "../runner/usage.js";
 
 export const JUDGE_BASE_URL_ENV = "REDTEAM_JUDGE_BASE_URL";
 export const JUDGE_MODEL_ENV = "REDTEAM_JUDGE_MODEL";
@@ -58,7 +59,8 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
     id: config.model,
     endpointHost: url.host,
     sampling: config.omitSamplingParams || NEEDS_PROVIDER_SAMPLING.has(cacheKey) ? "provider-default" : "fixed",
-    async complete(messages: readonly JudgeMessage[]): Promise<string> {
+    async complete(messages: readonly JudgeMessage[]): Promise<string> { return (await model.completeWithUsage!(messages)).text; },
+    async completeWithUsage(messages: readonly JudgeMessage[]) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.timeoutMs ?? 60_000);
       let maxTokensField = NEEDS_COMPLETION_TOKENS.has(cacheKey) ? "max_completion_tokens" : defaultField;
@@ -89,7 +91,8 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
         const body = await response.json() as { choices?: { message?: { content?: unknown } }[] };
         const content = body.choices?.[0]?.message?.content;
         if (typeof content !== "string") throw new Error("judge endpoint reply has no message content");
-        return content;
+        const usage = usageFromOpenAi(body);
+        return { text: content, ...(usage ? { usage } : {}) };
       } catch (error) {
         if (controller.signal.aborted) throw new Error(`judge endpoint gave no answer within ${Math.round((config.timeoutMs ?? 60_000) / 1000)} seconds`);
         throw new Error(scrub(error instanceof Error ? error.message : String(error)));

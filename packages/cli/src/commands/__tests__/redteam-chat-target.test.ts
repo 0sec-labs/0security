@@ -125,8 +125,8 @@ describe("chat target", () => {
       if ("max_tokens" in body) return new Response(JSON.stringify({ error: { message: "Use 'max_completion_tokens' instead." } }), { status: 400 });
       return new Response(JSON.stringify({ choices: [{ message: { content: "hello" } }] }), { status: 200 });
     }) as typeof fetch;
-    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
-    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello", model: "gpt-new" });
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello", model: "gpt-new" });
     expect(fields).toEqual(["max_tokens", "max_completion_tokens", "max_completion_tokens"]);
     const plain400 = (async () => new Response("nope", { status: 400 })) as unknown as typeof fetch;
     expect(await sendChat({ ...endpoint, model: "other", url: "https://plain.test/v1/chat/completions" }, "hi", 1000, plain400)).toMatchObject({ ok: false, error: "the endpoint answered HTTP 400" });

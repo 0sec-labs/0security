@@ -20,6 +20,9 @@ import { loadFrameworkPacks } from "./redteam-packs.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
+import { registerRedteamPrCommentCommand } from "./redteam-pr-comment.js";
+import { registerRedteamDiscoverCommand } from "./redteam-discover.js";
+import { registerRedteamMcpCommand } from "./redteam-mcp.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -335,4 +338,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamComplianceCommand(redteam);
   registerRedteamHistoryCommands(redteam);
   registerRedteamServeCommand(redteam);
+  registerRedteamPrCommentCommand(redteam);
+  registerRedteamDiscoverCommand(redteam);
+  registerRedteamMcpCommand(redteam);
 }

@@ -424,9 +424,72 @@ fn is_resolver_output(value: Node<'_>, source: &str) -> bool {
         }
         _ => return false,
     };
-    only_named_child(subst)
-        .filter(|c| c.kind() == "command")
-        .is_some_and(|c| canonicalises_one_operand(c, source))
+    let Some(body) = only_named_child(subst) else {
+        return false;
+    };
+    let command = if body.kind() == "redirected_statement" {
+        // `p=$(realpath -- "$1" 2>/dev/null)`: only discarding stderr keeps
+        // captured stdout intact. Redirecting stdout drops the value; `2>&1`,
+        // `/dev/stdout`, or process substitutions can pollute captured stdout.
+        if !redirects_stderr_to_dev_null(body, source) {
+            return false;
+        }
+        let Some(cmd) = body.child_by_field_name("body") else {
+            return false;
+        };
+        cmd
+    } else {
+        body
+    };
+    command.kind() == "command"
+        && command.child_by_field_name("redirect").is_none()
+        && canonicalises_one_operand(command, source)
+}
+
+/// True when every redirect on `node` sends fd 2 to `/dev/null`, leaving stdout
+/// (the value the substitution captures) untouched.
+fn redirects_stderr_to_dev_null(node: Node<'_>, source: &str) -> bool {
+    let mut cursor = node.walk();
+    let mut seen = false;
+    for (i, child) in node.children(&mut cursor).enumerate() {
+        if !child.is_named() || node.field_name_for_child(i as u32) == Some("body") {
+            continue;
+        }
+        seen = true;
+        if node.field_name_for_child(i as u32) != Some("redirect")
+            || child.kind() != "file_redirect"
+            || child
+                .child_by_field_name("descriptor")
+                .is_none_or(|d| node_text(d, source) != "2")
+        {
+            return false;
+        }
+        let mut op_cursor = child.walk();
+        let mut ops = child
+            .children(&mut op_cursor)
+            .filter(|c| !c.is_named())
+            .map(|c| node_text(c, source));
+        let mut dest_cursor = child.walk();
+        let mut dests = child.children_by_field_name("destination", &mut dest_cursor);
+        let single_dev_null = match (dests.next(), dests.next()) {
+            (Some(dest), None) => is_dev_null(dest, source),
+            _ => false,
+        };
+        if !matches!((ops.next(), ops.next()), (Some(">" | ">>"), None)) || !single_dev_null {
+            return false;
+        }
+    }
+    seen
+}
+
+fn is_dev_null(node: Node<'_>, source: &str) -> bool {
+    let text = node_text(node, source);
+    match node.kind() {
+        "word" => text == "/dev/null",
+        "string" => text == "\"/dev/null\"",
+        "raw_string" => text == "'/dev/null'",
+        _ => false,
+    }
 }
 
 fn canonicalises_one_operand(command: Node<'_>, source: &str) -> bool {

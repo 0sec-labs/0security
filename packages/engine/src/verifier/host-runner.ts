@@ -6,12 +6,15 @@
 import type { ContainerRunner, Probe, StepOutcome, StepRequest } from "./port.js";
 import { exec } from "./process.js";
 
+/** POSIX hosts use /bin/sh; Windows has none, so use the `sh` on PATH (Git for Windows ships one). */
+const SHELL = process.platform === "win32" ? "sh" : "/bin/sh";
+
 export class HostRunner implements ContainerRunner {
   readonly isolation = "host" as const;
   async probe(): Promise<Probe> { return { ok: true, runtime: "host" }; }
   async run(request: StepRequest): Promise<StepOutcome> {
     const started = Date.now();
-    const r = await exec("/bin/sh", ["-lc", request.command], { cwd: request.dir, timeoutMs: request.timeoutMs, ...(request.signal ? { signal: request.signal } : {}) });
+    const r = await exec(SHELL, ["-lc", request.command], { cwd: request.dir, timeoutMs: request.timeoutMs, ...(request.signal ? { signal: request.signal } : {}) });
     return { exitCode: r.code, output: r.output, timedOut: r.timedOut, durationMs: Date.now() - started, ...(r.spawnError ? { infraError: r.spawnError } : {}) };
   }
 }

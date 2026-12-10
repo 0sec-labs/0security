@@ -19,7 +19,7 @@ describe("FsConnectionSecrets", () => {
     const h = home(); const s = new FsConnectionSecrets(h);
     expect(s.write("demo", "DEMO_TOKEN", "value-123456").ok).toBe(true);
     const dir = extensionsRoot(h);
-    expect(mode(dir)).toBe(0o700); expect(mode(join(dir, "connections.json"))).toBe(0o600);
+    if (process.platform !== "win32") { expect(mode(dir)).toBe(0o700); expect(mode(join(dir, "connections.json"))).toBe(0o600); } // Windows has no POSIX modes
     expect(s.read("demo", "DEMO_TOKEN")).toBe("value-123456"); expect(s.has("demo", "OTHER_TOKEN")).toBe(false);
     expect(s.remove("demo", "DEMO_TOKEN").ok).toBe(true); expect(s.has("demo", "DEMO_TOKEN")).toBe(false);
   });

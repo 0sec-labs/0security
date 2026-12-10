@@ -13,7 +13,8 @@ import { gateDone } from "./gate.js";
 import { runVerifier } from "./runner.js";
 import { parseVerifySpec } from "./spec.js";
 
-const hasDocker = ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0);
+// Windows runners run Docker in Windows-container mode: `docker info` succeeds but these Linux images cannot start, so Windows skips them.
+const hasDocker = process.platform !== "win32" && ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0);
 const ALPINE = "alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc";
 const dirs: string[] = [];
 const temp = () => { const d = mkdtempSync(join(tmpdir(), "verifier-it-")); dirs.push(d); return d; };
