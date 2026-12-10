@@ -1280,25 +1280,24 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 } });
   });
 
-  it("reports a deletion-only PR as an empty partial review without starting a model", async () => {
+  it("reviews a deletion-only PR at its pinned base", async () => {
     const { dir, dbPath, commit, head: base } = committed();
     rmSync(join(dir, "app.js"));
     const head = commit();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => [];
-    f.deps.runPiSourceScan = vi.fn();
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.01, tokens: 50 }));
     await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
-    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
     expect(JSON.parse(String(f.out[0]))).toMatchObject({
-      costUsd: 0,
-      summary: expect.stringContaining("No head-side files were selected"),
-      sourceReview: { runner: "pi", base, head, files: 0, reviewed: 0, partialPr: true },
+      costUsd: 0.01,
+      sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1 },
     });
   });
 
-  it("preserves the existing route for a PR that removes a complete file", async () => {
+  it("pins head and base files when a PR removes a complete file", async () => {
     const { dir, base, dbPath } = committed();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: "ignore" });
     git("rm", "app.js");
@@ -1308,11 +1307,18 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["new.js"];
-    f.deps.runPiSourceScan = vi.fn();
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["new.js", "app.js"], costUsd: 0.01, tokens: 50 }));
     await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
-    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
-    expect(f.client.request).toHaveBeenCalled();
-    expect(f.err.join("\n")).toMatch(/Using console PR review because .* could not be pinned/);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      source: expect.objectContaining({ base, files: expect.arrayContaining([
+        expect.objectContaining({ path: "app.js", baseRevision: base }), expect.objectContaining({ path: "new.js" }),
+      ]) }),
+      prDiff: expect.objectContaining({ files: expect.arrayContaining([
+        expect.objectContaining({ path: "app.js", addedLines: [], baseLines: [[1, 1]] }),
+      ]) }),
+    }));
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", files: 2, reviewed: 2 } });
   });
 
   it.each([true, false])("follows up within a pinned local batch and retains coverage (metered=%s)", async metered => {

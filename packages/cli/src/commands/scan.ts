@@ -965,6 +965,22 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const before = await deps.changedFiles(resolved.folder);
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     if (options.diff && scope?.length === 0 && options.resume === undefined) {
+      if (options.skill === "pr-diff-review" && before !== undefined && before.size === 0 && options.prepass !== "only" && !tier?.prepassOnly) {
+        const bounded = await tryPiSourceReview({
+          options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
+          eligible: true, directoryEligible: false,
+          runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
+        });
+        if (bounded.review) {
+          const { outcome, merged, report } = bounded.review;
+          scanTelemetry.started = true;
+          await writeReport(outcome, merged, report, `0-scan-${outcome.threadId}`, options, deps);
+          deps.err(`${outcome.summary} ${totalsLine(scanTotals(outcome, merged))}`);
+          const code = bounded.interruptExitCode ?? scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
+          if (code !== 0) process.exitCode = code;
+          return;
+        }
+      }
       const outcome = await emptyDiffScanOutcome(resolved, options.diff, options.skill, startedAt, budget, deps.err);
       await writeReport(outcome, [], emptyStoredReport(startedAt), "0-scan-empty", options, deps);
       return;

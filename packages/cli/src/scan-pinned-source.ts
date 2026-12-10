@@ -22,7 +22,7 @@ export interface PinnedScanSource {
   base?: string;
   /** A captured worktree selection. Head identifies the baseline commit. */
   worktreeDigest?: string;
-  files: readonly { path: string; content: string }[];
+  files: readonly { path: string; content: string; baseRevision?: string }[];
 }
 
 export type ReviewSource = PinnedScanSource | { head?: never; base?: never; worktreeDigest: string; files: PinnedScanSource["files"] };

@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { basename } from "node:path";
+import { isInventorySourceFile } from "@0/engine";
 import { randomUUID } from "node:crypto";
 import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, directorySnapshotKey, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -13,7 +15,7 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, readPinnedCommitText, fitsPinnedInferenceSource, MAX_PINNED_SOURCE_FILES, MAX_PINNED_SOURCE_BYTES, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
@@ -57,6 +59,24 @@ interface PiSourceReview {
   interruptExitCode?: number;
 }
 
+async function includeDeletedPrFiles(folder: string, ref: string, source: PinnedScanSource): Promise<PinnedScanSource> {
+  // The default inventory excludes hidden, generated and dependency folders. A removed
+  // path cannot use head-side inventory, so admit only ordinary source paths.
+  const revision = await resolvePinnedSourceDiff(folder, ref, { onlyDeletions: true });
+  if (!revision || revision.head !== source.head || revision.base !== source.base || !revision.paths.length) return source;
+  const paths = revision.paths;
+  if (source.files.length + paths.length > MAX_PINNED_SOURCE_FILES || paths.some(path => !isInventorySourceFile(basename(path)) || /[\\\x00-\x1f\x7f]/.test(path)
+    || path.split("/").some(part => !part || part.startsWith(".") || /^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)))) return source;
+  try {
+    const removed = await readPinnedCommitText(folder, revision.base, paths, MAX_PINNED_SOURCE_BYTES);
+    if (removed.size !== paths.length) return source;
+    const files = [...source.files, ...paths.map(path => ({ path, content: removed.get(path)!, baseRevision: revision.base }))];
+    return fitsPinnedInferenceSource(files) ? { ...source, files } : source;
+  } catch {
+    return source;
+  }
+}
+
 /** Attempt the bounded route before creating a console thread. A paid attempt always returns a report. */
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
@@ -80,7 +100,15 @@ export async function tryPiSourceReview(input: {
   if (options.onlyFiles && scope?.length !== files.length) return {};
   const repoPrepass = options.prepass !== "off" && options.repoIgnores === true;
   const liveWorktreePrepass = allowUnrelatedChanges && !options.diff && repoPrepass;
-  const pinCommitted = (selected: string[]) => pinScanSource(resolved.folder, selected, options.diff, { changedPaths: scope, allowUnrelatedChanges });
+  const pinCommitted = async (selected: string[]): Promise<PinnedScanSource | undefined> => {
+    const allowDeleted = prReview && options.diff && !options.matchers && !options.repoMatchers && !allowUnrelatedChanges;
+    const snapshot = selected.length || !allowDeleted ? await pinScanSource(resolved.folder, selected, options.diff, { changedPaths: scope, allowUnrelatedChanges })
+      : await resolvePinnedSourceDiff(resolved.folder, options.diff!, { onlyDeletions: true }).then(revision => revision?.paths.length
+        ? { head: revision.head, base: revision.base, files: [] } : undefined);
+    if (!snapshot || !allowDeleted) return snapshot;
+    const withDeleted = await includeDeletedPrFiles(resolved.folder, options.diff!, snapshot);
+    return withDeleted.files.length ? withDeleted : undefined;
+  };
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
   const pinned = committed
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
@@ -181,7 +209,7 @@ export async function tryPiSourceReview(input: {
     const coverageAllowed = coverageRounds(options);
     const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
     const hotspots = options.hotspotFollowUp && coverageAllowed > 0
-      ? source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
+      ? source.files.filter(file => !file.baseRevision).flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
     const unitIds = source.files.map(file => file.path);
     const selectedPaths = new Set(unitIds);
     const folder = resolved.roots.at(-1) ?? resolved.folder;
@@ -284,7 +312,7 @@ export async function tryPiSourceReview(input: {
     const cost = result.costUnknown ? undefined : result.costUsd;
     const measured = (!dispatched && cost === 0 && result.tokens === 0)
       || (result.inputTokens !== undefined && result.outputTokens !== undefined);
-    const complete = !stopped && !result.error && reviewed.length === files.length;
+    const complete = !stopped && !result.error && reviewed.length === source.files.length;
     const settledReceipt: PinnedSourceReceipt | undefined = held && cost !== undefined && cost <= held.claim.budgetShareUsd ? {
       runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, ...sourceIdentity,
       unitIds, costUsd: cost, reviewed: complete && cost > 0,

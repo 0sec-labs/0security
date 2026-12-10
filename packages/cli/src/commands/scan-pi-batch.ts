@@ -142,7 +142,7 @@ export async function runPinnedSourceBatch(input: {
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
   if (!deps.runPiSourceScan || !files.length) return;
-  const source = input.worktreeSource
+  const source: ReviewSource | undefined = input.worktreeSource
     ? { ...input.worktreeSource, files: input.worktreeSource.files.filter(file => files.includes(file.path)) }
     : input.remoteOnly && setup.scan.gitHead
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }

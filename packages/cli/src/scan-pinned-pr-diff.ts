@@ -10,7 +10,7 @@ export type AddedLineRange = readonly [start: number, end: number];
 export interface PinnedPrDiff {
   head: string;
   base: string;
-  files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[] }[];
+  files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[]; baseLines?: readonly AddedLineRange[] }[];
 }
 
 /** Read changed hunks from the same immutable commits as the source capture. */
@@ -37,9 +37,18 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
     for (const file of source.files) {
       const patch = await git("--patch", "--no-indent-heuristic", "--diff-algorithm=myers", "--unified=0", base, head, "--", file.path);
       bytes += Buffer.byteLength(patch);
-      if (bytes > MAX_PATCH_BYTES || /^(?:old mode|deleted file mode|Binary files |GIT binary patch)/m.test(patch)) return;
+      if (bytes > MAX_PATCH_BYTES || /^(?:old mode|Binary files |GIT binary patch)/m.test(patch)) return;
+      const deleted = /^deleted file mode 100(?:644|755)$/m.test(patch);
+      if (deleted !== Boolean(file.baseRevision) || (file.baseRevision && file.baseRevision !== base)) return;
       const lines = file.content.split("\n");
       const lineCount = lines.length - Number(file.content.endsWith("\n"));
+      if (deleted) {
+        const hunks = patch.split("\n").filter(line => line.startsWith("@@"));
+        const entireFile = /^@@ -1(?:,(\d+))? \+0,0 @@/.exec(hunks[0] ?? "");
+        if (hunks.length !== 1 || !entireFile || Number(entireFile[1] ?? 1) !== lineCount || !lines.some(line => line.trim())) return;
+        files.push({ path: file.path, patch, addedLines: [], baseLines: [[1, lineCount] as const] });
+        continue;
+      }
       const addedLines: AddedLineRange[] = [];
       const deletionAnchors = new Set<number>();
       for (const line of patch.split("\n")) {

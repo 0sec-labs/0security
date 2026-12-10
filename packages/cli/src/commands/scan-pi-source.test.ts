@@ -188,6 +188,17 @@ describe("pinned PR review", () => {
     else expect(result).toMatchObject({ findings: [], error: expect.stringContaining("changed-line evidence"), tokens: 20 });
   });
 
+  it("records a cited deleted file against the base commit", async () => {
+    const base = "b".repeat(40);
+    const result = await runPiSourceScan({ ...input,
+      source: { ...source, base, files: [{ ...source.files[0]!, baseRevision: base }] },
+      prDiff: { base, head: source.head, files: [{ path: "app.js", patch: "deleted file mode 100644", addedLines: [], baseLines: [[1, 1]] }] },
+    }, async () => ({ reply: JSON.stringify({ reviewed: ["app.js"], findings: [
+      { ...finding, confidence: 0.9, fixExplanation: "Restore the removed control." },
+    ] }), costUsd: 0.001, tokens: 20 }));
+    expect(result?.findings).toMatchObject([{ reviewAnnotation: { path: "app.js", startLine: 1, baseRevision: base } }]);
+  });
+
   it("retains confidence and a defensive fix for a valid added-line finding", async () => {
     const run = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [prFinding] }) }));
     const result = await runPiSourceScan({ ...input, source: prSource, prDiff }, run);
