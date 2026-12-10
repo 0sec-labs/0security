@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
 import { verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
@@ -8,6 +11,29 @@ import type { FindingModelVerification } from "@0/engine/storage";
 const cand = (id: string, extra: Partial<VerifyCandidate> = {}): VerifyCandidate => ({
   id, dbPath: "/db", fingerprint: `fp-${id}`, title: `Title ${id}`, severity: "high", category: "injection", tool: null, description: "d",
   scanId: "s1", status: "discovered", triage: "new", timestamp: 1, path: "src/a.ts", startLine: 3, ...extra,
+});
+
+it("pins same-named findings to separate saved subdirectories within one run", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "verify-scope-")));
+  const folders = ["alpha", "beta"].map(name => join(root, name));
+  for (const folder of folders) mkdirSync(folder);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+  try {
+    const h = harness(folders.map((sourceFolder, i) => cand(String(i), { sourceFolder })), () => undefined);
+    const requests: Array<[string, string]> = [];
+    h.deps.piVerify = async input => {
+      expect(input.findings).toHaveLength(1);
+      const id = input.findings[0]!.id;
+      requests.push([id, input.folder]);
+      return { reply: block({ finding: id, verdict: "uncertain", reasoning: "Partial context." }), costUsd: 0.01, tokens: 4 };
+    };
+    const result = await runVerify([], options({ folder: undefined, batch: "2", concurrency: "2" }), h.deps);
+    expect(result).toMatchObject({ selected: 2, verified: 2, folder: root, costUsd: 0.02 });
+    expect(requests.sort()).toEqual(folders.map((folder, i) => [String(i), folder]));
+  } finally {
+    cwd.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>

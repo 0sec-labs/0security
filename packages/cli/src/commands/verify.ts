@@ -318,7 +318,7 @@ export function groupFindings(findings: VerifyCandidate[], size: number): Verify
   const groups: VerifyCandidate[][] = [];
   const open = new Map<string, VerifyCandidate[]>();
   for (const c of findings) {
-    const key = c.path && size > 1 ? c.path : undefined;
+    const key = c.path && size > 1 ? `${c.sourceFolder ?? ""}\0${c.path}` : undefined;
     const group = key ? open.get(key) : undefined;
     if (group && group.length < size) { group.push(c); continue; }
     const fresh = [c];
@@ -450,9 +450,8 @@ function sameVerificationFolder(folder: string, recorded: string): boolean {
   catch { return false; }
 }
 
-function verificationFolder(cwd: string, candidates: readonly VerifyCandidate[]): string {
-  const recorded = candidates[0]?.sourceFolder;
-  if (!recorded || !candidates.every(candidate => candidate.sourceFolder === recorded)) return cwd;
+function verificationFolder(cwd: string, recorded: string | undefined): string {
+  if (!recorded) return cwd;
   try {
     const source = realpathSync(recorded);
     const path = relative(realpathSync(cwd), source);
@@ -483,8 +482,15 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   }
   if (attached && options.apply) throw new UsageError("Engine verification supports advisory verdicts. Apply requires a local checkout.");
   const { run: selected, skipped } = select(deps.loadCandidates(options.dbPath), ids, options);
-  const folder = options.folder !== undefined ? (attached ? options.folder : resolve(options.folder))
-    : options.sourceFile ? process.cwd() : verificationFolder(process.cwd(), selected);
+  const baseFolder = options.folder !== undefined ? (attached ? options.folder : resolve(options.folder)) : process.cwd();
+  const inferFolder = !attached && options.folder === undefined && options.sourceFile === undefined;
+  const candidateFolders = new Map<string, string>();
+  for (const candidate of selected) {
+    candidateFolders.set(candidate.id, inferFolder ? verificationFolder(baseFolder, candidate.sourceFolder) : baseFolder);
+  }
+  const folderFor = (candidate: VerifyCandidate) => candidateFolders.get(candidate.id) ?? baseFolder;
+  const commonFolder = selected[0] ? folderFor(selected[0]) : baseFolder;
+  const folder = selected.every(candidate => folderFor(candidate) === commonFolder) ? commonFolder : baseFolder;
   if (!attached && !deps.exists(folder, ".")) throw new UsageError(`The folder ${folder} does not exist. Pass the folder that was scanned with --folder.`);
 
   let selectedAll = selected;
@@ -506,11 +512,12 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const base = (c: VerifyCandidate) => ({ finding: c.id, title: c.title, severity: c.severity });
   const queue: VerifyCandidate[] = [];
   for (const c of selectedAll) {
-    if (!attached && !options.sourceFile && c.sourceFolder && !sameVerificationFolder(folder, c.sourceFolder)) {
+    const candidateFolder = folderFor(c);
+    if (!attached && !options.sourceFile && c.sourceFolder && !sameVerificationFolder(candidateFolder, c.sourceFolder)) {
       items.set(c.id, { ...base(c), result: "skipped", reason: "This finding uses paths relative to its saved Pi scan folder. Pass that directory with --folder." });
       continue;
     }
-    if (!attached && c.path && !deps.exists(folder, c.path)) { items.set(c.id, { ...base(c), result: "skipped", reason: `${c.path} is not in ${folder}; pass the scanned folder with --folder` }); continue; }
+    if (!attached && c.path && !deps.exists(candidateFolder, c.path)) { items.set(c.id, { ...base(c), result: "skipped", reason: `${c.path} is not in ${candidateFolder}; pass the scanned folder with --folder` }); continue; }
     if (queue.length >= limit) { items.set(c.id, { ...base(c), result: "skipped", reason: "beyond --limit; the next run continues here" }); continue; }
     queue.push(c);
   }
@@ -535,6 +542,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   if (!options.dryRun && !options.signal?.aborted && !localPi && !requirePi && !attached
       && groups.some(group => group.every(candidate => !candidate.sourceFolder))) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
+    const folder = folderFor(group[0]!);
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
     const policyInput = policies.size ? group.map(candidate => policies.get(candidate.id)!.input) : undefined;
     if (attached) {
@@ -607,7 +615,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     let applied = false; let applyRefused: string | undefined;
     let storedTransactionally = false;
     if (options.apply && verdict === "false-positive") {
-      applyRefused = c.recoveredImportCitation ? "automatic suppression requires a structured source citation" : applyRefusal(c, stored, folder, deps.exists);
+      applyRefused = c.recoveredImportCitation ? "automatic suppression requires a structured source citation" : applyRefusal(c, stored, folderFor(c), deps.exists);
       if (!applyRefused) {
         const sourceCurrent = thread.evidence?.applyCurrent;
         if (!sourceCurrent || !deps.saveAndSuppress) applyRefused = "verification had no complete pinned source for automatic suppression";
@@ -730,7 +738,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
           deps.err(`variants skipped: ${gate.stoppedReason}`);
           continue;
         }
-        const hunt = await huntVariants(await getClient(), { store: deps.variants, err: deps.err, sleep: deps.sleep }, folder, toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
+        const hunt = await huntVariants(await getClient(), { store: deps.variants, err: deps.err, sleep: deps.sleep }, folderFor(c), toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
         item.variants = hunt;
         gate.record(hunt.costUsd, hunt.tokens === 0 ? 0 : allowance); spent = gate.spent;
         if (hunt.tokens === undefined) tokensKnown = false;
