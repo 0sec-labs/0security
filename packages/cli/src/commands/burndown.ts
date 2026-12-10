@@ -1,3 +1,4 @@
+import { trapInterrupts } from "../scan-interrupt.js";
 /**
  * `0 findings burndown`: work through open findings in batches, one `0 findings fix` each, and report.
  *
@@ -70,7 +71,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
   repo?: string; base?: string; test?: string[]; ready?: boolean; pr: boolean; model?: string; timeout: string; format?: string; policy?: string; ticket?: string;
   severity?: string; category?: string; tool?: string; source?: string; scan?: string; limit?: string; fingerprint?: string;
   concurrency: string; budget: string; perFix: string; maxConsecutiveFailures: string; maxFailureRate: string; minAttempts?: string;
-  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string;
+  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; signal?: AbortSignal;
   /** Business context file and the repository name its per-repository rules are matched against. */
   context?: string; repository?: string;
 }
@@ -222,6 +223,7 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
   const work = async () => {
     while (!options.dryRun) {
       const c = queue[next];
+      if (options.signal?.aborted) { stoppedReason ??= "cancelled"; return; }
       if (!c || stoppedReason) return;
       const allowance = Math.min(perFix, total - spent - reserved);
       if (allowance < 0.01) {
@@ -369,19 +371,25 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
           process.stdout.write(`${json ? JSON.stringify(runs, null, 2) : renderHistory(runs)}\n`);
           return;
         }
-        // One console for the whole run, not one per fix.
-        let stop: (() => void) | undefined;
-        let shared: FixDeps = { ...fixDeps, record: undefined };
-        if (!options.dryRun) {
-          const connection = await connect(options, fixDeps);
-          stop = connection.stop;
-          shared = { ...fixDeps, record: undefined, open: async () => connection.client, startConsole: async () => () => {}, err: json ? err : fixDeps.err };
-        }
+        const cancellation = new AbortController();
+        const interrupt = trapInterrupts(undefined, () => cancellation.abort());
+        let connection: ReturnType<typeof connect> | undefined;
+        const shared: FixDeps = {
+          ...fixDeps, record: undefined, err: json ? err : fixDeps.err,
+          open: async () => {
+            connection ??= connect(options, fixDeps).catch(error => { connection = undefined; throw error; });
+            return (await connection).client;
+          },
+          startConsole: async () => () => {},
+        };
         try {
-          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions, record) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), { ...shared, record }), store, now: Date.now, err });
+          const report = await runBurndown({ ...options, signal: cancellation.signal }, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions, record) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), { ...shared, record }), store, now: Date.now, err });
           process.stdout.write(`${json ? JSON.stringify(report, null, 2) : renderReport(report)}\n`);
-          process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0;
-        } finally { stop?.(); }
+          process.exitCode = interrupt.exitCode() ?? (report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0);
+        } finally {
+          interrupt.dispose();
+          (await connection?.catch(() => undefined))?.stop?.();
+        }
       } catch (error) { finishWithError(error, { err }, json); }
     });
 }

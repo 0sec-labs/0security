@@ -21,6 +21,18 @@ function harness(candidates: Candidate[], fix: (id: string, o: FixOptions) => Pr
 }
 
 describe("0 findings burndown", () => {
+  it("forwards cancellation to the active fix and checkpoints without starting another", async () => {
+    const controller = new AbortController();
+    const h = harness([candidate(1), candidate(2)], async (id, fixOptions) => {
+      expect(fixOptions.signal).toBe(controller.signal);
+      controller.abort();
+      return none(id);
+    });
+    const report = await runBurndown(options({ signal: controller.signal }), h.deps);
+    expect(report).toMatchObject({ attempted: 1, stoppedReason: "cancelled", costUsd: 0.1 });
+    expect(report.items[1]).toMatchObject({ result: "skipped", reason: "not attempted: cancelled" });
+    expect(h.state().runs[0]).toMatchObject({ attempted: 1, stoppedReason: "cancelled", costUsd: 0.1 });
+  });
   it("fixes findings reported twice at one place once, with the worst severity, and reports the others as covered", async () => {
     const at = { path: "src/a.ts", startLine: 5 };
     const all = [candidate(1, { ...at, severity: "medium" }), candidate(2, { ...at, severity: "high" }), candidate(3, { ...at, category: "other" }), candidate(4, { path: "src/a.ts", startLine: 6 }), candidate(5)];

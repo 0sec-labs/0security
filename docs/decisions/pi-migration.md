@@ -550,3 +550,5 @@ A finding without a file citation or saved scan target can now use bounded Pi re
 An uncited Java dependency finding now uses bounded Pi when the deterministic version edit cannot resolve it and the saved or explicit fix directory has a single eligible committed Maven or Gradle build file. A packaged Maven fixture exercised default routing with other source files present and verified that only the selected manifest changed.
 
 Remediation now recognizes both committed Pi review receipts and digest-backed Pi snapshot receipts. Committed findings use the saved folder for source selection while keeping repository-relative citations. Snapshot citations are resolved under their saved folder. If neither automatic resolution nor an explicit source file can identify the edit, the Pi finding stays out of the legacy console path.
+
+Bulk remediation opens a shared console only when a fix needs one. Local bounded Pi fixes can run without opening the console. An interrupt reaches in-flight fixes, stops additional dispatch, and writes the partial run with reported usage and skipped findings.
