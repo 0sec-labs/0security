@@ -7,6 +7,7 @@ import { withCompletionCap } from "@0/engine";
 import { ensurePricingCatalogue, getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { readWorkbenchCommittedText } from "./workbench-pinned-source.js";
 import { readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
+import type { ScanOutcome } from "./scan-report.js";
 import type { BatchedSetup } from "./scan-batched.js";
 import { MAX_PINNED_TRIAGE_BYTES, orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
 import { loadGlobalSettings } from "./state/settings.js";
@@ -141,7 +142,7 @@ export interface StageInput {
  */
 export const UNBATCHED_TRIAGE_NOTICE = "--triage applies to batched scans, so this scan has no triage stage.";
 
-export async function runTriageStage(input: StageInput): Promise<void> {
+export async function runTriageStage(input: StageInput): Promise<ScanOutcome["triage"]> {
   const { options, setup, deps } = input;
   if (options.triage === undefined) return;
   if (!setup) { deps.err(UNBATCHED_TRIAGE_NOTICE); return; }
@@ -163,17 +164,26 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   const units = setup.batches.flatMap(batch => batch.units);
   let result;
   try {
-    result = await triageUnits({ units, folder: input.folder, readSource, signal: input.signal, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
+    result = await triageUnits({ units, folder: input.folder, readSource, signal: input.signal, leads: input.prePass?.leads ?? [], requireUsageReceipt: true, model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
   } catch (error) { result = { ok: false as const, reason: error instanceof Error ? error.message : String(error), spentUsd: 0, calls: 0 }; }
+  const unconfirmed = !result.ok && result.usageUnconfirmed === true;
+  const accounting: NonNullable<ScanOutcome["triage"]> = {
+    status: unconfirmed ? "unconfirmed" : result.ok && !input.signal?.aborted ? "completed" : "failed",
+    budgetUsd, model: choice.label,
+    reportedSpendUsd: unconfirmed ? null : result.spentUsd,
+    reportedCalls: unconfirmed ? null : result.calls,
+  };
+  const spend = unconfirmed ? "usage unconfirmed" : `$${result.spentUsd.toFixed(4)} spent`;
   if (input.signal?.aborted) {
-    deps.err(`triage cancelled ($${result.spentUsd.toFixed(4)} spent). No units were skipped.`);
-    return;
+    deps.err(`triage cancelled (${spend}). No units were skipped.`);
+    return accounting;
   }
   if (!result.ok) {
-    deps.err(`triage failed (${result.reason}; $${result.spentUsd.toFixed(4)} spent): scanning every unit, nothing is skipped`);
-    return;
+    deps.err(`triage failed (${result.reason}; ${spend}): scanning every unit, nothing is skipped`);
+    return accounting;
   }
   recordSkips(setup.ledger, setup.scan.id, result.decisions, min);
   setup.batches = orderBatches(setup.batches, result.decisions);
   deps.err(triageSummary(result, min, budgetUsd, choice.label));
+  return accounting;
 }

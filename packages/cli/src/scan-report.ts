@@ -54,7 +54,7 @@ export interface ScanOutcome {
   completedAt: string;
   budgetUsd: number;
   costUsd?: number;
-  /** Separate, per-invocation accounting for engine-owned batch triage. */
+  /** Separate, per-invocation accounting for batch triage. */
   triage?: {
     status: "completed" | "failed" | "unconfirmed";
     budgetUsd: number;

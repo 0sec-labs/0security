@@ -181,7 +181,10 @@ describe("failure falls back to scanning everything", () => {
     const marks: unknown[] = [];
     const err: string[] = [];
     const setup = { batches, resumed: false, scan: { id: "s" }, ledger: { mark: (...args: unknown[]) => { marks.push(args); } } } as unknown as BatchedSetup;
-    await runTriageStage({ options: { triage: true, budget: "5" }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: async () => ({ text: "", refused: true }) });
+    const accounting = await runTriageStage({ options: { triage: true, budget: "5" }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: async () => ({ text: "", refused: true, costUsd: 0 }) });
+    expect(accounting).toEqual({ status: "failed", budgetUsd: 0.25, model: "m", reportedSpendUsd: 0, reportedCalls: 1 });
+    const unconfirmed = await runTriageStage({ options: { triage: true, budget: "5" }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: async () => ({ text: "" }) });
+    expect(unconfirmed).toEqual({ status: "unconfirmed", budgetUsd: 0.25, model: "m", reportedSpendUsd: null, reportedCalls: null });
     expect(setup.batches).toBe(batches);
     expect(marks).toEqual([]);
     expect(err.join("\n")).toMatch(/triage failed \(the model provider refused.*scanning every unit, nothing is skipped/);
