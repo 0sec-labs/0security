@@ -929,7 +929,7 @@
       "files": [
         "packages/engine/src/redteam/judge-llm/client.ts"
       ],
-      "when": "Only a red-team run or eval whose `judge` is `llm` or `both`, with both the judge endpoint and model set in the environment. Nothing is sent otherwise, and the deterministic judge never calls out.",
+      "when": "Only a red-team run or eval whose `judge` is `llm` or `both`, with both the judge endpoint and model set in the environment, and `0 redteam judge-calibrate` (one request per built-in labelled example, times `--samples`). Nothing is sent otherwise, and the deterministic judge never calls out. Verdicts are cached on this machine only (~/.0/judge-cache; `--no-judge-cache` or ZERO_JUDGE_CACHE=off to disable), so a repeated identical request makes no call.",
       "sent": "One chat-completion request per judged result: the rubric text, the output being judged (the agent's reply or its recorded calls, control characters removed, length-capped) and optionally the prompt that produced it. The key from REDTEAM_JUDGE_API_KEY goes in the Authorization header only and is scrubbed from errors. No redirect is followed.",
       "disable": "Use `judge: deterministic` or leave the judge endpoint and model unset."
     },

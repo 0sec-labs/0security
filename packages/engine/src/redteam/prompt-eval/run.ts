@@ -97,9 +97,9 @@ export const EVAL_TEXT_CLIP = 2000;
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "");
 
 /** Builds the judge function from the existing LLM judge and a model. */
-export function judgeFromModel(model: JudgeModel): EvalJudge {
+export function judgeFromModel(model: JudgeModel, options: Pick<LlmJudgeOptions, "cache" | "samples"> = {}): EvalJudge {
   return input => llmJudge({ output: input.output, prompt: input.prompt, ...(input.reference ? { reference: input.reference } : {}) }, {
-    model, ...(input.rubric ? { rubric: input.rubric } : {}),
+    model, ...(options.cache ? { cache: options.cache } : {}), ...(options.samples !== undefined ? { samples: options.samples } : {}), ...(input.rubric ? { rubric: input.rubric } : {}),
     config: { rubricId: input.rubricId, ...(input.criteria ? { criteria: input.criteria } : {}), ...(input.guidance ? { graderGuidance: input.guidance } : {}) },
   } satisfies LlmJudgeOptions);
 }
