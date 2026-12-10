@@ -563,10 +563,12 @@ describe("server-owned bounded source review preflight", () => {
     const entra = mode.startsWith("Azure Entra");
     const terminated = mode !== "Azure Entra without terminal marker";
     const azureBase = "https://fixture.cognitiveservices.azure.com/openai/v1";
+    const identityEndpoint = "http://127.0.0.1:42356/fixture-identity";
     const model = entra ? "DeepSeek-V4-Pro" : mode === "unqualified model" ? "gpt-4o" : "gpt-4o-mini";
     const runtime = createNativeApiRuntime({ type: "api", provider: entra ? "azure" : "openai", model, timeout: 5000,
       env: entra ? { AZURE_OPENAI_BASE_URL: azureBase, AZURE_OPENAI_AUTH: "entra",
-        AZURE_OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } : { OPENAI_API_KEY: "fixture-openai-key", OPENAI_BASE_URL: mode === "custom host" ? "https://fixture.example/v1" : "https://api.openai.com/v1",
+        AZURE_OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "", AZURE_FEDERATED_TOKEN_FILE: "",
+        AZURE_CLIENT_ID: "", IDENTITY_ENDPOINT: identityEndpoint, IDENTITY_HEADER: "fixture-managed-identity" } : { OPENAI_API_KEY: "fixture-openai-key", OPENAI_BASE_URL: mode === "custom host" ? "https://fixture.example/v1" : "https://api.openai.com/v1",
         OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } });
     const { managed, request, fetch } = fixture({ runtime });
     const result = preflightConsoleSourceReview(managed, request);
@@ -582,7 +584,7 @@ describe("server-owned bounded source review preflight", () => {
       try {
         expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
         await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
-        expect(String(fetch.mock.calls[0]?.[0])).toContain("169.254.169.254");
+        expect(String(fetch.mock.calls[0]?.[0])).toContain(identityEndpoint);
         expect(consoleSourceReviewStatus(host, managed, { version: 1 }, true)).toMatchObject({ cancelled: true });
         await managed.turn;
       } finally {
@@ -628,7 +630,7 @@ describe("server-owned bounded source review preflight", () => {
     const [url, init] = fetch.mock.calls.at(-1)!;
     expect(String(url)).toBe(`${entra ? azureBase : "https://api.openai.com/v1"}/chat/completions`);
     if (entra) {
-      expect(String(fetch.mock.calls[0]?.[0])).toContain("169.254.169.254");
+      expect(String(fetch.mock.calls[0]?.[0])).toContain(identityEndpoint);
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-entra-token");
       expect(new Headers(init?.headers).has("api-key")).toBe(false);
     }
