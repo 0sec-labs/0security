@@ -408,21 +408,23 @@ function attachedPiGroupKey(options: ScanOptions): string | undefined {
 }
 
 export function saveAttachedPiReviewGroup(
-  resolved: ResolvedTarget, options: ScanOptions, outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport,
+  resolved: ResolvedTarget, options: ScanOptions, outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, err: ScanDeps["err"],
 ): void {
   const engineKey = attachedPiGroupKey(options);
   if (!engineKey || !outcome.passes || !outcome.threadIds || !outcome.usage
     || resolveOsecDbPath(options.dbPath) === ":memory:") return;
-  const ledger = new CoverageLedger(options.dbPath);
   try {
-    const report = toScanReport(outcome, stored);
-    retainSignedSeverityDecision(report, outcome, merged, options);
-    ledger.saveAttachedPiGroup(outcome.threadId, resolved.folder, engineKey, {
-      report, jsonFindings: shapeFindings(outcome, merged).shaped,
-      threadIds: [...outcome.threadIds], passes: outcome.passes, model: outcome.usage.model,
-      spentUsd: outcome.usage.spentUsd, timedOut: outcome.timedOut === true,
-    });
-  } finally { ledger.close(); }
+    const ledger = new CoverageLedger(options.dbPath);
+    try {
+      const report = toScanReport(outcome, stored);
+      retainSignedSeverityDecision(report, outcome, merged, options);
+      ledger.saveAttachedPiGroup(outcome.threadId, resolved.folder, engineKey, {
+        report, jsonFindings: shapeFindings(outcome, merged).shaped,
+        threadIds: [...outcome.threadIds], passes: outcome.passes, model: outcome.usage.model,
+        spentUsd: outcome.usage.spentUsd, timedOut: outcome.timedOut === true,
+      });
+    } finally { ledger.close(); }
+  } catch { err("Could not save the combined attached Pi report locally. The engine receipts remain available."); }
 }
 
 /** Recover standalone receipts without revisiting source or asking a model to repeat the request. */

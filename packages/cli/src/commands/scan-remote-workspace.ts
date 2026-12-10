@@ -216,10 +216,7 @@ export async function scanRemoteWorkspace(
       ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
     const stored = { ...result.stored, findings: merged };
-    if (multipass && sourceReview) {
-      try { saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored); }
-      catch { deps.err("Could not save the combined attached Pi report locally. The engine receipts remain available."); }
-    }
+    if (multipass && sourceReview) saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored, deps.err);
     await writeReport(outcome, merged, stored, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);
     if (code !== 0) process.exitCode = code;

@@ -1,3 +1,4 @@
+import { summarizeScanPasses } from "../scan-pass-summary.js";
 /**
  * `0 scan <target>`: a thread that follows the `scan` skill, then its findings as a report.
  *
@@ -1064,22 +1065,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (!results.length) throw new Error(`No scan pass finished. ${passErrors.join(" ")}`);
     for (const message of passErrors) deps.err(message);
 
-    const pinnedPasses = total > 1 ? results.filter(result => result.stored.sourceReview?.runner === "pi") : [];
-    const completedPasses = pinnedPasses.length ? pinnedPasses.filter(result => !result.done.failed && !result.interrupted && !result.timedOut && !result.budgetExhausted && result.stored.sourceReview?.reviewed === result.stored.sourceReview?.files).length : results.length;
-    const failedPasses = total - completedPasses;
     const merged = mergePasses(results.map(result => result.stored.findings), resolved.roots, { dedupe: options.dedupe !== false });
-    // The thread has the same tools as any thread, so it could edit the code it reads. Say so if it did.
     const changedError = await unexpectedChanges(deps, resolved.folder, before);
     if (changedError) deps.err(changedError);
-
-    const budgetExhausted = results.some(result => result.budgetExhausted);
-    const timedOut = results.some(result => result.timedOut);
-    const reportPasses = pinnedPasses.length ? pinnedPasses : results;
-    const lead = reportPasses.reduce((best, result) => (result.stored.findings.length > best.stored.findings.length ? result : best), reportPasses[0]!);
-    const failed = results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut) || result.done.claimBlocked) || changedError !== undefined;
-    const firstError = results.map(result => (!result.budgetExhausted && !result.timedOut ? result.done.error : undefined)).find(Boolean);
-    const partialFailure = results.map(result => result.failure).find(Boolean);
-    const failure = scanFailure({ failed, changedError, budgetExhausted, timedOut, batchFailures: partialFailure ? [{ batch: 1, cause: partialFailure.cause, message: partialFailure.message }] : [], hardError: firstError });
+    const { pinnedPasses, completedPasses, budgetExhausted, timedOut, lead, failed, firstError, failure, usageReceipt, tokens } =
+      summarizeScanPasses(results, total, scanModelLabel(options), unreportedPasses, changedError);
+    const { costUsd: cost, costComplete: costKnown } = usageReceipt;
     // A scan that found nothing and never named most of the source files has not shown the code is clean: say which files it did not open.
     const shallow = !lead.stored.sourceReview && merged.length === 0 && !failure && !failed && !budgetExhausted && !timedOut && !results.some(result => result.batchTimedOut) && !keepsOneThread(options.skill)
       ? shallowReviewWarning(reviewDepth(resolved.folder, results.map(result => result.toolCalls).join("\n"), scope))
@@ -1087,14 +1078,6 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const fileCoverage = lead.stored.sourceReview ? lead.stored.fileCoverage : fileCoverageOf(results, coverageRounds(options));
     if (lead.stored.sourceReview?.partialPr) deps.err("This PR review covers only the selected changed files.");
     const children = summarizeChildren(results.map(result => result.children));
-    const usageReceipt = usageOf(results, lead.stored.sourceReview?.model ?? scanModelLabel(options), undefined,
-      pinnedPasses.length ? { reviewed: completedPasses, total } : { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 },
-      unreportedPasses === 0);
-    usageReceipt.threads.total += unreportedPasses;
-    usageReceipt.threads.unmeasured += unreportedPasses;
-    const cost = usageReceipt.costUsd;
-    const costKnown = usageReceipt.costComplete;
-    const tokens = usageReceipt.tokensComplete ? measuredTokens(results) : undefined;
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
       ...(costKnown ? { costUsd: cost } : {}), usage: usageReceipt, ...(tokens !== undefined ? { tokens } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
@@ -1105,15 +1088,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(fileCoverage ? { fileCoverage } : {}),
       ...(children ? { children } : {}),
       ...(unbatched ? { unbatched } : {}),
-      ...(total > 1 ? { passes: { requested: total, completed: completedPasses, failed: failedPasses }, threadIds: results.map(result => result.threadId) } : {}),
+      ...(total > 1 ? { passes: { requested: total, completed: completedPasses, failed: total - completedPasses }, threadIds: results.map(result => result.threadId) } : {}),
       ...ctx.extras,
     };
 
     const stored = { ...results[0]!.stored, findings: merged };
-    if (pinnedPasses.length && results.every(result => result.attachedPi)) {
-      try { saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored); }
-      catch { deps.err("Could not save the combined attached Pi report locally. The engine receipts remain available."); }
-    }
+    if (pinnedPasses.length && results.every(result => result.attachedPi)) saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored, deps.err);
     await writeReport(outcome, merged, stored, `0-scan-${results[0]!.threadId}`, options, deps);
     noteKnown(outcome, merged, deps);
     const usage = (results.length === 1 ? usageLine(results[0]!.done.usage) : `Usage: ${results.length} passes, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}`) + childLine(children);
