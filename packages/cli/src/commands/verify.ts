@@ -19,7 +19,8 @@ import { trapInterrupts } from "../scan-interrupt.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
-import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, type ScanDeps } from "./scan.js";
+import { configureThreadWorkspace, waitForThread } from "./scan-wait.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
 import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
@@ -371,17 +372,7 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions), ...(modelOptions.provider ? { providerId: modelOptions.provider } : {}), ...(modelOptions.reasoning ? { reasoningEffort: modelOptions.reasoning } : {}) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
-  const cleanupSetup = () => client.request("POST", `${path}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
-  try {
-    if (!options.signal?.aborted && Date.now() < deadline) {
-      await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
-    }
-  } catch (error) {
-    await cleanupSetup();
-    throw error;
-  }
-  if (options.signal?.aborted || Date.now() >= deadline) {
-    await cleanupSetup();
+  if (!await configureThreadWorkspace(client, path, folder, deadline, options.signal)) {
     return options.signal?.aborted
       ? { tokens: 0, costUsd: 0, error: "Verification cancelled." }
       : { tokens: 0, costUsd: 0, timedOut: true, error: "Verification timed out during session setup." };

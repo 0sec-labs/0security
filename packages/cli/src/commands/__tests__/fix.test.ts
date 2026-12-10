@@ -59,6 +59,30 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it("ends an unused console fix when workspace setup consumes the deadline", async () => {
+    const { deps, requests, calls } = harness();
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const open = deps.open;
+    deps.open = async transport => {
+      const client = await open(transport);
+      const request = client.request.bind(client);
+      client.request = async (method, path, body, signal) => {
+        if (path.endsWith("/configuration")) now += 1000;
+        return request(method, path, body, signal);
+      };
+      return client;
+    };
+    try {
+      const result = await runFix(finding.id, options({ timeout: "1", pr: false }), deps);
+      expect(result).toMatchObject({ committed: false, timedOut: true, costUsd: 0, tokens: 0 });
+      expect(requests.map(([, path]) => path)).toEqual([
+        "/api/console/sessions", "/api/console/sessions/t1/configuration", "/api/console/sessions/t1/delete",
+      ]);
+      expect(calls.some(call => call.startsWith("git commit"))).toBe(false);
+    } finally { clock.mockRestore(); }
+  });
+
   it("records the commit for a completed console fix", async () => {
     const { deps } = harness();
     const git = deps.git;

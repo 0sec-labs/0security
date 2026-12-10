@@ -2,6 +2,21 @@
 import type { ConsoleClient } from "../console-client.js";
 import { asJson, lastAssistantText, type Json } from "./thread-output.js";
 
+/** Configure a fresh defensive console session within its inference deadline. */
+export async function configureThreadWorkspace(client: ConsoleClient, path: string, folder: string, deadline: number, signal?: AbortSignal): Promise<boolean> {
+  const stopped = () => signal?.aborted || Date.now() >= deadline;
+  const close = () => client.request("POST", `${path}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
+  try {
+    if (!stopped()) await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  if (!stopped()) return true;
+  await close();
+  return false;
+}
+
 /** Messages and events a status poll asks for. A long thread's full snapshot can pass the transport limit; the status needs only the end. */
 const POLL_WINDOW = 20;
 /** Consecutive failed status requests before the scan gives up on the console (about a minute with the backoff). */

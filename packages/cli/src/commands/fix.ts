@@ -29,7 +29,8 @@ import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type 
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, rescanSummary, rescanVariants, type VariantParent, type VariantStore } from "./variants.js";
-import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, type ScanDeps } from "./scan.js";
+import { configureThreadWorkspace, waitForThread } from "./scan-wait.js";
 import { spawnOwned, stopTree } from "../child-lifecycle.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
@@ -994,17 +995,19 @@ export function directJavaBump(tree: string, finding: Pick<FindingToFix, "title"
 }
 
 async function runThread(client: ConsoleClient, deps: FixDeps, folder: string, finding: FindingToFix, options: FixOptions, budget: number, policy?: FixPolicy, sandboxed = false): Promise<ThreadOutcome> {
+  const unspent = { failed: true, costUsd: 0, tokens: 0, timedOut: false, budgetExhausted: false };
+  if (options.signal?.aborted) return unspent;
+  const deadline = Date.now() + Number(options.timeout) * 1000;
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: `Fix: ${finding.title}`.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
-  await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
-  if (options.signal?.aborted) {
-    await client.request("POST", `${path}/delete`, {}).catch(() => undefined);
-    return { id, failed: true, costUsd: 0, tokens: 0, timedOut: false, budgetExhausted: false };
+  if (!await configureThreadWorkspace(client, path, folder, deadline, options.signal)) {
+    return options.signal?.aborted ? { ...unspent, id }
+      : { ...unspent, id, timedOut: true, error: "Remediation timed out during session setup." };
   }
   await client.request("POST", `${path}/messages`, { text: fixPrompt(finding, { tests: options.test ?? [], policy, sandboxed, ...(isJavaDependencyFinding(finding) ? { skill: "java-dependency-fix" } : options.sandboxProfile === "java" ? { skill: "java-security-fix" } : {}) }) });
   deps.err(`working in thread ${id} (budget $${Number(budget.toFixed(4))})`);
-  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
+  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
