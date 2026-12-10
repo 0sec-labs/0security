@@ -79,8 +79,11 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
   if (removed?.head !== diff.head || removed.base !== diff.base) return;
   const removedPaths = new Set(removed.paths);
-  if (partial) deletedPaths = await reviewableDeletedPrPaths(folder, diff.base, deletedPaths.filter(path => removedPaths.has(path)));
-  else if (deletedPaths.some(path => !removedPaths.has(path)) || !await canReviewDeletedPrPaths(folder, diff.base, deletedPaths)) return;
+  if (partial) {
+    const classified = await reviewableDeletedPrPaths(folder, diff.base, deletedPaths.filter(path => removedPaths.has(path))).catch(() => undefined);
+    if (!classified) return;
+    deletedPaths = classified;
+  } else if (deletedPaths.some(path => !removedPaths.has(path)) || !await canReviewDeletedPrPaths(folder, diff.base, deletedPaths)) return;
   const planned = new Set([...selected, ...deletedPaths]);
   if (!planned.size) return;
   const omittedPaths = diff.paths.filter(path => !planned.has(path));

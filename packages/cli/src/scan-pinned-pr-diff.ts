@@ -36,18 +36,21 @@ function needsDeletedYamlClassification(path: string): boolean {
 /** Classify deleted paths from the pinned base before adding them to a batch plan. */
 export async function reviewableDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<string[]> {
   const candidates = paths.filter(isReviewableDeletedPrPath);
-  const yaml = candidates.filter(needsDeletedYamlClassification);
-  if (!yaml.length) return candidates;
-  const files = await readPinnedCommitText(folder, base, yaml, yaml.length * MAX_IAC_YAML_BYTES).catch(() => undefined);
-  return candidates.filter(path => {
-    if (!needsDeletedYamlClassification(path)) return true;
-    const content = files?.get(path);
-    return content !== undefined && isReviewableIaCYaml(content);
-  });
+  const reviewable: string[] = [];
+  for (let offset = 0; offset < candidates.length; offset += MAX_PINNED_SOURCE_FILES) {
+    const group = candidates.slice(offset, offset + MAX_PINNED_SOURCE_FILES);
+    const files = await readPinnedCommitText(folder, base, group, group.length * MAX_IAC_YAML_BYTES).catch(() => undefined);
+    if (!files) throw new Error("The deleted PR source could not be classified.");
+    for (const path of group) {
+      const content = files.get(path);
+      if (content?.trim() && (!needsDeletedYamlClassification(path) || isReviewableIaCYaml(content))) reviewable.push(path);
+    }
+  }
+  return reviewable;
 }
 
 export async function canReviewDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<boolean> {
-  return paths.every(isReviewableDeletedPrPath) && (await reviewableDeletedPrPaths(folder, base, paths)).length === paths.length;
+  return paths.every(isReviewableDeletedPrPath) && (await reviewableDeletedPrPaths(folder, base, paths).catch(() => [])).length === paths.length;
 }
 
 export async function includeDeletedPrFiles(

@@ -55,7 +55,8 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   }
   const partial = parsed.data.allowPartialPr;
   const deletedPaths = removed && partial
-    ? await reviewableDeletedPrPaths(workspacePath, removed.base, removed.paths) : removed?.paths ?? [];
+    ? await reviewableDeletedPrPaths(workspacePath, removed.base, removed.paths).catch(() => undefined) : removed?.paths ?? [];
+  if (!deletedPaths) throw new ConsoleGatewayError("The engine could not classify pinned PR deletions.", 409);
   if (removed && !partial && !await canReviewDeletedPrPaths(workspacePath, removed.base, deletedPaths)) {
     if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
     throw new ConsoleGatewayError("The engine could not review every deleted path in the selected scope.", 403);
