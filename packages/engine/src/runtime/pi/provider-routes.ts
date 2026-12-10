@@ -181,11 +181,10 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
   const source = legacySource(route, ctx.explicitEffort);
   const resolve = async (signal?: AbortSignal): Promise<Record<string, string>> => legacyAuthHeaders(route, ctx.env, ctx.entraTokens, signal);
   if (route.api === "openai-completions") {
-    // The API-key DeepSeek deployment on Azure Cognitive Services has live SSE and usage coverage.
+    // Azure Cognitive Services DeepSeek uses the same Chat Completions wire for both credential types.
     const endpoint = new URL(route.baseUrl);
     const streamChat = route.zeroProvider === "azure" && /^DeepSeek-V4-Pro$/i.test(route.model)
-      && endpoint.protocol === "https:" && endpoint.hostname.endsWith(".cognitiveservices.azure.com")
-      && !usesAzureEntra(route, ctx.env);
+      && endpoint.protocol === "https:" && endpoint.hostname.endsWith(".cognitiveservices.azure.com");
     return {
       baseFetch: createChatJsonFetch({
         source, fetchImpl: ctx.baseFetch, beforeDispatch: ctx.admit,

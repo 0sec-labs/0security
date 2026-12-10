@@ -703,8 +703,9 @@ describe("chatgpt-plan (SIWC)", () => {
   });
 });
 
-it.each([true, false])("settles Azure DeepSeek SSE usage only at the terminator (received: %s)", async terminated => {
-  const route = routes[1]!;
+it.each([routes[1]!, routes[3]!].flatMap(route => [true, false].map(terminated => ({
+  name: route.name, route, terminated,
+}))))("settles DeepSeek SSE usage for $name only at the terminator (received: $terminated)", async ({ route, terminated }) => {
   const baseUrl = "https://res.cognitiveservices.azure.com/openai/v1";
   const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "DeepSeek-V4-Pro" };
   installFetch([() => sse([
@@ -723,7 +724,9 @@ it.each([true, false])("settles Azure DeepSeek SSE usage only at the terminator 
   expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true }, max_tokens: 24 } });
   expect(inference()[0]?.body).not.toHaveProperty("max_completion_tokens");
   expect(inference()[0]?.body).not.toHaveProperty("max_output_tokens");
-  expect(inference()[0]?.headers.get("api-key")).toBe("az-key");
+  expect(inference()[0]?.headers.get("api-key")).toBe(route.headers["api-key"]);
+  expect(inference()[0]?.headers.get("authorization")).toBe(route.headers.authorization);
+  expect(calls.filter(isCredentialCall)).toHaveLength(route.headers.authorization ? 1 : 0);
 });
 
 describe("plan catalog and cancellation", () => {
