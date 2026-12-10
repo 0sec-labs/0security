@@ -48,6 +48,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- Foxguard's bash taint keeps the resolved path when a `realpath` or `readlink -f` substitution only discards stderr to `/dev/null` (`p=$(realpath -- "$1" 2>/dev/null)`), so a following fixed-prefix check clears `bash/taint-path-traversal`. Stdout redirects, `&>`, `2>&1`, `2>&-`, other targets (`/dev/stdout`, process substitution, files) and a trailing operand still report (refs #1045, #1154).
 - `redteam run` (and `mode: redteam` in the GitHub Action) could not start the honeypot from a compiled binary: the launcher passed Bun's virtual script path `/$bunfs/root/...` as an argument, so the run stopped with "The honeypot did not answer an initialize request". The compiled binary is now launched alone (#1134).
 
 ### Changed
