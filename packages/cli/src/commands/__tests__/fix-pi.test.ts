@@ -636,6 +636,10 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
         handshakes++;
         send({ protocolVersion: 1, engineId: "fixture-engine", capabilities: ["sessions", "source-review-fix-proposal-v1"], platform: { os: "linux", pathStyle: "posix" } });
       } else if (request.url === "/api/console/sessions") {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+        const session = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (session.runtime.reasoningEffort !== "low") { response.writeHead(400).end(); return; }
         send({ session: { id: "fixture-session" } });
       } else if (request.url.endsWith("/configuration")) {
         send({});
@@ -725,7 +729,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
     const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", attachedBulk ? "2" : "1"] : ["fix", "fixture-finding"]),
       "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk || importedCitation ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
-      ...(attachedBulk ? ["--engine-url", "http://127.0.0.1:" + port, "--engine-token-env", "ZERO_FIX_FIXTURE_ENGINE_TOKEN", "--engine-workspace", repo] : []),
+      ...(attachedBulk ? ["--engine-url", "http://127.0.0.1:" + port, "--engine-token-env", "ZERO_FIX_FIXTURE_ENGINE_TOKEN", "--engine-workspace", repo, "--reasoning", "low"] : []),
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,

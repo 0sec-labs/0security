@@ -3078,8 +3078,11 @@ Exit codes:
 | `--max-consecutive-failures <n>` | `3` | Stop after this many failed fixes in a row |
 | `--max-failure-rate <fraction>` | `0.5` | Stop when the share of failed fixes is above this (after --min-attempts) |
 | `--min-attempts <n>` | `4` | Fixes to attempt before the failure share can stop the run |
+| `--engine-workspace <path>` | — | Absolute path to the matching checkout on the attached engine |
+| `--local-model` | — | Use a local Responses connection for attached Pi remediation |
 | `--pi` | — | Require bounded Pi proposals for model-backed fixes |
 | `--provider <provider>` | — | API provider for bounded Pi remediation |
+| `--reasoning <effort>` | — | Reasoning effort for each bounded Pi proposal on a model that supports it |
 | `--model <model>` | — | Model for the fix threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for one fix |
 | `--retry` | — | Work again on findings that already have a fix branch or pull request |

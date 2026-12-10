@@ -36,8 +36,8 @@ describe("0 findings burndown", () => {
   it("passes attached proposal scope and bounded budget to each fix", async () => {
     const h = harness([candidate(1)]);
     const engineWorkspace = process.platform === "win32" ? "C:/remote" : "/remote";
-    await runBurndown(options({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, pr: false, perFix: "1" }), h.deps);
-    expect(h.calls[0]?.[1]).toMatchObject({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, pr: false, repo: "/repo", budget: "1" });
+    await runBurndown(options({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, reasoning: "low", pr: false, perFix: "1" }), h.deps);
+    expect(h.calls[0]?.[1]).toMatchObject({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, reasoning: "low", pr: false, repo: "/repo", budget: "1" });
   });
   it("forwards cancellation to the active fix and checkpoints without starting another", async () => {
     const controller = new AbortController();

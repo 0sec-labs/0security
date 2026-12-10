@@ -67,7 +67,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
   repo?: string; base?: string; test?: string[]; ready?: boolean; pr: boolean; model?: string; timeout: string; format?: string; policy?: string; ticket?: string;
   severity?: string; category?: string; tool?: string; source?: string; scan?: string; limit?: string; fingerprint?: string;
   concurrency: string; budget: string; perFix: string; maxConsecutiveFailures: string; maxFailureRate: string; minAttempts?: string;
-  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; signal?: AbortSignal; engineWorkspace?: string; localModel?: boolean;
+  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; reasoning?: string; signal?: AbortSignal; engineWorkspace?: string; localModel?: boolean;
   /** Business context file and the repository name its per-repository rules are matched against. */
   context?: string; repository?: string;
 }
@@ -364,6 +364,7 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--local-model", "Use a local Responses connection for attached Pi remediation")
     .option("--pi", "Require bounded Pi proposals for model-backed fixes")
     .option("--provider <provider>", "API provider for bounded Pi remediation")
+    .option("--reasoning <effort>", "Reasoning effort for bounded Pi remediation on a model that supports it")
     .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--timeout <seconds>", "Maximum seconds to wait for one fix", "1800")
     .option("--retry", "Work again on findings that already have a fix branch or pull request")
