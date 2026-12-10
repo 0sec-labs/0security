@@ -118,8 +118,9 @@ else{
   const bundle = join(repository, "packages/cli", `.host-worker-qualification-${Date.now()}.mjs`);
   const { build } = await import("esbuild");
   try {
-  await build({ entryPoints: [entry], outfile: bundle, bundle: true, packages: "external", alias: aliases, platform: "node", format: "esm", external: ["bun", "./tree-sitter-compiled/*"], plugins: [{ name: "qualified-dependency-paths", setup(builder) {
+  await build({ entryPoints: [entry], outfile: bundle, bundle: true, packages: "external", platform: "node", format: "esm", external: ["bun", "./tree-sitter-compiled/*"], plugins: [{ name: "qualified-dependency-paths", setup(builder) {
     builder.onResolve({ filter: /^[^./]/ }, args => {
+      if (Object.hasOwn(aliases, args.path)) return { path: aliases[args.path] };
       if (args.path.startsWith("@0/") || args.path.startsWith("node:") || args.path === "bun") return;
       try { return { path: createRequire(import.meta.url).resolve(args.path, { paths: [dirname(args.importer)] }), external: true }; } catch { /* ESM-only exports (no "require" condition): resolve by hand below */ }
       const found = resolveEsmOnlyPackage(args.path, args.importer);
