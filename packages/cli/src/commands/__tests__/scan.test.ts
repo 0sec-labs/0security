@@ -1630,12 +1630,24 @@ describe("bounded committed-source scan", () => {
 
     await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath, prepass: "off", coverageRounds: "0" }), f.deps);
 
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+    const original = JSON.parse(String(f.out[0]));
+    expect(original).toMatchObject({
       status: "partial", summary: "Pi reported reviewing 0 of 1 committed source files.",
       sourceReview: { head, base, files: 1, reviewed: 0 },
       fileCoverage: { unopened: ["app.js"] }, findings: [],
     });
     expect(process.exitCode).toBe(3);
+
+    process.exitCode = undefined;
+    await runScan(dir, options({ dbPath, resume: original.threadId, batches: "auto" }), f.deps);
+    expect(f.out, f.err.join("\n")).toHaveLength(2);
+    expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({
+      status: "partial", costUsd: 0, spentUsd: 0.02, tokens: 0,
+      sourceReview: original.sourceReview, fileCoverage: original.fileCoverage, findings: [],
+    });
+    expect(process.exitCode).toBe(3);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("runs pr-diff-review against pinned added lines and names the exact clean head (partial=%s)", async partial => {
