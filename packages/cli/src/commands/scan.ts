@@ -29,11 +29,12 @@ import { followUpText, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, ROUN
 import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, MAX_COVERAGE_ROUNDS, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
+import { scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, type ScanTelemetry } from "../scan-telemetry.js";
 import { scanFailure } from "../scan-failure.js";
 import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
 import { mergeRerun, neverOpenedCount, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
-import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
+import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childLine, childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { printCoverage, printPlan } from "./scan-planning-output.js";
@@ -475,41 +476,8 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   return { threadId: id, done, stored, budgetExhausted, timedOut: timedOut && !batchTimedOut, batchTimedOut, ...(waited.interrupted ? { interrupted: true } : {}), toolCalls: calls || toolCallText(snapshot), files: { expected, unopened, rounds }, ...(failure ? { failure } : {}), ...(resumed ? { resumed } : {}), ...(costUsd !== undefined ? { costUsd } : {}), children: childrenOf(snapshot) };
 }
 
-/**
- * What the anonymous `scan_finished` event is built from. The report writer fills in the outcome and the number of
- * findings; the catch sites note a failure. Only fixed labels and counts leave the process: never the target, the
- * model, a finding or an error message.
- */
-export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number; /** A fixed failure-cause label read from the error; the text itself is dropped. */ cause?: string }
+export { scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, type ScanTelemetry } from "../scan-telemetry.js";
 let scanTelemetry: ScanTelemetry = { started: false, errored: false, findings: 0 };
-
-/**
- * Causes that mean the operator has not set a model up: no provider or key, or credentials the provider rejected. A scan
- * that stops for one of these is onboarding friction, so it is reported as `not_configured`, not as a failed scan.
- */
-const NOT_CONFIGURED_CAUSES: ReadonlySet<string> = new Set(["no_model", "provider_auth"]);
-
-/** The fixed cause label of a thrown error. Reads the text, keeps only the label. */
-export function scanCauseOfError(error: unknown): string {
-  try { return causeOf(error instanceof Error ? error.message : String(error)); } catch { return "unknown"; }
-}
-
-/** Why the run stopped short, as a fixed label, or undefined when it ran to the end. */
-export function scanFailureCauseOf(run: ScanTelemetry): string | undefined {
-  return run.outcome?.failure?.cause ?? run.cause;
-}
-
-/** How a scan run ended, or undefined when it was not a scan run (a plan, a tier skip, an empty diff, a usage error). */
-export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | "not_configured" | undefined {
-  const outcome = run.outcome;
-  if (!outcome) return run.started && run.errored ? (NOT_CONFIGURED_CAUSES.has(run.cause ?? "") ? "not_configured" : "failed") : undefined;
-  if (outcome.tier?.skipped) return undefined;
-  if (outcome.threadId === "none" && targetKind !== "url" && !outcome.tier?.prepassOnly) return undefined;
-  if (outcome.failure?.cause === "cancelled") return "cancelled";
-  if (outcome.failed) return NOT_CONFIGURED_CAUSES.has(outcome.failure?.cause ?? "") ? "not_configured" : "failed";
-  if (outcome.timedOut || outcome.budgetExhausted || outcome.failure || (outcome.passes?.failed ?? 0) > 0) return "partial";
-  return "completed";
-}
 
 /** The kind of target the command line named. Reads only its shape, so the value never leaves the process. */
 function scanTargetKind(target: string | undefined, options: ScanOptions): "folder" | "git" | "url" {
