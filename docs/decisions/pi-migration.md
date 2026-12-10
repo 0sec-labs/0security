@@ -990,3 +990,5 @@ Automatic Azure key discovery now requires a configured endpoint. It no longer s
 Azure preflight checks now use the endpoint captured by Pi. A worker restored from a checkpoint can report valid Azure configuration after the Codex configuration file that supplied the original endpoint has been removed. The engine build and all 865 Pi and provider tests passed.
 
 Pi now checks the Azure deployment at route creation, alongside the endpoint. A configured endpoint with no deployment is reported as unavailable and cannot dispatch inference under a guessed default. Restored workers use the deployment already recorded in their checkpoint. The regression verified that an incomplete route made no provider request. The engine build and all 866 Pi and provider tests passed.
+
+On `7a9ef7b29`, the workspace release build and the bundled JavaScript CLI passed seven loopback provider checks covering Bedrock, Anthropic Messages, OpenAI Chat Completions and Responses, Azure Chat Completions and Responses, and Gemini. All 130 provider and Azure identity fixture tests passed. Architecture, CLI documentation, workflow triggers, and release notes checks also passed.
