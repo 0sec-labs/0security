@@ -160,11 +160,10 @@ export class CoverageLedger {
       if (!leaseColumns.includes("attachedReview")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN attachedReview TEXT");
       if (!leaseColumns.includes("pinnedRunId")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN pinnedRunId TEXT");
     });
-    // A ledger written before scans had a status gets the column.
-    const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
-    if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
     this.transaction(() => {
       const scanColumns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
+      if (!scanColumns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
+      if (!scanColumns.includes("threadIds")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN threadIds TEXT");
       if (!scanColumns.includes("attachedSelectionKey")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN attachedSelectionKey TEXT");
       if (!scanColumns.includes("attachedBatchKey")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN attachedBatchKey TEXT");
       this.#db.exec("CREATE INDEX IF NOT EXISTS coverage_scans_attached_batch ON coverage_scans(attachedBatchKey) WHERE attachedBatchKey IS NOT NULL");
