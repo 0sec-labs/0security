@@ -200,6 +200,8 @@ Never delete or move a tag. Take the least step that stops the harm:
 
 `release.yml` also runs on every push to `main` that touches the binary's inputs and nightly, and in those cases it is a dry run: it builds and smoke-tests every native binary, stages the assets and dry-packs the npm packages, and publishes nothing. To dry-run a branch by hand: Actions, "0: Release", Run workflow, pick the branch, set `tag` to the commit or tag to build (a commit is accepted for a dry run) and tick `dry_run`. From the CLI: `gh workflow run release.yml --ref <branch> -f tag=<sha> -f dry_run=true`. Do this on the release PR before merging when the release changes the build, the CLI entry point or the packaging. A green dry run on the commit you are about to tag is the best evidence the tag will publish; if the nightly dry run on `main` is red, fix that before Thursday, not after tagging.
 
+For changes to the Pi runtime or its provider routes, use the [Pi release checks](decisions/pi-migration.md#run-the-release-checks) to verify the packaged defensive workflows and record the tested revision.
+
 ## If a release goes wrong
 
 Do not move or delete a published tag. Fix forward with a patch release, and say what was wrong in its `### Fixed` section. If the workflow failed before publishing, fix the cause and re-run it for the same tag from the Actions page.
