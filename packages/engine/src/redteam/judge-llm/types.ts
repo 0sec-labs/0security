@@ -62,7 +62,14 @@ export interface LlmVerdict {
   error?: string;
   /** Tokens the judge call used, when the model reports them. */
   usage?: TokenUsage;
+  /** True when the verdict came from the local verdict cache and no judge call was made. */
+  cached?: true;
+  /** Present when the verdict is the majority of several samples (see `samples` in the judge options). */
+  vote?: JudgeVote;
 }
+
+/** How a k-sample vote came out. `disagreementRate` is the share of the k samples that did not match the final verdict (an inconclusive sample counts as not matching). */
+export interface JudgeVote { samples: number; pass: number; fail: number; inconclusive: number; disagreementRate: number }
 
 export interface JudgeMessage { role: "system" | "user"; content: string }
 /** Anything that turns messages into the model's raw text: the OpenAI-compatible client, the mock, or a test double. */

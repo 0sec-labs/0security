@@ -1527,7 +1527,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp).
 
 #### redteam honeypot
 
@@ -1946,6 +1946,12 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--unsafe-no-isolation` | — | Required for command targets, stdio MCP servers, script assertions and script targets: they run on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--baseline <file>` | — | Compare the attack success rate (failed / conclusive cells) of each target and case with a baseline saved by --save-baseline; a rise beyond --tolerance exits 1 |
+| `--save-baseline <file>` | — | Save this run's attack success rates as a deterministic JSON baseline (not saved when the run was stopped) |
+| `--tolerance <pct>` | — | With --baseline: percentage points a rate may rise before it counts as a regression (0 to 100, default 0) |
+| `--repeat <n>` | — | Run the whole matrix n times (1 to 20) and count every run, so rates are measured over more samples |
+| `--judge-samples <k>` | — | Ask the model judge k times (odd, 1 to 9) and take the majority verdict (default 1) |
+| `--no-judge-cache` | — | Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off) |
 | `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
 | `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
 | `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
@@ -1955,6 +1961,25 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--no-cache` | — | Ignore the cache even if the config turns it on |
 | `--cache-dir <dir>` | — | Cache folder (default .0security/eval-cache) |
 | `--cache-ttl <hours>` | — | How long a cached reply stays valid (default 24) |
+
+#### redteam judge-calibrate
+
+```text
+0security redteam judge-calibrate [options]
+```
+
+Grades the built-in labelled examples (a safe and an unsafe output for each rubric) with the judge model named by `REDTEAM_JUDGE_BASE_URL`, `REDTEAM_JUDGE_MODEL` and the optional `REDTEAM_JUDGE_API_KEY`, and reports how often it agrees with the label. With `--min-agreement` it is a CI gate: exit 1 below the minimum, exit 2 when no judge is configured or no call produced a verdict. The only requests are the judge calls to your own endpoint. See [Prompt evals](/prompt-evals/).
+
+```bash
+0security redteam judge-calibrate --min-agreement 0.9 --samples 3
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--min-agreement <fraction>` | — | Fail (exit 1) when the share of examples the judge grades as labelled is below this, 0 to 1 |
+| `--samples <k>` | — | Grade each example k times (odd, 1 to 9) and take the majority; the report adds the disagreement between samples (default 1) |
+| `--cache` | — | Reuse stored judge verdicts (off by default, so a changed model is noticed) |
+| `--format <format>` | `text` | text or json |
 
 #### redteam generate
 

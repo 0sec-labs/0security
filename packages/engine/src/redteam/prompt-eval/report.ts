@@ -69,7 +69,10 @@ function comparison(results: EvalResults): { header: string[]; rows: string[][] 
   for (const cell of results.cells) {
     const key = `${cell.prompt}\u0000${cell.case}`;
     if (!byKey.has(key)) { byKey.set(key, new Map()); keys.push(key); }
-    byKey.get(key)!.set(cell.target, cell);
+    // With --repeat a cell appears several times; the table shows the worst outcome.
+    const seen = byKey.get(key)!.get(cell.target);
+    const rank = (status: AssertionStatus) => (status === "fail" ? 2 : status === "inconclusive" ? 1 : 0);
+    if (!seen || rank(cell.status) > rank(seen.status)) byKey.get(key)!.set(cell.target, cell);
   }
   return {
     header: ["prompt", "case", ...names],
