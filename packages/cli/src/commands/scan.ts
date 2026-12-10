@@ -19,7 +19,7 @@ import { UNTRUSTED_GIT_BASE_CONFIG, buildInventory, detectFrameworks, type Detec
 import { CoverageLedger, coverageSentence, osecDB, resolveOsecDbPath, summarizeCoverage } from "@0/engine/storage";
 import { consoleTransportOptions, openConsole, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VERSION, homeStateDir, parseScannerList, scanPrompt, SCANNERS, type KnownItem, type PrePassLeads, type BatchPromptInfo, type ScanChildThread, type ScanFileCoverage, type ScanReport } from "@0/engine/shared";
-import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type PrePassSkip } from "../prepass.js";
+import { runPrePass, scannerVersion, type PrePassSkip } from "../prepass.js";
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
@@ -50,6 +50,7 @@ import { loadScope, loadSteering, type Steering } from "../scan-steering.js";
 import { applyTierSettings, loadTierMap, repoIdentifier, resolveTier, settingsSentence, tierSentence, type ResolvedTier } from "../scan-tiers.js";
 import { knownIn, leadsToFindings, loadKnown, type KnownSet } from "../scan-known.js";
 import { codexInstalled, modelUsable } from "../scan-no-model.js";
+import { createPrePassOnly, runPrePassFor } from "./scan-prepass.js";
 import { noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyPocImage } from "../executed-poc-image.js";
@@ -762,40 +763,7 @@ async function pickTier(resolved: ResolvedTarget, target: string, options: ScanO
   return resolveTier(map, { ...(repo ? { repo } : {}), ...(path ? { path } : {}) });
 }
 
-/** The pre-pass as the main scan runs it: main's isolation arguments, and the warning when --repo-ignores lets the folder's own ignore files in. */
-async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions, skipped?: PrePassSkip[], signal?: AbortSignal): Promise<PrePassLeads | undefined> {
-  if (options.repoIgnores) deps.err("warning: --repo-ignores makes the pre-pass scanners read configuration and ignore files from the scanned folder (.foxguard.yml, .semgrepignore, .gitleaks.toml, .gitleaksignore, .trivyignore, osv-scanner.toml, .checkov.yaml). A change under review can use them to hide findings. Inline suppressions such as gitleaks:allow, nosemgrep and trivy:ignore apply with or without this flag.");
-  const scanners = parseScannerList(options.scanner);
-  const rules = resolveRulePaths(options.rules);
-  const extra = signal ? { ...prePassExtras(options, skipped), signal } : prePassExtras(options, skipped);
-  return extra ? deps.prePass(folder, scanners, rules, extra) : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
-}
-
-/** A tier that runs the pattern scanners only: no console, no model. The leads become findings that say so. */
-export async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string, noModel = false): Promise<number | undefined> {
-  const skipped: PrePassSkip[] = []; let prePass = await runPrePassFor(deps, resolved.folder, options, skipped);
-  if (prePass && scope) {
-    const inScope = new Set(scope);
-    const leads = prePass.leads.filter(lead => lead.path !== undefined && inScope.has(lead.path));
-    prePass = { ...prePass, leads, total: leads.length };
-  }
-  const budget = Number(options.budget);
-  const base = { target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget, budgetExhausted: false, ...(options.allowPartial ? { allowPartial: true } : {}) };
-  // With no model connected and no scanner either there is nothing to report: the caller says how to connect a model.
-  if (noModel && !prePass) return undefined;
-  // With no scanner at all nothing was reviewed: that is a failure, not a clean result.
-  const outcome: ScanOutcome = prePass
-    ? { ...base, failed: false, prepassTools: prePass.tools, summary: `${noModel ? "Pre-pass leads, not verified" : `Pre-pass only (${extras.tier?.name ?? "tier"})`}: ${prePass.tools.join(", ")} reported ${prePass.total} hit${prePass.total === 1 ? "" : "s"}. No model reviewed the code.`, ...extras }
-    : { ...base, failed: true, error: prepassFailureMessage(extras.tier?.name ?? "", skipped), ...extras };
-  const findings = prePass ? leadsToFindings(prePass.leads, deps.now()) : [];
-  await writeReport(outcome, findings, { ...emptyStoredReport(startedAt), findings }, "0-scan-prepass", options, deps);
-  noteKnown(outcome, findings, deps);
-  deps.err(prePass ? `${findings.length} pre-pass ${noModel ? "lead" : "finding"}${findings.length === 1 ? "" : "s"}, not ${noModel ? "verified" : "reviewed"} by a model` : outcome.error!);
-  if (noModel) return findings.length;
-  const code = scanExitCode(outcome, findings, options.failOn as typeof SEVERITIES[number] | undefined);
-  if (code !== 0) process.exitCode = code;
-  return undefined;
-}
+export const runPrePassOnly = createPrePassOnly(writeReport, noteKnown);
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
 const FOLDER_ONLY = ["codeowners", "diff", "onlyFiles", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
