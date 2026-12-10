@@ -59,6 +59,13 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it("requires explicit source selection for an uncited Pi finding with no unique file", async () => {
+    const { deps, calls, requests } = harness();
+    deps.loadFinding = () => ({ ...finding, path: undefined, startLine: undefined, scanRelativePath: true });
+    await expect(runFix(finding.id, options({ pr: false }), deps)).rejects.toThrow(/--source-file/);
+    expect(requests).toEqual([]);
+    expect(calls).toContainEqual(expect.stringMatching(/^git worktree remove /));
+  });
   it("discards a partial model edit when remediation fails and retains its usage", async () => {
     const { deps, calls } = harness({ error: "Provider unavailable after editing." });
     const outcome = await runFix(finding.id, options(), deps);

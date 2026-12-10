@@ -653,6 +653,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         }
       }
     }
+    if (!direct.applied && finding.scanRelativePath && !finding.path) {
+      throw new UsageError("Select a committed file for this uncited Pi finding with --source-file <path>.");
+    }
     let thread: ThreadOutcome;
     if (direct.applied) {
       deps.err(direct.log);
