@@ -205,6 +205,16 @@ describe("azure openai with entra id through the runtime", () => {
     expect(detectProvider(undefined, "gpt-deploy", configured).baseUrl).toBe("");
   });
 
+  it("does not capture inactive API keys when explicit Entra mode is selected", () => {
+    const configured = { ...env, AZURE_OPENAI_API_KEY: "fixture-stale-key" };
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure",
+      apiKey: "fixture-explicit-key", model: "gpt-deploy", env: configured }, { sealedEnv: true });
+    const binding = runtime.exportPrivateWorkerBinding();
+    expect(binding.apiKey).toBe("entra-id");
+    expect(binding.env.AZURE_OPENAI_API_KEY).toBeUndefined();
+    expect(PiAiRuntime.fromPrivateWorkerBinding(binding).connectionIdentity()).toBe(runtime.connectionIdentity());
+  });
+
   it("does not start an automatically selected Azure key route without an endpoint", async () => {
     const configured = { HOME: fixtures, ZERO_SELECTED_PROVIDER: "", ZERO_FORCE_PROVIDER: "",
       AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_AUTH: "key", AZURE_OPENAI_BASE_URL: "",

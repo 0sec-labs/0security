@@ -88,7 +88,7 @@ export function resolveFailoverProvider(
       return { apiKey: key, baseUrl: "https://openrouter.ai/api/v1", wireApi: openAICompatibleWireApi(env, "OPENROUTER_WIRE_API") };
     }
     case "azure": {
-      const key = apiKey ?? configuredAzureCredential(env);
+      const key = configuredAzureCredential(env, apiKey);
       if (!key) return undefined;
       const azureConfig = parseCodexAzureConfig(env);
       const url = configuredAzureBaseUrl(env, key, azureConfig.baseUrl);

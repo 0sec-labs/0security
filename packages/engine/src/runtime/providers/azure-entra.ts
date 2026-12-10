@@ -51,8 +51,8 @@ export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return env[AZURE_AUTH_ENV]?.trim().toLowerCase() === "entra";
 }
 
-export function configuredAzureCredential(env: Readonly<NodeJS.ProcessEnv>): string | undefined {
-  return env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
+export function configuredAzureCredential(env: Readonly<NodeJS.ProcessEnv>, explicitKey?: string): string | undefined {
+  return azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : explicitKey ?? env.AZURE_OPENAI_API_KEY;
 }
 
 export function isAzureEntraCredential(apiKey: string, env: Readonly<NodeJS.ProcessEnv>): boolean {
