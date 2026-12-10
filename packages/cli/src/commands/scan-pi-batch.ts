@@ -19,7 +19,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
-import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
+import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinnedPermissionOnlyPaths, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
@@ -69,7 +69,9 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   const changed = new Set(diff?.paths);
   if (!diff || scope.some(path => !changed.has(path))) return;
   const partial = options.allowPartial && options.skill === "pr-diff-review" && !options.matchers && !options.repoMatchers;
-  const selected = new Set(partial ? reviewScopeFiles(folder, scope) : scope);
+  const permissionOnly = partial ? await pinnedPermissionOnlyPaths(folder, diff.base, diff.head).catch(() => undefined) : undefined;
+  if (partial && !permissionOnly) return;
+  const selected = new Set(partial ? reviewScopeFiles(folder, scope).filter(path => !permissionOnly?.has(path)) : scope);
   let deletedPaths = diff.paths.filter(path => !selected.has(path));
   if (!deletedPaths.length) return { ...diff, deletedPaths, omittedPaths: [], sizes: undefined };
   if (options.skill !== "pr-diff-review" || options.matchers || options.repoMatchers

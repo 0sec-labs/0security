@@ -8,7 +8,7 @@ import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shar
 import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
-import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, pinnedPermissionOnlyPaths, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { canReviewDeletedPrPaths, emptyPinnedPrCoverage, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
@@ -62,7 +62,9 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   }
   const deleted = new Set(deletedPaths);
   const files = diff?.paths.filter(path => !deleted.has(path)) ?? parsed.data.files;
-  const reviewable = new Set(reviewScopeFiles(workspacePath, files));
+  const permissionOnly = partial && diff ? await pinnedPermissionOnlyPaths(workspacePath, diff.base, diff.head).catch(() => undefined) : undefined;
+  if (partial && !permissionOnly) throw new ConsoleGatewayError("The engine could not classify pinned PR permission changes.", 409);
+  const reviewable = new Set(reviewScopeFiles(workspacePath, files).filter(path => !permissionOnly?.has(path)));
   if (!partial && files?.some(file => !reviewable.has(file))) {
     if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
     throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);

@@ -96,6 +96,20 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string, optio
   } catch { return undefined; }
 }
 
+/** Identify regular-file executable-bit changes whose committed blobs are identical. */
+export async function pinnedPermissionOnlyPaths(folder: string, base: string, head: string): Promise<Set<string>> {
+  if (!SHA.test(base) || !SHA.test(head)) throw new Error("Expected pinned PR revisions.");
+  const { run } = pinnedGit(folder);
+  const entries = decode(await run("diff", "--raw", "--no-abbrev", "-z", "--no-ext-diff", "--no-textconv",
+    "--no-renames", "--ignore-submodules=none", "--diff-filter=M", base, head, "--")).split("\0");
+  const paths = new Set<string>();
+  for (let i = 0; i + 1 < entries.length; i += 2) {
+    const mode = /^:(100(?:644|755)) (100(?:644|755)) ([a-f0-9]+) ([a-f0-9]+) M$/.exec(entries[i]!);
+    if (mode && mode[1] !== mode[2] && mode[3] === mode[4]) paths.add(entries[i + 1]!);
+  }
+  return paths;
+}
+
 /** Read sizes, without returning file contents, for regular blobs at a pinned commit. */
 export async function pinnedCommitFileSizes(folder: string, commit: string, paths?: ReadonlySet<string>): Promise<ReadonlyMap<string, number>> {
   if (!SHA.test(commit)) throw new Error("Expected a pinned commit.");

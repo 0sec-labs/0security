@@ -1006,7 +1006,8 @@ describe("durable server-owned bounded source review", () => {
     }
     if (partial) {
       writeFileSync(join(workspacePath, "old.yaml"), "displayName: Fixture\n");
-      git("add", "old.yaml");
+      writeFileSync(join(workspacePath, "format.ts"), "export const formatting = true;\n");
+      git("add", "old.yaml", "format.ts");
       git("commit", "-m", "add metadata");
     }
     const base = git("rev-parse", "HEAD");
@@ -1017,6 +1018,11 @@ describe("durable server-owned bounded source review", () => {
     }
     if (partial) {
       git("rm", "old.yaml");
+      if (process.platform !== "win32") {
+        git("config", "core.filemode", "true");
+        chmodSync(join(workspacePath, "format.ts"), 0o755);
+        git("add", "format.ts");
+      }
       writeFileSync(join(workspacePath, "new.yaml"), "displayName: Fixture\n");
       git("add", "new.yaml");
     }
@@ -1029,7 +1035,7 @@ describe("durable server-owned bounded source review", () => {
     if (partial) await expect(planConsoleSourceBatches(managed, withDeletions, options)).rejects.toMatchObject({ statusCode: 403 });
     const selection = { ...withDeletions, ...(partial ? { allowPartialPr: true } : {}) };
     const plan = await planConsoleSourceBatches(managed, selection, options);
-    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: [path], ...(partial ? { omittedPaths: ["new.yaml", "old.yaml"] } : {}) });
+    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: [path], ...(partial ? { omittedPaths: [...(process.platform === "win32" ? [] : ["format.ts"]), "new.yaml", "old.yaml"] } : {}) });
     if (plan.mode !== "batched") throw new Error("Missing batch plan");
     expect(plan.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
       .toEqual(mixed ? ["added.ts", path] : [path]);
