@@ -97,7 +97,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
-  sourceHead?: string; sourceDigest?: string; sourceScope?: FindingModelVerification["sourceScope"]; policyDigest?: string;
+  sourceHead?: string; sourceDigest?: string; sourceScope?: FindingModelVerification["sourceScope"]; sourcePath?: string; sourceFolder?: string; policyDigest?: string;
   verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
@@ -602,7 +602,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
     const policyDigest = got && thread.evidence ? policies.get(c.id)?.policyDigest : undefined;
-    const source = thread.evidence ? { ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),
+    const sourcePath = c.path && thread.evidence?.lines.has(c.path) ? c.path : undefined;
+    const source = thread.evidence ? { ...(sourcePath ? { sourcePath } : {}), ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),
       sourceScope: thread.evidence.applyCurrent ? "repository-source" as const
         : thread.evidence.excerpts?.size ? "finding-excerpts" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {
@@ -633,7 +634,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       try { deps.variants.saveRootCause(toParent(c, rootCause), rootCause); c.rootCause = rootCause; }
       catch (error) { deps.err(`warning: could not store the root cause (${error instanceof Error ? error.message.split("\n")[0] : "unknown error"})`); }
     }
-    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...source, ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
+    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...source, ...(folderFor(c) !== folder ? { sourceFolder: folderFor(c) } : {}), ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
   };
 
   const charge = (thread: ThreadOutcome, allowance: number) => {

@@ -30,6 +30,7 @@ it("pins same-named findings to separate saved subdirectories within one run", a
     const result = await runVerify([], options({ folder: undefined, batch: "2", concurrency: "2" }), h.deps);
     expect(result).toMatchObject({ selected: 2, verified: 2, folder: root, costUsd: 0.02 });
     expect(requests.sort()).toEqual(folders.map((folder, i) => [String(i), folder]));
+    expect(result.items.map(item => item.sourceFolder)).toEqual(folders);
   } finally {
     cwd.mockRestore();
     rmSync(root, { recursive: true, force: true });

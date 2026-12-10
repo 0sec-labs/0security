@@ -327,7 +327,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         const row = stored.prepare("SELECT modelVerification FROM findings WHERE id = ?").get("fixture-finding");
         const verification = typeof row?.modelVerification === "string"
           ? parseFindingModelVerification(row.modelVerification) : undefined;
-        expect(verification).toMatchObject({ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" });
+        expect(verification).toMatchObject({ verdict: "false-positive", sourcePath: path, ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" });
       } finally { stored.close(); }
     } finally {
       server.closeAllConnections();

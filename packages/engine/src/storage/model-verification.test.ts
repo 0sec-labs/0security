@@ -45,6 +45,16 @@ describe("finding model verification", () => {
       .not.toHaveProperty("sourceScope");
   });
 
+  it("retains a relative source path only with valid bounded evidence", () => {
+    const bounded = { ...record, sourceHead: "b".repeat(40), sourceScope: "finding-files" };
+    expect(parseFindingModelVerification({ ...bounded, sourcePath: "src/settings.ts" }))
+      .toMatchObject({ sourcePath: "src/settings.ts" });
+    for (const sourcePath of ["../settings.ts", "/settings.ts", "C:\\settings.ts", "src//settings.ts"]) {
+      expect(parseFindingModelVerification({ ...bounded, sourcePath })).not.toHaveProperty("sourcePath");
+    }
+    expect(parseFindingModelVerification({ ...record, sourcePath: "settings.ts" })).not.toHaveProperty("sourcePath");
+  });
+
   it("retains an advisory directory digest without granting repository-source scope", () => {
     const sourceDigest = "d".repeat(64);
     expect(parseFindingModelVerification({ ...record, sourceDigest, sourceScope: "finding-files" }))

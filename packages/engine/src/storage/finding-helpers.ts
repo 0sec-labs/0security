@@ -351,6 +351,8 @@ export interface FindingModelVerification {
   /** SHA-256 of the selected files for an advisory directory snapshot. */
   sourceDigest?: string;
   sourceScope?: "finding-files" | "finding-excerpts" | "repository-source";
+  /** File pinned for the finding, relative to the verification source root. */
+  sourcePath?: string;
   /** Digest of the explicitly matched operator policy used for this verdict. */
   policyDigest?: string;
   costUsd?: number;
@@ -365,7 +367,7 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  const { confidence, claimMatchesCode, sourceHead, sourceDigest, sourceScope, policyDigest, ...rest } = parsed;
+  const { confidence, claimMatchesCode, sourceHead, sourceDigest, sourceScope, sourcePath, policyDigest, ...rest } = parsed;
   const okConfidence = confidenceSchema.safeParse(confidence);
   const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
   const source = typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
@@ -376,6 +378,9 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   return {
     ...rest,
     ...source,
+    ...(source && typeof sourcePath === "string" && sourcePath.length <= 1024
+      && !/[:\\\u0000-\u001f\u007f]/u.test(sourcePath)
+      && sourcePath.split("/").every(segment => segment && segment !== "." && segment !== "..") ? { sourcePath } : {}),
     ...(source && typeof policyDigest === "string" && /^[a-f0-9]{64}$/.test(policyDigest) ? { policyDigest } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
