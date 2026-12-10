@@ -2833,10 +2833,13 @@ describe("runScan", () => {
   });
 
   it("cancels a thread that outlives --timeout and still reports what it stored, exit 3", async () => {
-    const { deps, requests, out } = fakes({ session: { id: "t1", status: "working" }, usage: {}, messages: [] });
+    const { deps, requests, out } = fakes({ session: { id: "t1", status: "working" }, usage: { costUsd: 0.01, inputTokens: 10, outputTokens: 5 }, messages: [] });
     await runScan(folder(), options({ timeout: "0.001" }), deps);
     expect(requests.some(([method, path]) => method === "POST" && path.endsWith("/cancel"))).toBe(true);
-    expect(JSON.parse(String(out[0]))).toMatchObject({ status: "timed_out", counts: { total: 1 } });
+    const report = JSON.parse(String(out[0]));
+    expect(report).toMatchObject({ status: "timed_out", counts: { total: 1 } });
+    expect(report.costUsd ?? null).toBeNull();
+    expect(report).not.toHaveProperty("tokens");
     expect(process.exitCode).toBe(3);
   });
 

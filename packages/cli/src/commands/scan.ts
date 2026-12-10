@@ -464,8 +464,9 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     if (stalled >= 2) break;
   }
   ({ waited, rounds, calls } = await runHotspotFollowUp({ enabled: options.hotspotFollowUp === true, threadId: id, folder: resolved.folder, expected, unopenedCount: unopened.length, rounds, allowed, budget, limit, calls, waited, finished: finishedThread, send: text => client.request("POST", `${path}/messages`, { text }), wait: () => waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true), transcript, err: deps.err }));
-  const { snapshot, timedOut } = waited;
+  const { snapshot, timedOut, unsettled } = waited;
   const done = finishedThread(snapshot);
+  if (unsettled) done.usage = { costUnavailable: true };
   const stored = await deps.loadReport(client, id);
   const costUsd = typeof done.usage.costUsd === "number" ? done.usage.costUsd : undefined;
   const budgetExhausted = asJson(done.session).costCeilingExceeded === true;
