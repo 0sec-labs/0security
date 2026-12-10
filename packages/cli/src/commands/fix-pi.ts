@@ -147,29 +147,30 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
   const signal = input.signal ? AbortSignal.any([input.signal, timeLimit]) : timeLimit;
   const timeout = () => ({ ...refused("The Pi proposal reached its time limit."), timedOut: true });
   const interrupted = () => input.signal?.aborted ? refused("The Pi proposal was cancelled.") : timeout();
+  const unspent = (error: string): PiFixOutcome => ({ ...refused(error), tokens: 0, costUsd: 0 });
   const { folder, finding, git, includeFile = [] } = input;
-  if (!supportsPiSourceFix(finding)) return refused("Pi needs a finding pinned to a supported source file.");
+  if (!supportsPiSourceFix(finding)) return unspent("Pi needs a finding pinned to a supported source file.");
   const path = finding.path!;
   const start = finding.startLine;
   const paths = [path, ...includeFile];
   if (includeFile.length > MAX_EXTRA_FILES || new Set(paths).size !== paths.length || !paths.every(supportsPath)) {
-    return refused("Pi accepts at most two unique additional committed source paths.");
+    return unspent("Pi accepts at most two unique additional committed source paths.");
   }
   const guidance = input.policy ? JSON.stringify(input.policy) : "";
-  if (Buffer.byteLength(guidance) > 6000) return refused("The fix policy exceeds the Pi guidance limit.");
+  if (Buffer.byteLength(guidance) > 6000) return unspent("The fix policy exceeds the Pi guidance limit.");
   const root = await realpath(folder);
   const head = (await git(root, ["rev-parse", "--verify", "HEAD"])).trim();
-  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return refused("Pi needs a pinned worktree commit.");
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return unspent("Pi needs a pinned worktree commit.");
   if (input.expectedHead !== undefined && input.expectedHead !== head) {
-    return refused("The worktree base changed after selecting the source file.");
+    return unspent("The worktree base changed after selecting the source file.");
   }
   const primary = await capture(root, head, path, git, start === undefined ? MAX_PINNED_SOURCE_BYTES : MAX_PRIMARY_FILE_BYTES);
-  if (!primary) return refused("Pi needs unchanged committed text files with no symbolic links and within the file size limit.");
+  if (!primary) return unspent("Pi needs unchanged committed text files with no symbolic links and within the file size limit.");
   const sources = new Map([[path, primary]]);
   const { lines } = primary;
   const end = finding.endLine ?? start;
   if (start !== undefined && (end === undefined || !Number.isSafeInteger(end) || end < start || end > lines.length)) {
-    return refused("The finding line range is outside the committed source.");
+    return unspent("The finding line range is outside the committed source.");
   }
   const earliest = start === undefined ? 1 : Math.max(1, start - 8);
   const latest = end === undefined ? lines.length : Math.min(lines.length, end + 8);
@@ -181,7 +182,7 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     numberedSource = numberLines(lines.slice(earliest - 1, latest), earliest - 1);
   }
   if (numberedSource === undefined || Buffer.byteLength(numberedSource) > primaryLimit) {
-    return refused("The source window around the finding exceeds the Pi context limit.");
+    return unspent("The source window around the finding exceeds the Pi context limit.");
   }
   const context = [{ path, source: numberedSource }];
   let remaining = MAX_PINNED_SOURCE_BYTES - Buffer.byteLength(numberedSource);
@@ -189,7 +190,7 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     const source = await capture(root, head, sourcePath, git, remaining);
     const numbered = source && numberLines(source.lines);
     if (!source || numbered === undefined || Buffer.byteLength(numbered) > remaining) {
-      return refused("The additional files must be unchanged committed text within the remaining Pi context limit.");
+      return unspent("The additional files must be unchanged committed text within the remaining Pi context limit.");
     }
     sources.set(sourcePath, source);
     context.push({ path: sourcePath, source: numbered });
@@ -211,7 +212,7 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
   const system = isJavaBuildFile(path) ? baseSystem + " " + JAVA_DEPENDENCY_GUIDANCE : baseSystem;
   const payloadDigest = createHash("sha256").update(JSON.stringify([system, payload])).digest("hex");
   if (input.expectedPayloadDigest && input.expectedPayloadDigest !== payloadDigest) {
-    return refused("The engine source or approved edit request differs from the client snapshot.");
+    return unspent("The engine source or approved edit request differs from the client snapshot.");
   }
   const timeoutMs = deadline - Date.now();
   if (signal.aborted || timeoutMs <= 0) return { ...interrupted(), costUsd: 0, tokens: 0 };

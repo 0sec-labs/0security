@@ -216,7 +216,7 @@ it.each(["Secret", "ConfigMap"])("excludes unsupported Kubernetes %s before disp
   const unsupportedSource = source.replace("kind: Pod", `kind: ${kind}`);
   const unsupportedInput = await fixture("manifest.yml", false, false, unsupportedSource);
   const proposed = runtime({ startLine: 2, endLine: 2, replacement: `kind: ${kind}`, summary: "Changed kind." });
-  expect(await proposePiFix(unsupportedInput, proposed.factory)).toMatchObject({ error: expect.stringContaining("unchanged committed text files") });
+  expect(await proposePiFix(unsupportedInput, proposed.factory)).toMatchObject({ error: expect.stringContaining("unchanged committed text files"), tokens: 0, costUsd: 0 });
   expect(proposed.factory).not.toHaveBeenCalled();
 
   const input = await fixture("manifest.yml", false, false, source);
