@@ -391,7 +391,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
 
 it.each([false, true])("uses workbench manifest evidence for an advisory verdict (source changed: %s)", async changed => {
   const head = "c".repeat(40);
-  const revision = vi.spyOn(workbench, "workbenchSourceRevision").mockReturnValue({ head, base: undefined, paths: ["review.ts"] });
+  const revision = vi.spyOn(workbench, "workbenchSourceRevision").mockReturnValue({ head, base: undefined, paths: ["review.ts"], deletedPaths: [] });
   const read = vi.spyOn(workbench, "readWorkbenchCommittedText").mockReturnValue(new Map([["review.ts", "export const enabled = true;\n"]]));
   const executeNative = vi.fn(async () => {
     if (changed) read.mockImplementation(() => { throw new Error("source no longer matches manifest"); });

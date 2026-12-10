@@ -37,8 +37,9 @@ export const REMOTE_SCANNERS_CAPABILITY = "source-review-remote-scanners-v1";
 export const PINNED_PREPASS_CAPABILITY = "source-review-pinned-prepass-v1";
 export const SCANNER_LEADS_CAPABILITY = "source-review-scanner-leads-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
+export const REMOTE_PARTIAL_PR_CAPABILITY = "source-review-remote-partial-pr-v1";
 type RemoteDiff = { ref: string; pr: boolean };
-interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
+interface RemoteWorkspaceSelection { diff?: RemoteDiff; allowPartial?: boolean; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
 interface SourceRequestOptions { centralPolicyDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: PassContext["engineReportPolicy"]; attachedPolicyEnvelope?: string; signal?: AbortSignal; retryOnce?: boolean; coverageFollowups?: number; hotspotFollowUp?: boolean; onDefinitiveIneligible?: () => void; remoteBatch?: boolean; attachedBatchMember?: boolean; attachedBatchId?: string; remoteBatchPr?: boolean; remoteBatchPrepass?: boolean; pinnedPrepass?: boolean; remoteScanners?: string[]; engineRules?: true | string; scannerLeads?: { tools: string[]; leads: PinnedPrepassLead[] }; inferenceCapUsd?: number; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; repositoryContext?: RepositoryContextMode; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[]; known?: readonly KnownItem[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
@@ -211,8 +212,11 @@ export async function tryAttachedSourceReview(
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const isInterrupted = () => dispatchSignal?.aborted === true || ctx.interrupt?.requested() === true;
   const workspaceDiff = remoteWorkspace?.diff;
-  const remoteDiff = workspaceDiff?.pr && await client.supportsCapability?.(REMOTE_PR_DELETIONS_CAPABILITY)
-    ? { ...workspaceDiff, includeDeletions: true } : workspaceDiff;
+  const remoteDiff = workspaceDiff?.pr ? {
+    ...workspaceDiff,
+    ...(await client.supportsCapability?.(REMOTE_PR_DELETIONS_CAPABILITY) ? { includeDeletions: true } : {}),
+    ...(remoteWorkspace?.allowPartial && await client.supportsCapability?.(REMOTE_PARTIAL_PR_CAPABILITY) ? { allowPartial: true } : {}),
+  } : workspaceDiff;
   let startSent = false;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
     const cancelling = action === "cancel";

@@ -15,7 +15,7 @@ import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
-import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
+import { REMOTE_PARTIAL_PR_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
 import { rescanPlan, selectRescanUnits } from "../scan-rescan.js";
 import { SEVERITIES, type Severity } from "../central-policy/schema.js";
@@ -45,6 +45,7 @@ export async function runRemoteWorkspaceBatches(input: {
   const includeDeletions = diff?.pr && await client.supportsCapability?.(REMOTE_BATCH_PR_DELETIONS_CAPABILITY);
   const selection = {
     version: 1, batchSize, mode: forced ? "on" : "auto",
+    ...(!forced && diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_PARTIAL_PR_CAPABILITY) ? { allowStandalonePartialPr: true } : {}),
     ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_POLICY_CAPABILITY) ? { bindEnginePolicy: true } : {}), ...(paths ? { files: paths } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_REPORT_POLICY_CAPABILITY) ? { acceptEngineReportPolicy: true } : {}),

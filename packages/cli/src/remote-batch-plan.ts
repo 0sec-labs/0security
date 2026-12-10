@@ -39,10 +39,12 @@ export const remoteBatchPlanInput = z.object({
   sharedBatchBudget: z.literal(true).optional(),
   bindEnginePolicy: z.literal(true).optional(),
   acceptEngineReportPolicy: z.literal(true).optional(),
+  allowStandalonePartialPr: z.literal(true).optional(),
   files: z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x1f\x7f]/.test(path) && !/^[A-Za-z]:/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== ".."))).min(1).max(5000)
     .refine(files => new Set(files).size === files.length).optional(),
-}).strict().refine(input => !(input.files && input.diff));
+}).strict().refine(input => !(input.files && input.diff))
+  .refine(input => !input.allowStandalonePartialPr || (input.mode === "auto" && input.diff?.pr));
 
 const unit = z.object({
   id: z.string().min(1).max(256),

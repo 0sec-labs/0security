@@ -68,6 +68,7 @@ const requestSchema = z.object({
     ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
     pr: z.boolean(),
     includeDeletions: z.literal(true).optional(),
+    allowPartial: z.literal(true).optional(),
   }).strict().optional(),
   remoteFiles: pathList.refine(paths => paths.every(path => !/[\\\x00-\x1f\x7f]/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== "..") && !/^[A-Za-z]:/.test(path)), "Expected relative source paths").optional(),
@@ -90,6 +91,7 @@ const requestSchema = z.object({
   .refine(input => !input.remoteScanners || (input.remotePrepass && (input.remoteWorkspace || input.remoteBatch)), "Explicit scanners require an engine-owned prepass")
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
+  .refine(input => !input.remoteDiff?.allowPartial || input.remoteDiff.pr, "Partial coverage requires a PR review")
   .refine(input => !input.remoteDiff?.includeDeletions || input.remoteDiff.pr, "Base-side files require a PR review")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.hotspotFollowUp || input.coverageFollowups, "Hotspot follow-up requires source review coverage rounds")
@@ -135,6 +137,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
   const selection = [request.remoteDiff?.ref, request.remoteDiff?.pr];
   if (request.remotePrepass) selection.push(true);
   if (request.remoteDiff?.includeDeletions) selection.push("base-side-deletions");
+  if (request.remoteDiff?.allowPartial) selection.push("allow-partial");
   return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
 }
 
@@ -335,7 +338,8 @@ export async function prepareConsoleSourceReview(
   if (selectedPaths && explicitDiff && selectedPaths.some(path => !explicitDiff.paths.includes(path))) {
     throw new ConsoleGatewayError("The requested pinned diff does not cover the supplied file list.", 403);
   }
-  const headSource = diff && !diff.paths.length && remoteDiff?.includeDeletions
+  const emptyHead = diff && (!diff.paths.length || (remoteDiff?.allowPartial && !paths.length));
+  const headSource = emptyHead && (remoteDiff?.includeDeletions || remoteDiff?.allowPartial)
     ? { head: diff.head, base: diff.base, files: [] }
     : deletedPaths && !paths.length && head && base ? { head, base, files: [] }
     : await pinScanSource(workspacePath, paths, diff?.base ?? base, {
@@ -345,7 +349,7 @@ export async function prepareConsoleSourceReview(
     ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true)
     : headSource && deletedPaths && base ? await includeDeletedPrFiles(workspacePath, base, headSource, true, deletedPaths) : headSource;
   if (deletedPaths && source?.files.length !== requestedPaths?.length) throw notReady();
-  if (diff && !diff.paths.length && !source?.files.length) {
+  if (emptyHead && !source?.files.length) {
     const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
     if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
     throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths.length ? true : undefined);
@@ -357,7 +361,7 @@ export async function prepareConsoleSourceReview(
   if (!source || !ready() || options.signal?.aborted) throw notReady();
 
   const requiresPatch = Boolean((base && !request.remoteBatch && !request.committedDiff) || request.remoteBatchPr || remoteDiff?.pr);
-  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr }) : undefined;
+  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr || request.partialPr || remoteDiff?.allowPartial }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
@@ -431,7 +435,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request), batchBudget };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr || (remoteDiff?.allowPartial && prDiff?.omittedPaths?.length ? true : undefined), prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, timeoutMs, requestDeadline, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request), batchBudget };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

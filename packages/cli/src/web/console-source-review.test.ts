@@ -1539,6 +1539,45 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("preserves opted-in partial scope for an engine-owned PR (reviewable file %s)", async mixed => {
+    const { managed, head: base, fetch, workspacePath, git } = fixture();
+    if (mixed) writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 20;\n");
+    writeFileSync(join(workspacePath, "other.yaml"), "displayName: Example\n");
+    git("add", ".");
+    git("commit", "-m", "change PR files");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const diff = { ref: base, pr: true };
+    const plan = { version: 1, mode: "auto", batchSize: 10, diff };
+    await expect(planConsoleSourceBatches(managed, plan, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(planConsoleSourceBatches(managed, { ...plan, allowStandalonePartialPr: true }, host.options))
+      .resolves.toEqual({ mode: "single" });
+    await expect(planConsoleSourceBatches(managed, { ...plan, mode: "on", allowStandalonePartialPr: true }, host.options))
+      .rejects.toMatchObject({ statusCode: 400 });
+    const request = { version: 1, remoteWorkspace: true, remoteDiff: diff };
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "ineligible" });
+    expect(fetch).not.toHaveBeenCalled();
+    const partial = { ...request, remoteDiff: { ...diff, allowPartial: true } };
+    if (!mixed) {
+      expect(await startConsoleSourceReview(host, managed, partial)).toMatchObject({ state: "empty", head, base, partialPr: true });
+      expect(fetch).not.toHaveBeenCalled();
+      return;
+    }
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, partial)).toMatchObject({ state: "running", head, base });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { head, base, partialPr: true, files: 1, reviewed: 1 },
+      fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"], unopenedCount: 1 },
+    });
+    expect(String(fetch.mock.lastCall?.[1]?.body)).not.toContain("other.yaml");
+    await expect(startConsoleSourceReview(host, managed, request)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("reports zero coverage when all committed PR changes are deletions", async () => {
     const { managed, head: base, fetch, workspacePath, git } = fixture();
     git("rm", "review.ts");

@@ -51,12 +51,16 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   }
   const deletedPaths = removed?.paths ?? [];
   if (removed && !await canReviewDeletedPrPaths(workspacePath, removed.base, deletedPaths)) {
+    if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
     throw new ConsoleGatewayError("The engine could not review every deleted path in the selected scope.", 403);
   }
   const deleted = new Set(deletedPaths);
   const files = diff?.paths.filter(path => !deleted.has(path)) ?? parsed.data.files;
   const reviewable = new Set(reviewScopeFiles(workspacePath, files));
-  if (files?.some(file => !reviewable.has(file))) throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);
+  if (files?.some(file => !reviewable.has(file))) {
+    if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
+    throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);
+  }
   const inventory = buildInventory(workspacePath, files ? { only: new Set(files) } : undefined);
   if (deleted.size) addDeletedReviewUnits(inventory, deletedPaths);
   const batchSize = parsed.data.batchSize;
