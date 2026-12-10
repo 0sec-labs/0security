@@ -96,10 +96,10 @@ class Controller {
   }
   status(status: WorkbenchExecutionSnapshot["status"], message?: string): void { const { message: _previous, ...snapshot } = this.execution; this.execution = { ...snapshot, status, ...(message ? { message } : {}) }; this.options.onExecution?.(this.execution); }
   write(frame: WorkbenchFrame): void { if (!this.input || this.abort.signal.aborted) throw new Error("Workbench VM is unavailable"); this.input.write(encodeWorkbenchFrame(frame)); }
-  touch(): void { clearTimeout(this.idle); this.idle = setTimeout(() => { this.abort.abort(new Error("Workbench idle deadline expired")); }, this.options.idleMs ?? 5 * 60_000); this.idle.unref(); }
+  touch(): void { clearTimeout(this.idle); this.idle = setTimeout(() => { this.abort.abort(new DOMException("Workbench idle deadline expired", "TimeoutError")); }, this.options.idleMs ?? 5 * 60_000); this.idle.unref(); }
   async start(): Promise<void> {
     if (this.started) return this.ready; this.started = true; this.status("pending", "Preparing workspace");
-    this.lifetime = setTimeout(() => this.abort.abort(new Error("Workbench lifetime expired")), this.options.lifetimeMs ?? 30 * 60_000); this.lifetime.unref();
+    this.lifetime = setTimeout(() => this.abort.abort(new DOMException("Workbench lifetime expired", "TimeoutError")), this.options.lifetimeMs ?? 30 * 60_000); this.lifetime.unref();
     try {
       const root = join(this.options.workbench.stateRoot, "controller-results"); await mkdir(root, { recursive: true, mode: 0o700 });
       const artifacts = this.options.artifactDirectory ?? await realpath(await mkdtemp(join(root, "run-")));
@@ -112,7 +112,9 @@ class Controller {
         readOnlyMounts: [...(launch.mounts ?? [])], transport: { initialInput: encodeWorkbenchFrame({ type: "init", ...this.init, guestSettings: this.options.guestSettings, selection: { ...this.options.selection, provider: this.options.provider.provider, models: this.options.provider.models } }), onReady: input => { this.input = input; }, onStdout: data => reader.push(data, frame => this.dispatch(frame)), onStderr: data => { this.startupStderr = (this.startupStderr + data).slice(-4096); } },
       });
       void this.done.then(async result => {
-        const error = new Error((result.error ?? "Workbench VM exited") + (!this.guestReady && this.startupStderr.trim() ? `: ${this.startupStderr.trim()}` : ""));
+        const deadline = this.abort.signal.reason;
+        const reason = !result.cleanupFailed && deadline instanceof Error && deadline.name === "TimeoutError" ? deadline.message : result.error;
+        const error = new Error((reason ?? "Workbench VM exited") + (!this.guestReady && this.startupStderr.trim() ? `: ${this.startupStderr.trim()}` : ""));
         if (!this.guestReady) this.rejectReady(error);
         for (const pending of this.pending.values()) pending.reject(error); this.pending.clear();
         clearTimeout(this.idle); clearTimeout(this.lifetime);
@@ -387,8 +389,20 @@ export async function runWorkbenchCli(options: WorkbenchControllerOptions & { ar
     else throw new Error("Invalid CLI guest event");
   };
   const cancel = () => controller.abort.abort(); options.signal?.addEventListener("abort", cancel, { once: true });
-  try { if (options.signal?.aborted) cancel(); await controller.start(); controller.status("running"); const result = await controller.done!; return { ...result, exitCode: exitCode ?? result.exitCode }; }
-  finally { options.signal?.removeEventListener("abort", cancel); }
+  try {
+    if (options.signal?.aborted) cancel();
+    try { await controller.start(); }
+    catch (error) {
+      const reason = controller.abort.signal.reason;
+      if (!controller.done || !(reason instanceof Error) || reason.name !== "TimeoutError") throw error;
+      const result = await controller.done;
+      if (result.cleanupFailed) throw error;
+      return { ...result, timedOut: true, error: reason.message };
+    }
+    controller.status("running");
+    const result = await controller.done!;
+    return { ...result, exitCode: exitCode ?? result.exitCode };
+  } finally { options.signal?.removeEventListener("abort", cancel); }
 }
 
 /** Run one bounded text-only proposal in an empty guest workspace. */

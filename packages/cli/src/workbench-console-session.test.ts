@@ -28,13 +28,13 @@ vi.mock("@0/engine", async importOriginal => ({
         else if (frame.op === "send" && mock.holdSend) { emit({ type: "event", name: "onAssistantDelta", args: ["Partial answer"] }); emit({ type: "event", name: "onUsage", args: [{inputTokens: 10, outputTokens: 3, turnTokensUsed: 13, turnTokenBudget: 100, iterations: 0, maxToolIterations: 100, kind: "planner"}] }); }
         else if (frame.op === "send") { emit({ type: "event", name: "onAssistantDelta", args: ["hello"] }); emit({ type: "result", id: frame.id, value: { assistantText: "hello", stopReason: "end_turn" } }); }
       }, end() { finish(); } });
-      emit({ type: "state", snapshot: { scanId: init.config.scanId, messages: [], tools: [], target: "/workspace", autonomyMode: init.config.autonomyMode ?? "standard" } });
+      if (init.config) emit({ type: "state", snapshot: { scanId: init.config.scanId, messages: [], tools: [], target: "/workspace", autonomyMode: init.config.autonomyMode ?? "standard" } });
       if (!mock.holdReady) emit({ type: "ready", platform: "linux", workspace: "/workspace" });
     });
   },
 }));
 vi.mock("./workbench-plugins.js", () => ({ GUEST_PLUGIN_ASSETS: "/opt/0-approved-plugins", prepareWorkbenchPlugins: async () => ({ directory: mock.pluginDirectory, approvals: { schema: 1, project: "/workspace", enabled: {} }, cleanup: mock.pluginCleanup }) }));
-import { createWorkbenchConsoleSession } from "./workbench-console-session.js";
+import { createWorkbenchConsoleSession, runWorkbenchCli } from "./workbench-console-session.js";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); mock.sourceOnClose = undefined; mock.lessonOnClose = undefined; mock.destroyed = false; mock.holdReady = false; mock.holdSend = false; mock.holdAutonomy = false; mock.autonomyError = undefined; mock.releaseAutonomy = undefined; mock.cleanupFailed = false; mock.sendError = undefined; mock.serviceConnections = []; mock.pluginDirectory = undefined; mock.pluginCleanup.mockClear(); mock.launches.length = 0; mock.requests.length = 0; });
@@ -256,6 +256,15 @@ describe("host console VM controller", () => {
     const session = createWorkbenchConsoleSession(input); expect(() => session.reconfigureRuntime({ env: { SECRET: "host-secret" } })).toThrow("grant");
     expect(mock.launches).toHaveLength(0); await session.cleanup();
   });
+});
+
+it("reports a CLI workbench boot deadline after proven teardown", async () => {
+  const input = await options();
+  mock.holdReady = true;
+  const result = await runWorkbenchCli({ ...input, args: ["findings", "verify", "fixture"], idleMs: 1000 });
+  expect(result).toMatchObject({ timedOut: true, cleanupFailed: false, error: "Workbench idle deadline expired" });
+  expect(mock.destroyed).toBe(true);
+  expect(mock.requests).toHaveLength(0);
 });
 
 it("cancels startup immediately and returns a cancelled outcome after teardown", async () => {
