@@ -3,7 +3,7 @@ import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.j
 import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, GMI_DEFAULT_MODEL, gmiBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { resolveFailoverProvider } from "./fallback.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
-import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled } from "./azure-entra.js";
+import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled, configuredAzureBaseUrl } from "./azure-entra.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv } from "./codex-auth.js";
 
 export interface ApiRuntimeDiagnostics {
@@ -23,12 +23,6 @@ export interface ApiRuntimeDiagnostics {
  * picking one provider for the whole process. Returns undefined → fall back to
  * the env-priority chain (existing behaviour).
  */
-/** With Entra ID there is no key to leak, but a token must never reach the public OpenAI default or an unrelated OPENAI_BASE_URL. */
-function azureBaseUrl(env: Readonly<NodeJS.ProcessEnv>, key: string, codexBaseUrl: string | undefined): string {
-  if (key === AZURE_ENTRA_PLACEHOLDER) return env.AZURE_OPENAI_BASE_URL ?? codexBaseUrl ?? "";
-  return env.AZURE_OPENAI_BASE_URL ?? env.OPENAI_BASE_URL ?? codexBaseUrl ?? "https://api.openai.com/v1";
-}
-
 export function providerForModel(model: string | undefined, env: Readonly<NodeJS.ProcessEnv>): ApiProvider | undefined {
   if (!model) return undefined;
   const m = model.toLowerCase();
@@ -259,7 +253,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
       return {
         provider: "azure",
         apiKey: azureKey,
-        baseUrl: azureBaseUrl(env, azureKey, azureConfig.baseUrl),
+        baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl, "https://api.openai.com/v1") ?? "",
         defaultModel:
           preferredModel ??
           env.AZURE_OPENAI_MODEL ??
@@ -383,7 +377,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     return {
       provider: "azure",
       apiKey: azureKey,
-      baseUrl: azureBaseUrl(env, azureKey, azureConfig.baseUrl),
+      baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl, "https://api.openai.com/v1") ?? "",
       defaultModel: env.AZURE_OPENAI_MODEL ?? azureConfig.model ?? DEFAULT_OPENAI_MODEL,
       wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
       reasoningEffort: azureConfig.reasoningEffort,

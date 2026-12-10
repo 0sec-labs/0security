@@ -51,6 +51,12 @@ export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return env[AZURE_AUTH_ENV]?.trim().toLowerCase() === "entra";
 }
 
+/** Resolve Azure's endpoint without applying OpenAI endpoint defaults to an Entra connection. */
+export function configuredAzureBaseUrl(env: Readonly<NodeJS.ProcessEnv>, apiKey: string, codexBaseUrl?: string, apiKeyDefault?: string): string | undefined {
+  const entra = apiKey === AZURE_ENTRA_PLACEHOLDER || azureEntraEnabled(env);
+  return env.AZURE_OPENAI_BASE_URL ?? (entra ? undefined : env.OPENAI_BASE_URL) ?? codexBaseUrl ?? (entra ? undefined : apiKeyDefault);
+}
+
 export function azureEntraSource(env: Readonly<NodeJS.ProcessEnv>): AzureEntraSource {
   if (env.AZURE_FEDERATED_TOKEN_FILE?.trim()) {
     if (!env.AZURE_CLIENT_ID?.trim() || !env.AZURE_TENANT_ID?.trim()) {

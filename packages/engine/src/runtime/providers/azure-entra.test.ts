@@ -198,6 +198,13 @@ describe("azure openai with entra id through the runtime", () => {
     expect(detectProvider(undefined, "gpt-deploy", { ...rest, ZERO_SELECTED_PROVIDER: undefined, OPENAI_BASE_URL: "https://gateway.example.test/v1" }).baseUrl).not.toContain("gateway.example.test");
   });
 
+  it("ignores the generic OpenAI endpoint in Entra mode even with a stale Azure API key", () => {
+    const { AZURE_OPENAI_BASE_URL: _drop, ...rest } = env;
+    const configured = { ...rest, HOME: fixtures, AZURE_OPENAI_API_KEY: "fixture-stale-key", OPENAI_BASE_URL: "https://gateway.example.test/v1" };
+    expect(() => detectProvider(undefined, "gpt-deploy", configured, "azure")).toThrow(/no configured credentials/);
+    expect(detectProvider(undefined, "gpt-deploy", configured).baseUrl).toBe("");
+  });
+
   it("sends the token only to an Azure endpoint over https", async () => {
     expect(() => assertAzureEntraEndpoint("https://tenant-resource.openai.azure.com/openai/v1")).not.toThrow();
     expect(() => assertAzureEntraEndpoint("https://eu.cognitiveservices.azure.com/openai/v1")).not.toThrow();
