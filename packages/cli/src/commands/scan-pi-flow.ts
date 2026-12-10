@@ -350,7 +350,9 @@ export async function tryPiSourceReview(input: {
     const completedAt = deps.now().toISOString();
     const unopened = [...source.files.map(file => file.path).filter(path => !reviewed.includes(path)), ...omittedPrPaths];
     const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), ...(source.head ? { head: source.head } : {}), ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...((allowUnrelatedChanges || source.worktreeDigest) && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
-    const cost = result.costUnknown ? undefined : result.costUsd;
+    const reportedCost = result.costUsd;
+    const cost = !result.costUnknown && reportedCost !== undefined && Number.isFinite(reportedCost) && reportedCost >= 0
+      ? reportedCost : undefined;
     const measured = (!dispatched && cost === 0 && result.tokens === 0)
       || (result.inputTokens !== undefined && result.outputTokens !== undefined);
     const complete = !stopped && !result.error && reviewed.length === source.files.length;
