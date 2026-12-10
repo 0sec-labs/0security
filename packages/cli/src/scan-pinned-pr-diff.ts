@@ -15,6 +15,14 @@ export interface PinnedPrDiff {
   files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[]; baseLines?: readonly AddedLineRange[] }[];
 }
 
+/** Bound the list of omitted paths while retaining the full scope count. */
+export function emptyPinnedPrCoverage(paths: readonly string[]) {
+  return {
+    inScope: paths.length, opened: 0 as const, unopened: [...paths].sort().slice(0, 100), unopenedCount: paths.length,
+    rounds: { allowed: 0 as const, used: 0 as const },
+  };
+}
+
 function isReviewableDeletedPrPath(path: string): boolean {
   // A removed path cannot use head-side inventory. Apply source and directory exclusions here.
   return isGitHubWorkflowPath(path) || ((isInventorySourceFile(basename(path)) || isIaCYamlPath(path)) && !/[\\\x00-\x1f\x7f]/.test(path)

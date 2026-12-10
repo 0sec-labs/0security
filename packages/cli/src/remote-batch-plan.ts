@@ -22,6 +22,7 @@ export type EngineReportPolicy = z.infer<typeof engineReportPolicy>;
 export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
+export const REMOTE_EMPTY_PR_PLAN_CAPABILITY = "source-review-remote-empty-pr-plan-v1";
 export const REMOTE_BATCH_PARTIAL_PR_CAPABILITY = "source-review-remote-batch-partial-pr-v1";
 export const REMOTE_BATCH_PR_DELETIONS_CAPABILITY = "source-review-remote-batch-pr-deletions-v1";
 export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
@@ -36,7 +37,7 @@ const planPaths = z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x
     .refine(files => new Set(files).size === files.length);
 export const remoteBatchPlanInput = z.object({
   version: z.literal(1),
-  mode: z.enum(["auto", "on"]),
+  mode: z.enum(["auto", "on", "inspect"]),
   batchSize: z.number().int().min(1).max(100),
   diff: remoteBatchDiff.optional(),
   engineRules: z.literal(true).optional(),
@@ -45,10 +46,13 @@ export const remoteBatchPlanInput = z.object({
   acceptEngineReportPolicy: z.literal(true).optional(),
   allowStandalonePartialPr: z.literal(true).optional(),
   allowPartialPr: z.literal(true).optional(),
+  reportEmptyPr: z.literal(true).optional(),
   files: planPaths.optional(),
 }).strict().refine(input => !(input.files && input.diff))
   .refine(input => !input.allowStandalonePartialPr || (input.mode === "auto" && input.diff?.pr && !input.allowPartialPr))
-  .refine(input => !input.allowPartialPr || input.diff?.pr);
+  .refine(input => !input.allowPartialPr || input.diff?.pr)
+  .refine(input => !input.reportEmptyPr || input.allowPartialPr)
+  .refine(input => input.mode !== "inspect" || input.reportEmptyPr);
 
 const unit = z.object({
   id: z.string().min(1).max(256),
@@ -65,8 +69,18 @@ const batch = z.object({
   module: z.string().max(1024).optional(),
 }).strict();
 
+export const emptyRemotePrCoverage = z.object({
+    inScope: z.number().int().positive().safe(), opened: z.literal(0),
+    unopened: z.array(z.string().min(1).max(4096)).max(100),
+    unopenedCount: z.number().int().positive().safe(),
+    rounds: z.object({ allowed: z.literal(0), used: z.literal(0) }).strict(),
+  }).strict().refine(coverage => coverage.inScope === coverage.unopenedCount
+    && coverage.unopened.length === Math.min(coverage.inScope, 100)
+    && new Set(coverage.unopened).size === coverage.unopened.length);
+
 export const remoteBatchPlan = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("single") }).strict(),
+  z.object({ mode: z.literal("empty"), head: revision, base: revision, fileCoverage: emptyRemotePrCoverage.optional() }).strict(),
   z.object({
     mode: z.literal("batched"), head: revision, base: revision.optional(), engineRulesDigest: engineRulesDigest.optional(),
     enginePolicyDigest: engineRulesDigest.optional(),

@@ -1566,6 +1566,14 @@ describe("durable server-owned bounded source review", () => {
     await expect(planConsoleSourceBatches(managed, plan, host.options)).rejects.toMatchObject({ statusCode: 403 });
     await expect(planConsoleSourceBatches(managed, { ...plan, allowStandalonePartialPr: true }, host.options))
       .resolves.toEqual({ mode: "single" });
+    const inspected = await planConsoleSourceBatches(managed, {
+      ...plan, mode: "inspect", allowPartialPr: true, reportEmptyPr: true,
+    }, host.options);
+    expect(inspected).toEqual(mixed ? { mode: "single" } : {
+      mode: "empty", head, base, fileCoverage: {
+        inScope: 1, opened: 0, unopened: ["other.yaml"], unopenedCount: 1, rounds: { allowed: 0, used: 0 },
+      },
+    });
     await expect(planConsoleSourceBatches(managed, { ...plan, mode: "on", allowStandalonePartialPr: true }, host.options))
       .rejects.toMatchObject({ statusCode: 400 });
     const request = { version: 1, remoteWorkspace: true, remoteDiff: diff };
@@ -1573,7 +1581,10 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
     const partial = { ...request, remoteDiff: { ...diff, allowPartial: true } };
     if (!mixed) {
-      expect(await startConsoleSourceReview(host, managed, partial)).toMatchObject({ state: "empty", head, base, partialPr: true });
+      expect(await startConsoleSourceReview(host, managed, partial)).toMatchObject({
+        state: "empty", head, base, partialPr: true,
+        fileCoverage: { inScope: 1, opened: 0, unopened: ["other.yaml"], unopenedCount: 1 },
+      });
       expect(fetch).not.toHaveBeenCalled();
       return;
     }
@@ -1631,7 +1642,9 @@ describe("durable server-owned bounded source review", () => {
     host.options.sourceReviewWorkspace = workspacePath;
     expect(await startConsoleSourceReview(host, managed, {
       version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true },
-    })).toMatchObject({ state: "empty", head, base, partialPr: true });
+    })).toMatchObject({ state: "empty", head, base, partialPr: true,
+      fileCoverage: { inScope: 1, opened: 0, unopened: ["review.ts"], unopenedCount: 1 },
+    });
     expect(fetch).not.toHaveBeenCalled();
   });
 

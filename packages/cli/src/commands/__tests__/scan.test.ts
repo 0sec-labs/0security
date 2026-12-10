@@ -1045,14 +1045,16 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode ?? 0).toBe(unresolved ? 3 : 0);
   });
 
-  it.each(["full", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "unreviewable partial diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const signed = mode === "signed severity";
     const centralPolicyDigest = "e".repeat(64);
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
-    const emptyDiff = mode === "empty diff" || mode === "deletion-only diff";
+    const emptyPartial = mode === "unreviewable partial diff";
+    const emptyDiff = mode === "empty diff" || mode === "deletion-only diff" || emptyPartial;
+    const emptyCoverage = { inScope: 1, opened: 0, unopened: ["other.yaml"], unopenedCount: 1, rounds: { allowed: 0, used: 0 } };
     const baseSideCoverage = mode === "diff with base-side coverage";
-    const partial = mode === "partial diff";
+    const partial = mode === "partial diff" || emptyPartial;
     const diff = mode === "diff" || baseSideCoverage || emptyDiff || partial;
     const onlyFiles = mode === "file list" ? join(folder(), "selection.txt") : undefined;
     if (onlyFiles) writeFileSync(onlyFiles, "# Files to review\n./app.js\napp.js\n");
@@ -1085,7 +1087,7 @@ describe("bounded committed-source scan", () => {
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
-      if (emptyDiff) return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } } as never;
+      if (emptyDiff) return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base, ...(mode === "deletion-only diff" || emptyPartial ? { partialPr: true } : {}), ...(emptyPartial ? { fileCoverage: emptyCoverage } : {}) } } as never;
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
@@ -1120,10 +1122,40 @@ describe("bounded committed-source scan", () => {
     ]);
     if (emptyDiff) expect(process.exitCode ?? 0).toBe(mode === "deletion-only diff" ? 3 : 0);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
-      ? { status: mode === "deletion-only diff" ? "partial" : "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } }
+      ? { status: (mode === "deletion-only diff" || emptyPartial) ? "partial" : "complete", ...(emptyPartial ? { fileCoverage: emptyCoverage } : {}), threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" || emptyPartial ? { partialPr: true } : {}) } }
       : { status: partial ? "partial" : "complete", threadId: reportId, tokens: 15, ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"] } } : {}), ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
   });
 
+
+  it.each(["auto", "off", "on"])("reports an empty engine-owned PR without opening a model session (batches %s)", async batches => {
+    const { head, base, dbPath } = committed();
+    const target = join(folder(), "engine-only");
+    const f = fakes(finishedSnapshot(), []);
+    const fileCoverage = { inScope: 1, opened: 0, unopened: ["other.yaml"], unopenedCount: 1, rounds: { allowed: 0, used: 0 } };
+    Object.assign(f.client, {
+      createPlanningSession: vi.fn(async () => ({ session: { id: "planner" } })),
+      supportsCapability: async (id: string) => [
+        "source-review-remote-diff-v1", "source-review-remote-batches-v1", "source-review-remote-batch-diff-v1",
+        "source-review-model-free-planning-v1", "source-review-remote-batch-partial-pr-v1", "source-review-remote-empty-pr-plan-v1",
+      ].includes(id),
+    });
+    f.client.request.mockImplementation(async (method, path, body) => {
+      if (method === "PATCH" && path.endsWith("/configuration")) return {} as never;
+      if (path.endsWith("/delete")) return {} as never;
+      if (path.endsWith("/batch-plan")) {
+        expect(body).toMatchObject({ mode: batches === "off" ? "inspect" : batches, allowPartialPr: true, reportEmptyPr: true });
+        return { plan: { mode: "empty", head, base, fileCoverage } } as never;
+      }
+      throw new Error(`Unexpected engine request: ${method} ${path}`);
+    });
+    await runScan(target, options({ computer: "attached", dbPath, batches, diff: base, skill: "pr-diff-review", allowPartial: true, prepass: "off" }), f.deps);
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      status: "partial", threadId: "none", costUsd: 0, tokens: 0, fileCoverage,
+      sourceReview: { head, base, files: 0, partialPr: true },
+    });
+    expect(f.client.request).not.toHaveBeenCalledWith("POST", "/api/console/sessions", expect.anything());
+    expect(f.deps.loadReport).not.toHaveBeenCalled();
+  });
 
   it("uses operator context as bounded background for a clean local review", async () => {
     const { dir, dbPath, head } = committed();

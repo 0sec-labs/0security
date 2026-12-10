@@ -10,12 +10,12 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_PR_DELETIONS_CAPABILITY, REMOTE_BATCH_PARTIAL_PR_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_PR_DELETIONS_CAPABILITY, REMOTE_BATCH_PARTIAL_PR_CAPABILITY, REMOTE_EMPTY_PR_PLAN_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
-import { REMOTE_PARTIAL_PR_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
+import { attachedEmptyPrResult, REMOTE_PARTIAL_PR_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
 import { rescanPlan, selectRescanUnits } from "../scan-rescan.js";
 import { SEVERITIES, type Severity } from "../central-policy/schema.js";
@@ -27,10 +27,10 @@ export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, b
 export async function runRemoteWorkspaceBatches(input: {
   target: string; paths?: string[]; known?: KnownSet; reportPolicy?: Pick<PassContext["extras"], "scope" | "scopeSarifSuppress" | "suppressions">; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
   sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal; triageModel?: string; openTriageSession?: () => Promise<string>;
-}): Promise<boolean> {
+}): Promise<boolean | ReturnType<typeof attachedEmptyPrResult>> {
   const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
-  if (options.batches === "off" && options.resume === undefined) return false;
-  const forced = options.batches === "on" || options.resume !== undefined || options.rescan !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0;
+  const inspectOnly = options.batches === "off" && options.resume === undefined;
+  const forced = !inspectOnly && (options.batches === "on" || options.resume !== undefined || options.rescan !== undefined || options.serveLedger || options.workers !== undefined || Number(options.retries ?? 0) > 0);
   const plain = ["scan", "review", "policy-check", "pr-diff-review"].includes(options.skill);
   const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
   if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)
@@ -44,9 +44,12 @@ export async function runRemoteWorkspaceBatches(input: {
   const sharedBatchBudget = await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY);
   const includeDeletions = diff?.pr && await client.supportsCapability?.(REMOTE_BATCH_PR_DELETIONS_CAPABILITY);
   const allowPartialPr = diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_BATCH_PARTIAL_PR_CAPABILITY);
+  const reportEmptyPr = allowPartialPr && await client.supportsCapability?.(REMOTE_EMPTY_PR_PLAN_CAPABILITY);
+  if (inspectOnly && !reportEmptyPr) return false;
   const selection = {
-    version: 1, batchSize, mode: forced ? "on" : "auto",
+    version: 1, batchSize, mode: inspectOnly ? "inspect" : forced ? "on" : "auto",
     ...(allowPartialPr ? { allowPartialPr: true } : {}),
+    ...(reportEmptyPr ? { reportEmptyPr: true } : {}),
     ...(!allowPartialPr && !forced && diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_PARTIAL_PR_CAPABILITY) ? { allowStandalonePartialPr: true } : {}),
     ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_POLICY_CAPABILITY) ? { bindEnginePolicy: true } : {}), ...(paths ? { files: paths } : {}),
@@ -55,6 +58,12 @@ export async function runRemoteWorkspaceBatches(input: {
   };
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));
   if (plan.mode === "single") return false;
+  if (plan.mode === "empty") {
+    if (!reportEmptyPr) throw new UsageError("The engine returned an empty PR outside the negotiated batch plan.");
+    if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
+    return attachedEmptyPrResult(startedAt, plan.head, plan.base, plan.fileCoverage ? true : undefined, plan.fileCoverage);
+  }
+  if (inspectOnly) throw new UsageError("The engine returned a batch plan for a standalone-only request.");
   if (plan.engineReportPolicy && (!selection.acceptEngineReportPolicy || !plan.enginePolicyDigest)) {
     throw new UsageError("The engine returned a report policy outside the negotiated batch plan.");
   }

@@ -9,7 +9,7 @@ import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
 import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
-import { canReviewDeletedPrPaths, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
+import { canReviewDeletedPrPaths, emptyPinnedPrCoverage, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
@@ -30,7 +30,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     throw new ConsoleGatewayError("The engine workspace is not ready for a remote batch plan.", 409);
   }
   const standalonePolicy = engineCentralPolicyRequested(process.env) && !parsed.data.sharedBatchBudget;
-  if (standalonePolicy && parsed.data.mode !== "auto") {
+  if (standalonePolicy && parsed.data.mode === "on") {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
   assertRemoteReviewPolicy(workspacePath, options);
@@ -43,7 +43,11 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (requestDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve the pinned batch diff.", 409);
   const head = diff?.head ?? await cleanPinnedHead(workspacePath);
   if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
-  if (diff && !diff.paths.length) return { mode: "single" as const };
+  const emptyPlan = (revision: NonNullable<typeof diff>) => parsed.data.reportEmptyPr ? {
+    mode: "empty" as const, head: revision.head, base: revision.base,
+    ...(revision.paths.length ? { fileCoverage: emptyPinnedPrCoverage(revision.paths) } : {}),
+  } : { mode: "single" as const };
+  if (diff && !diff.paths.length && !parsed.data.reportEmptyPr) return { mode: "single" as const };
   const removed = diff && requestDiff?.includeDeletions
     ? await resolvePinnedSourceDiff(workspacePath, diff.base, { onlyDeletions: true, allowUnrelatedChanges: true }) : undefined;
   if (diff && requestDiff?.includeDeletions && (removed?.head !== diff.head || removed.base !== diff.base)) {
@@ -67,6 +71,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (deleted.size) addDeletedReviewUnits(inventory, deletedPaths);
   const batchSize = parsed.data.batchSize;
   const selected = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+  if (parsed.data.mode === "inspect" && selected.size) return { mode: "single" as const };
   let sizes: ReadonlyMap<string, number>;
   try {
     if (diff && deleted.size) {
@@ -89,7 +94,8 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (!sameRevision || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
-  if ((partial && !selected.size) || (parsed.data.mode === "auto" && fits(inventory.units) && !shouldBatch(inventory, batchSize))) return { mode: "single" as const };
+  if (partial && diff && !selected.size) return emptyPlan(diff);
+  if (parsed.data.mode === "auto" && fits(inventory.units) && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
   if (standalonePolicy) {
     throw new ConsoleGatewayError("The selection requires batching, and the engine's central policy requires a standalone review budget.", 403);
   }

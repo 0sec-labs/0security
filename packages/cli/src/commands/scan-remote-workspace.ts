@@ -1,7 +1,7 @@
 import { loadSuppressions } from "../committed-suppressions-load.js";
 import { UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { DEFAULT_RETRIES } from "../scan-batches.js";
-import { ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_EMPTY_PR_PLAN_CAPABILITY } from "../remote-batch-plan.js";
 import { checkRulesScanners } from "../scan-rules.js";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
@@ -116,7 +116,8 @@ export async function scanRemoteWorkspace(
     const createReviewSession = () => client.request("POST", "/api/console/sessions", sessionConfig);
     const createTriageSession = () => triageModel && client.createTriageSession
       ? client.createTriageSession(sessionConfig, triageModel) : createReviewSession();
-    const planningOnly = (options.resume !== undefined || options.batches !== "off")
+    const inspectEmptyPr = diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_EMPTY_PR_PLAN_CAPABILITY);
+    const planningOnly = (options.resume !== undefined || options.batches !== "off" || inspectEmptyPr)
       && client.createPlanningSession && await client.supportsCapability?.("source-review-model-free-planning-v1");
     const configureSession = async (created: unknown) => {
       const { session: { id } } = session.parse(created);
@@ -129,22 +130,26 @@ export async function scanRemoteWorkspace(
       return id;
     };
     const planSessionId = await configureSession(planningOnly ? await client.createPlanningSession!(title) : await createTriageSession());
-    if (await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal,
-      ...(planningOnly ? { openTriageSession: async () => configureSession(await createTriageSession()) } : {}) })) return;
+    const planned = await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal,
+      ...(planningOnly ? { openTriageSession: async () => configureSession(await createTriageSession()) } : {}) });
+    if (planned === true) return;
     if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     if (planningOnly) await client.request("POST", `/api/console/sessions/${planSessionId}/delete`, {}).catch(() => undefined);
-    const id = planningOnly ? await configureSession(await createReviewSession()) : planSessionId;
-    const retries = Number(options.retries ?? DEFAULT_RETRIES);
-    const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
-    if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
-    if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
-      centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext }, remoteScanners,
-      ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
-      ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
-    });
-    if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
+    let result = planned || undefined;
+    if (!result) {
+      const id = planningOnly ? await configureSession(await createReviewSession()) : planSessionId;
+      const retries = Number(options.retries ?? DEFAULT_RETRIES);
+      const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
+      if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
+      if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
+      result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
+        centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext }, remoteScanners,
+        ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
+        ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
+      });
+      if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
+    }
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;
     const { inputTokens, outputTokens } = result.done.usage;

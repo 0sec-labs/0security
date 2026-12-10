@@ -12,7 +12,7 @@ import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
-import { includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { emptyPinnedPrCoverage, includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
@@ -47,7 +47,7 @@ export async function emptyDiffScanOutcome(
     target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
     budgetUsd, budgetExhausted: false, failed: false, summary,
     ...(missingHeadSelection && !revision ? { emptyPrSelection: true } : {}),
-    ...(omitted?.length ? { fileCoverage: { inScope: omitted.length, opened: 0, unopened: [...omitted].sort().slice(0, 100), unopenedCount: omitted.length, rounds: { allowed: 0, used: 0 } } } : {}),
+    ...(omitted?.length ? { fileCoverage: emptyPinnedPrCoverage(omitted) } : {}),
     ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
       files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
   };

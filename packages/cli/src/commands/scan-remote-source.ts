@@ -1,7 +1,7 @@
 import type { KnownItem, PolicyEntry, PrePassLeads, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
 import { ConsoleRequestError, type ConsoleClient } from "../console-client.js";
-import { attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, ATTACHED_BATCH_MEMBER_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
+import { emptyRemotePrCoverage, attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_BUDGET_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, ATTACHED_BATCH_MEMBER_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { SOURCE_KNOWN_CAPABILITY, boundedKnownHints, knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -55,6 +55,7 @@ const sourceStatus = z.object({
   files: z.number().int().min(1).max(40).optional(),
   reportId: z.uuid().optional(),
   partialPr: z.literal(true).optional(),
+  fileCoverage: emptyRemotePrCoverage.optional(),
   pathsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   failure: providerRetryFailure.optional().catch(undefined),
   opened: z.number().int().min(0).max(40).optional(),
@@ -71,6 +72,20 @@ const sourceStatus = z.object({
 });
 const envelope = z.object({ sourceReview: sourceStatus });
 type SourceStatus = z.infer<typeof sourceStatus>;
+
+export function attachedEmptyPrResult(startedAt: string, head: string, base: string, partialPr?: boolean,
+  fileCoverage?: z.infer<typeof emptyRemotePrCoverage>): PassResult {
+  return {
+    threadId: "none",
+    stored: { ...emptyStoredReport(startedAt), ...(partialPr && fileCoverage ? { fileCoverage } : {}),
+      sourceReview: { runner: "pi", head, base, files: 0, reviewed: 0, ...(partialPr ? { partialPr: true } : {}) } },
+    done: { session: {}, failed: false, claimBlocked: false, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+      reply: partialPr ? "The engine found no reviewable files in the pinned PR." : "No committed source files changed on the engine." },
+    costUsd: 0, budgetExhausted: false, timedOut: false, batchTimedOut: false, toolCalls: "",
+    files: { expected: [], unopened: [], rounds: 0 }, children: [],
+  };
+}
+
 
 export async function captureEmptyMirroredPr(
   folder: string, options: PassContext["options"], openClient: () => Promise<ConsoleClient>,
@@ -251,14 +266,7 @@ export async function tryAttachedSourceReview(
   if (state?.state === "ineligible") { onDefinitiveIneligible?.(); return; }
   if (state?.state === "empty" && remoteWorkspace?.diff && state.head && state.base) {
     const partialPr = remoteWorkspace.diff.pr && state.partialPr;
-    return {
-      threadId: "none",
-      stored: { ...emptyStoredReport(startedAt), sourceReview: { runner: "pi", head: state.head, base: state.base, files: 0, reviewed: 0, ...(partialPr ? { partialPr: true } : {}) } },
-      done: { session: {}, failed: false, claimBlocked: false, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-        reply: partialPr ? "No head-side files were selected on the engine, so nothing was scanned." : "No committed source files changed on the engine." },
-      costUsd: 0, budgetExhausted: false, timedOut: false, batchTimedOut: false, toolCalls: "",
-      files: { expected: [], unopened: [], rounds: 0 }, children: [],
-    };
+    return attachedEmptyPrResult(startedAt, state.head, state.base, partialPr, state.fileCoverage);
   }
   let cancelled = false;
   let failures = 0;

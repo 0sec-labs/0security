@@ -151,8 +151,8 @@ export interface SourceReviewPreflight {
 }
 
 export class EmptyRemoteSourceDiff extends ConsoleGatewayError {
-  constructor(readonly head: string, readonly base: string, readonly partialPr?: true) {
-    super("No committed source additions or modifications were found in this remote diff.", 409);
+  constructor(readonly head: string, readonly base: string, readonly omittedPaths: readonly string[] = []) {
+    super("The remote diff has no reviewable committed source files.", 409);
   }
 }
 
@@ -352,7 +352,7 @@ export async function prepareConsoleSourceReview(
   if (emptyHead && !source?.files.length) {
     const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
     if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
-    throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths.length ? true : undefined);
+    throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths);
   }
   const expectedHead = diff?.head ?? head;
   if (source && expectedHead !== undefined && source.head !== expectedHead) {
