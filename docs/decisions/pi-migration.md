@@ -12,6 +12,21 @@ Pi supplies the shared native API transport. The runtime facade, provider-specif
 | Signed central policy | Attached source reviews, batch triage, verification, and remediation can match independently verified policy. Bounded engine routes can also receive an explicitly forwarded signed bundle when the engine has no policy endpoint. Batch reviews and triage share the signed cap across sessions. | Qualify forwarded policy over the packaged HTTP transport with production entitlements. |
 | Release | On the combined branch, the release bundle, CLI documentation, architecture guard, and 93 GitHub Action contract tests passed. A packaged GPT-6 Luna PR review completed with a SARIF receipt containing the expected base and head. | Qualify native Linux x64 and Windows release artifacts and run the action against a live hosted runner before a production rollout. |
 
+## Run the release checks
+
+From a dedicated release checkout with the workspace dependencies installed, build and test the standalone executable on the target runner. Use a filename ending in `.exe` on Windows.
+
+```sh
+pnpm build
+bash scripts/bun-compile.sh "" dist-bin/0-pi-qualification
+node scripts/smoke-provider-routes.mjs dist-bin/0-pi-qualification
+bash scripts/smoke-packaged-pi.sh dist-bin/0-pi-qualification
+```
+
+The provider smoke uses loopback fixtures. The packaged suite also checks defensive scheduling, scans, verification, remediation, and attached admission with synthetic provider responses. On Apple Silicon macOS it adds workbench checks. Record the built revision, OS and CPU, and whether the runner used emulation. A cross-build verifies compilation and still needs execution on the target platform.
+
+## Verification history
+
 A live GPT-6 Luna comparison of finding-only rounds in a broader worker catalog produced one finding in two turns with each scheduler. The baseline took 2.39 seconds and Pi took 2.77 seconds on the same retention fixture. A separate eight-run comparison used the same GPT-6 Luna transport, prompt, finding tool, and fixture data in both arms. The comparison disabled the two Pi scheduling gates in a temporary copy of the compiled worker for the baseline. Each scheduler ran twice on a 30-day retention setting with a 14-day policy and twice on a compliant 14-day setting, reversing the order on the second pass. Both schedulers persisted exactly one finding on each positive run and zero on each compliant run. The positive runs took three turns with mean elapsed times of 8.61 seconds on the baseline and 7.32 seconds on Pi. The compliant runs took one turn with means of 1.88 and 2.39 seconds. Across all four runs per arm, the baseline used 20,467 input and 1,866 output tokens. Pi used 20,175 input and 1,534 output tokens. These small fixture runs verify outcome parity for this policy and do not establish a general speed or quality difference.
 
 Live GPT-6 Luna rescans passed over an authenticated loopback engine with separate CLI and engine databases. Both the mirrored checkout and the engine-only path reviewed two initial batches, rescanned one selected unit, and resumed it at zero cost. The engine-only fixture hid the checkout from the CLI process while the engine retained access. A separate packaged CLI run used the same separation and an authenticated loopback engine to review two pinned PR batches with an unrelated untracked file in the engine checkout. The report recorded both reviews and the expected base and head. Resume issued no model requests, and the checkout retained only its original untracked file. A live mirrored checkout run also completed a standalone PR review and two pinned PR batches using GPT-6 Luna and separate engine and CLI databases. Both reports preserved the pinned revisions and full coverage. Resume again cost zero, and neither route changed the checkout. The packaged CLI also completed a live plain mirrored diff on the same authenticated loopback setup using GPT-6 Luna. The report retained both commits and one reviewed file, recorded 484 tokens, and the unrelated draft remained untouched. These runs used a single machine.
