@@ -39,7 +39,7 @@ function fixture(overrides: Partial<ManagedSession> = {}, baseUrl = "https://api
   const workspacePath = realpathSync.native(mkdtempSync(join(tmpdir(), "0-remote-source-preflight-")));
   roots.push(workspacePath);
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
-    "-c", "core.hooksPath=/dev/null", ...args], { cwd: workspacePath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    "-c", "core.hooksPath=.git/fixture-hooks", "-c", "core.autocrlf=false", ...args], { cwd: workspacePath, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   git("init");
   writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 30;\n");
   git("add", "review.ts");

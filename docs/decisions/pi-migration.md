@@ -932,3 +932,5 @@ The production build at `29c1d271e` passed. The PR Agent end-to-end fixture exer
 Native release qualification now includes the focused engine-owned Chat Completions job fixtures. They exercise Azure route admission, output caps, terminal usage, truncated receipts, and cancellation during authentication, with no cloud credentials. All ten selected console cases passed on macOS. Hosted Windows and Linux x64 execution remains open.
 
 The direct Entra console fixtures now explicitly select a synthetic managed identity endpoint and clear inherited workload identity settings in the captured runtime. All seven Chat Completions job cases passed with conflicting synthetic identity settings in the parent environment. The fixture observed only its designated credential endpoint.
+
+The release-selected console fixtures use a repository-relative Git hook path and pin LF source bytes regardless of inherited Git line-ending settings. All ten release-selected cases passed locally with inherited `core.autocrlf=true`. The Windows release runner remains unverified.
