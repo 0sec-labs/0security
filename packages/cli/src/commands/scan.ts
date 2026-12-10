@@ -390,9 +390,14 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { ...runtime, title, costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
+  const canDispatch = () => Date.now() < limit && !ctx.interrupt?.requested();
   try {
-    if (Date.now() < limit && !ctx.interrupt?.requested()) {
+    if (canDispatch()) {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
+    }
+    if (canDispatch() && eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
+      const remote = await startAttachedSourcePass(client, id, ctx, budget, prePass);
+      if (remote) return remote;
     }
     const interrupted = ctx.interrupt?.requested() === true;
     if (interrupted || Date.now() >= limit) {
@@ -405,10 +410,6 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
         timedOut: !interrupted && !batchTimedOut, batchTimedOut, ...(interrupted ? { interrupted: true } : {}),
         costUsd: 0, toolCalls: "", files: { expected, unopened: expected, rounds: 0 }, children: [],
       };
-    }
-    if (eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
-      const remote = await startAttachedSourcePass(client, id, ctx, budget, prePass);
-      if (remote) return remote;
     }
     if (ctx.emptyMirroredPr) throw new Error("The attached engine did not admit the pinned deletion-only PR review.");
     if (options.localModel) throw new Error("The attached engine did not admit a bounded Pi review on the local model relay.");

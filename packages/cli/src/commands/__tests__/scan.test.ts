@@ -849,6 +849,28 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { head, base, files: paths.length, reviewed: paths.length } });
   });
 
+  it("does not fall back after an attached Pi admission refusal arrives at the deadline", async () => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" });
+    const reply = f.client.request.getMockImplementation()!;
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    f.client.request.mockImplementation(async (method, path, body) => {
+      if (!path.endsWith("/source-review/start")) return reply(method, path, body);
+      f.requests.push([method, path, body]);
+      now += 1000;
+      return { sourceReview: { version: 1, sessionId: "t1", state: "ineligible" } } as never;
+    });
+    try {
+      await runScan(dir, options({ computer: "attached", dbPath, prepass: "off", timeout: "1" }), f.deps);
+      expect(f.requests.some(([, path]) => path.endsWith("/source-review/start"))).toBe(true);
+      expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(false);
+      expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(true);
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "timed_out", costUsd: 0, tokens: 0 });
+    } finally { clock.mockRestore(); }
+  });
+
   it.each(["accepted", "lost response", "unresolved", "ineligible", "ineligible local relay", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher partial PR", "opted-in partial PR", "custom matcher older engine PR", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
