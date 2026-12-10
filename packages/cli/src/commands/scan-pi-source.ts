@@ -11,7 +11,7 @@ import { disabledModelsFor, isModelDisabled } from "../web/connection-meta.js";
 import { evaluatePolicyReceipt, POLICY_REVIEW_SYSTEM } from "../scan-bounded-policy.js";
 import type { PinnedPrepassLead } from "../scan-pinned-prepass.js";
 import type { PinnedPrDiff } from "../scan-pinned-pr-diff.js";
-import { MAX_PINNED_SOURCE_BYTES, type PinnedScanSource } from "../scan-pinned-source.js";
+import { MAX_PINNED_SOURCE_BYTES, type ReviewSource } from "../scan-pinned-source.js";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
 
 const SEVERITIES = new Set(["critical", "high", "medium", "low", "info"]);
@@ -33,7 +33,7 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
 }
 
 export async function runPiSourceScan(input: {
-  source: PinnedScanSource; prDiff?: PinnedPrDiff; coverageFollowup?: boolean; hotspots?: readonly RiskyFunction[]; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; known?: readonly KnownItem[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal; environmentCredentialsOnly?: true; admitCentralProvider?: (provider: string, model: string) => boolean; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean | number;
+  source: ReviewSource; prDiff?: PinnedPrDiff; coverageFollowup?: boolean; hotspots?: readonly RiskyFunction[]; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; known?: readonly KnownItem[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal; environmentCredentialsOnly?: true; admitCentralProvider?: (provider: string, model: string) => boolean; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean | number;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
   const { source, prDiff, coverageFollowup, hotspots, leads, context, known, policies, beforeDispatch, ...limits } = input;
   const addedByPath = new Map(prDiff?.files.map(file => [file.path, file.addedLines]));
@@ -110,7 +110,7 @@ function combineUsage(first: PiSourceScanResult, next: PiSourceScanResult, costU
 }
 
 export async function continuePiSourceCoverage(input: {
-  first: PiSourceScanResult; source: PinnedScanSource; budget: number; deadline: number; limit: number; requireCompletePass?: boolean; signal?: AbortSignal;
+  first: PiSourceScanResult; source: ReviewSource; budget: number; deadline: number; limit: number; requireCompletePass?: boolean; signal?: AbortSignal;
   run: (paths: ReadonlySet<string>, remaining: number, beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
 }): Promise<{ result: PiSourceScanResult; rounds: number }> {
   const { source, budget, deadline, limit, requireCompletePass, signal, run } = input;

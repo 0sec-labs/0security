@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
-import { CoverageLedger, LedgerCoordinator, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, directorySnapshotKey, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { tagCustomFindings } from "../scan-rules.js";
 import { matcherFlags } from "../inventory-options.js";
@@ -13,13 +13,13 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
-import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
+import { isStandalonePiReviewKey, STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
 import { continuePiSourceCoverage, followUpPiHotspots, retryPiSourceScan } from "./scan-pi-source.js";
 import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
@@ -60,7 +60,7 @@ interface PiSourceReview {
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
-  scope?: string[]; steering: Steering; eligible: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
+  scope?: string[]; steering: Steering; eligible: boolean; directoryEligible?: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget: scanBudget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
@@ -83,12 +83,15 @@ export async function tryPiSourceReview(input: {
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
   const pinned = committed
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
-    ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
+    ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined)
+    ?? (input.eligible && input.directoryEligible ? await pinDirectorySource(resolved.folder, files) : undefined);
   if (!pinned) return {};
   const source = pinned;
+  const snapshotDigest = source.head === undefined ? source.worktreeDigest : undefined;
+  const sourceIdentity = snapshotDigest ? { snapshotDigest } : { gitHead: source.head };
   const partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
     && scope && source.files.length < scope.length);
-  const prDiff = prReview ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
+  const prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
   const context = boundedSteeringContext(steering.context);
@@ -151,8 +154,9 @@ export async function tryPiSourceReview(input: {
     const prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
     if (!snapshotPrepass && !controller.signal.aborted && (committed || source.worktreeDigest)) {
       const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
-      const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
-      if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
+      const current = committed ? await pinCommitted(selected) : snapshotDigest
+        ? await pinDirectorySource(resolved.folder, selected) : await pinWorktreeSource(resolved.folder, selected);
+      if (!current || current.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
         || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
         return { prePass, error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
           : "Selected source changed during the prepass. Pi review did not start." };
@@ -209,10 +213,10 @@ export async function tryPiSourceReview(input: {
           try {
             attempt.reservation = ledger.transaction(() => {
               const scan = ledger.createScan({ folder: resolved.folder, label: resolved.label, gitHead: source.head, gitBase: source.base,
-                batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: STANDALONE_PI_REVIEW_KEY },
+                batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: snapshotDigest ? directorySnapshotKey(snapshotDigest) : STANDALONE_PI_REVIEW_KEY },
                 unitIds.map(path => ({ id: path, path, kind: "other", batch: 0 })));
               const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
-                scanId: scan.id, gitHead: source.head, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
+                scanId: scan.id, ...sourceIdentity, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
               });
               if (!claim) throw new Error("The standalone Pi scan could not reserve its budget.");
               ledger.addThread(scan.id, claim.runId);
@@ -270,20 +274,20 @@ export async function tryPiSourceReview(input: {
     const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
     const completedAt = deps.now().toISOString();
     const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-    const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...((allowUnrelatedChanges || source.worktreeDigest) && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+    const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), ...(source.head ? { head: source.head } : {}), ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...((allowUnrelatedChanges || source.worktreeDigest) && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
     const cost = result.costUnknown ? undefined : result.costUsd;
     const measured = (!dispatched && cost === 0 && result.tokens === 0)
       || (result.inputTokens !== undefined && result.outputTokens !== undefined);
     const complete = !stopped && !result.error && reviewed.length === files.length;
     const settledReceipt: PinnedSourceReceipt | undefined = held && cost !== undefined && cost <= held.claim.budgetShareUsd ? {
-      runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, gitHead: source.head,
+      runId: threadId, scanId: held.scanId, batch: 0, leaseId: held.claim.leaseId, ...sourceIdentity,
       unitIds, costUsd: cost, reviewed: complete && cost > 0,
       ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
     } : undefined;
     if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
     const summary = !dispatched && result.error ? result.error : prDiff && !result.error && !stopped
       ? `${findings.length === 0 ? "No security findings" : "Security review complete"} ${partialPr ? "in the selected PR files for" : "for"} head ${source.head} against base ${source.base}.`
-      : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? "files in the worktree snapshot" : "committed source files"}.`;
+      : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? `files in the ${snapshotDigest ? "directory" : "worktree"} snapshot` : "committed source files"}.`;
     const outcome: ScanOutcome = {
       ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
       ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
@@ -332,7 +336,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
   try {
     const ref = options.resume.trim();
     const scan = !ref || ref === "latest" ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
-    if (scan?.attachedSelectionKey !== STANDALONE_PI_REVIEW_KEY) return;
+    if (!scan || !isStandalonePiReviewKey(scan.attachedSelectionKey)) return;
     if (scan.folder !== resolved.folder) throw new UsageError(`Scan ${scan.id} belongs to a different checkout.`);
     const leases = ledger.activeLeases(scan.id);
     if (leases.length) {

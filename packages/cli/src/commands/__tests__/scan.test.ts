@@ -258,6 +258,32 @@ describe("bounded committed-source scan", () => {
     if (changesDuringPrepass) expect(f.err.join("\n")).toContain("Selected source changed");
   });
 
+  it("reviews and resumes a directory snapshot without a Git commit", async () => {
+    const dir = folder();
+    const dbPath = join(folder(), "review.db");
+    const content = "export const retentionDays = 14;\n";
+    writeFileSync(join(dir, "retention.ts"), content);
+    const f = fakes(finishedSnapshot());
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(source).toEqual({ worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        files: [{ path: "retention.ts", content }] });
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["retention.ts"], costUsd: 0.01 };
+    });
+
+    await runScan(dir, options({ dbPath, prepass: "off" }), f.deps);
+    const first = JSON.parse(String(f.out[0]));
+    expect(first).toMatchObject({ status: "complete", costUsd: 0.01,
+      sourceReview: { worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/), reviewed: 1 } });
+    expect(first.sourceReview).not.toHaveProperty("head");
+    writeFileSync(join(dir, "retention.ts"), "export const retentionDays = 21;\n");
+    await runScan(dir, options({ dbPath, prepass: "off", batches: "auto", resume: "latest" }), f.deps);
+    expect(f.out[1], f.err.join("\n")).toBeDefined();
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.01, sourceReview: first.sourceReview });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("reviews only the selected Git subdirectory through a captured Pi snapshot", async () => {
     const { dir, dbPath } = committed();
     const nested = join(dir, "policy");

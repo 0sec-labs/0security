@@ -45,11 +45,15 @@ export type ClaimResponse = {
 
 export type PinnedSourceClaim = ClaimResponse & { runId: string };
 
+export const directorySnapshotKey = (digest: string): string => `standalone-directory-snapshot:${digest}`;
+export const isDirectorySnapshotKey = (key?: string): boolean => /^standalone-directory-snapshot:[a-f0-9]{64}$/.test(key ?? "");
+
 export type PinnedSourceReceipt = {
   scanId: string;
   batch: number;
   leaseId: string;
-  gitHead: string;
+  gitHead?: string;
+  snapshotDigest?: string;
   runId: string;
   costUsd: number;
   reviewed: boolean;
@@ -276,14 +280,19 @@ export class LedgerCoordinator {
   }
 
   /** Reserve before local inference. Unlike an ordinary lease, expiry or resume must never authorize replay. */
-  claimPinnedSource(input: ClaimRequest & { gitHead: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): PinnedSourceClaim | null {
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.gitHead)) bad("A pinned source claim needs an exact commit.", 409);
+  claimPinnedSource(input: ClaimRequest & { snapshotDigest?: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): PinnedSourceClaim | null {
+    if (input.snapshotDigest !== undefined) {
+      if (input.gitHead !== undefined || !/^[a-f0-9]{64}$/.test(input.snapshotDigest)
+          || input.attachedReview || input.requirePinnedMode !== true) bad("Invalid directory snapshot claim.", 409);
+    } else if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.gitHead ?? "")) {
+      bad("A pinned source claim needs an exact commit.", 409);
+    }
     const runId = randomUUID();
-    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode, attachedReview: input.attachedReview });
+    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode, snapshotDigest: input.snapshotDigest, attachedReview: input.attachedReview });
     return claim ? { ...claim, runId } : null;
   }
 
-  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): ClaimOutcome {
+  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; snapshotDigest?: string; attachedReview?: AttachedReviewReservation }): ClaimOutcome {
     const nowMs = input.nowMs ?? Date.now();
     return this.#ledger.transaction((): ClaimOutcome => {
       this.expireLeases(input.scanId, nowMs);
@@ -291,6 +300,9 @@ export class LedgerCoordinator {
       if (!scan) throw new CoordinatorError("Scan not found.", 404);
       if ((!pinned && scan.executionMode === "pinned-source") || (pinned?.requirePinnedMode && scan.executionMode !== "pinned-source")) {
         bad("The scan execution mode does not match the claimed worker.", 409);
+      }
+      if (pinned?.snapshotDigest && scan.attachedSelectionKey !== directorySnapshotKey(pinned.snapshotDigest)) {
+        bad("The directory snapshot does not match the scan.", 409);
       }
       if ((pinned || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
         throw new CoordinatorError(`Worker git HEAD ${input.gitHead} does not match scan ${scan.gitHead}.`, 409);
@@ -387,9 +399,14 @@ export class LedgerCoordinator {
       if (record.state === "completed") return "complete";
       const receipt = this.#ledger.pinnedSourceReceipt(runId) as Partial<PinnedSourceReceipt> | undefined;
       const { lease } = record;
-      const head = this.#ledger.getScan(lease.scanId)?.gitHead;
+      const scan = this.#ledger.getScan(lease.scanId);
+      const head = scan?.gitHead;
+      const sourceMatches = receipt?.snapshotDigest === undefined
+        ? Boolean(head && receipt?.gitHead === head)
+        : head === undefined && receipt.gitHead === undefined && /^[a-f0-9]{64}$/.test(receipt.snapshotDigest)
+          && scan?.attachedSelectionKey === directorySnapshotKey(receipt.snapshotDigest);
       if (!receipt || receipt.runId !== runId || receipt.leaseId !== leaseId || receipt.scanId !== lease.scanId
-          || !head || receipt.gitHead !== head || receipt.batch !== lease.batch || typeof receipt.reviewed !== "boolean"
+          || !sourceMatches || receipt.batch !== lease.batch || typeof receipt.reviewed !== "boolean"
           || !Array.isArray(receipt.unitIds) || receipt.unitIds.length !== lease.unitIds.length
           || new Set(receipt.unitIds).size !== lease.unitIds.length || !lease.unitIds.every(id => receipt.unitIds!.includes(id))
           || typeof receipt.costUsd !== "number" || !Number.isFinite(receipt.costUsd) || receipt.costUsd < 0

@@ -92,7 +92,7 @@ export {
 export {
   CoordinatorError,
   DEFAULT_MAX_UNIT_ATTEMPTS,
-  LedgerCoordinator,
+  LedgerCoordinator, directorySnapshotKey, isDirectorySnapshotKey,
   MAX_RESULT_FINDINGS,
   MAX_RESULT_FINDINGS_BYTES,
   type BatchResultInput,

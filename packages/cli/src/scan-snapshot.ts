@@ -12,7 +12,7 @@ import { batchedScanSnapshot, emptyFindingSnapshot, retainedScanSnapshot } from 
 import { mergePasses, type MergedFinding } from "./scan-report.js";
 import { checkSavedScanFindingLocations } from "./scan-finding-locations.js";
 import { markRescanOrigins } from "./scan-rescan.js";
-import { STANDALONE_PI_REVIEW_KEY } from "./scan-batched.js";
+import { isStandalonePiReviewKey } from "./scan-batched.js";
 import { resolveScan, type ResolvedScan } from "./scan-ref.js";
 
 export interface LoadedScan {
@@ -49,7 +49,7 @@ export function loadScanSnapshot(ref: string, options: { dbPath?: string; dedupe
   const resolved = resolveScan(ref, options.dbPath);
   const snapshots = resolved.threads.map(thread => retainedScanSnapshot(thread.id, thread.dbPath));
   let report: ScanReport;
-  if (!resolved.ledger || resolved.ledger.attachedSelectionKey === STANDALONE_PI_REVIEW_KEY && snapshots.length === 1) report = snapshots[0] ?? emptyFindingSnapshot();
+  if (!resolved.ledger || isStandalonePiReviewKey(resolved.ledger.attachedSelectionKey) && snapshots.length === 1) report = snapshots[0] ?? emptyFindingSnapshot();
   else report = reportOf(resolved, resolved.ledger, snapshots, options.dedupe !== false);
   const totals = findingTotals(report.findings);
   return { report: { ...report, totals }, totals, ...(resolved.scanId ? { scanId: resolved.scanId } : {}) };

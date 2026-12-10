@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { parseScannerList, type PrePassLeads } from "@0/engine/shared";
 import { runPrePass } from "./prepass.js";
-import type { PinnedScanSource } from "./scan-pinned-source.js";
+import type { ReviewSource } from "./scan-pinned-source.js";
 
 export interface PinnedPrepassLead { path: string; line: number; rule: string; custom?: true }
 
-export function scopedPrepassLeads(source: PinnedScanSource, prepass?: PrePassLeads): PinnedPrepassLead[] {
+export function scopedPrepassLeads(source: ReviewSource, prepass?: PrePassLeads): PinnedPrepassLead[] {
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
   return (prepass?.leads ?? []).flatMap(lead => {
     const { path, startLine, ruleId } = lead;
@@ -17,7 +17,7 @@ export function scopedPrepassLeads(source: PinnedScanSource, prepass?: PrePassLe
 }
 
 /** Materialize only the captured files for static scanners. */
-export async function withPinnedPrepassSource<T>(source: PinnedScanSource, scan: (folder: string) => Promise<T>): Promise<T> {
+export async function withPinnedPrepassSource<T>(source: ReviewSource, scan: (folder: string) => Promise<T>): Promise<T> {
   const folder = mkdtempSync(resolve(tmpdir(), "0-pinned-prepass-"));
   try {
     for (const file of source.files) {
@@ -37,14 +37,14 @@ export async function withPinnedPrepassSource<T>(source: PinnedScanSource, scan:
 
 /** Scan the exact regular blobs approved for the model with repository scanner config disabled. */
 export function scanPinnedPrepass(
-  source: PinnedScanSource, signal?: AbortSignal, scanners = parseScannerList(undefined), rules: string[] = [],
+  source: ReviewSource, signal?: AbortSignal, scanners = parseScannerList(undefined), rules: string[] = [],
 ): Promise<PrePassLeads | undefined> {
   return withPinnedPrepassSource(source, folder =>
     runPrePass(folder, scanners, rules, { signal, timeoutSeconds: 10, repoIgnores: false }));
 }
 
 export async function runPinnedPrepass(
-  source: PinnedScanSource, signal?: AbortSignal, scanners?: string[], rules?: string[],
+  source: ReviewSource, signal?: AbortSignal, scanners?: string[], rules?: string[],
 ): Promise<{ tools: string[]; leads: PinnedPrepassLead[] }> {
   const prepass = await scanPinnedPrepass(source, signal, scanners, rules);
   return { tools: prepass?.tools ?? [], leads: scopedPrepassLeads(source, prepass) };

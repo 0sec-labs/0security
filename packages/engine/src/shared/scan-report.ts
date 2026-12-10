@@ -182,7 +182,7 @@ export interface CommittedPolicyVerdict {
   line?: number;
 }
 
-export interface CommittedSourceReview { reservation?: { scanId: string; reservedUsd: number }; runner: "pi"; model?: string; head: string; base?: string; /** The PR review covers an explicit subset of changed files. */ partialPr?: true; /** When present, head identifies the baseline and this digest identifies the captured worktree files. */ worktreeDigest?: string; files: number; reviewed: number; contextFiles?: readonly string[]; repositoryContext?: "threat-model" | "with-overview"; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number; input?: "worktree" } }
+export interface CommittedSourceReview { reservation?: { scanId: string; reservedUsd: number }; runner: "pi"; model?: string; head?: string; base?: string; /** The PR review covers an explicit subset of changed files. */ partialPr?: true; /** The captured source digest. Head identifies the Git baseline when available. */ worktreeDigest?: string; files: number; reviewed: number; contextFiles?: readonly string[]; repositoryContext?: "threat-model" | "with-overview"; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number; input?: "worktree" } }
 
 export interface ScanReport extends ScanPlanExecution {
   sourceReview?: CommittedSourceReview;

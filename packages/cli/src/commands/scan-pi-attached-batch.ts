@@ -18,6 +18,7 @@ const preflight = z.object({ preflight: z.object({
 /** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
 export function attachedBatchInference(ctx: PassContext, batchId?: string): typeof runPiSourceScan {
   return async ({ source, model, provider, reasoning, budget, timeoutMs, signal, beforeDispatch, context, policies, known, leads }) => {
+    if (!source.head) return;
     const client = await ctx.openClient();
     const centralPolicyDigest = ctx.options.centralPolicyDigest;
     const { enginePolicyDigest, engineReportPolicy } = ctx;

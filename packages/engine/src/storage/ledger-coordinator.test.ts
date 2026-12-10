@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LEASE_EXPIRED_REASON } from "./batch-lease.js";
 import { osecDB } from "./database.js";
 import { CoverageLedger } from "./coverage-ledger.js";
-import { LedgerCoordinator } from "./ledger-coordinator.js";
+import { directorySnapshotKey, LedgerCoordinator } from "./ledger-coordinator.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -147,6 +147,36 @@ describe("LedgerCoordinator", () => {
     expect(summary.complete).toBe(false);
     ledger.close();
   });
+});
+
+it("settles a directory snapshot reservation only against the original digest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "coord-directory-"));
+  dirs.push(dir);
+  const path = join(dir, "db.sqlite");
+  const snapshotDigest = "a".repeat(64);
+  const ledger = new CoverageLedger(path);
+  const db = new osecDB(path);
+  try {
+    const scan = ledger.createScan({ folder: "/source", label: "/source", batchSize: 2,
+      budgetUsd: 1, executionMode: "pinned-source", attachedSelectionKey: directorySnapshotKey(snapshotDigest) }, units.slice(0, 2));
+    const coordinator = new LedgerCoordinator(ledger);
+    expect(() => coordinator.claimPinnedSource({ scanId: scan.id, snapshotDigest: "b".repeat(64),
+      requirePinnedMode: true })).toThrow(/snapshot does not match/);
+    const claim = coordinator.claimPinnedSource({ scanId: scan.id, snapshotDigest, requirePinnedMode: true })!;
+    db.createScan({ target: "fixture", depth: "default", format: "json" }, claim.runId);
+    const receipt = { scanId: scan.id, batch: claim.batch, leaseId: claim.leaseId, runId: claim.runId,
+      snapshotDigest, reviewed: true, costUsd: 0.12, unitIds: claim.units.map(unit => unit.unitId) };
+    db.completeScan(claim.runId, { source: "pi-committed-review", receipt: { ...receipt, snapshotDigest: "b".repeat(64) } });
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("pending");
+    expect(ledger.getScan(scan.id)?.spentUsd).toBe(0);
+    db.completeScan(claim.runId, { source: "pi-committed-review", receipt });
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("settled");
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("complete");
+    expect(ledger.getScan(scan.id)?.spentUsd).toBe(0.12);
+  } finally {
+    db.close();
+    ledger.close();
+  }
 });
 
 describe("committed-source reservations", () => {
