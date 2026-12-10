@@ -474,7 +474,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const limit = options.limit === undefined ? Infinity : parseNumber("--limit", options.limit, n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
   parseNumber("--timeout", options.timeout, n => n > 0, "a positive number of seconds");
   const attached = Boolean(options.computer || options.engineUrl);
-  if (options.localModel) throw new UsageError("--local-model is unavailable for verification. Attached verification uses the engine provider.");
+  if (options.localModel && !attached) throw new UsageError("--local-model requires --computer or --engine-url.");
   if (attached && (!options.folder || !/^(?:\/|[A-Za-z]:[\\/])/.test(options.folder))) {
     throw new UsageError("Engine verification requires an absolute --folder on the engine.");
   }
@@ -807,6 +807,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--scan <id>", "Only findings of this scan (id prefix)")
     .option("--limit <n>", "Check at most this many findings in this run; the next run continues with the rest")
     .option("--force", "Check findings again that already have a verdict")
+    .option("--local-model", "Use a local Responses connection for bounded attached verification (OpenAI by default)")
     .option("--engine-receipt <session>", "Recover an attached verification for the original findings without a new model request")
     .option("--apply", "Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status)")
     .option("--batch <n>", `Findings in one file that share a thread (1 to ${MAX_VERIFY_FINDINGS_PER_PROMPT})`, "1")
