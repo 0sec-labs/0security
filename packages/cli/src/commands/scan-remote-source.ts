@@ -17,6 +17,7 @@ import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
+const MIRRORED_REVISION_CHANGED = "The mirrored checkout or diff changed after planning. Start a new scan to review the current revisions.";
 const PARTIAL_PR_CAPABILITY = "source-review-partial-pr-v1";
 const COMMITTED_DIFF_CAPABILITY = "source-review-committed-diff-v1";
 export const SOURCE_REVIEW_DEADLINE_CAPABILITY = "source-review-deadline-v1";
@@ -169,6 +170,17 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     const citable = new Set(patch.files.map(file => file.path));
     return { ...source, files: source.files.filter(file => citable.has(file.path)) };
   };
+  const capturePlannedSelection = async (paths: readonly string[]) => {
+    const source = await captureSelection(paths);
+    if (allowUnrelatedChanges && ctx.sourceBase) {
+      const current = source && !ctx.emptyMirroredPr ? source
+        : await resolvePinnedSourceDiff(ctx.resolved.folder, ctx.options.diff!, { allowUnrelatedChanges: true });
+      if (current?.head !== ctx.sourceHead || current?.base !== ctx.sourceBase) {
+        throw new Error(MIRRORED_REVISION_CHANGED);
+      }
+    }
+    return source;
+  };
   const selectionForDiff = async (source: PinnedScanSource, paths: readonly string[]): Promise<SourceSelection> => {
     const partial = pr && ((customMatchers && source.files.length < new Set(ctx.scope).size)
       || (ctx.options.allowPartial && Boolean((await pinPrDiff(ctx.resolved.folder, source, { allowSubset: true }))?.omittedPaths?.length)));
@@ -187,14 +199,14 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
       const changedPaths = new Set(ctx.scope);
       if (!pinnedDiff || paths.some(path => !changedPaths.has(path))) return;
     }
-    const source = await captureSelection(paths);
+    const source = await capturePlannedSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { multipass, centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: await selectionForDiff(source, paths), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass,
       ...(localScanner && prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (multipass && !(ctx.options.diff || ctx.options.onlyFiles)) {
     const paths = selectionPaths();
-    const source = await captureSelection(paths);
+    const source = await capturePlannedSelection(paths);
     if (!source || source.head !== ctx.sourceHead) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { multipass, centralPolicyDigest: ctx.options.centralPolicyDigest,
       attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp,
@@ -202,11 +214,15 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { multipass, centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, context, policies, known, pinnedPrepass });
   const head = ctx.sourceHead;
-  if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (!allowUnrelatedChanges && (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0)) return;
+  const currentHead = await ctx.deps.gitHead?.(ctx.resolved.folder);
+  if (allowUnrelatedChanges && ctx.sourceBase && currentHead !== head) {
+    throw new Error(MIRRORED_REVISION_CHANGED);
+  }
+  if (!head || head !== currentHead || (!allowUnrelatedChanges && (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0)) return;
   const requested = new Set(ctx.scope);
   if (ctx.scopeFiles.some(path => !requested.has(path))) return;
   if (pinnedDiff) {
-    const source = await captureSelection(ctx.scopeFiles);
+    const source = await capturePlannedSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { multipass, centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: await selectionForDiff(source, ctx.scopeFiles), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass });
   }

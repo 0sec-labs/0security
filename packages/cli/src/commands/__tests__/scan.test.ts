@@ -176,6 +176,27 @@ describe("bounded committed-source scan", () => {
     }
   });
 
+  it.each(["base ref", "selected file"] as const)("stops a mirrored Pi diff when its %s changes after planning", async changed => {
+    const { dir, base, head, dbPath } = committed();
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    git("tag", "review-base", base);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.prePass = vi.fn(async () => {
+      if (changed === "base ref") git("tag", "-f", "review-base", head);
+      else writeFileSync(join(dir, "app.js"), "export const retentionDays = 60;\n");
+      return { tools: ["semgrep"], total: 0, leads: [] };
+    });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-pr-v1" });
+    await runScan(dir, options({ computer: "attached", dbPath, prepass: "auto", skill: "pr-diff-review", diff: "review-base" }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.requests.some(([, path]) => path.endsWith("/source-review/start") || path.endsWith("/messages"))).toBe(false);
+    expect(f.err.join(" ")).toContain("mirrored checkout or diff changed after planning");
+    expect(process.exitCode).toBe(1);
+  });
+
   it("recovers a standalone receipt after losing its first settlement without dispatching again", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());
