@@ -74,6 +74,8 @@ export interface ScanOutcome {
   interrupted?: boolean;
   /** --allow-partial: a scan that stopped early exits by its findings, and its report says "partial". */
   allowPartial?: boolean;
+  /** A PR has no reviewable selection and its complete diff could not be established. */
+  emptyPrSelection?: true;
   /** The thread failed or its answer was not backed by its checks. */
   failed: boolean;
   error?: string;
@@ -329,6 +331,8 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
 /** Whether the scan stopped before it reviewed everything: the budget, the time limit or units not reached. */
 export function isPartial(outcome: ScanOutcome): boolean {
   return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true
+    || outcome.emptyPrSelection === true
+    || (outcome.sourceReview?.partialPr === true && outcome.sourceReview.files === 0)
     || (outcome.coverage !== undefined && !outcome.coverage.complete)
     || (outcome.sourceReview?.runner === "pi" && (outcome.passes?.failed ?? 0) > 0);
 }

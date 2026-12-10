@@ -55,7 +55,7 @@ Steering inputs (`rules`, `tiers`, `known-sarif`, `only-new`, `suppressions`, `c
 
 Outputs: `sarif`, `exit-code` (`0` done, `1` finding at `fail-on` or failure, `2` usage error, `3` not finished), `status` (`complete`, `partial`, `skipped`, `prepass_only`, `failed`), `coverage` and `sbom`. The job summary never shows model-written text, so a scanned file cannot inject an `@mention`.
 
-When the budget or time limit stops a scan, `status` is `partial` and the exit code 3: the action uploads what it has, then fails, unless `allow-partial: true`. Finish with `0security scan <folder> --resume latest` and a higher `budget` (needs the earlier scan's state in `~/.0`; a hosted runner starts clean). For a nightly full scan, trigger on `schedule` with `allow-partial: true`; for dependencies, schedule `mode: sbom`.
+When the budget or time limit stops a scan, `status` is `partial` and the exit code 3: the action uploads what it has, then fails, unless `allow-partial: true`. Finish with `0security scan <folder> --resume latest` and a higher `budget` (needs the earlier scan's state in `~/.0`; a hosted runner starts clean). For a nightly full scan, trigger on `schedule` with `allow-partial: true`; for dependencies, schedule `mode: sbom`. A PR with changes and zero reviewable files also exits 3 unless partial results are allowed. An empty diff exits 0.
 
 ## Add your own rules
 

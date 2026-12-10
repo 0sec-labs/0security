@@ -45,6 +45,7 @@ export async function emptyDiffScanOutcome(
   return {
     target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
     budgetUsd, budgetExhausted: false, failed: false, summary,
+    ...(missingHeadSelection && !revision ? { emptyPrSelection: true } : {}),
     ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
       files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
   };

@@ -958,7 +958,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
         }
       }
       const outcome = await emptyDiffScanOutcome(resolved, options.diff, options.skill, startedAt, budget, deps.err);
+      if (options.allowPartial) outcome.allowPartial = true;
       await writeReport(outcome, [], emptyStoredReport(startedAt), "0-scan-empty", options, deps);
+      const code = scanExitCode(outcome, [], undefined);
+      if (code !== 0) process.exitCode = code;
       return;
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }

@@ -349,7 +349,7 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
-  it.each(["deletion only", "mixed", "recreated manifest"])("pins deleted manifests beside unrelated worktree edits (%s)", async mode => {
+  it.each(["deletion only", "mixed", "recreated manifest", "allow partial"])("pins deleted manifests beside unrelated worktree edits (%s)", async mode => {
     const { dir, dbPath, commit } = committed();
     const path = "policy.yml";
     const content = "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: default-deny }\n";
@@ -358,7 +358,8 @@ describe("bounded committed-source scan", () => {
     rmSync(join(dir, path));
     if (mode === "mixed") writeFileSync(join(dir, "app.js"), "export const authRequired = true;\n");
     const head = commit();
-    const dirty = mode === "recreated manifest" ? path : "draft.md";
+    const recreated = mode === "recreated manifest" || mode === "allow partial";
+    const dirty = recreated ? path : "draft.md";
     writeFileSync(join(dir, dirty), "Uncommitted fixture.\n");
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set([dirty]);
@@ -368,11 +369,13 @@ describe("bounded committed-source scan", () => {
       expect(beforeDispatch?.(0.02)).toBe(true);
       return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.01 };
     });
-    await runScan(dir, options({ dbPath, diff: base, skill: "pr-diff-review", prepass: "off", batches: "off" }), f.deps);
+    await runScan(dir, options({ dbPath, diff: base, skill: "pr-diff-review", prepass: "off", batches: "off", allowPartial: mode === "allow partial" }), f.deps);
     expect(readFileSync(join(dir, dirty), "utf8")).toBe("Uncommitted fixture.\n");
     expect(f.client.request).not.toHaveBeenCalled();
-    if (mode === "recreated manifest") {
+    if (recreated) {
       expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "partial", findings: [] });
+      expect(process.exitCode ?? 0).toBe(mode === "allow partial" ? 0 : 3);
     } else {
       expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
@@ -1081,8 +1084,9 @@ describe("bounded committed-source scan", () => {
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
       ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(signed ? { centralPolicyDigest } : {}), ...(hotspots ? { hotspotFollowUp: true, coverageFollowups: 1 } : {}), ...(knownPath ? { known: [expect.objectContaining({ ruleId: "broken-access-control", path: "app.js", startLine: 1 })] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(explicitScanner ? { remoteScanners: ["foxguard"] } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true, ...(baseSideCoverage ? { includeDeletions: true } : {}) } } : {}) }],
     ]);
+    if (emptyDiff) expect(process.exitCode ?? 0).toBe(mode === "deletion-only diff" ? 3 : 0);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
-      ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } }
+      ? { status: mode === "deletion-only diff" ? "partial" : "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } }
       : { status: "complete", threadId: reportId, tokens: 15, ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
   });
 
