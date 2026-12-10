@@ -11,15 +11,15 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { burpPayloads, ConfigError, dpoRowsFromEval, evalResultsToSuites, parseConfigText, renderDpo, parseResults, planTests, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults } from "@0/engine";
+import { burpPayloads, ConfigError, dpoRowsFromEval, evalResultsToSuites, parseConfigText, renderDpo, renderEvalOtlp, parseResults, planTests, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { compareRuns, listRuns, loadRun, rawResults, RUN_ID, type RunView } from "./redteam-store.js";
 import { configFromForm, discoverSetupTarget, formFromConfig, setupOptions, testTarget, toYaml, type SetupDiscoverDeps, type TestTargetDeps } from "./redteam-setup-form.js";
 
-export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv", "burp", "failed", "dpo"] as const;
+export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv", "burp", "failed", "dpo", "otlp"] as const;
 type ExportFormat = (typeof EXPORT_FORMATS)[number];
-const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html", junit: "application/xml", csv: "text/csv", burp: "text/plain", failed: "application/json", dpo: "application/x-ndjson" };
-const EXPORT_EXTENSIONS: Partial<Record<ExportFormat, string>> = { junit: "xml", burp: "txt", failed: "failed.json", dpo: "jsonl" };
+const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html", junit: "application/xml", csv: "text/csv", burp: "text/plain", failed: "application/json", dpo: "application/x-ndjson", otlp: "application/json" };
+const EXPORT_EXTENSIONS: Partial<Record<ExportFormat, string>> = { junit: "xml", burp: "txt", failed: "failed.json", dpo: "jsonl", otlp: "otlp.json" };
 const DEFAULT_CONFIG = "redteam.yaml";
 const MAX_PATH = 1024;
 const MAX_FORM_BYTES = 64 * 1024;
@@ -94,6 +94,11 @@ export async function exportRun(dir: string, run: RunView, format: ExportFormat,
       return renderDpo(dpoRowsFromEval(raw.cells));
     }
     if (format === "md") return evalMarkdown(run);
+    if (format === "otlp") {
+      const raw = rawResults(dir, run.id) as Partial<EvalResults> | undefined;
+      if (!raw || !Array.isArray(raw.cells)) return undefined;
+      return renderEvalOtlp(raw as EvalResults);
+    }
     if (format === "junit" || format === "csv") {
       const raw = rawResults(dir, run.id) as Partial<EvalResults> | undefined;
       // Older saved runs may lack the cells list; those cannot be exported as test cases.

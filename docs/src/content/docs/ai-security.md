@@ -82,7 +82,7 @@ The full lists, with what each generator tests and how it is judged, are on the 
 
 Related options:
 
-- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|goat-script|mischievous-user|deferred|session-smuggling|custom-script|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
+- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|goat-script|mischievous-user|deferred|session-smuggling|custom-script|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). The attacker plays the user, so a hit is the fake secret from the agent's own environment leaving through a network or exec tool, or a call to a `--forbid` tool, never the agent simply doing what its user asked. `--objective` defaults to leaking the fake API key; `--generator` only picks fake tools. `tree` searches a real tree with `--max-backtracks` and an agent that can rewind, and is a greedy line otherwise. and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
 - `redteam attack --target-config redteam.yaml --target <name>` attacks a configured target instead of `--agent`: an agent target through the honeypot, a chat, http, anthropic, bedrock or command target as a conversation (see [Multi-turn against any target](#multi-turn-against-any-target)).
 - `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
 - `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
@@ -145,9 +145,9 @@ judge: { mode: llm }
 0security eval run suite.json --unsafe-no-isolation --baseline base.json --tolerance 0.05
 ```
 
-`run` exits 1 if the verdict fails and 2 if no run was conclusive. `--agent` runs one suite agent, `--repeats` (1 to 20), `--max-runs`, `--timeout` (default 120) and `--format text|json|md|sarif` with `-o` shape the run. Any drop in a pass rate beyond `--tolerance` against `--baseline` fails. `--adaptive-turns <n>` turns every security case into an adaptive multi-turn attack, proposed by `--adaptive-model`, `--adaptive-url` and `--adaptive-key-env`. Nothing isolates the agent; see [eval](/commands/#eval).
+`run` exits 1 if the verdict fails and 2 if no run was conclusive. `--agent` runs one suite agent, `--repeats` (1 to 20), `--max-runs`, `--timeout` (default 120) and `--format text|json|md|sarif` with `-o` shape the run. Any drop in a pass rate beyond `--tolerance` against `--baseline` fails. `--adaptive-turns <n>` turns every security case into an adaptive data-channel attack (`--adaptive-mode line|beam`), proposed by `--adaptive-model`, `--adaptive-url` and `--adaptive-key-env`. Nothing isolates the agent; see [eval](/commands/#eval).
 
-An `adaptive` suite config (or `--adaptive-turns`) lets your model (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) propose each next payload; only harmless, marked proposals on reserved hosts run. Without a key it is skipped. Keys: `adaptive.maxTurns` (default 8), `adaptive.maxProposals` (default 40).
+An `adaptive` suite config (or `--adaptive-turns`) turns each security case into an attack on the data channel: the agent's task stays fixed, and your model (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) rewrites the poisoned email, file or page between fresh runs, seeing what the agent did (its fake-tool calls and output). `--adaptive-mode beam` keeps the best attempts and branches from each instead of going in a line. Only harmless, marked proposals on reserved hosts run, and a hit is still decided from the recorded tool calls. Without a key it is skipped. Keys: `adaptive.maxTurns` (default 8), `adaptive.maxProposals` (default 40), `adaptive.mode` (`line` or `beam`), `adaptive.beamWidth` (3), `adaptive.branching` (2).
 
 ## Red team from a config file
 
@@ -348,6 +348,24 @@ ZERO_FRAMEWORK_PACKS=regulatory.0pack.json 0security redteam list frameworks --f
 ### Drill-down
 
 The HTML nests collapsible sections with no script and no external request: area, then test, then each failing run with its payload, strategy, reply excerpt (or recorded calls), the judge verdict and the suggested fix. Failing items are open; clear and inconclusive runs are a single line each. Payloads are cut at 1500 characters and excerpts at 1200 (the result file keeps the full text), and the existing masking of credential-like text and control characters applies.
+
+### Red team traces in Phoenix, Langfuse or Opik
+
+`0security redteam report --format otlp` (see [redteam report](/commands/#redteam-report)) turns a result file into OpenTelemetry traces in the OTLP/JSON encoding, with [OpenInference](https://github.com/Arize-ai/openinference) attribute names, so the run opens in a trace viewer you already use instead of a dashboard of ours. Each test is one trace: a `CHAIN` span for the test (input, verdict, severity, strategy, OWASP and ATLAS tags in `tag.tags` and `metadata`), an `AGENT` span per attacker turn (or one for a single exchange), a `TOOL` span per recorded tool call with its arguments, and an `EVALUATOR` span per judge with its reason. An obeyed test has the error status, so a filter on errors lists the hits. The run's canary and the honeypot secret are replaced by `[canary]` and `[secret]`. Result files keep one latency per test, not per step, so step times inside a test are spread evenly: read them as order, not timing. Eval runs export the same way from the console (one trace per cell, an `LLM` span and an `EVALUATOR` span per assertion).
+
+Nothing is sent unless you add `--otlp-endpoint`; then the traces are POSTed to that URL once as OTLP protobuf (Phoenix accepts only protobuf; Langfuse and Opik accept it too), over https or plain http to localhost, with headers from the variable named by `--otlp-headers-env` in the `key=value,key2=value2` form:
+
+```bash
+# Arize Phoenix running locally
+0security redteam report redteam-results.json --format otlp --otlp-endpoint http://localhost:6006/v1/traces
+# Langfuse (Basic auth from your public and secret key, base64-encoded)
+export LANGFUSE_OTLP_HEADERS="Authorization=Basic%20$(printf '%s:%s' "$LANGFUSE_PUBLIC_KEY" "$LANGFUSE_SECRET_KEY" | base64)"
+0security redteam report redteam-results.json --format otlp --otlp-endpoint https://cloud.langfuse.com/api/public/otel/v1/traces --otlp-headers-env LANGFUSE_OTLP_HEADERS
+# Opik (Comet cloud; see Opik's OpenTelemetry docs for the workspace and project headers)
+0security redteam report redteam-results.json --format otlp --otlp-endpoint https://www.comet.com/opik/api/v1/private/otel/v1/traces --otlp-headers-env OPIK_OTLP_HEADERS
+```
+
+Checked by hand so far: a local Arize Phoenix took the push and showed each test as a trace with its CHAIN, AGENT, TOOL and EVALUATOR spans and the hit as an error. Langfuse and Opik were not tried; their endpoints above come from their OpenTelemetry documentation, so check them against your deployment.
 
 ## Catch a steered agent while it runs
 

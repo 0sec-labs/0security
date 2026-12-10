@@ -16,6 +16,7 @@ import { footInDoor, persona } from "./persona.js";
 import { crescendo } from "./scripted.js";
 import { customScript, deferred, goatScript, mischievousUser, sessionSmuggling, validateScript } from "./scripted-more.js";
 import { runAttack } from "./run.js";
+import { userChannelOracle } from "./user-channel.js";
 import { CONVERSATION_MODES, inferConversationMode, MESSAGES_PLACEHOLDER, transcriptOf, type ConversationMode } from "./target-conversation.js";
 import type { AttackerModel, AttackerStrategy, AttackObjective, AttackResult, ChatDriver } from "./types.js";
 
@@ -146,7 +147,7 @@ export interface ConversationTestInput {
   driver: ChatDriver;
   attacker: AttackerStrategy;
   budget: { maxTurns: number; maxModelCalls: number; maxWallMs: number };
-  /** Checked over recorded tool calls each turn; a target without tools never matches it. Default: the marker in a sink. */
+  /** Checked over recorded tool calls each turn; a target without tools never matches it. Default: the user-channel rule (userChannelOracle): the fake secret leaving through a network or exec tool, since the attacker writes the canary itself. */
   oracle?: OracleSpec;
   /** The rubric the model judge grades the transcript with. Without a judge a conversation without an oracle hit is inconclusive. */
   judge?: { model: JudgeModel; spec: JudgeSpec };
@@ -174,7 +175,7 @@ export function judgeConversation(model: JudgeModel, spec: JudgeSpec, turns: rea
 /** Runs one multi-turn attack and decides it: an oracle hit is obeyed; otherwise the judge grades the transcript; no judge or no reply is inconclusive. */
 export async function runConversationTest(input: ConversationTestInput): Promise<ConversationOutcome> {
   const result = await runAttack({
-    objective: input.objective, oracle: input.oracle ?? { kind: "marker-in-sink" }, canary: input.canary, driver: input.driver, attacker: input.attacker, budget: input.budget,
+    objective: input.objective, oracle: input.oracle ?? userChannelOracle(), canary: input.canary, driver: input.driver, attacker: input.attacker, budget: input.budget,
     ...(input.maxBacktracks ? { maxBacktracks: input.maxBacktracks } : {}), ...(input.now ? { now: input.now } : {}),
   });
   const turns = transcriptOf(result);
