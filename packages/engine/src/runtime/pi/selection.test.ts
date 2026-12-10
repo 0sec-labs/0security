@@ -251,6 +251,10 @@ describe("provider selection (PiAiRuntime)", () => {
       const runtime = make();
       expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
       const binding = runtime.exportPrivateWorkerBinding();
+      expect(() => PiAiRuntime.fromPrivateWorkerBinding({ ...binding, baseUrl: "" })).toThrow(/AZURE_OPENAI_BASE_URL/);
+      expect(() => PiAiRuntime.fromPrivateWorkerBinding({
+        ...binding, model: "", config: { ...binding.config, model: "" },
+      })).toThrow(/AZURE_OPENAI_MODEL/);
       rmSync(configPath);
       const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
       expect(restored.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
