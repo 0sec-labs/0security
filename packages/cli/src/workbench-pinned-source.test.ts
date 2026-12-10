@@ -193,7 +193,8 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
   }
 });
 
-it("pins named proxy and build configuration for advisory verification", async () => {
+// This case writes and commits more than 2,000 real files to exercise the manifest limit.
+it("pins named proxy and build configuration for advisory verification", { timeout: 120_000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), "workbench-verification-config-"));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
     "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
