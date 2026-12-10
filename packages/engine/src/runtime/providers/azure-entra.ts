@@ -73,12 +73,19 @@ interface TokenResponse {
   expires_on?: unknown;
 }
 
-function expiryOf(body: TokenResponse, now: number): number {
-  const inSeconds = Number(body.expires_in);
-  if (Number.isFinite(inSeconds) && inSeconds > 0) return now + inSeconds * 1000;
-  const on = Number(body.expires_on);
-  if (Number.isFinite(on) && on > 1e9) return on * 1000;
-  return now + FALLBACK_LIFETIME_MS;
+function expirySeconds(value: unknown): number | undefined {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && Number.isFinite(seconds * 1000) ? seconds : undefined;
+}
+
+function expiryOf(body: TokenResponse, startedAt: number): number {
+  const relative = expirySeconds(body.expires_in);
+  const absolute = expirySeconds(body.expires_on);
+  const expiresIn = relative === undefined ? Infinity : startedAt + relative * 1000;
+  const expiresOn = absolute === undefined || absolute < 1e9 ? Infinity : absolute * 1000;
+  const expiresAt = Math.min(expiresIn, expiresOn);
+  return Number.isFinite(expiresAt) ? expiresAt : startedAt + FALLBACK_LIFETIME_MS;
 }
 
 function authorityOf(env: Readonly<NodeJS.ProcessEnv>): string {
@@ -120,6 +127,7 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
 
   async function fetchToken(): Promise<{ token: string; expiresAt: number }> {
     const source = azureEntraSource(env);
+    const startedAt = now();
     let body: TokenResponse;
     try {
       if (source === "workload-identity") {
@@ -153,7 +161,9 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
     if (typeof body.access_token !== "string" || body.access_token.length === 0) {
       throw new Error("Entra ID token response had no access token.");
     }
-    return { token: body.access_token, expiresAt: expiryOf(body, now()) };
+    const expiresAt = expiryOf(body, startedAt);
+    if (expiresAt <= now()) throw new Error("Entra ID token response contained an expired access token.");
+    return { token: body.access_token, expiresAt };
   }
 
   return {

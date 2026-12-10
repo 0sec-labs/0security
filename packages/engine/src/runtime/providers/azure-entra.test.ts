@@ -12,7 +12,7 @@ import { detectProvider } from "./provider-detect.js";
 //  - Azure VM instance metadata token response (expires_in and expires_on are strings):
 //    https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token
 const ENTRA_BODY = { token_type: "Bearer", expires_in: 3599, ext_expires_in: 3599, access_token: "synthetic-entra-token" };
-const IMDS_BODY = { access_token: "synthetic-imds-token", client_id: "00000000-0000-0000-0000-000000000000", expires_in: "86400", expires_on: "1506484173", ext_expires_in: "86400", not_before: "1506397473", resource: "https://cognitiveservices.azure.com", token_type: "Bearer" };
+const IMDS_BODY = { access_token: "synthetic-imds-token", client_id: "00000000-0000-0000-0000-000000000000", expires_in: "86400", expires_on: String(Math.floor(Date.now() / 1000) + 86_400), ext_expires_in: "86400", not_before: "1506397473", resource: "https://cognitiveservices.azure.com", token_type: "Bearer" };
 
 const fixtures = mkdtempSync(join(tmpdir(), "azure-entra-test-"));
 const assertionFile = join(fixtures, "federated-token");
@@ -86,6 +86,18 @@ describe("azure entra token provider", () => {
     expect(await provider.getToken()).toBe("t1");
     clock = 3400 * 1000;
     expect(await provider.getToken()).toBe("t2");
+  });
+
+  it("refreshes using the earlier of the absolute and relative expiration times", async () => {
+    let clock = 1_800_000_000_000;
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "first", expires_in: 3600, expires_on: String(clock / 1000 + 600) }))
+      .mockResolvedValueOnce(Response.json({ access_token: "refreshed", expires_in: 3600 }));
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl, now: () => clock });
+    expect(await provider.getToken()).toBe("first");
+    clock += 301_000;
+    expect(await provider.getToken()).toBe("refreshed");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it("shares one request between concurrent callers", async () => {
@@ -194,6 +206,19 @@ describe("azure openai with entra id through the runtime", () => {
     const result = await rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], []);
     expect(result.error).toMatch(/workload identity needs/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an expired token before sending an inference request", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      access_token: "expired-fixture", expires_in: 3600, expires_on: String(Math.floor(Date.now() / 1000) - 60),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env });
+    const result = await rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], []);
+    expect(result.error).toMatch(/expired access token/);
+    expect(result.error).not.toContain("expired-fixture");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/^https:\/\/login\.example\.test\//);
   });
 
   it("sends the bearer token and no api-key header, and reuses the token", async () => {
