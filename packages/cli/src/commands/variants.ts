@@ -105,7 +105,7 @@ export interface VariantDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "
   settle?(parent: VariantParent): Promise<{ settled: number; merged: boolean }>;
 }
 
-export interface VariantRunOptions { model?: string; timeout: string; budget: string; signal?: AbortSignal }
+export interface VariantRunOptions { model?: string; provider?: string; reasoning?: string; timeout: string; budget: string; signal?: AbortSignal }
 
 export interface HuntResult {
   threadId?: string; costUsd?: number; tokens?: number; created: string[]; skipped: number; /** What the code-computed checklist held and how the thread disposed of it. */ checklist?: ChecklistReport; rootCause?: RootCause; rootCauseSource?: "stored" | "derived"; error?: string;
@@ -125,7 +125,9 @@ interface PromptThread { id: string; unsettled?: true; reply?: string; error?: s
 async function runPromptThread(client: ConsoleClient, deps: Pick<ScanDeps, "sleep" | "err">, folder: string, title: string, prompt: string, options: VariantRunOptions): Promise<PromptThread> {
   options.signal?.throwIfAborted();
   const deadline = Date.now() + Number(options.timeout) * 1000;
-  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: title.slice(0, 120), costCeilingUsd: Number(options.budget) })).session);
+  const runtime = { ...scanModelField(options), ...(options.provider ? { providerId: options.provider } : {}),
+    ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
+  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime, title: title.slice(0, 120), costCeilingUsd: Number(options.budget) })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   if (!await configureThreadWorkspace(client, path, folder, deadline, options.signal)) {

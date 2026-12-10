@@ -753,7 +753,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
           deps.err(`variants skipped: ${gate.stoppedReason}`);
           continue;
         }
-        const hunt = await huntVariants(await getClient(), { store: deps.variants, err: deps.err, sleep: deps.sleep }, folderFor(c), toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
+        const hunt = await huntVariants(await getClient(), { store: deps.variants, err: deps.err, sleep: deps.sleep }, folderFor(c), toParent(c, c.rootCause), {
+          timeout: options.timeout, budget: String(allowance), signal: options.signal,
+          ...scanModelField(options, deps.env), provider: options.provider, reasoning: options.reasoning,
+        });
         item.variants = hunt;
         gate.record(hunt.costUsd, hunt.tokens === 0 ? 0 : allowance); spent = gate.spent;
         if (hunt.tokens === undefined) tokensKnown = false;
