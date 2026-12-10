@@ -15,18 +15,19 @@ import { readOnlyFiles } from "../inventory-options.js";
 import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
 import { trapInterrupts } from "../scan-interrupt.js";
-import { usageOf } from "../scan-usage.js";
+import { measuredTokens, usageOf } from "../scan-usage.js";
 import { scanTimeout } from "../scan-timeout.js";
 import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote-batch-run.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { resolveTriageModel } from "../triage-model.js";
 import { loadGlobalSettings, loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
-import type { ScanDeps, ScanOptions } from "./scan.js";
+import { REMOTE_MULTIPASS_CAPABILITY, REMOTE_REVISION_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { resumeStandalonePiReview, saveAttachedPiReviewGroup } from "./scan-pi-flow.js";
+import type { PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
-type ReportWriter = (outcome: ScanOutcome, findings: ReturnType<typeof mergePasses>, report: Awaited<ReturnType<ScanDeps["loadReport"]>>, name: string, options: ScanOptions, deps: ScanDeps) => Promise<void>;
+type ReportWriter = (outcome: ScanOutcome, findings: ReturnType<typeof mergePasses>, report: Awaited<ReturnType<ScanDeps["loadReport"]>>, name: string, options: ScanOptions, deps: ScanDeps, useSavedReport?: boolean) => Promise<void>;
 
 /** Absolute paths only. In particular, never resolve a server path against the CLI working directory. */
 export function remoteWorkspacePath(raw: string | undefined, options: ScanOptions): string | undefined {
@@ -37,7 +38,7 @@ export function remoteWorkspacePath(raw: string | undefined, options: ScanOption
 
 function assertSupported(options: ScanOptions): void {
   const settings = loadSettings();
-  if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
+  if (options.prepassTimeout !== undefined || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
         || (options.skill === "policy-check" && (options.policy?.length || options.orgPolicy?.length)))
       || (options.centralGuard && !options.centralPolicyDigest) || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.repoScope || options.suppressionsRef
@@ -45,7 +46,7 @@ function assertSupported(options: ScanOptions): void {
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.evaluationSheet
       || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
-    throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
+    throw new UsageError("This request needs a checkout on the CLI machine to apply its scan settings.");
   }
 }
 
@@ -53,6 +54,17 @@ export async function scanRemoteWorkspace(
   target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter, batchRunner: RemoteBatchRunner,
 ): Promise<void> {
   assertSupported(options);
+  const resolved = { folder: target, reportTarget: `source:${target}`, label: target, roots: [target] };
+  const recovered = resumeStandalonePiReview(resolved, options);
+  if (recovered) {
+    await writeReport(recovered.outcome, recovered.merged, recovered.report, `0-scan-${recovered.outcome.threadId}`, options, { ...deps, scopeHint: undefined }, true);
+    const code = scanExitCode(recovered.outcome, recovered.merged, options.failOn as Parameters<typeof scanExitCode>[2]);
+    if (code !== 0) process.exitCode = code;
+    return;
+  }
+  const passes = Number(options.passes);
+  const multipass = passes > 1;
+  if (multipass && options.centralPolicyDigest) throw new UsageError("Remote multipass review requires a shared signed-policy budget.");
   if (options.useEngineRules) {
     try { checkRulesScanners(options.scanner, options.prepass); }
     catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
@@ -84,6 +96,10 @@ export async function scanRemoteWorkspace(
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
+    if (multipass && (!await client.supportsCapability?.(REMOTE_MULTIPASS_CAPABILITY)
+      || !await client.supportsCapability?.(REMOTE_REVISION_CAPABILITY))) {
+      throw new UsageError("The selected engine lacks revision-bound remote multipass support.");
+    }
     if (options.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       throw new UsageError("The selected engine cannot confirm the CLI's signed central policy.");
     }
@@ -112,12 +128,12 @@ export async function scanRemoteWorkspace(
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const title = `Scan ${target}`;
-    const sessionConfig = { title, runtime, costCeilingUsd: budget };
+    const sessionConfig = { title, runtime, costCeilingUsd: budget / passes };
     const createReviewSession = () => client.request("POST", "/api/console/sessions", sessionConfig);
     const createTriageSession = () => triageModel && client.createTriageSession
       ? client.createTriageSession(sessionConfig, triageModel) : createReviewSession();
     const inspectEmptyPr = diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_EMPTY_PR_PLAN_CAPABILITY);
-    const planningOnly = (options.resume !== undefined || options.batches !== "off" || inspectEmptyPr)
+    const planningOnly = !multipass && (options.resume !== undefined || options.batches !== "off" || inspectEmptyPr)
       && client.createPlanningSession && await client.supportsCapability?.("source-review-model-free-planning-v1");
     const configureSession = async (created: unknown) => {
       const { session: { id } } = session.parse(created);
@@ -130,45 +146,76 @@ export async function scanRemoteWorkspace(
       return id;
     };
     const planSessionId = await configureSession(planningOnly ? await client.createPlanningSession!(title) : await createTriageSession());
-    const planned = await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal,
+    const planned = !multipass && await runRemoteWorkspaceBatches({ target, paths, known, reportPolicy, options, deps, client, sessionId: planSessionId, interrupt, runner: batchRunner, startedAt, triageModel, triageSignal: triageCancellation.signal,
       ...(planningOnly ? { openTriageSession: async () => configureSession(await createTriageSession()) } : {}) });
     if (planned === true) return;
     if (options.resume !== undefined) throw new UsageError("The attached engine could not reconstruct the original batch plan.");
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     if (planningOnly) await client.request("POST", `/api/console/sessions/${planSessionId}/delete`, {}).catch(() => undefined);
     let result = planned || undefined;
+    const results: PassResult[] = [];
+    let unreported = 0;
     if (!result) {
       const id = planningOnly ? await configureSession(await createReviewSession()) : planSessionId;
       const retries = Number(options.retries ?? DEFAULT_RETRIES);
       const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
       if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
       if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-      result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
-        centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext }, remoteScanners,
-        ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
-        ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
-      });
+      const review = (sessionId: string, expectedRevision?: { head: string; base?: string }) =>
+        tryAttachedSourceReview(client, sessionId, { deps, deadline, interrupt }, budget / passes, {
+          centralPolicyDigest: options.centralPolicyDigest, attachedPolicyEnvelope: options.attachedPolicyEnvelope, retryOnce, coverageFollowups,
+          hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups),
+          remoteWorkspace: { diff, allowPartial: options.allowPartial, paths, prepass, repositoryContext, ...(multipass ? { multipassBudgetUsd: budget } : {}), expectedRevision },
+          remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
+          ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
+        });
+      result = await review(id);
       if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
-    }
-    const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
+      results.push(result);
+      const pinned = result.stored.sourceReview;
+      if (!result.done.failed && pinned?.head && (!diff || pinned.base) && pinned.files > 0) {
+        for (let index = 1; index < passes && !interrupt.requested() && Date.now() < deadline; index++) {
+          try {
+            const next = await review(await configureSession(await createReviewSession()), { head: pinned.head, base: pinned.base });
+            if (!next) break;
+            results.push(next);
+            if (next.done.failed || next.timedOut || next.budgetExhausted || next.interrupted) break;
+          } catch {
+            unreported++;
+            deps.err("An engine-only Pi pass failed before its usage could be confirmed.");
+            break;
+          }
+        }
+      }
+    } else results.push(result);
+    const merged = mergePasses(results.map(pass => pass.stored.findings), [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;
-    const { inputTokens, outputTokens } = result.done.usage;
+    const completed = results.filter(pass => !pass.done.failed && pass.stored.sourceReview
+      && pass.stored.sourceReview.reviewed === pass.stored.sourceReview.files).length;
+    const usage = usageOf(results, sourceReview?.model ?? "unknown", undefined, { reviewed: completed, total: passes }, unreported === 0);
+    usage.threads.total += unreported;
+    usage.threads.unmeasured += unreported;
+    const tokens = usage.tokensComplete ? measuredTokens(results) : undefined;
+    const failedPass = results.find(pass => pass.done.failed);
     const outcome: ScanOutcome = {
       target: `source:${target}`, roots: [target], threadId: result.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-      failed: result.done.failed, budgetExhausted: result.budgetExhausted, timedOut: result.timedOut, interrupted: result.interrupted,
-      ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
-      ...(typeof inputTokens === "number" && typeof outputTokens === "number" ? { tokens: inputTokens + outputTokens } : {}),
-      ...(result.done.error ? { error: result.done.error } : {}),
-      ...(result.done.reply ? { summary: result.done.reply } : {}),
-      usage: usageOf([result], sourceReview?.model ?? "unknown", undefined, {
-        reviewed: !result.done.failed && sourceReview && sourceReview.reviewed === sourceReview.files ? 1 : 0, total: 1,
-      }),
+      failed: results.every(pass => pass.done.failed), budgetExhausted: results.some(pass => pass.budgetExhausted),
+      timedOut: results.some(pass => pass.timedOut), interrupted: interrupt.requested() || results.some(pass => pass.interrupted),
+      ...(usage.costComplete ? { costUsd: usage.costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}),
+      ...(failedPass?.done.error ? { error: failedPass.done.error } : {}), ...(result.done.reply ? { summary: result.done.reply } : {}),
+      ...(multipass ? { passes: { requested: passes, completed, failed: passes - completed }, threadIds: results.map(pass => pass.threadId) } : {}),
+      usage,
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
       ...reportPolicy,
       ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
-    await writeReport(outcome, merged, { ...result.stored, findings: merged }, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
+    const stored = { ...result.stored, findings: merged };
+    if (multipass && sourceReview) {
+      try { saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored); }
+      catch { deps.err("Could not save the combined attached Pi report locally. The engine receipts remain available."); }
+    }
+    await writeReport(outcome, merged, stored, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);
     if (code !== 0) process.exitCode = code;
   } finally {

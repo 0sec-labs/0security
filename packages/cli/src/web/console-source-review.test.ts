@@ -1092,6 +1092,22 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("blocks an engine-only multipass budget that exceeds the engine limit or needs a signed-policy reservation", async () => {
+    const { managed, fetch, workspacePath } = fixture({ costCeilingUsd: 0.05 });
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    host.options.sourceReviewCostCapUsd = 0.075;
+    const request = { version: 1, remoteWorkspace: true, remoteMultipassBudgetUsd: 0.1 };
+    expect(await startConsoleSourceReview(host, managed, request))
+      .toMatchObject({ state: "blocked", error: expect.stringContaining("above this engine") });
+    vi.stubEnv("ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT", "1");
+    try {
+      expect(await startConsoleSourceReview(host, managed, { ...request, remoteMultipassBudgetUsd: 0.075 }))
+        .toMatchObject({ state: "blocked", error: expect.stringContaining("shared signed-policy budget") });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("enforces the bounded Messages payload and settles the captured Anthropic account once", async () => {
     const runtime = createNativeApiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-6", timeout: 1000,
       env: { ANTHROPIC_API_KEY: "fixture-anthropic-key", ANTHROPIC_BASE_URL: "https://api.anthropic.com", ZERO_LLM_FALLBACK: "" } });

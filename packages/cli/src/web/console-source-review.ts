@@ -38,6 +38,7 @@ const requestSchema = z.object({
   partialPr: z.literal(true).optional(),
   deletedPaths: pathList.optional(),
   remoteWorkspace: z.literal(true).optional(),
+  remoteMultipassBudgetUsd: z.number().finite().positive().optional(),
   remoteExpectedRevision: z.object({ head: revision, base: revision.optional() }).strict().optional(),
   remoteBatch: z.literal(true).optional(),
   attachedBatchMember: z.literal(true).optional(),
@@ -79,6 +80,7 @@ const requestSchema = z.object({
   .refine(input => !input.deletedPaths || (input.base && !input.committedDiff && !input.remoteWorkspace
     && (!input.remoteBatch || input.remoteBatchPr) && input.deletedPaths.every(path => input.paths?.includes(path))), "Base-side paths require a pinned PR selection")
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
+  .refine(input => !input.remoteMultipassBudgetUsd || input.remoteWorkspace, "Multipass requires an engine-owned selection")
   .refine(input => !input.remoteExpectedRevision || (input.remoteWorkspace && Boolean(input.remoteDiff) === Boolean(input.remoteExpectedRevision.base)), "Expected revisions require an engine-owned selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.engineReportPolicy || (input.remoteBatch && input.enginePolicyDigest), "Engine report policy requires a bound remote batch")
@@ -107,9 +109,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.remoteExpectedRevision) {
-    const selection = attachedSelectionKey({ ...request, remoteExpectedRevision: undefined });
-    return createHash("sha256").update(JSON.stringify([selection, request.remoteExpectedRevision])).digest("hex");
+  if (request.remoteExpectedRevision || request.remoteMultipassBudgetUsd) {
+    const selection = attachedSelectionKey({ ...request, remoteExpectedRevision: undefined, remoteMultipassBudgetUsd: undefined });
+    return createHash("sha256").update(JSON.stringify([selection, request.remoteExpectedRevision, request.remoteMultipassBudgetUsd])).digest("hex");
   }
   if (request.retryOnce || request.coverageFollowups || request.hotspotFollowUp || request.context || request.known || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
     const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, hotspotFollowUp: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
@@ -301,12 +303,15 @@ export async function prepareConsoleSourceReview(
     && managed.runtime?.reasoningConfiguration()?.effort === reasoningEffort;
   if (workspacePath) assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   const costCap = options.sourceReviewCostCapUsd;
-  if (costCap !== undefined && costCeilingUsd !== undefined && costCeilingUsd > costCap) {
+  if (costCap !== undefined && costCeilingUsd !== undefined && Math.max(costCeilingUsd, request.remoteMultipassBudgetUsd ?? 0) > costCap) {
     throw new ConsoleGatewayError(`The requested scan budget is above this engine's $${costCap} review limit.`, 403);
   }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
   const requestedBudget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
+  if (request.remoteMultipassBudgetUsd && (request.centralPolicyDigest || engineCentralPolicyRequested(process.env))) {
+    throw new ConsoleGatewayError("Remote multipass review requires a shared signed-policy budget.", 403);
+  }
   if ((request.remoteBatch || request.attachedBatchMember) && engineCentralPolicyRequested(process.env) && !request.attachedBatchId) {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }

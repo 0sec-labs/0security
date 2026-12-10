@@ -1277,6 +1277,48 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it.each([false, true])("runs revision-bound engine-only Pi passes and recovers their report (ref moved=%s)", async moved => {
+    const { head, base, dbPath } = committed();
+    const target = join(folder(), "engine-only");
+    const f = fakes(finishedSnapshot(), []);
+    let calls = 0;
+    const capabilities = new Set(["source-review-remote-diff-v1", "source-review-remote-revision-v1", "source-review-remote-multipass-v1"]);
+    Object.assign(f.client, { supportsCapability: async (id: string) => capabilities.has(id) });
+    f.client.request.mockImplementation(async (method, path, body) => {
+      f.requests.push([method, path, body]);
+      if (path === "/api/console/sessions") return { session: { id: `remote-${++calls}` } };
+      if (path.endsWith("/configuration")) return {} as never;
+      if (!path.endsWith("/source-review/start")) throw new Error(`Unexpected request ${path}`);
+      const sessionId = path.split("/")[4]!;
+      if (moved && sessionId === "remote-2") return { sourceReview: { version: 1, state: "blocked", sessionId,
+        error: "The engine checkout does not match the expected remote source revision." } } as never;
+      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: 1,
+        reportId: sessionId === "remote-1" ? "0548c530-383d-4c4d-9875-2bf576cfa62e" : "0548c530-383d-4c4d-9875-2bf576cfa62f",
+        usage: { inputTokens: 12, outputTokens: 3, costUsd: 0.02 } } } as never;
+    });
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]),
+      sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+    }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, prepass: "off", skill: "pr-diff-review", diff: "HEAD^",
+      passes: "2", budget: "0.1" }), f.deps);
+    const starts = f.requests.filter(([, path]) => path.endsWith("/source-review/start"));
+    expect(starts.map(([, , body]) => body)).toEqual([
+      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1 }),
+      expect.objectContaining({ remoteMultipassBudgetUsd: 0.1, remoteExpectedRevision: { head, base } }),
+    ]);
+    expect(f.requests.filter(([, path]) => path === "/api/console/sessions").map(([, , body]) => body))
+      .toEqual([expect.objectContaining({ costCeilingUsd: 0.05 }), expect.objectContaining({ costCeilingUsd: 0.05 })]);
+    const original = JSON.parse(String(f.out[0]));
+    expect(original).toMatchObject({ status: moved ? "partial" : "complete", costUsd: moved ? 0.02 : 0.04,
+      passes: { requested: 2, completed: moved ? 1 : 2, failed: moved ? 1 : 0 }, sourceReview: { head, base, reviewed: 1 },
+    });
+    const requestCount = f.requests.length;
+    await runScan(target, options({ computer: "attached", dbPath, batches: "auto", resume: "latest" }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: original.status, passes: original.passes,
+      findings: original.findings, costUsd: 0, tokens: 0, spentUsd: original.costUsd });
+    expect(f.requests).toHaveLength(requestCount);
+  });
+
   it.each(["auto", "off", "on"])("reports an empty engine-owned PR without opening a model session (batches %s)", async batches => {
     const { head, base, dbPath } = committed();
     const target = join(folder(), "engine-only");
