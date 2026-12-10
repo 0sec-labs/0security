@@ -379,13 +379,16 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   const canDispatch = () => Date.now() < limit && !ctx.interrupt?.requested();
+  let preserveAttachedSession = false;
   try {
     if (canDispatch()) {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
     }
     if (canDispatch() && eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
+      preserveAttachedSession = true;
       const remote = await startAttachedSourcePass(client, id, ctx, budget, prePass);
       if (remote) return remote;
+      preserveAttachedSession = false;
     }
     const interrupted = ctx.interrupt?.requested() === true;
     if (interrupted || Date.now() >= limit) {
@@ -396,10 +399,11 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     if (options.localModel) throw new Error("The attached engine did not admit a bounded Pi review on the local model relay.");
     await client.request("POST", `${path}/messages`, { text: scanPrompt(resolved.label, options.skill, prePass, ctx.scope, ctx.steering, extra.batch, "known" in extra ? extra.known : ctx.known, ctx.frameworks) });
   } catch (error) {
-    // A thread that never started is no use to anyone; do not leave it in the list.
-    const removed = await client.request("POST", `${path}/delete`, {}).then(() => true, () => false);
+    // An attached review may already have a paid receipt on the engine.
+    const removed = !preserveAttachedSession && await client.request("POST", `${path}/delete`, {}).then(() => true, () => false);
     const reason = error instanceof Error ? error.message : String(error);
     const hint = /model/i.test(reason) && !/No provider credential found/i.test(reason) ? ` Pick another with --model (default ${scanModelLabel(options)}).` : "";
+    if (preserveAttachedSession) throw new Error(`${reason}${hint} (attached review session ${id} was retained)`);
     throw new Error(`${reason}${hint}${removed ? "" : ` (thread ${id} was created; remove it with \`0security threads delete ${id} --yes\`)`}`);
   }
   deps.err(`scanning ${resolved.label} in thread ${id} (${part ? `${part}, ` : ""}budget $${Number(budget.toFixed(4))})`);
@@ -1044,12 +1048,14 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
+    let unreportedPasses = 0;
     const results = (await inPool(total, MAX_PARALLEL_PASSES, async (index): Promise<PassResult | undefined> => {
         if (index > 0 && Date.now() > ctx.deadline) { passErrors.push(`pass ${index + 1} did not start before the time limit`); return undefined; }
       try { return await runPass(ctx, index); }
       catch (error) {
         // One scan has nothing else to fall back on. With several, the others still count.
         if (total === 1) throw error;
+        unreportedPasses++;
         passErrors.push(`pass ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       }
@@ -1067,8 +1073,6 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
 
     const budgetExhausted = results.some(result => result.budgetExhausted);
     const timedOut = results.some(result => result.timedOut);
-    const cost = results.reduce((sum, result) => sum + (result.costUsd ?? 0), 0);
-    const costKnown = results.length > 0 && results.every(result => result.costUsd !== undefined);
     const reportPasses = pinnedPasses.length ? pinnedPasses : results;
     const lead = reportPasses.reduce((best, result) => (result.stored.findings.length > best.stored.findings.length ? result : best), reportPasses[0]!);
     const failed = results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut) || result.done.claimBlocked) || changedError !== undefined;
@@ -1082,9 +1086,17 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const fileCoverage = lead.stored.sourceReview ? lead.stored.fileCoverage : fileCoverageOf(results, coverageRounds(options));
     if (lead.stored.sourceReview?.partialPr) deps.err("This PR review covers only the selected changed files.");
     const children = summarizeChildren(results.map(result => result.children));
+    const usageReceipt = usageOf(results, lead.stored.sourceReview?.model ?? scanModelLabel(options), undefined,
+      pinnedPasses.length ? { reviewed: completedPasses, total } : { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 },
+      unreportedPasses === 0);
+    usageReceipt.threads.total += unreportedPasses;
+    usageReceipt.threads.unmeasured += unreportedPasses;
+    const cost = usageReceipt.costUsd;
+    const costKnown = usageReceipt.costComplete;
+    const tokens = usageReceipt.tokensComplete ? measuredTokens(results) : undefined;
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, lead.stored.sourceReview?.model ?? scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
+      ...(costKnown ? { costUsd: cost } : {}), usage: usageReceipt, ...(tokens !== undefined ? { tokens } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
       ...(changedError ? { error: changedError } : failed && firstError ? { error: firstError } : {}), ...(failure ? { failure } : {}), ...(lead.done.reply ? { summary: lead.done.reply } : {}),
       ...(customLeads?.length ? { customLeads } : {}),
       ...(lead.stored.sourceReview ? { sourceReview: lead.stored.sourceReview } : {}),
