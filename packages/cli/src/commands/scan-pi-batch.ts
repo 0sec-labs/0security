@@ -8,6 +8,7 @@ import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } fro
 import { rulePackDigests, tagCustomFindings } from "../scan-rules.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { buildInventory, type Batch } from "@0/engine";
+import { reviewScopeFiles } from "../scan-review.js";
 import { inventoryOptions, matcherFlags } from "../inventory-options.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import type { KnownItem, PrePassLeads, ScanReport } from "@0/engine/shared";
@@ -17,7 +18,7 @@ import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { canReviewDeletedPrPaths, includeDeletedPrFiles, pinPrDiff, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
@@ -65,22 +66,27 @@ export async function runWorktreeBatchPrepass(
 async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope: readonly string[] | undefined, allowUnrelatedChanges = false) {
   if (!options.diff || !scope) return;
   const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review", allowUnrelatedChanges });
-  const selected = new Set(scope);
   const changed = new Set(diff?.paths);
   if (!diff || scope.some(path => !changed.has(path))) return;
-  const deletedPaths = diff.paths.filter(path => !selected.has(path));
-  if (!deletedPaths.length) return { ...diff, deletedPaths, sizes: undefined };
+  const partial = options.allowPartial && options.skill === "pr-diff-review" && !options.matchers && !options.repoMatchers;
+  const selected = new Set(partial ? reviewScopeFiles(folder, scope) : scope);
+  let deletedPaths = diff.paths.filter(path => !selected.has(path));
+  if (!deletedPaths.length) return { ...diff, deletedPaths, omittedPaths: [], sizes: undefined };
   if (options.skill !== "pr-diff-review" || options.matchers || options.repoMatchers
     || options.batches === "off") return;
   const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
-  const removedPaths = new Set(removed?.paths);
-  if (removed?.head !== diff.head || removed.base !== diff.base || deletedPaths.some(path => !removedPaths.has(path))
-    || !await canReviewDeletedPrPaths(folder, diff.base, deletedPaths)) return;
+  if (removed?.head !== diff.head || removed.base !== diff.base) return;
+  const removedPaths = new Set(removed.paths);
+  if (partial) deletedPaths = await reviewableDeletedPrPaths(folder, diff.base, deletedPaths.filter(path => removedPaths.has(path)));
+  else if (deletedPaths.some(path => !removedPaths.has(path)) || !await canReviewDeletedPrPaths(folder, diff.base, deletedPaths)) return;
+  const planned = new Set([...selected, ...deletedPaths]);
+  if (!planned.size) return;
+  const omittedPaths = diff.paths.filter(path => !planned.has(path));
   const sizes = await Promise.all([
     pinnedCommitFileSizes(folder, diff.head, selected), pinnedCommitFileSizes(folder, diff.base, new Set(deletedPaths)),
   ]).then(parts => new Map(parts.flatMap(part => [...part]))).catch(() => undefined);
-  if (sizes?.size !== diff.paths.length || [...sizes.values()].some(size => size > MAX_PINNED_SINGLE_FILE_BYTES)) return;
-  return { ...diff, deletedPaths, sizes };
+  if (sizes?.size !== planned.size || [...sizes.values()].some(size => size > MAX_PINNED_SINGLE_FILE_BYTES)) return;
+  return { ...diff, deletedPaths, omittedPaths, sizes };
 }
 
 export async function selectPinnedBatchSource(
@@ -116,7 +122,7 @@ export async function assertPinnedBatchDiffUnchanged(
   }
 }
 
-export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, source?: ReviewSource, known?: KnownSet): string | undefined {
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, source?: ReviewSource, known?: KnownSet, omittedPaths?: readonly string[]): string | undefined {
   const worktreeDigest = source?.worktreeDigest;
   const scannerSettings = options.scanner?.length || options.rules?.length || options.repoIgnores
     || options.prepassTimeout !== undefined || worktreeDigest ? {
@@ -130,6 +136,7 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     ...(options.centralPolicyDigest ? [{ centralPolicyDigest: options.centralPolicyDigest }] : []),
     ...(hotspotRounds ? [{ hotspotRounds }] : []),
     ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []),
+    ...(omittedPaths?.length ? [{ omittedPaths: [...omittedPaths].sort() }] : []),
     ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
     ...(scannerSettings ? [scannerSettings] : []),
     ...(worktreeDigest ? [{ worktreeDigest }] : []),
@@ -335,7 +342,7 @@ export function pinnedBatchRunner(
         try {
           pinned = await runPinnedSourceBatch({
             setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, known: ctx.known, worktreeSource: ctx.worktreeSource,
-            committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly ? ctx.scope : undefined, deletedPaths: ctx.deletedPaths, model: modelField(ctx.options).model,
+            committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly && ctx.scope ? [...ctx.scope, ...(ctx.omittedPrPaths ?? [])] : undefined, deletedPaths: ctx.deletedPaths, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx, setup.scan.id) } : ctx.deps,
@@ -375,6 +382,7 @@ export function savedPinnedCoverage(
   units: readonly { unitId: string; path: string; files?: readonly string[] }[],
   results: readonly { unitId: string; threadId?: string }[],
   allowed: number,
+  plannedPaths?: readonly string[],
 ) {
   const pathsByUnit = new Map(units.map(unit => [unit.unitId, unit.files ?? [unit.path]]));
   const pathsByThread = new Map<string, Set<string>>();
@@ -384,10 +392,12 @@ export function savedPinnedCoverage(
     for (const path of pathsByUnit.get(unitId) ?? []) paths.add(path);
     pathsByThread.set(threadId, paths);
   }
-  return fileCoverageOf([...reports].flatMap(([id, report]) => {
+  const passes = [...reports].flatMap(([id, report]) => {
     const expected = [...(pathsByThread.get(id) ?? [])];
     const coverage = report.fileCoverage;
     return coverage && coverage.inScope === expected.length
       ? [{ files: { expected, unopened: coverage.unopened, rounds: coverage.rounds.used } }] : [];
-  }), allowed);
+  });
+  if (plannedPaths?.length) passes.push({ files: { expected: [...plannedPaths], unopened: [...plannedPaths], rounds: 0 } });
+  return fileCoverageOf(passes, allowed);
 }

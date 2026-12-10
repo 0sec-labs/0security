@@ -1548,8 +1548,11 @@ describe("bounded committed-source scan", () => {
     } finally { ledger.close(); }
   });
 
-  it.each(["files", "diff", "pr", "dirty diff", "dirty pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
-    const { dir, base, head, dbPath } = committed(3);
+  it.each(["files", "diff", "pr", "dirty diff", "dirty pr", "partial pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
+    const { dir, base, head: originalHead, dbPath, commit } = committed(3);
+    const partial = kind === "partial pr";
+    if (partial) writeFileSync(join(dir, "other.yaml"), "displayName: Example\n");
+    const head = partial ? commit() : originalHead;
     const list = join(folder(), "selected.txt");
     writeFileSync(list, "route-0.js\nroute-2.js\n");
     const f = fakes(finishedSnapshot(), []);
@@ -1557,7 +1560,7 @@ describe("bounded committed-source scan", () => {
     if (dirty) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
     f.deps.changedFiles = async () => new Set(dirty ? ["?? draft.js"] : []);
     f.deps.gitHead = async () => head;
-    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
+    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js", ...(partial ? ["other.yaml"] : [])];
     const seen = new Set<string>();
     f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
       expect(input.reasoning).toBe("low");
@@ -1573,17 +1576,25 @@ describe("bounded committed-source scan", () => {
     mkdirSync(join(pack, "nested"));
     const rules = join(pack, "nested", "rules.yml");
     writeFileSync(rules, "rules: []\n");
-    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", allowPartial: partial, scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind.endsWith("pr") ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
-    expect(report).toMatchObject({ status: "complete" });
+    const coverage = partial ? {
+      status: "partial", coverage: { complete: false, files: { inScope: 5, opened: 4, unopened: ["other.yaml"] } },
+    } : { status: "complete" };
+    expect(report).toMatchObject(coverage);
     if (kind !== "files") expect(report.coverage.pinnedDiff).toEqual({ head, base });
     expect(seen.size).toBe(kind === "files" ? 2 : 4);
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
-    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ ...coverage, costUsd: 0 });
     expect(f.err).toContainEqual(expect.stringContaining("Usage: 0 batches in this run, cost $0.0000"));
     const inferenceCount = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    if (partial) {
+      await runScan(dir, options({ ...config, allowPartial: false, resume: report.coverage.scanId }), f.deps);
+      expect(f.err.at(-1)).toContain("original committed-source review settings");
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(inferenceCount);
+    }
     if (dirty) {
       const source = join(dir, "app.js");
       const committedSource = readFileSync(source, "utf8");

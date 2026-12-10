@@ -25,13 +25,21 @@ function needsDeletedYamlClassification(path: string): boolean {
   return isIaCYamlPath(path) && !isGitHubWorkflowPath(path);
 }
 
-/** Batch planning admits deleted infrastructure only after classifying the pinned base blobs. */
-export async function canReviewDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<boolean> {
-  if (!paths.every(isReviewableDeletedPrPath)) return false;
-  const yaml = paths.filter(needsDeletedYamlClassification);
-  if (!yaml.length) return true;
+/** Classify deleted paths from the pinned base before adding them to a batch plan. */
+export async function reviewableDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<string[]> {
+  const candidates = paths.filter(isReviewableDeletedPrPath);
+  const yaml = candidates.filter(needsDeletedYamlClassification);
+  if (!yaml.length) return candidates;
   const files = await readPinnedCommitText(folder, base, yaml, yaml.length * MAX_IAC_YAML_BYTES).catch(() => undefined);
-  return files?.size === yaml.length && yaml.every(path => isReviewableIaCYaml(files.get(path)!));
+  return candidates.filter(path => {
+    if (!needsDeletedYamlClassification(path)) return true;
+    const content = files?.get(path);
+    return content !== undefined && isReviewableIaCYaml(content);
+  });
+}
+
+export async function canReviewDeletedPrPaths(folder: string, base: string, paths: readonly string[]): Promise<boolean> {
+  return paths.every(isReviewableDeletedPrPath) && (await reviewableDeletedPrPaths(folder, base, paths)).length === paths.length;
 }
 
 export async function includeDeletedPrFiles(

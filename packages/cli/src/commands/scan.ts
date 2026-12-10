@@ -347,7 +347,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-export interface PassContext { emptyMirroredPr?: PinnedScanSource; deletedPaths?: readonly string[]; remoteOnly?: boolean; engineRulesDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: import("../remote-batch-plan.js").EngineReportPolicy; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: ReviewSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { omittedPrPaths?: readonly string[]; emptyMirroredPr?: PinnedScanSource; deletedPaths?: readonly string[]; remoteOnly?: boolean; engineRulesDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: import("../remote-batch-plan.js").EngineReportPolicy; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; worktreeSource?: ReviewSource; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -642,7 +642,9 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const children = summarizeChildren([...ran.values()].map(pass => pass.children));
   // Files of a thread that finished and were never opened: their units are pending ("not opened"), and the sentence says so.
   const neverOpened = coverageRounds(options) > 0 ? neverOpenedCount([...ran.values()]) : 0;
-  const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
+  const omittedPrPaths = ctx.omittedPrPaths ?? [];
+  const omittedNote = omittedPrPaths.length ? `; ${omittedPrPaths.length} changed file${omittedPrPaths.length === 1 ? "" : "s"} outside the reviewable scope` : "";
+  const statement = `${coverageSentence(summary)}${omittedNote}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
   const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending" || unit.status === "claimed").map(unit => unit.batch)).size };
@@ -664,6 +666,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
   let readThreads = 0;
   const pinnedReports = new Map<string, ScanReport>();
+  if (omittedPrPaths.length) for (const [id, pass] of ran) pinnedReports.set(id, pass.stored);
   const { stored, merged } = await withHeartbeat(deps.err, () => `reading the findings of the scan's threads (${readThreads} read of ${threadIds.length})`, () => mergeScanFindings({ ledger, scan, known: ran, load: async id => {
     readThreads++;
     if (ctx.pinnedBatch) {
@@ -673,12 +676,21 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
         return report;
       } catch { /* Older scans may live in a connected engine. */ }
     }
-    return deps.loadReport(await ctx.openClient(), id);
+    const report = await deps.loadReport(await ctx.openClient(), id);
+    if (ctx.pinnedBatch) pinnedReports.set(id, report);
+    return report;
   }, roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err }));
   const priorPinnedCoverage = setup.resumed && ctx.pinnedBatch
     ? savedPinnedCoverage(pinnedReports, units, unitResults, coverageRounds(options)) : undefined;
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
+
+  const partialCoverage = omittedPrPaths.length ? savedPinnedCoverage(pinnedReports, units, unitResults, coverageRounds(options),
+    [...units.flatMap(unit => unit.files ?? [unit.path]), ...omittedPrPaths]) : undefined;
+  const reportedCoverage = partialCoverage ?? priorPinnedCoverage ?? fileCoverage;
+  const batchCoverage = { ...coverage, ...priorPinnedCoverage,
+    ...(partialCoverage ? { complete: false, files: partialCoverage } : {}),
+  };
 
   const customLeads = ctx.prePass?.leads.filter(lead => lead.ruleSource === "custom") ?? [];
   const results = [...ran.values()];
@@ -702,7 +714,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
-    coverage: { ...coverage, ...priorPinnedCoverage, ...(ctx.worktreeSource?.worktreeDigest ? { pinnedWorktree: { head: ctx.worktreeSource.head, digest: ctx.worktreeSource.worktreeDigest } } : {}), ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
+    coverage: { ...batchCoverage, ...(ctx.worktreeSource?.worktreeDigest ? { pinnedWorktree: { head: ctx.worktreeSource.head, digest: ctx.worktreeSource.worktreeDigest } } : {}), ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], batchCoverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
     ...(customLeads.length ? { customLeads } : {}),
     ...ctx.extras,
   };
@@ -710,7 +722,6 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   await writeReport(outcome, merged, { ...base, findings: merged }, `0-scan-${threadIds[0] ?? scan.id}`, options, deps);
   noteKnown(outcome, merged, deps);
   if (failure && !failure.cause.startsWith("budget") && failure.cause !== "timeout" && failure.cause !== "batch_ceiling") deps.err(`scan ${failed ? "failed" : "stopped early"}: ${failure.message}`);
-  const reportedCoverage = priorPinnedCoverage ?? fileCoverage;
   if (reportedCoverage) deps.err(`opened ${reportedCoverage.opened} of ${reportedCoverage.inScope} source files${reportedCoverage.rounds.used ? ` after ${reportedCoverage.rounds.used} follow-up round${reportedCoverage.rounds.used === 1 ? "" : "s"}` : ""}`);
   deps.err(`${totalsLine(scanTotals(outcome, merged))}; ${statement}${hint ? `\n${hint.text}` : ""}\nUsage: ${count} batch${count === 1 ? "" : "es"} in this run, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}${childLine(children)}`);
   const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
@@ -973,14 +984,17 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       emptyBatch ?? await selectBatchSource();
     const sourceHead = emptyMirroredPr?.head ?? batchSourceHead;
     const localDeletions = preferPinnedBatches ? localDiff?.deletedPaths : undefined;
-    const batchScope = localDeletions?.length ? [...scope!, ...localDeletions] : scope;
+    const omittedPrPaths = preferPinnedBatches ? localDiff?.omittedPaths : undefined;
+    const omitted = new Set(omittedPrPaths);
+    const batchScope = localDeletions?.length || omitted.size
+      ? [...scope!.filter(path => !omitted.has(path)), ...localDeletions ?? []] : scope;
     const manifestHead = workbenchSource?.head ?? (localDeletions?.length ? localDiff?.head : undefined);
-    const batchSettingsKey = () => pinnedBatchSettings(steering, options, batchScope, Boolean(workbenchSource), worktreeBatch, known);
+    const batchSettingsKey = () => pinnedBatchSettings(steering, options, batchScope, Boolean(workbenchSource), worktreeBatch, known, omittedPrPaths);
     batched = await planBatchedScan({
       pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: batchSettingsKey(), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(batchScope ? { scope: batchScope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
-      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: manifestHead ? async () => manifestHead : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths ?? worktreeBatch?.files.map(file => file.path) ?? (localDeletions?.length ? batchScope : undefined), worktreeSource: worktreeBatch, pinnedManifestSizes: workbenchSource?.sizes ?? (localDeletions?.length ? localDiff?.sizes : undefined), pinnedDeletedPaths: workbenchSource?.deletedPaths ?? localDeletions, err: deps.err,
+      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: manifestHead ? async () => manifestHead : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths ?? worktreeBatch?.files.map(file => file.path) ?? (localDiff?.sizes && preferPinnedBatches ? batchScope : undefined), worktreeSource: worktreeBatch, pinnedManifestSizes: workbenchSource?.sizes ?? (localDeletions?.length ? localDiff?.sizes : undefined), pinnedDeletedPaths: workbenchSource?.deletedPaths ?? localDeletions, err: deps.err,
     });
     const canReadSettledBatchReceipts = batched?.scan.executionMode === "pinned-source" && batched.batches.length === 0;
     if (options.resume !== undefined && !canReadSettledBatchReceipts && await noModelAndNoConsole(options, deps)) {
@@ -1038,7 +1052,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check")) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
     const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
     if (pinnedBatch) scopeFiles.push(...(workbenchSource?.deletedPaths ?? localDeletions ?? []));
-    const ctx: PassContext = { emptyMirroredPr, deletedPaths: localDeletions, ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(batchScope ? { scope: batchScope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
+    const ctx: PassContext = { omittedPrPaths, emptyMirroredPr, deletedPaths: localDeletions, ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(batchScope ? { scope: batchScope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
     await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline, signal: triageCancellation?.signal, worktreeSource, head: pinnedBatch ? batched?.scan.gitHead : undefined, workbench: pinnedBatch && workbenchSource ? { ...workbenchSource, ref: options.diff } : undefined });
     if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 

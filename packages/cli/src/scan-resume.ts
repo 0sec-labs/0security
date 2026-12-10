@@ -63,6 +63,7 @@ export function shellQuote(value: string): string {
 }
 
 export function attachedResumeArgs(options: {
+  allowPartial?: boolean;
   reasoning?: string; coverageRounds?: string; hotspotFollowUp?: boolean; onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
   computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; scanner?: string[]; useEngineRules?: boolean; rules?: string[]; prepassTimeout?: string; repoIgnores?: boolean; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean; known?: string[]; onlyNew?: boolean;
 }, pinned = false): string {
@@ -79,6 +80,7 @@ export function attachedResumeArgs(options: {
   return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("")
     + (options.serveLedger && !options.workers ? " --serve-ledger" : "")
     + (options.hotspotFollowUp ? " --hotspot-follow-up" : "")
+    + (options.allowPartial ? " --allow-partial" : "")
     + (options.onlyNew ? " --only-new" : "")
     + (options.useEngineRules ? " --use-engine-rules" : "")
     + (options.repoIgnores ? " --repo-ignores" : "")
