@@ -869,11 +869,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         : programFetch;
       // pi coerces a missing or malformed usage into numbers; the receipt is validated off the raw stream instead.
       const boundedMessages = model.api === "anthropic-messages" && this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1";
-      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) || boundedMessages
-        ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedMessages) : undefined;
+      const boundedGemini = model.api === "google-generative-ai" && !keyPlan?.transformsBody && this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1";
+      const boundedWire = boundedMessages ? "messages" : boundedGemini ? "gemini" : undefined;
+      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) || boundedWire
+        ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedWire) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
-      const enforceGeminiCap = this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1"
-        && model.api === "google-generative-ai" && !keyPlan?.transformsBody;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
@@ -939,7 +939,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         }
       }
 
-      if (enforceGeminiCap) options.fetch = boundedGoogleFetch(options.fetch ?? modelFetch, maxTokens);
+      if (boundedGemini) options.fetch = boundedGoogleFetch(options.fetch ?? modelFetch, maxTokens);
 
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
@@ -999,7 +999,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const usage = measuredUsage && workbenchRequestId ? { ...measuredUsage, workbenchRequestId } : measuredUsage;
       let cost = final.usage.cost?.total ?? 0;
       if (receipt && !receipt.usage) cost = 0;
-      else if (receipt?.usage && (boundedMessages || final.stopReason === "error" || final.stopReason === "aborted") && !final.usage.cost?.totalFromProvider) {
+      else if (receipt?.usage && (boundedWire || final.stopReason === "error" || final.stopReason === "aborted") && !final.usage.cost?.totalFromProvider) {
         cost = priceTerminalUsage(model, receipt.usage);
       }
       this.lastCostUsd = cost;

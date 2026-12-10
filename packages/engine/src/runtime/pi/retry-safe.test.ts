@@ -76,13 +76,38 @@ it.each(["omit", "raise", "extra body"] as const)("preserves the reserved Gemini
     const body = payload as { config?: Record<string, unknown> };
     return { ...body, config: {
       ...body.config, maxOutputTokens: mode === "omit" ? undefined : 4096, temperature: 0.2,
-      ...(mode === "extra body" ? { httpOptions: { extraBody: { generationConfig: { maxOutputTokens: 8192, topP: 0.9 } } } } : {}),
+      ...(mode === "extra body" ? { httpOptions: { extraBody: { generationConfig: { maxOutputTokens: 8192, topP: 0.9, candidateCount: 10 } } } } : {}),
     } };
   } } });
   expect(await run(runtime)).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } });
   expect(fetch).toHaveBeenCalledOnce();
   const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
-  expect(body.generationConfig).toMatchObject({ maxOutputTokens: 24, temperature: 0.2, ...(mode === "extra body" ? { topP: 0.9 } : {}) });
+  expect(body.generationConfig).toMatchObject({ maxOutputTokens: 24, candidateCount: 1, temperature: 0.2, ...(mode === "extra body" ? { topP: 0.9 } : {}) });
+});
+
+it.each(["valid", "missing", "malformed", "no finish", "inconsistent total"] as const)("validates bounded Gemini usage (%s)", async mode => {
+  const usageMetadata = mode === "missing" ? undefined : {
+    promptTokenCount: 20, cachedContentTokenCount: 3, toolUsePromptTokenCount: 4,
+    candidatesTokenCount: mode === "malformed" ? "5" : 5,
+    thoughtsTokenCount: 2, totalTokenCount: mode === "inconsistent total" ? 32 : 31,
+  };
+  const candidate = { content: { parts: [{ text: "ok" }] }, ...(mode === "no finish" ? {} : { finishReason: "STOP" }) };
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(
+    `data: ${JSON.stringify({ candidates: [candidate], usageMetadata })}\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  ));
+  const runtime = new PiAiRuntime({ type: "api", provider: "google", apiKey: "fixture-only", model: "gemini-2.5-flash", timeout: 1000, env: {
+    ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch } });
+  const result = await run(runtime);
+  expect(fetch).toHaveBeenCalledOnce();
+  if (mode === "valid") {
+    expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 24, outputTokens: 7, cachedInputTokens: 3 } });
+    expect(runtime.lastRequestCostUsd()).toBeGreaterThan(0);
+  } else {
+    expect(result.usage).toBeUndefined();
+    expect(runtime.lastRequestCostUsd()).toBe(0);
+  }
 });
 
 it.each([undefined, 4096])("keeps a bounded Anthropic request's final output cap (adapter cap %s)", async adapterCap => {

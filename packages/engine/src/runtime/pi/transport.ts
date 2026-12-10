@@ -139,10 +139,10 @@ export function boundedGoogleFetch(fetchImpl: typeof fetch, maxTokens: number): 
     if (generationConfig !== undefined && (!generationConfig || typeof generationConfig !== "object" || Array.isArray(generationConfig))) {
       throw new Error("Invalid bounded Gemini generation configuration.");
     }
-    const { max_output_tokens: _alternateCap, ...config } = (generationConfig ?? {}) as Record<string, unknown>;
+    const { max_output_tokens: _alternateCap, candidate_count: _alternateCount, ...config } = (generationConfig ?? {}) as Record<string, unknown>;
     const headers = new Headers(init.headers);
     headers.delete("content-length");
-    return fetchImpl(input, { ...init, headers, body: JSON.stringify({ ...fields, generationConfig: { ...config, maxOutputTokens: maxTokens } }) });
+    return fetchImpl(input, { ...init, headers, body: JSON.stringify({ ...fields, generationConfig: { ...config, candidateCount: 1, maxOutputTokens: maxTokens } }) });
   };
 }
 
