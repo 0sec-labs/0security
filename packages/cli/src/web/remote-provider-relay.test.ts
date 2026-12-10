@@ -73,7 +73,9 @@ describe("remote execution / local provider relay", () => {
     await expect(runtime.forkForSubagent(1000, { model: "not-granted" })).rejects.toThrow();
     expect(() => runtime.reconfigure({ provider: "anthropic" })).toThrow(/grant/);
   });
-  it.each([false, true])("settles bounded Azure Chat through the credential-owning broker (SSE: %s)", async streamed => {
+  it.each(["json", "stream", "truncated", "disconnect"] as const)("accounts for bounded Azure Chat through the credential-owning broker (%s)", async mode => {
+    const streamed = mode !== "json";
+    const complete = mode === "json" || mode === "stream";
     const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" });
     brokers.push(broker);
     const model = "DeepSeek-V4-Pro";
@@ -84,7 +86,7 @@ describe("remote execution / local provider relay", () => {
       { id: "chat-1", model, choices: [{ index: 0, delta: { content: "Retention summary" }, finish_reason: null }] },
       { id: "chat-1", model, choices: [{ index: 0, delta: {}, finish_reason: "length" }] },
       { id: "chat-1", model, choices: [], usage: { prompt_tokens: 19, completion_tokens: 24 } },
-    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }) : Response.json({
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + (complete ? "data: [DONE]\n\n" : ""), { headers: { "content-type": "text/event-stream" } }) : Response.json({
       id: "chat-1", model, choices: [{ index: 0, message: { role: "assistant", content: "Retention summary" }, finish_reason: "length" }],
       usage: { prompt_tokens: 19, completion_tokens: 24 },
     }));
@@ -114,9 +116,13 @@ describe("remote execution / local provider relay", () => {
       broker.events(grant.id, request!.requestId, { epoch: "epoch-1", sessionId, events: [
         { kind: "headers", status: response.status, contentType: response.headers.get("content-type") },
         { kind: "chunk", data: Buffer.from(await response.arrayBuffer()).toString("base64") },
-        { kind: "end" },
+        { kind: mode === "disconnect" ? "error" : "end" },
       ] });
-      expect(await result).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 19, outputTokens: 24 } });
+      const outcome = await result;
+      if (complete) expect(outcome).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 19, outputTokens: 24 } });
+      else expect(outcome.usage).toBeUndefined();
+      expect(broker.poll(grant.id).requests).toHaveLength(0);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
     } finally { host.close(); }
   });
 
