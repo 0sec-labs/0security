@@ -52,6 +52,7 @@ on:
       - "packages/cli/src/commands/fix.ts"
       - "packages/cli/src/commands/fix-*.ts"
       - "packages/cli/src/commands/review-source-paths.ts"
+      - "packages/cli/src/commands/stored-sarif-citation.ts"
       - "packages/cli/src/web/console-source-verification.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
       - "packages/cli/src/commands/scan-remote-batch-run.ts"
