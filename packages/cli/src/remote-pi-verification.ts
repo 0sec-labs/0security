@@ -8,6 +8,7 @@ export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1
 export const REMOTE_PI_VERIFICATION_CAPABILITY = "source-review-verify-advisory-v1";
 export const REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY = "source-review-verify-directory-v1";
 export const REMOTE_PI_INFER_SOURCE_CAPABILITY = "source-review-verify-sole-source-v1";
+export const REMOTE_PI_REPOSITORY_PATH_CAPABILITY = "source-review-verify-repository-path-v1";
 export const REMOTE_PI_POLICY_VERIFICATION_CAPABILITY = "source-review-verify-policy-v1";
 
 const line = z.number().int().positive();
@@ -51,6 +52,7 @@ export const remotePiVerificationInput = z.object({
   timeoutMs: z.number().int().positive().max(25_000),
   allowDirectorySnapshot: z.literal(true).optional(),
   inferSource: z.literal(true).optional(),
+  includeRepositoryPrefix: z.literal(true).optional(),
 }).strict().refine(({ findings, inferSource, policies }) => inferSource
   ? !policies && findings.length === 1 && findings[0]?.path === undefined && findings[0]?.startLine === undefined && findings[0]?.endLine === undefined
   : findings.every(finding => finding.path !== undefined), "Verification needs cited files or one uncited finding eligible for source selection."
@@ -70,9 +72,14 @@ export const remotePiVerificationResult = z.object({
   costUnknown: z.literal(true).optional(),
   evidence: z.object({
     head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+    repositoryPrefix: z.string().max(1024).refine(value => value === "" || (
+      value.endsWith("/") && !/[:\\\x00-\x1f\x7f]/.test(value)
+      && value.slice(0, -1).split("/").every(segment => segment && segment !== "." && segment !== "..")
+    )).optional(),
     sourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     lines: z.array(z.tuple([path, z.number().int().nonnegative()])).max(MAX_VERIFY_FINDINGS_PER_PROMPT),
     excerpts: z.array(z.tuple([path, z.array(z.tuple([line, line])).max(MAX_VERIFY_FINDINGS_PER_PROMPT)]))
       .max(MAX_VERIFY_FINDINGS_PER_PROMPT).optional(),
-  }).strict().refine(evidence => Boolean(evidence.head) !== Boolean(evidence.sourceDigest)).optional(),
+  }).strict().refine(evidence => Boolean(evidence.head) !== Boolean(evidence.sourceDigest)
+    && (evidence.repositoryPrefix === undefined || Boolean(evidence.head))).optional(),
 }).strict().refine(result => !result.reply || (result.evidence && result.costUsd !== undefined && result.tokens !== undefined && !result.costUnknown));

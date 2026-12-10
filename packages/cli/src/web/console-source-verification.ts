@@ -94,7 +94,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     }
     const { reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown, evidence } = result;
     return finish({ reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown,
-      ...(evidence ? { evidence: { head: evidence.head, sourceDigest: evidence.sourceDigest, lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });
+      ...(evidence ? { evidence: { head: evidence.head, sourceDigest: evidence.sourceDigest, ...(request.data.includeRepositoryPrefix && evidence.head ? { repositoryPrefix: evidence.repositoryPrefix } : {}), lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });
   } finally {
     db.close();
     if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;

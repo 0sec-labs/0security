@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
-import { verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
+import { remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
 import { recoverAttachedVerification, verifyOnAttachedPi } from "../verify-remote-pi.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
@@ -46,6 +46,15 @@ it("requires negotiated source inference before creating an attached verificatio
   });
   expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("--source-file") });
   expect(request).not.toHaveBeenCalled();
+});
+
+it("accepts a repository prefix only for Git-backed verification evidence", () => {
+  const head = "a".repeat(40);
+  const lines = [["settings.ts", 3]];
+  expect(remotePiVerificationResult.safeParse({ evidence: { head, repositoryPrefix: "service/", lines } }).success).toBe(true);
+  expect(remotePiVerificationResult.safeParse({ evidence: { head, repositoryPrefix: "", lines } }).success).toBe(true);
+  expect(remotePiVerificationResult.safeParse({ evidence: { head, repositoryPrefix: "../service/", lines } }).success).toBe(false);
+  expect(remotePiVerificationResult.safeParse({ evidence: { sourceDigest: "b".repeat(64), repositoryPrefix: "service/", lines } }).success).toBe(false);
 });
 
 const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>
