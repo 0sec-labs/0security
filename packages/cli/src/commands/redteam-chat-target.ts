@@ -116,6 +116,8 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
 
 export interface CommandSpec {
   command: string; cwd: string; env: Record<string, string>; input: string; timeoutMs: number;
+  /** Start this program instead of `/bin/sh -c command` (the sandbox wrapper, which runs the same shell command inside it). */
+  launch?: { file: string; args: string[] };
   /** Called with a function that signals the command's whole process group, so Ctrl-C on this tool can stop it. */
   track?: (group: (signal: NodeJS.Signals) => void) => void;
 }
@@ -126,7 +128,7 @@ export function spawnCommand(spec: CommandSpec): Promise<CommandResult> {
   return new Promise(done => {
     let stdout = ""; let tail = ""; let overflow = false;
     let child;
-    try { child = spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
+    try { child = spec.launch ? spawn(spec.launch.file, spec.launch.args, { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }) : spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
     catch (error) { done({ exitCode: null, timedOut: false, started: false, stdout: "", stderrTail: error instanceof Error ? error.message : String(error) }); return; }
     const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
     spec.track?.(group);

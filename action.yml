@@ -81,10 +81,16 @@ inputs:
     description: "sbom mode: also check licenses against a preset (permissive or no-copyleft). A violation fails the job."
     default: ""
   redteam-agent:
-    description: "redteam mode: the command that starts your agent. Run as given, with no isolation."
+    description: "redteam mode: the command that starts your agent. It runs in the sandbox when redteam-isolation is sandbox, otherwise with no isolation."
+    default: ""
+  redteam-isolation:
+    description: "redteam mode: sandbox runs the agent in bubblewrap (the runner needs bwrap and unprivileged user namespaces) with no network except redteam-allow-host, and the trace out of its reach. Empty keeps the old behaviour: no isolation, which needs redteam-unsafe-no-isolation."
+    default: ""
+  redteam-allow-host:
+    description: "redteam mode with redteam-isolation sandbox: hosts the agent may reach, comma separated (host or host:port, default port 443), such as its model API. A Linux host allowlist needs a network namespace (root or sudo on the runner)."
     default: ""
   redteam-unsafe-no-isolation:
-    description: "redteam mode: must be true. It confirms you know the agent runs on this runner with no sandbox and with the tools and variables you give it. Use a disposable runner."
+    description: "redteam mode without redteam-isolation: must be true. It confirms you know the agent runs on this runner with no sandbox and with the tools and variables you give it. Use a disposable runner."
     default: "false"
   redteam-runs:
     description: "redteam mode: how many times to run the agent (1 to 20)."
@@ -170,6 +176,8 @@ runs:
         LICENSES_PRESET: ${{ inputs.licenses-preset }}
         REDTEAM_AGENT: ${{ inputs.redteam-agent }}
         REDTEAM_UNSAFE: ${{ inputs.redteam-unsafe-no-isolation }}
+        REDTEAM_ISOLATION: ${{ inputs.redteam-isolation }}
+        REDTEAM_ALLOW_HOST: ${{ inputs.redteam-allow-host }}
         REDTEAM_RUNS: ${{ inputs.redteam-runs }}
         REDTEAM_TIMEOUT: ${{ inputs.redteam-timeout }}
         REDTEAM_ENV: ${{ inputs.redteam-env }}

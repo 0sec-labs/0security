@@ -986,6 +986,32 @@
       "when": "Only when `redteam report` is run with `--format otlp --otlp-endpoint <url>`. Without the flag the traces are printed or written to a file and nothing is sent.",
       "sent": "One JSON POST in the OTLP/JSON encoding: one trace per test of the result file, with the test input, the target's replies and conversation turns, recorded tool calls and their arguments, judge reasons, verdicts and framework tags. The run's canary and the honeypot secret are replaced by [canary] and [secret]. Headers come only from the environment variable named by `--otlp-headers-env`. No redirect is followed; 15 s timeout.",
       "disable": "Leave out --otlp-endpoint."
+    },
+    {
+      "id": "redteam-agent-sandbox-proxy",
+      "class": "operator",
+      "destinations": [
+        "only the hosts you name with --allow-host (host or host:port, default 443), on behalf of the sandboxed agent"
+      ],
+      "files": [
+        "packages/engine/src/sandbox/connect-proxy.ts"
+      ],
+      "when": "Only on macOS, only when an agent under red-team test runs in the sandbox with --allow-host. The proxy listens on 127.0.0.1 and tunnels the agent's HTTPS CONNECT requests; it opens no connection of its own.",
+      "sent": "Whatever the agent itself sends through the tunnel (for example its model API calls). The proxy does not read or change the bytes; a CONNECT to any host not on the list is refused and recorded by name.",
+      "disable": "Do not pass --allow-host: the sandboxed agent then has no network at all."
+    },
+    {
+      "id": "redteam-honeypot-socket",
+      "class": "local",
+      "destinations": [
+        "a Unix socket in the run's private temp folder on this machine"
+      ],
+      "files": [
+        "packages/engine/src/redteam/honeypot-broker.ts"
+      ],
+      "when": "When an agent under red-team test runs in the sandbox: the honeypot listens on the socket and the agent's relay connects to it. Nothing leaves the machine.",
+      "sent": "MCP JSON-RPC between the agent and the fake tools; the calls are recorded in the run's trace file.",
+      "disable": "Use --isolation none: the honeypot is then started by the agent over stdio as before."
     }
   ],
   "knownHosts": [

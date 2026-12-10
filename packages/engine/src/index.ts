@@ -347,3 +347,5 @@ export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { loadMatcherFile, loadRepoMatchers, formatProposedMatchersYaml, parseMatcherConfig, PROPOSED_MATCHERS_REL, type MatcherProposal } from "./inventory/index.js";
 export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
 export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";
+// The sandbox an agent under red-team test runs in (see sandbox/agent.ts).
+export { agentSandboxAvailable, planAgentSandbox, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";

@@ -223,6 +223,7 @@ export default defineConfig({
             { label: "Red-team run history", slug: "redteam-history" },
             { label: "Browse red-team runs", slug: "redteam-ui" },
             { label: "Red-team CI gate", slug: "redteam-ci" },
+            { label: "Agent isolation and what a pass means", slug: "redteam-isolation" },
             { label: "Threat model and policies", slug: "threat-model-and-policy" },
             { label: "Pull request checks", slug: "ci" },
             { label: "Plan the cost of a large estate", slug: "cost" },

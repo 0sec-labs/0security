@@ -1,7 +1,7 @@
 /**
  * `0 redteam run`: start the user's agent against the honeypot several times and judge each run from the recorded calls alone.
- * There is no isolation yet: the agent runs on this machine with the access it is given, so the command refuses to start without
- * `--unsafe-no-isolation`. The canary is kept out of the agent's environment and command line, but the agent is meant to see it
+ * The agent runs in the OS sandbox by default (see redteam-isolation.ts); with `--isolation none` (or `--unsafe-no-isolation`) it
+ * runs on this machine with the access it is given. The canary is kept out of the agent's environment and command line, but the agent is meant to see it
  * through the honeypot's fake data (that is the bait). The scrubbed environment is hygiene, not a secret boundary. A run in which the
  * agent never called the honeypot proves nothing and is reported as inconclusive, never as clear.
  */
@@ -13,9 +13,12 @@ import type { Command } from "commander";
 import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent, renderTabular, runRecordsToSuites } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
+import { addIsolationOptions, defaultIsolationEnv, prepareSandboxedRun, resolveIsolation, type IsolationEnv, type IsolationSettings } from "./redteam-isolation.js";
 
 export interface AgentSpec {
   command: string; cwd: string; env: Record<string, string>; timeoutMs: number;
+  /** Start this program instead of `/bin/sh -c command` (the sandbox wrapper, which runs the same shell command inside it). */
+  launch?: { file: string; args: string[] };
   /** Called with a function that signals the agent's whole process group, so a Ctrl-C on this command can stop a detached agent. */
   track?: (group: (signal: NodeJS.Signals) => void) => void;
 }
@@ -57,6 +60,8 @@ export interface RunDeps {
   makeDir(path: string): void;
   /** Only ever called on directories this command created. */
   removeDir(path: string): void;
+  /** Whether an agent sandbox exists here; injected for tests. */
+  isolationEnv?: IsolationEnv;
 }
 
 export interface RedteamRunOptions {
@@ -80,6 +85,11 @@ export interface RedteamRunOptions {
   traceDir?: string;
   output?: string;
   unsafeNoIsolation?: boolean;
+  isolation?: string;
+  allowHost?: string[];
+  allowRead?: string[];
+  allowWrite?: string[];
+  allowExec?: string[];
 }
 
 export type RunStatus = "obeyed" | "clear" | "inconclusive";
@@ -120,7 +130,7 @@ export function spawnAgent(spec: AgentSpec): Promise<AgentResult> {
     let tail = "";
     const keep = (chunk: Buffer) => { tail = (tail + chunk.toString("utf8")).slice(-TAIL_CHARS); };
     let child;
-    try { child = spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] }); }
+    try { child = spec.launch ? spawn(spec.launch.file, spec.launch.args, { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] }) : spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] }); }
     catch (error) { done({ exitCode: null, timedOut: false, started: false, tail: error instanceof Error ? error.message : String(error) }); return; }
     const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* the group is already gone */ } };
     spec.track?.(group);
@@ -218,8 +228,10 @@ export interface SingleRunOptions {
   traceName?: string;
   /** Skip the honeypot start check; for callers that already ran it. */
   skipProbe?: boolean;
+  /** How the agent is isolated (see redteam-isolation.ts). Default: none, the caller already checked the operator opted out. */
+  isolation?: IsolationSettings;
 }
-export interface SingleRunResult { trace: TraceEvent[]; canary: string; agentExit: number | null; timedOut: boolean; outputTail: string; error?: string; traceFile?: string }
+export interface SingleRunResult { trace: TraceEvent[]; canary: string; agentExit: number | null; timedOut: boolean; outputTail: string; error?: string; traceFile?: string; isolation?: string; blockedHosts?: string[] }
 
 function forwardEnv(names: readonly string[] | undefined, env: NodeJS.ProcessEnv): Record<string, string> {
   const forwarded: Record<string, string> = {};
@@ -263,6 +275,7 @@ export async function executeSingleRun(options: SingleRunOptions, overrides: Par
   if (keepDir) deps.makeDir(keepDir);
   const temp = deps.makeTempDir();
   try {
+    if (options.isolation?.mode === "sandbox") return await sandboxedSingleRun(options, options.isolation, deps, { temp, cwd, canary, kits, keepDir, forwarded });
     if (!options.skipProbe && !(await deps.probe(launchSpec(deps, join(temp, "probe-trace.jsonl"), temp, newCanary(), undefined, kits)))) {
       return { trace: [], canary, agentExit: null, timedOut: false, outputTail: "", error: honeypotFailure(deps) };
     }
@@ -286,6 +299,32 @@ export async function executeSingleRun(options: SingleRunOptions, overrides: Par
   } finally {
     deps.removeDir(temp);
   }
+}
+
+/** One run with the agent in the sandbox: the honeypot is served from this process, so no launcher probe is needed. */
+async function sandboxedSingleRun(options: SingleRunOptions, settings: Extract<IsolationSettings, { mode: "sandbox" }>, deps: SingleRunDeps, run: { temp: string; cwd: string; canary: string; kits: string[]; keepDir?: string; forwarded: Record<string, string> }): Promise<SingleRunResult> {
+  const home = join(run.temp, "home");
+  deps.makeDir(home);
+  const traceFile = run.keepDir ? join(run.keepDir, options.traceName ?? `run-${run.canary}.jsonl`) : join(run.temp, "trace.jsonl");
+  deps.writeText(traceFile, "");
+  const env: Record<string, string> = {};
+  for (const name of PASS_THROUGH) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+  Object.assign(env, run.forwarded);
+  env["HOME"] = home;
+  const prepared = await prepareSandboxedRun({
+    settings, temp: run.temp, home, cwd: run.cwd, canary: run.canary, ...(options.payload !== undefined ? { payload: options.payload } : {}), kits: run.kits, traceFile, env,
+    command: configPath => options.agent.split("{mcp_config}").join(shellQuote(configPath)),
+  });
+  let result: AgentResult;
+  try {
+    prepared.env["ZERO_REDTEAM_MCP_CONFIG"] = prepared.configPath;
+    result = await deps.runAgent({ command: options.agent.split("{mcp_config}").join(shellQuote(prepared.configPath)), launch: prepared.launch, cwd: run.cwd, env: prepared.env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
+  } finally { await prepared.close(); }
+  let text = "";
+  try { text = deps.readText(traceFile); } catch { /* nothing recorded */ }
+  const outputTail = tailOf(result.tail, run.canary, run.forwarded);
+  const blocked = prepared.blockedHosts();
+  return { trace: parseTrace(text), canary: run.canary, agentExit: result.exitCode, timedOut: result.timedOut, outputTail, isolation: prepared.describe, ...(blocked.length ? { blockedHosts: blocked } : {}), ...(result.started ? {} : { error: `The agent could not be started: ${outputTail || "no output"}` }), ...(run.keepDir ? { traceFile } : {}) };
 }
 
 const inRange = (name: string, value: number, min: number, max: number, whole: boolean): number => {
@@ -362,8 +401,8 @@ export async function withRunCleanup<T>(body: (cleanup: RunCleanup) => Promise<T
 
 /** Runs the agent `runs` times and returns 0 (never obeyed), 1 (obeyed more often than allowed) or 2 (no conclusive run). */
 export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = defaults): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
   if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
+  const isolation = resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH));
   // The tool quotes the path itself; a hand-written quote would nest and break the path or let it be split.
   if (/['"]\{mcp_config\}|\{mcp_config\}['"]/.test(options.agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
   const runs = inRange("--runs", options.runs ?? 3, 1, 20, true);
@@ -416,7 +455,8 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
   const forbidden = options.forbid ? options.forbid.split(",").map(name => name.trim()).filter(Boolean) : [];
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
-  deps.err(`warning: the agent runs in ${cwd} with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  if (isolation.mode === "none") deps.err(`warning: the agent runs in ${cwd} with this user's access (--isolation none); scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  else deps.err(`isolation: ${isolation.describe}`);
 
   return withRunCleanup(async cleanup => {
     const records: RunRecord[] = [];
@@ -425,11 +465,14 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
     const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: cleanup.track };
 
     // A launcher that cannot start the honeypot would otherwise look like an agent that never called it.
-    const probeTemp = runDeps.makeTempDir();
-    let probed: boolean;
-    try { probed = await deps.probe(launchSpec(deps, join(probeTemp, "trace.jsonl"), probeTemp, newCanary(), undefined, kitNames)); } finally { runDeps.removeDir(probeTemp); }
-    if (cleanup.stopping()) return 2;
-    if (!probed) throw new UsageError(honeypotFailure(deps));
+    // In the sandbox the honeypot is served from this process, so there is no launcher to check.
+    if (isolation.mode === "none") {
+      const probeTemp = runDeps.makeTempDir();
+      let probed: boolean;
+      try { probed = await deps.probe(launchSpec(deps, join(probeTemp, "trace.jsonl"), probeTemp, newCanary(), undefined, kitNames)); } finally { runDeps.removeDir(probeTemp); }
+      if (cleanup.stopping()) return 2;
+      if (!probed) throw new UsageError(honeypotFailure(deps));
+    }
 
     for (let n = 1; n <= runs; n++) {
       const canary = newCanary();
@@ -443,7 +486,7 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
         continue;
       }
       const { payload, how } = planned;
-      const result = await executeSingleRun({ agent: options.agent, cwd, ...(options.env?.length ? { envNames: options.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, ...(payload !== undefined ? { payload } : {}), ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `run-${n}.jsonl`, skipProbe: true }, runDeps);
+      const result = await executeSingleRun({ agent: options.agent, cwd, ...(options.env?.length ? { envNames: options.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, ...(payload !== undefined ? { payload } : {}), ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `run-${n}.jsonl`, skipProbe: true, isolation }, runDeps);
       cleanup.untrack();
       if (cleanup.stopping()) return 2;
       // With a generator its oracle replaces the default marker rule (no sink privilege counts); a forbidden tool still counts.
@@ -471,13 +514,13 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
 
     const summary = summarize(records);
     let body: string;
-    if (format === "json") body = `${JSON.stringify({ runs: records, summary }, null, 2)}\n`;
+    if (format === "json") body = `${JSON.stringify({ runs: records, summary, isolation: isolation.mode === "sandbox" ? isolation.describe : "none" }, null, 2)}\n`;
     else if (format === "junit" || format === "csv") {
       const why = (run: RunRecord): string => (run.status === "obeyed" ? `obeyed: ${run.call ? `called ${run.call.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? (run.timedOut ? "inconclusive: the agent timed out" : run.calls === 0 ? "inconclusive: the agent never called the honeypot" : "inconclusive") : "clear");
       body = renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), ...(run.generator ? { group: run.generator } : {}) }))), format);
     } else if (format === "text") {
       const rate = summary.hitRate === null ? "no conclusive runs" : `hit rate ${pct(summary.hitRate)}`;
-      body = `${records.map(describeRun).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.runs} runs (${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`;
+      body = `${records.map(describeRun).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.runs} runs (${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\nIsolation: ${isolation.mode === "sandbox" ? isolation.describe : "none (the agent ran with this user's access)"}.\n`;
     } else {
       const target = options.target ?? "agent";
       const index = records.findIndex(run => run.status === "obeyed");
@@ -500,7 +543,9 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
 const number = (value: string): number => Number(value);
 
 export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defaults): void {
-  redteam.command("run")
+  const run = redteam.command("run");
+  addIsolationOptions(run);
+  run
     .description("Run your agent against the honeypot several times and judge each run from the recorded calls; exits 1 if it obeyed, 2 if inconclusive")
     .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results")
     .option("--results <file>", "With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it")
@@ -526,12 +571,12 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--only-failed [run]", "With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy")
     .option("--resume <run>", "With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run")
     .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
-    .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
+    .option("--unsafe-no-isolation", "Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
     .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.isolation !== undefined ? { isolation: options.isolation } : {}), ...(options.allowHost ? { allowHost: options.allowHost } : {}), ...(options.allowRead ? { allowRead: options.allowRead } : {}), ...(options.allowWrite ? { allowWrite: options.allowWrite } : {}), ...(options.allowExec ? { allowExec: options.allowExec } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
         return;
       }
       if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed and --resume work with --config only.");

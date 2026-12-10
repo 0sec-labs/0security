@@ -90,7 +90,7 @@ describe("redteam run --config", () => {
 
   it("refuses without --unsafe-no-isolation, and names config problems", async () => {
     const h = harness(true);
-    await expect(runRedteamConfigured({ config: "/work/redteam.yaml" }, h.deps, extras)).rejects.toThrow(/Isolation is not built yet/);
+    await expect(runRedteamConfigured({ config: "/work/redteam.yaml" }, { ...h.deps, isolationEnv: { available: () => ({ ok: false as const, reason: "no backend in this test" }), execPath: "/usr/bin/node", findNode: () => null } }, extras)).rejects.toThrow(/No agent sandbox on this machine/);
     h.store.set("/work/bad.yaml", "purpose: x\nnumtests: 3\n");
     await expect(runRedteamConfigured({ config: "/work/bad.yaml", unsafeNoIsolation: true }, h.deps, extras)).rejects.toThrow(/numtests: unknown key/);
     await expect(runRedteamConfigured({ config: "/work/missing.yaml", unsafeNoIsolation: true }, h.deps, extras)).rejects.toThrow(/redteam init/);
