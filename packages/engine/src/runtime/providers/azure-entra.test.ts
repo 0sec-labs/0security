@@ -205,6 +205,19 @@ describe("azure openai with entra id through the runtime", () => {
     expect(detectProvider(undefined, "gpt-deploy", configured).baseUrl).toBe("");
   });
 
+  it("does not start an automatically selected Azure key route without an endpoint", async () => {
+    const configured = { HOME: fixtures, ZERO_SELECTED_PROVIDER: "", ZERO_FORCE_PROVIDER: "",
+      AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_AUTH: "key", AZURE_OPENAI_BASE_URL: "",
+      OPENAI_BASE_URL: "", OPENAI_API_KEY: "", ZERO_LLM_FALLBACK: "" };
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, model: "DeepSeek-V4-Pro", env: configured });
+    expect(runtime.getConfigurationDiagnostics()).toMatchObject({ valid: false, fatalError: expect.stringContaining("AZURE_OPENAI_BASE_URL") });
+    await expect(runtime.isAvailable()).resolves.toBe(false);
+    expect(detectProvider(undefined, "DeepSeek-V4-Pro", { ...configured, AZURE_OPENAI_BASE_URL: undefined, OPENAI_BASE_URL: undefined }).baseUrl).toBe("");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("sends the token only to an Azure endpoint over https", async () => {
     expect(() => assertAzureEntraEndpoint("https://tenant-resource.openai.azure.com/openai/v1")).not.toThrow();
     expect(() => assertAzureEntraEndpoint("https://eu.cognitiveservices.azure.com/openai/v1")).not.toThrow();

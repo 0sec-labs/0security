@@ -249,7 +249,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Sum of pi cost estimates over this runtime's lifetime (USD). */
   totalRequestCostUsd(): number { return this.totalCostUsd; }
 
-  /** Same shape as `PiAiRuntime.getConfigurationDiagnostics()`, so pre-flight checks work on either runtime. */
+  /** Provider configuration status for preflight checks. */
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics {
     // A relay holds no credential of its own; the host injects it, so there is nothing to validate locally.
     if (this.route && this.relay) return { valid: true, provider: this.route.zeroProvider as ApiProvider, providerLabel: this.route.label };
@@ -286,7 +286,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   // The web console manages connections through these; semantics mirror PiAiRuntime
   // so saved preferences keyed by connection identity keep working across runtimes.
 
-  /** Non-secret identity hash; identical to PiAiRuntime's for the same provider/baseUrl/key. */
+  /** Non-secret identity hash for the captured provider connection. */
   connectionIdentity(): string | undefined {
     const auth = this.route?.auth;
     // A guest proxy runtime derives its identity from the placeholder at the proxy address (the legacy rule), none for Codex.
@@ -443,7 +443,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     } finally { this.config = previous; }
   }
 
-  /** Credential-bearing; send only over a private host-worker pipe. Shape matches PiAiRuntime's binding. */
+  /** Contains credentials. Send only over a private host-worker pipe. */
   exportPrivateWorkerBinding(): PrivateWorkerRuntimeBinding {
     const route = this.route;
     if (this.config.onAccessProgram) throw new Error("Access program callback requires in-process execution; cannot serialize to a host worker.");

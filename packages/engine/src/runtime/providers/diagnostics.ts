@@ -1,3 +1,4 @@
+import { configuredAzureBaseUrl } from "./azure-entra.js";
 import { type RuntimeConfig } from "../types.js";
 import { type ApiProvider, type parseCodexAzureConfig } from "./provider-config.js";
 import { type ApiRuntimeDiagnostics } from "./provider-detect.js";
@@ -75,11 +76,7 @@ export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsIn
     };
   }
 
-  const hasConfiguredBaseUrl = !!(
-    input.env.AZURE_OPENAI_BASE_URL ||
-    input.env.OPENAI_BASE_URL ||
-    input.azureConfig.baseUrl
-  );
+  const hasConfiguredBaseUrl = !!configuredAzureBaseUrl(input.env, input.apiKey, input.azureConfig.baseUrl)?.trim();
   const hasConfiguredModel = !!(
     input.config.model ||
     input.env["ZERO_MODEL"] ||

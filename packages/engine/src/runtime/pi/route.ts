@@ -1,8 +1,8 @@
 /**
  * Provider/model/credential resolution for PiAiRuntime.
  *
- * Reuses `detectProvider` so env precedence, ZERO_SELECTED_PROVIDER/FORCE
- * pins and explicit-apiKey rules stay byte-identical to PiAiRuntime. A
+ * Uses `detectProvider` for environment precedence, provider pins and explicit
+ * API keys. A
  * granted transport and the guest side of the workbench provider proxy are
  * relay routes (transport.ts): no credential, no endpoint, the request body goes
  * to the host.
@@ -15,8 +15,8 @@
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { detectProvider } from "../providers/provider-detect.js";
-import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
-import { providerLabel } from "../providers/diagnostics.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, parseCodexAzureConfig, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { getProviderConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
 import { grantedPiRoute, grantedRouteForModel, guestProxyTransport, relayRoute } from "./transport.js";
@@ -111,6 +111,13 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
   }
   const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
   const provider = detected.provider;
+  if (provider === "azure" && !detected.baseUrl.trim()) {
+    const diagnostics = getProviderConfigurationDiagnostics({
+      apiKey: detected.apiKey, provider, providerLabel: providerLabel(provider),
+      env, azureConfig: parseCodexAzureConfig(env), config,
+    });
+    throw new PiRouteError(diagnostics.fatalError ?? "Azure OpenAI requires AZURE_OPENAI_BASE_URL.");
+  }
   let auth: PiRouteAuth | undefined;
   if (provider === "chatgpt-codex") {
     // OAuth bearer refreshed per request; the "key" is the refresh/access token captured here, shared across runtimes by credential.

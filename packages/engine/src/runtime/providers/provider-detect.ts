@@ -253,7 +253,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
       return {
         provider: "azure",
         apiKey: azureKey,
-        baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl, "https://api.openai.com/v1") ?? "",
+        baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl) ?? "",
         defaultModel:
           preferredModel ??
           env.AZURE_OPENAI_MODEL ??
@@ -377,7 +377,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     return {
       provider: "azure",
       apiKey: azureKey,
-      baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl, "https://api.openai.com/v1") ?? "",
+      baseUrl: configuredAzureBaseUrl(env, azureKey, azureConfig.baseUrl) ?? "",
       defaultModel: env.AZURE_OPENAI_MODEL ?? azureConfig.model ?? DEFAULT_OPENAI_MODEL,
       wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
       reasoningEffort: azureConfig.reasoningEffort,
