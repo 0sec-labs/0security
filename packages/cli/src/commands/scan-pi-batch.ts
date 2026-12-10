@@ -69,7 +69,7 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   const changed = new Set(diff?.paths);
   if (!diff || scope.some(path => !changed.has(path))) return;
   const deletedPaths = diff.paths.filter(path => !selected.has(path));
-  if (!deletedPaths.length) return { ...diff, deletedPaths };
+  if (!deletedPaths.length) return { ...diff, deletedPaths, sizes: undefined };
   if (options.skill !== "pr-diff-review" || options.engineUrl || options.computer || options.matchers || options.repoMatchers
     || options.batches === "off" || deletedPaths.some(path => !isReviewableDeletedPrPath(path))) return;
   const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
