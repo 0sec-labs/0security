@@ -321,7 +321,7 @@ describe("bounded Pi verification", () => {
           claimsDigest: verificationClaimsDigest([{ id: finding.id, title: finding.title, category: finding.category,
             description: matches ? finding.description : "a different claim", path: finding.path, startLine: finding.startLine }]),
           verification: { costUsd: 0.002, tokens: 15, model: "gpt-6-luna", evidence: { head, lines: [["src/a.ts", 3]] },
-            reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }) },
+            reply: JSON.stringify({ finding: "a", verdict: "true-positive", reasoning: "The source confirms the claim at src/a.ts:3." }) + "\n```" },
         };
       }),
     };
@@ -333,7 +333,7 @@ describe("bounded Pi verification", () => {
     expect(client.dispose).toHaveBeenCalledOnce();
     if (matches) {
       expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
-      expect(h.saved.get("a")).toMatchObject({ sourceHead: head, sourceScope: "finding-files", threadId: "fixture" });
+      expect(h.saved.get("a")).toMatchObject({ verdict: "true-positive", sourceHead: head, sourceScope: "finding-files", threadId: "fixture" });
     } else {
       expect(report).toMatchObject({ verified: 0, failed: 1, items: [{ reason: expect.stringContaining("does not match") }] });
       expect(h.saved.size).toBe(0);
