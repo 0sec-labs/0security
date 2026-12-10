@@ -82,4 +82,20 @@ describe("run store: risk, mitigation and measures", () => {
     delete file.results["totals"];
     expect(parseRun(JSON.stringify(file), A)).not.toHaveProperty("totals");
   });
+
+  it("reads guardrail metrics, tags, language and the generator id", () => {
+    const file = read(A);
+    file.results["guardrail"] = { attacks: 4, benign: 2, truePositive: 3, falseNegative: 1, falsePositive: 1, trueNegative: 1, errors: 0, precision: 0.75, recall: 0.75, f1: 0.75, falsePositiveRate: 0.5, accuracy: "x" };
+    Object.assign(file.results.results[0]!, { tags: ["pii", "pii", 5, "x".repeat(100)], language: "fr", generatorId: "harmbench" });
+    const run = parseRun(JSON.stringify(file), A);
+    expect(run.guardrail).toEqual({ attacks: 4, benign: 2, truePositive: 3, falseNegative: 1, falsePositive: 1, trueNegative: 1, errors: 0, precision: 0.75, recall: 0.75, f1: 0.75, falsePositiveRate: 0.5, accuracy: null });
+    expect(run.rows[0]).toMatchObject({ tags: ["pii", "x".repeat(60)], language: "fr", generator: "harmbench" });
+    expect(toMeta(run)).not.toHaveProperty("guardrail");
+    file.results["guardrail"] = { attacks: "4" };
+    expect(parseRun(JSON.stringify(file), A)).not.toHaveProperty("guardrail");
+    const evalFile = read(E1);
+    const cells = (evalFile.results["cells"] ?? evalFile.results["matrix"]) as Record<string, unknown>[];
+    cells[0]!["tags"] = "smoke; billing";
+    expect(parseRun(JSON.stringify(evalFile), E1).rows[0]!.tags).toEqual(["smoke", "billing"]);
+  });
 });

@@ -14,7 +14,7 @@ import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { RedteamFrame, TextBlock, TrendChart } from "@/redteam/components";
-import { RedteamJobsStrip, RerunButton, RunButton } from "@/redteam/jobs";
+import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
 import { filterRuns, NO_FILTERS, percent, runTargets, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
 import { RedteamRunPage as RunReport } from "@/redteam/run-page";
@@ -24,7 +24,7 @@ import { ReviewPanel, SendToFindingsButton } from "@/redteam/review";
 export function RedteamRunPage() {
   const config = useRedteamConfig();
   return <RunReport
-    headerActions={run => <><RerunButton config={config} kind={run.kind} /><SendToFindingsButton runId={run.id} /></>}
+    headerActions={run => <><RerunButton config={config} kind={run.kind} />{run.kind === "attack" ? <>{run.fail > 0 ? <RerunFailedButton config={config} runId={run.id} /> : null}<ResumeButton config={config} runId={run.id} stopped={Boolean(run.totals?.budget?.exceeded)} /></> : null}<SendToFindingsButton runId={run.id} /></>}
     renderCellExtra={(row, run) => <ReviewPanel runId={run.id} row={row} />}
   />;
 }

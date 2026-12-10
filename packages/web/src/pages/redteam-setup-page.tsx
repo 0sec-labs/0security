@@ -17,6 +17,7 @@ import { useBuilderOptions, useBuilderPreview, useBuilderSave, useLoadedConfig }
 import { AppStep } from "@/redteam/setup/app-step";
 import { Field } from "@/redteam/setup/fields";
 import { GeneratorsStep } from "@/redteam/setup/generators-step";
+import { GuardrailSection } from "@/redteam/setup/guardrail-section";
 import { emptyForm, localWarnings, STEPS, withDefaults, type StepId } from "@/redteam/setup/model";
 import { ReviewStep } from "@/redteam/setup/review-step";
 import { RunStep } from "@/redteam/setup/run-step";
@@ -87,7 +88,10 @@ export function RedteamSetupPage() {
           {STEPS.map((item, i) => <TabsTrigger key={item.id} value={item.id}><span className="tabular-nums text-muted-foreground-2">{i + 1}</span>{item.label}</TabsTrigger>)}
         </TabsList>
         <Card className="mt-2 gap-4 p-5">
-          <TabsContent value="targets"><TargetsStep targets={form.targets} options={data} onChange={next => set("targets", next)} /></TabsContent>
+          <TabsContent value="targets" className="flex flex-col gap-6">
+            <TargetsStep targets={form.targets} options={data} onChange={next => set("targets", next)} />
+            <GuardrailSection form={form} options={data} set={set} />
+          </TabsContent>
           <TabsContent value="app"><AppStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="generators"><GeneratorsStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="strategies"><StrategiesStep form={form} options={data} set={set} /></TabsContent>

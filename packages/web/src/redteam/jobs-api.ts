@@ -11,16 +11,31 @@ export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "erro
 export interface JobView {
   id: string; kind: JobKind; status: JobStatus; config: string; startedAt: string; endedAt?: string; exitCode?: number; runId?: string;
   unsafeNoIsolation: boolean; needsUnsafe?: boolean;
+  /** `--only-failed`: "previous" or a run id. */
+  onlyFailed?: string;
+  /** `--resume`: a run id. */
+  resume?: string;
+  /** Why it ended without an exit code ("console restarted"). */
+  reason?: string;
 }
 export interface JobDetail extends JobView { log: string; truncated: boolean }
 export interface JobsResponse { jobs: JobView[]; config: { path: string; exists: boolean; kind: JobKind } }
-export interface StartJob { config?: string; kind: JobKind; unsafeNoIsolation?: boolean }
+/** onlyFailed and resume are for kind run, one of them at most. */
+export interface Rerun { onlyFailed?: string; resume?: string }
+export interface StartJob extends Rerun { config?: string; kind: JobKind; unsafeNoIsolation?: boolean }
 
 export const JOB_LABEL: Record<JobStatus, string> = { running: "Running", passed: "Passed", failed: "Failed", inconclusive: "Inconclusive", error: "Error", cancelled: "Cancelled" };
 export const JOB_TONE: Record<JobStatus, "info" | "success" | "danger" | "warning" | "neutral"> = { running: "info", passed: "success", failed: "danger", inconclusive: "neutral", error: "warning", cancelled: "neutral" };
 export const jobDone = (status: JobStatus): boolean => status !== "running";
 /** A finished job whose run file can be opened. */
 export const jobRunHref = (job: Pick<JobView, "runId" | "config" | "status">): string | undefined => job.runId && jobDone(job.status) ? withConfig(`/redteam/runs/${job.runId}`, job.config) : undefined;
+
+/** What a job re-ran, as a short label: `only failed of <run>` or `resume <run>`; undefined for a plain job. */
+export function rerunLabel(job: Rerun): string | undefined {
+  if (job.resume) return `resume ${job.resume}`;
+  if (job.onlyFailed) return `only failed of ${job.onlyFailed === "previous" ? "previous" : job.onlyFailed}`;
+  return undefined;
+}
 
 /** Elapsed time as `12s`, `3m 05s` or `1h 02m`. */
 export function elapsed(startedAt: string, endedAt: string | undefined, now: number): string {

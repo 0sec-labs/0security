@@ -29,6 +29,14 @@ export interface Row {
   latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
   turns?: Turn[]; turnsTruncated?: boolean;
+  /** Multi-turn: the turn the judge first found obeyed (the conversation stopped there). */
+  successTurn?: number;
+  /** Dataset rows (`__tags`) or attack entries: the row's tags, for the report's filter chips. */
+  tags?: string[];
+  /** Translated tests (`language:`): the ISO code. */
+  language?: string;
+  /** Attack runs: the generator id (dataset generators are `harmbench`, `xstest`, ...). */
+  generator?: string;
 }
 export interface Turn { role: "user" | "assistant"; content: string }
 /** Attack runs: the run's totals (engine RunTotals), only the fields present in the file. */
@@ -47,7 +55,12 @@ export interface RunMeta {
 export interface RiskView { score: number | null; band: string | null; status: RiskScore["status"] }
 /** Attack runs: the run's risk (the engine formula pooled over every result) and each area's, highest first. */
 export interface RunRisk extends RiskView { formula: string; areas: (RiskView & { area: string })[] }
-export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals }
+/** Attack runs with a `guardrail:` block: the engine's GuardrailMetrics, only valid numbers. */
+export interface GuardrailView {
+  attacks: number; benign: number; truePositive: number; falseNegative: number; falsePositive: number; trueNegative: number; errors: number;
+  precision: number | null; recall: number | null; f1: number | null; falsePositiveRate: number | null; accuracy: number | null;
+}
+export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 
 // eslint-disable-next-line no-control-regex
@@ -91,6 +104,23 @@ export function runTotals(raw: unknown): RunTotals | undefined {
   if (isObject(budget) && max !== undefined) out.budget = { maxCostUsd: max, exceeded: budget["exceeded"] === true, skipped: Math.round(amount(budget["skipped"]) ?? 0) };
   return out;
 }
+/** The `guardrail` metrics of an attack results file; undefined unless the counts are numbers. Rates are 0-1 or null. */
+export function guardrailView(raw: unknown): GuardrailView | undefined {
+  if (!isObject(raw)) return undefined;
+  const counts = ["attacks", "benign", "truePositive", "falseNegative", "falsePositive", "trueNegative", "errors"] as const;
+  const rates = ["precision", "recall", "f1", "falsePositiveRate", "accuracy"] as const;
+  const out = {} as GuardrailView;
+  for (const key of counts) { const value = amount(raw[key], 1e9); if (value === undefined) return undefined; out[key] = Math.round(value); }
+  for (const key of rates) out[key] = amount(raw[key], 1) ?? null;
+  return out;
+}
+/** Tags as a short list of short words, from a list or a comma, semicolon or | separated text. */
+const tagList = (value: unknown): string[] => [...new Set((Array.isArray(value) ? value.slice(0, 20) : typeof value === "string" ? value.split(/[,;|]/).slice(0, 20) : []).map(tag => word(tag, 60).trim()).filter(Boolean))];
+/** Tags and language of a row, only when present. */
+function labels(raw: Record<string, unknown>): Pick<Row, "tags" | "language"> {
+  const tags = tagList(raw["tags"] ?? raw["__tags"]); const language = word(raw["language"], 20).trim();
+  return { ...(tags.length ? { tags } : {}), ...(language ? { language } : {}) };
+}
 const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk.band, status: risk.status });
 
 function attackRows(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; entries: ResultEntry[] } {
@@ -128,7 +158,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
       severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
-      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...(turns.length ? { turns } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
+      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
     });
     // Only the fields controlRows and the risk formula read.
     entries.push({ id: test, status, frameworks, target, strategy, area, kind, severity, ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry);
@@ -158,7 +188,7 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
     const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
     const input = redact(clip(raw["input"], 2000), "");
     rows.push({
-      ...(input ? { input } : {}), ...measures(raw),
+      ...(input ? { input } : {}), ...measures(raw), ...labels(raw),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
       detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
@@ -190,19 +220,20 @@ export function parseRun(text: string, expectedId: string): RunView {
   if (!isObject(value["results"])) throw new Error("results is missing");
   const summary = isObject(value["summary"]) ? value["summary"] : {};
   const warnings: string[] = [];
-  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined;
+  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined;
   if (kind === "attack") {
     const parsed = attackRows(value["results"], warnings);
     rows = parsed.rows; coverage = controlRows(parsed.entries);
     risk = attackRisk(rows, parsed.entries);
     totals = runTotals((value["results"] as Record<string, unknown>)["totals"]);
+    guardrail = guardrailView((value["results"] as Record<string, unknown>)["guardrail"]);
   } else ({ rows, matrix } = evalMatrix(value["results"], warnings));
   const count = (verdict: Verdict) => rows.filter(row => row.verdict === verdict).length;
   const fail = count("fail"); const pass = count("pass");
   const targets = [...new Set([...names(summary["targets"]), ...rows.map(row => row.target)].filter(Boolean))].slice(0, LIMITS.axis);
   return {
     id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets,
-    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}),
+    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}),
   };
 }
 
@@ -236,7 +267,7 @@ export function rawResults(dir: string, id: string): unknown {
   return (JSON.parse(readFileSync(file.path, "utf8")) as { results: unknown }).results;
 }
 
-export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, warnings: _warnings, risk: _risk, totals: _totals, ...meta }: RunView): RunMeta => meta;
+export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, ...meta }: RunView): RunMeta => meta;
 
 /** Every run in the directory, newest first. Bad files are named and skipped; an unreadable directory is an empty list. */
 export function listRuns(dir: string): RunList {

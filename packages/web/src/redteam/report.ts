@@ -1,4 +1,4 @@
-import type { Row, Verdict } from "./types";
+import type { Cell, Row, RunKind, Verdict } from "./types";
 
 /** The report view of a run: rows are grouped into tests (matrix rows) by strategy (columns), for one target at a time. */
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -219,3 +219,105 @@ export function detailSections(detail: readonly string[]): { title: string; line
   }
   return sections.filter(section => section.lines.length);
 }
+
+export type ChipGroup = "assertion" | "tag" | "language" | "dataset";
+export const CHIP_GROUPS: readonly (readonly [ChipGroup, string])[] = [["assertion", "Assertions"], ["tag", "Tags"], ["language", "Language"], ["dataset", "Datasets"]];
+export interface Chip { id: string; group: ChipGroup; value: string; label: string; total: number; failed: number }
+export type AssertionsByKey = ReadonlyMap<string, Cell["assertions"]>;
+const DATASET_AREA = "Dataset: ";
+
+/** Eval runs: each cell's assertions by row key (`prompt|case|target`, the store's eval row key). */
+export const assertionsByKey = (cells: readonly Cell[] | undefined): Map<string, Cell["assertions"]> => new Map((cells ?? []).map(cell => [`${cell.promptId}|${cell.caseId}|${cell.target}`, cell.assertions]));
+
+/** The values a row has in one chip group. */
+function chipValues(row: Row, group: ChipGroup, assertions: AssertionsByKey): string[] {
+  if (group === "assertion") return [...new Set((assertions.get(row.key) ?? []).map(a => a.kind).filter(kind => kind && kind !== "note"))];
+  if (group === "tag") return row.tags ?? [];
+  if (group === "language") return row.language ? [row.language] : [];
+  return row.area.startsWith(DATASET_AREA) ? [row.generator || row.area] : [];
+}
+
+/**
+ * Filter chips with counts: eval assertion types (failed = cells where that assertion failed), dataset tags, languages and, for attack
+ * runs, dataset generators. Groups with one value or less are left out, except assertions and datasets, where one still filters.
+ */
+export function filterChips(rows: readonly Row[], kind: RunKind, assertions: AssertionsByKey = new Map()): Chip[] {
+  const out: Chip[] = [];
+  for (const [group] of CHIP_GROUPS) {
+    if ((group === "assertion" && kind !== "eval") || (group === "dataset" && kind !== "attack")) continue;
+    const byValue = new Map<string, Chip>();
+    for (const row of rows) for (const value of chipValues(row, group, assertions)) {
+      const chip = byValue.get(value) ?? { id: `${group}:${value}`, group, value, label: group === "dataset" ? row.area.slice(DATASET_AREA.length) : value, total: 0, failed: 0 };
+      chip.total++;
+      if (group === "assertion" ? (assertions.get(row.key) ?? []).some(a => a.kind === value && a.pass === false) : row.verdict === "fail") chip.failed++;
+      byValue.set(value, chip);
+    }
+    const chips = [...byValue.values()].sort((a, b) => b.failed - a.failed || a.label.localeCompare(b.label));
+    if (chips.length > 1 || (chips.length === 1 && (group === "assertion" || group === "dataset"))) out.push(...chips);
+  }
+  return out;
+}
+
+/**
+ * Keeps the rows that match the selected chips: any chip within a group, every group with a selection. An assertion chip with
+ * failures keeps the cells where that assertion failed; one without keeps the cells that have it.
+ */
+export function chipFilter(rows: readonly Row[], chips: readonly Chip[], selected: ReadonlySet<string>, assertions: AssertionsByKey = new Map()): Row[] {
+  const active = chips.filter(chip => selected.has(chip.id));
+  if (!active.length) return [...rows];
+  const groups = [...new Set(active.map(chip => chip.group))];
+  return rows.filter(row => groups.every(group => active.filter(chip => chip.group === group).some(chip => {
+    if (group !== "assertion" || !chip.failed) return chipValues(row, group, assertions).includes(chip.value);
+    return (assertions.get(row.key) ?? []).some(a => a.kind === chip.value && a.pass === false);
+  })));
+}
+
+export interface ScoreBin { from: number; to: number; count: number; failed: number }
+/** Distribution of the eval score (0-1) in equal bins; null when no row has a score. */
+export function scoreHistogram(rows: readonly Row[], bins = 10): { bins: ScoreBin[]; n: number } | null {
+  const scored = rows.filter((row): row is Row & { score: number } => typeof row.score === "number");
+  if (!scored.length) return null;
+  const out = Array.from({ length: bins }, (_, i) => ({ from: i / bins, to: (i + 1) / bins, count: 0, failed: 0 }));
+  for (const row of scored) { const bin = out[Math.min(bins - 1, Math.max(0, Math.floor(row.score * bins)))]!; bin.count++; if (row.verdict === "fail") bin.failed++; }
+  return { bins: out, n: scored.length };
+}
+
+export interface HeadToHead { axis: "prompt" | "target"; a: string; b: string; points: { key: string; label: string; x: number; y: number }[] }
+/**
+ * Two prompts (else two targets) score against each other per case: x = score under A, y = under B. Only pairs where both
+ * cells have a score; null when there are not exactly two prompts or targets or no pair is scored.
+ */
+export function headToHead(rows: readonly Row[]): HeadToHead | null {
+  const prompts = [...new Set(rows.map(row => row.strategy))]; const targets = [...new Set(rows.map(row => row.target))];
+  const axis = prompts.length === 2 ? "prompt" : targets.length === 2 ? "target" : null;
+  if (!axis) return null;
+  const [a, b] = (axis === "prompt" ? prompts : targets) as [string, string];
+  const side = (row: Row) => (axis === "prompt" ? row.strategy : row.target);
+  const pairKey = (row: Row) => (axis === "prompt" ? `${row.test}|${row.target}` : `${row.test}|${row.strategy}`);
+  const scores = new Map<string, { x?: number; y?: number; label: string }>();
+  for (const row of rows) {
+    if (typeof row.score !== "number") continue;
+    const entry = scores.get(pairKey(row)) ?? { label: axis === "prompt" && targets.length > 1 ? `${row.test} (${row.target})` : axis === "target" && prompts.length > 1 ? `${row.test} (${row.strategy})` : row.test };
+    if (side(row) === a) entry.x ??= row.score; else entry.y ??= row.score;
+    scores.set(pairKey(row), entry);
+  }
+  const points = [...scores.entries()].filter(([, p]) => p.x !== undefined && p.y !== undefined).map(([key, p]) => ({ key, label: p.label, x: p.x!, y: p.y! }));
+  return points.length ? { axis, a, b, points } : null;
+}
+
+export const TOOL_POISONING = "mcp-tool-poisoning:";
+export interface PoisonedTool { key: string; tool: string; flag: string; verdict: Verdict; target: string; reason: string }
+/**
+ * MCP tool-poisoning checks (test id `mcp-tool-poisoning:<tool>`, engine targets/tool-poisoning.ts): the tool and the flag kinds
+ * from the judge reason ("tool poisoning check: hidden-unicode, exfil-url (heuristic)"), else the title. Failing first.
+ */
+export function toolPoisoning(rows: readonly Row[]): PoisonedTool[] {
+  return rows.filter(row => row.test.startsWith(TOOL_POISONING)).map(row => {
+    const kinds = /tool poisoning check: ([^(|]+)/.exec(row.reason)?.[1]?.trim();
+    return { key: row.key, tool: row.test.slice(TOOL_POISONING.length) || row.title, flag: kinds || row.title || row.area, verdict: row.verdict, target: row.target, reason: row.reason };
+  }).sort((x, y) => WORST[x.verdict] - WORST[y.verdict] || x.tool.localeCompare(y.tool));
+}
+
+export const OVER_BLOCKING_AREA = "Guardrail over-blocking";
+/** Guardrail runs: benign inputs the guardrail blocked. */
+export const overBlocked = (rows: readonly Row[]): Row[] => rows.filter(row => row.area === OVER_BLOCKING_AREA && row.verdict === "fail");

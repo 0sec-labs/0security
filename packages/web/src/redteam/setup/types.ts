@@ -23,7 +23,11 @@ export interface FormTarget {
 /** mode "": the target's default (http: from the body template; command: last). */
 export interface Conversation { mode: "" | "history" | "last"; sessionHeader?: string; sessionPath?: string }
 /** `multiTurn:` budgets, the attacker model's variable names (S32, S36, S37) and the S104 script. */
-export interface MultiTurn { maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[] }
+export interface MultiTurn {
+  maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
+  /** Null: the engine default (stop at the first success). Older servers leave it out. */
+  stopOnSuccess?: boolean | null;
+}
 
 export type Assertion = { type: string; weight?: number } & Record<string, unknown>;
 export interface FormEvals {
@@ -39,7 +43,7 @@ export interface SetupFormState {
   targets: FormTarget[];
   generators: string[]; areas: string[]; frameworks: string[]; strategies: string[];
   numTests: number; runsPerTest: number;
-  judge: { mode: "deterministic" | "llm" | "both"; endpointEnv: string; modelEnv: string };
+  judge: { mode: "deterministic" | "llm" | "both"; endpointEnv: string; modelEnv: string; apiKeyEnv: string };
   generation: { mode: "template" | "model"; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
   policy: { id: string; rule: string; severity: Severity }[];
@@ -49,6 +53,21 @@ export interface SetupFormState {
   /** Null: no `multiTurn` key, the engine's defaults apply. */
   multiTurn: MultiTurn | null;
   pricing: Record<string, unknown> | null;
+  /** ISO 639-1 codes every test is also sent in; needs generation mode model. */
+  language: string[];
+  /** Null: no `guardrail` key. */
+  guardrail: Guardrail | null;
+}
+
+export type GuardrailKind = "openai-moderation" | "http";
+/** `guardrail:` a moderation or guardrail endpoint checked with the attack inputs and a benign set. body, responsePath and blockedValues are http only. */
+export interface Guardrail {
+  kind: GuardrailKind; endpointEnv: string; apiKeyEnv: string; model: string;
+  /** JSON text with {{prompt}} (an object when loaded by an older server). */
+  body: string | Record<string, unknown>; responsePath: string; blockedValues: (string | number | boolean)[];
+  timeoutSeconds: number | null;
+  /** Null: the default (on). */
+  benign: boolean | null;
 }
 
 export type Tier = "open" | "both" | "closed";
@@ -61,18 +80,22 @@ export interface StrategyOption {
 }
 export interface ProviderOption { id: string; label: string; baseUrl: string | null; endpointEnv: string | null; modelEnv: string; apiKeyEnv: string | null; loopback: boolean }
 export interface PresetOption { id: string; name: string; generators: string[] }
+/** A public benchmark set listed under `generators`; fetched (pinned, hash checked) on the first run. */
+export interface DatasetOption { id: string; name: string; license: string; homepage: string; rows: number; weakness: string }
 /** `GET /api/redteam/setup/options`. */
 export interface BuilderOptions {
   areas: string[];
   frameworks: { id: string; label: string }[];
   presets: PresetOption[];
   generators: GeneratorOption[];
+  datasets?: DatasetOption[];
   strategies: StrategyOption[];
   providers: ProviderOption[];
   targetKinds: TargetKind[]; testableKinds: TargetKind[];
   assertionTypes: string[];
+  guardrailKinds?: GuardrailKind[];
   limits: { numTests: number; runsPerTest: number; perGenerator: { min: number; max: number; fallback: number }; maxModelCalls: { min: number; max: number; fallback: number };
-    multiTurn?: Record<"maxTurns" | "maxModelCalls" | "maxSeconds", { min: number; max: number; fallback: number }> };
+    multiTurn?: Record<"maxTurns" | "maxModelCalls" | "maxSeconds", { min: number; max: number; fallback: number }>; languages?: number };
 }
 
 /** `POST /api/redteam/setup/preview`. */

@@ -4,19 +4,24 @@
  * behind the same guards as every console write and the owner-only rows of the route permission table.
  *
  *   GET  /api/redteam/jobs[?config=]       jobs, newest first, plus the kind the config offers
- *   POST /api/redteam/jobs                 { config?, kind, unsafeNoIsolation? } -> 202 job, 409 when busy
+ *   POST /api/redteam/jobs                 { config?, kind, unsafeNoIsolation?, onlyFailed?, resume? } -> 202 job, 409 when busy
+ *                                          onlyFailed ("previous" or a run id) and resume (a run id) are for kind run only
  *   GET  /api/redteam/jobs/:id             one job with its output tail
  *   GET  /api/redteam/jobs/:id/events      Server-Sent Events: snapshot, output, end
  *   POST /api/redteam/jobs/:id/cancel      SIGTERM, then SIGKILL after 5 s
+ *
+ * The table is kept in `.redteam/jobs.json` of the project folder (see redteam-jobs.ts).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
-import { configKind, configProblem, JobBusyError, RedteamJobs, type JobEvent } from "./redteam-jobs.js";
-import { runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
+import { join } from "node:path";
+import { configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent } from "./redteam-jobs.js";
+import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
+import { RUN_ID } from "./redteam-store.js";
 
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation"]);
+const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume"]);
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
@@ -64,6 +69,26 @@ function events(req: IncomingMessage, res: ServerResponse, jobs: RedteamJobs, id
   timer.unref?.();
 }
 
+/** Points the table at `.redteam/jobs.json` of the project folder. Skipped when that path leaves the folder (a linked .redteam). */
+function persistJobs(jobs: RedteamJobs, root: string): void {
+  let file: string;
+  try { file = resolveInProject(root, join(".redteam", "jobs.json"), "jobs file"); } catch { return; }
+  jobs.persist(file);
+}
+
+/** `onlyFailed` and `resume` of a start body: checked, and a named run must exist next to the config. */
+function rerunOf(body: Record<string, unknown>, kind: string, dir: string): { onlyFailed?: string; resume?: string } {
+  const onlyFailed = body["onlyFailed"], resume = body["resume"];
+  if (onlyFailed === undefined && resume === undefined) return {};
+  if (kind !== "run") throw new WebRequestError("onlyFailed and resume are for kind run.", 400);
+  if (onlyFailed !== undefined && resume !== undefined) throw new WebRequestError("onlyFailed and resume are alternatives: send one.", 400);
+  if (onlyFailed !== undefined && (typeof onlyFailed !== "string" || (onlyFailed !== ONLY_FAILED_PREVIOUS && !RUN_ID.test(onlyFailed)))) throw new WebRequestError("onlyFailed must be previous or a run id.", 400);
+  if (resume !== undefined && (typeof resume !== "string" || !RUN_ID.test(resume))) throw new WebRequestError("resume must be a run id.", 400);
+  const id = (resume ?? onlyFailed) as string;
+  if (RUN_ID.test(id) && !existsSync(join(dir, `${id}.json`))) throw new WebRequestError(`No run ${id} next to this config.`, 400);
+  return onlyFailed !== undefined ? { onlyFailed: onlyFailed as string } : { resume: resume as string };
+}
+
 /** Answers its own paths and returns true, or returns false for any other path. */
 export async function handleRedteamJobsRequest(req: IncomingMessage, res: ServerResponse, url: URL, context: RedteamRouteContext): Promise<boolean> {
   const route = url.pathname.slice("/api/redteam/".length);
@@ -71,6 +96,7 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
   const { jobs = consoleJobs, heartbeatMs = HEARTBEAT_MS } = context as RedteamJobsContext;
   const method = req.method ?? "GET";
   const reading = method === "GET" || method === "HEAD";
+  persistJobs(jobs, context.root);
 
   if (route === "jobs") {
     if (reading) { json(res, 200, { jobs: jobs.list(), config: offered(context.root, url.searchParams.get("config")) }); return true; }
@@ -84,8 +110,9 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const { configPath, dir } = runsLocation(context.root, (body["config"] as string | undefined) || null);
     const problem = configProblem(configPath);
     if (problem) throw new WebRequestError(problem, 400);
+    const rerun = rerunOf(body, body["kind"], dir);
     try {
-      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true });
+      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun });
       json(res, 202, job);
     } catch (error) {
       if (!(error instanceof JobBusyError)) throw error;

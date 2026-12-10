@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, parseSse, type JobStatus } from "./jobs-api";
+import { elapsed, JOB_LABEL, JOB_TONE, jobDone, jobRunHref, parseSse, rerunLabel, type JobStatus } from "./jobs-api";
 
 describe("job helpers", () => {
   it("labels every status and links only a finished job with a run", () => {
@@ -23,5 +23,12 @@ describe("job helpers", () => {
     const { frames, rest } = parseSse(': ping\n\nevent: output\ndata: {"lines":["a"]}\n\nevent: end\ndata: {"st');
     expect(frames).toEqual([{ event: "output", data: '{"lines":["a"]}' }]);
     expect(rest).toBe('event: end\ndata: {"st');
+  });
+
+  it("labels re-runs of failed tests and resumed runs", () => {
+    expect(rerunLabel({})).toBeUndefined();
+    expect(rerunLabel({ onlyFailed: "previous" })).toBe("only failed of previous");
+    expect(rerunLabel({ onlyFailed: "20261201T000000Z-aaaaaaaa" })).toBe("only failed of 20261201T000000Z-aaaaaaaa");
+    expect(rerunLabel({ resume: "20261201T000000Z-aaaaaaaa" })).toBe("resume 20261201T000000Z-aaaaaaaa");
   });
 });

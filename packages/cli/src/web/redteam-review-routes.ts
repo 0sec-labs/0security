@@ -10,7 +10,7 @@ import { resolveOsecDbPath } from "@0/engine/storage";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { loadRun, rawResults, RUN_ID } from "./redteam-store.js";
-import { addComment, applyPatch, authorName, checkKey, checkPatch, findingsSarif, loadReviews, ReviewFileError, ReviewInputError, REVIEW_LIMITS, saveReviews, selectForFindings } from "./redteam-reviews.js";
+import { addComment, applyPatch, authorName, checkKey, checkPatch, findingsSarif, importFindings, loadReviews, ReviewFileError, ReviewInputError, REVIEW_LIMITS, saveReviews, selectForFindings } from "./redteam-reviews.js";
 
 const MAX_BODY = 16 * 1024;
 const MAX_FINDINGS_BODY = 512 * 1024;
@@ -52,10 +52,15 @@ export async function handleRedteamReviewRequest(req: IncomingMessage, res: Serv
       }
       const file = loadReviews(dir, runId);
       const { rows, skipped } = selectForFindings(run, file, keys);
-      if (!rows.length) { json(res, 400, { error: "No failing results to send.", skipped }); return true; }
+      if (!rows.length) {
+        // Everything asked for is already in Findings: answer like a repeated import instead of an error.
+        const sent = skipped.filter(item => item.reason === "already in Findings");
+        const previous = sent.length ? file.reviews[sent.at(-1)!.key]?.finding?.scanId : undefined;
+        if (previous) { json(res, 200, { scanId: previous, findings: 0, alreadyImported: true, sent: [], skipped }); return true; }
+        json(res, 400, { error: "No failing results to send.", skipped }); return true;
+      }
       const sarif = await findingsSarif(run, rawResults(runsDir, runId), file, rows);
-      const { importSarif } = await import("../report-import.js");
-      const imported = importSarif({ sarifJson: sarif, dbPath: resolveOsecDbPath(context.dbPath), tool: "0 redteam", sourceFile: `redteam-${runId}.json` });
+      const imported = await importFindings(sarif, resolveOsecDbPath(context.dbPath), runId, rows.map(row => row.key));
       const at = new Date();
       for (const row of rows) {
         const review = file.reviews[row.key];

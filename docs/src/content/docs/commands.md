@@ -1527,7 +1527,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp).
 
 #### redteam honeypot
 
@@ -1847,6 +1847,22 @@ Opens **Red team** in the web console to browse saved red-team runs: history wit
 | `--dir <runsDir>` | — | A .redteam/runs folder to show (the same as --config with the redteam.yaml beside it) |
 | `--open` | — | Open the page in your default browser (the default) |
 | `--no-open` | — | Print the console address without opening a browser |
+
+#### redteam mcp
+
+```text
+0security redteam mcp [options]
+```
+
+Serves the red-team tools to a coding agent (Claude Code, Codex, Cursor) as an MCP server over stdio: `list_generators`, `list_strategies`, `validate_config`, `plan`, `run`, `get_job`, `cancel_job`, `list_runs`, `get_run`, `compare` and `report`. Every config and run must be inside the working folder. `run` starts `redteam run` or `redteam evals` as a child process and needs `unsafeNoIsolation: true` from the agent for anything that executes on this machine. The server makes no network call of its own. See [Red teaming from a coding agent](/redteam-mcp/).
+
+```bash
+claude mcp add 0-redteam -- 0security redteam mcp
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--root <dir>` | — | The working folder; every config and run the tools touch must be inside it (default: the current directory) |
 
 #### redteam run
 
