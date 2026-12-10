@@ -1020,3 +1020,5 @@ Bun 1.3.14 cross-compiled Linux x64 baseline and Windows x64 binaries from `74f0
 At `92f708851`, the native macOS ARM64 executable passed all nine standalone provider smoke cases, including the two Azure configuration refusals. The Linux ARM64 executable compiled successfully. Its smoke container had not started at the time of this check while the container backend was still handling the previous x64 crash.
 
 The Linux ARM64 container subsequently started and passed all nine standalone provider smoke cases with external networking disabled.
+
+The same macOS ARM64 standalone binary passed native worker bootstrap and process-exit checks, writable worker storage, and approved reads and edits after checkpoint restoration. The worker issued six loopback provider requests. The extension, dashboard onboarding and restart, folder access, and scan auto-start smokes also passed. The extension runner skips its terminal prompt case on Darwin.
