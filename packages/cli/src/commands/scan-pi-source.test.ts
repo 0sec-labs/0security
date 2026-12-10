@@ -282,7 +282,9 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports an unsupported deleted file without credentials through the packaged CLI", async () => {
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([
+  ["asset.unknown", "fixture\n"], ["settings.yaml", "displayName: Fixture\n"], ["blank.ts", "  \n"],
+])("reports an uncitable deletion (%s) without credentials through the packaged CLI", async (path, content) => {
   const root = await mkdtemp(join(tmpdir(), "pi-unsupported-deletion-"));
   try {
     const repo = join(root, "repo");
@@ -293,17 +295,17 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports an unsupported del
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c",
       "user.email=fixture@example.invalid", ...args], { cwd: repo, env });
     git("init", "-q", "--template=");
-    await writeFile(join(repo, "asset.unknown"), "fixture\n");
+    await writeFile(join(repo, path), content);
     git("add", ".");
     git("commit", "-qm", "base");
-    git("rm", "asset.unknown");
+    git("rm", path);
     git("commit", "-qm", "delete");
 
     const { stdout } = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan",
       repo, "--skill", "pr-diff-review", "--diff", "HEAD^", "--prepass", "off", "--batches", "off",
       "--allow-partial", "--format", "json", "--db-path", join(root, "scan.sqlite")], { env });
     expect(JSON.parse(stdout)).toMatchObject({ status: "partial", tokens: 0, costUsd: 0,
-      fileCoverage: { inScope: 1, opened: 0, unopened: ["asset.unknown"], unopenedCount: 1 } });
+      fileCoverage: { inScope: 1, opened: 0, unopened: [path], unopenedCount: 1 } });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

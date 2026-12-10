@@ -23,7 +23,7 @@ export function emptyPinnedPrCoverage(paths: readonly string[]) {
   };
 }
 
-export function isReviewableDeletedPrPath(path: string): boolean {
+function isReviewableDeletedPrPath(path: string): boolean {
   // A removed path cannot use head-side inventory. Apply source and directory exclusions here.
   return isGitHubWorkflowPath(path) || ((isInventorySourceFile(basename(path)) || isIaCYamlPath(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
     && path.split("/").every(part => part && !part.startsWith(".") && !/^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)));
