@@ -278,7 +278,7 @@ export function applyBusinessContext<T extends Finding>(outcome: ScanOutcome, fi
 }
 
 /** The stored findings as every output of this scan sees them: reported paths, tags, known set, scope and business context; not yet ordered. */
-function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
+export function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
   const known = markKnown(outcome, applySuppressionsOf(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads))));
   return { shaped: applyBusinessContext(outcome, known.findings), known };
 }

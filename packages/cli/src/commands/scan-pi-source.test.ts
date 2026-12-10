@@ -311,7 +311,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([
   }
 }, 20_000);
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "multipass recovery", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
     "systemd socket": {
@@ -481,9 +481,12 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       expect(requests).toHaveLength(0);
       return;
     }
+    const multipass = scenario === "multipass recovery";
+    const dbPath = join(repo, "fixture.sqlite");
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
-      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked ? "json" : "sarif",
-      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked || multipass ? "json" : "sarif",
+      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", dbPath,
+      ...(multipass ? ["--passes", "2"] : [])],
     { cwd: repo, timeout: 30_000, env: providerEnv })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     if (blocked) {
@@ -499,6 +502,27 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     }
     expect(run.code, run.stderr).toBe(1);
     expect(run.stderr).toContain("--triage applies to batched scans");
+    if (multipass) {
+      const original = JSON.parse(run.stdout);
+      expect(original).toMatchObject({
+        status: "complete", passes: { requested: 2, completed: 2, failed: 0 },
+        sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+        threadIds: [expect.any(String), expect.any(String)], findings: [expect.objectContaining({ foundInPasses: 2 })],
+      });
+      expect(original.costUsd).toBeGreaterThan(0);
+      expect(requests).toHaveLength(2);
+      const resumed = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!,
+        ["scan", repo, "--resume", "latest", "--format", "json", "--db-path", dbPath],
+        { cwd: repo, timeout: 30_000, env: { ...providerEnv, OPENAI_API_KEY: "" } });
+      expect(JSON.parse(resumed.stdout)).toMatchObject({
+        status: "complete", costUsd: 0, spentUsd: original.costUsd, tokens: 0, threadIds: original.threadIds,
+        passes: original.passes, sourceReview: original.sourceReview, findings: original.findings,
+      });
+      expect(requests).toHaveLength(2);
+      expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
+      return;
+    }
+
     expect(requests, run.stderr + run.stdout.slice(0, 1800)).toHaveLength(1);
     const body = JSON.parse(requests[0]!);
     expect(body.tools ?? []).toEqual([]);

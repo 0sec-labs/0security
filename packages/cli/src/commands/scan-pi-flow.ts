@@ -14,7 +14,7 @@ import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision, wor
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { emptyPinnedPrCoverage, includeDeletedPrFiles, pinPrDiff, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
-import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
+import { emptyStoredReport, mergePasses, shapeFindings, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
@@ -203,7 +203,7 @@ export async function tryPiSourceReview(input: {
       const ledger = new CoverageLedger(options.dbPath);
       try {
         ledger.saveStandalonePiGroup(outcome.threadId, groupScanIds, {
-          report, threadIds: outcomes.map(pass => pass.threadId), passes: { requested: passes, completed, failed: passes - completed },
+          report, jsonFindings: shapeFindings(outcome, merged).shaped, threadIds: outcomes.map(pass => pass.threadId), passes: { requested: passes, completed, failed: passes - completed },
           model: outcome.usage!.model, spentUsd: outcome.usage!.spentUsd, timedOut: outcome.timedOut === true,
         });
       } finally { ledger.close(); }
@@ -421,7 +421,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
         usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
           spentUsd, model, threads: { total: 0, unmeasured: 0 }, batches: { total: passes.requested, reviewed: passes.completed } },
       };
-      return { outcome, merged: report.findings, report };
+      return { outcome, merged: saved.group.jsonFindings ?? report.findings, report };
     }
     if (!scan || !isStandalonePiReviewKey(scan.attachedSelectionKey)) return;
     if (scan.folder !== resolved.folder) throw new UsageError(`Scan ${scan.id} belongs to a different checkout.`);

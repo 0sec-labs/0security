@@ -146,6 +146,7 @@ function unitFromRow(row: Row): LedgerUnit {
 
 export interface StandalonePiGroup {
   report: ScanReport;
+  jsonFindings?: ScanReport["findings"];
   threadIds: string[];
   passes: { requested: number; completed: number; failed: number };
   model: string;
