@@ -142,6 +142,30 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
       { path: "app.ts", addedLines: [], baseLines: [[1, 2]] },
       { path: "archive.ts", addedLines: [[1, 2]] },
     ]);
+
+    const metadataBase = git("rev-parse", "HEAD");
+    writeFileSync(join(folder, "other.yaml"), "displayName: Fixture\n");
+    git("add", "other.yaml");
+    git("commit", "-qm", "add unsupported metadata");
+    const partialHead = git("rev-parse", "HEAD");
+    const prArgs = ["--skill", "pr-diff-review", "--diff"];
+    expect(await captureWorkbenchSource(folder, [...prArgs, head])).toBeUndefined();
+    const partial = await captureWorkbenchSource(folder, [...prArgs, head, "--allow-partial"]);
+    expect(partial).toMatchObject({ head: partialHead, diff: { base: head, omittedPaths: ["other.yaml"] } });
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "archive.ts" ? content : JSON.stringify(partial));
+    expect(workbenchSourceRevision("/workspace", head)).toMatchObject({
+      paths: ["app.ts", "archive.ts"], deletedPaths: ["app.ts"], omittedPaths: ["other.yaml"],
+    });
+    const partialSource = readWorkbenchSource("/workspace", ["app.ts", "archive.ts"], head);
+    expect(readWorkbenchPrDiff("/workspace", partialSource!, head)?.omittedPaths).toEqual(["other.yaml"]);
+    expect(readWorkbenchSource("/workspace", ["other.yaml"], head, true)).toBeUndefined();
+
+    const empty = await captureWorkbenchSource(folder, [...prArgs, metadataBase, "--allow-partial"]);
+    vi.mocked(readFolderFile).mockReturnValue(JSON.stringify(empty));
+    expect(workbenchDiffPaths("/workspace", metadataBase)).toEqual([]);
+    expect(workbenchEmptyPrRevision("/workspace", metadataBase)).toEqual({
+      head: partialHead, base: metadataBase, partialPr: true, omittedPaths: ["other.yaml"],
+    });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -160,7 +184,7 @@ it("pins named proxy and build configuration for advisory verification", async (
     writeFileSync(join(folder, "apache2.conf"), Buffer.from([0, 1, 2]));
     git("add", ".");
     git("commit", "-qm", "configuration");
-    expect(await captureWorkbenchSource(folder)).toBeUndefined();
+    expect((await captureWorkbenchSource(folder))?.files.map(file => file.path)).toEqual(["httpd.conf", "pom.xml"]);
     const manifest = await captureWorkbenchSource(folder, [], { sourceVerification: true });
     expect(manifest?.files.map(file => file.path)).toEqual(["httpd.conf", "pom.xml"]);
     vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);

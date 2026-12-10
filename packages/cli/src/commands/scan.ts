@@ -984,10 +984,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       emptyBatch ?? await selectBatchSource();
     const sourceHead = emptyMirroredPr?.head ?? batchSourceHead;
     const localDeletions = preferPinnedBatches ? localDiff?.deletedPaths : undefined;
-    const omittedPrPaths = preferPinnedBatches ? localDiff?.omittedPaths : undefined;
+    const omittedPrPaths = preferPinnedBatches ? workbenchSource?.omittedPaths ?? localDiff?.omittedPaths : undefined;
     const omitted = new Set(omittedPrPaths);
     const batchScope = localDeletions?.length || omitted.size
-      ? [...scope!.filter(path => !omitted.has(path)), ...localDeletions ?? []] : scope;
+      ? [...scope!.filter(path => !omitted.has(path)), ...(localDeletions ?? [])] : scope;
     const manifestHead = workbenchSource?.head ?? (localDeletions?.length ? localDiff?.head : undefined);
     const batchSettingsKey = () => pinnedBatchSettings(steering, options, batchScope, Boolean(workbenchSource), worktreeBatch, known, omittedPrPaths);
     batched = await planBatchedScan({

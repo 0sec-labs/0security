@@ -16,6 +16,8 @@ const manifestSchema = z.object({
   head: sha,
   diff: z.object({ ref: z.string().min(1).max(256), base: sha,
     partialPr: z.literal(true).optional(),
+    omittedPaths: z.array(z.string().min(1).max(1024).refine(path => !/[\\\x00-\x1f\x7f]/.test(path)
+      && path.split("/").every(part => part && part !== "." && part !== ".."))).min(1).max(MAX_MANIFEST_FILES).optional(),
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
       addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])),
       deletionAnchors: z.array(z.number().int().positive()).min(1).optional(),
@@ -28,7 +30,15 @@ const manifestSchema = z.object({
     const deletions = new Set(manifest.diff?.prFiles?.filter(file => file.baseLines).map(file => file.path));
     return manifest.files.every(file => file.deletedSource === undefined ? !deletions.has(file.path)
       : deletions.delete(file.path) && file.bytes === Buffer.byteLength(file.deletedSource)) && !deletions.size;
-  }).refine(manifest => !manifest.diff?.partialPr || (manifest.files.length === 0 && manifest.diff.prFiles === undefined));
+  }).refine(manifest => !manifest.diff?.partialPr || (manifest.files.length === 0 && manifest.diff.prFiles === undefined))
+  .refine(manifest => {
+    const omitted = manifest.diff?.omittedPaths;
+    if (!omitted) return true;
+    const paths = new Set(omitted);
+    return paths.size === omitted.length && manifest.files.length + paths.size <= MAX_MANIFEST_FILES
+      && (manifest.diff?.partialPr || Boolean(manifest.diff?.prFiles?.length))
+      && manifest.files.every(file => !paths.has(file.path));
+  });
 export const validateWorkbenchSource = (value: unknown) => manifestSchema.parse(value);
 export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
 
@@ -47,16 +57,24 @@ export async function captureWorkbenchSource(
   const skill = option("--skill") ?? "scan";
   if (!["scan", "review", "policy-check", "pr-diff-review"].includes(skill)) return;
   const pr = skill === "pr-diff-review";
+  const allowPartial = pr && flags.includes("--allow-partial");
   const diff = ref ? await resolvePinnedSourceDiff(folder, ref, { allChanges: pr }) : undefined;
   if (ref && !diff) return;
   if (diff && ref && !diff.paths.length) return { head: diff.head, diff: { ref, base: diff.base }, files: [] };
   const paths = reviewScopeFiles(folder, diff?.paths);
   const head = diff?.head ?? await cleanPinnedHead(folder);
-  if (!head) return;
+  if (!head || (diff?.paths.length ?? paths.length) > MAX_MANIFEST_FILES) return;
   const includeDeletions = pr && !option("--matchers") && !flags.includes("--repo-matchers");
   const deleted = diff && includeDeletions && paths.length !== diff.paths.length
-    ? await includeDeletedPrFiles(folder, diff.base, { head, base: diff.base, files: [] }) : undefined;
-  if (diff && paths.length + (deleted?.files.length ?? 0) !== diff.paths.length) {
+    ? await includeDeletedPrFiles(folder, diff.base, { head, base: diff.base, files: [] }, false, { allowPartial }) : undefined;
+  const selected = new Set([...paths, ...(deleted?.files.map(file => file.path) ?? [])]);
+  const omittedPaths = allowPartial ? diff?.paths.filter(path => !selected.has(path)) : undefined;
+  if (omittedPaths?.length && !selected.size && diff && ref) {
+    const empty = manifestSchema.safeParse({ head, diff: { ref, base: diff.base, partialPr: true, omittedPaths }, files: [] });
+    if (empty.success && Buffer.byteLength(JSON.stringify(empty.data)) <= MAX_MANIFEST_BYTES) return empty.data;
+    return;
+  }
+  if (!allowPartial && diff && paths.length + (deleted?.files.length ?? 0) !== diff.paths.length) {
     if (pr && ref && !paths.length) {
       const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true });
       if (removed?.head === diff.head && removed.base === diff.base && removed.paths.length === diff.paths.length) {
@@ -65,7 +83,7 @@ export async function captureWorkbenchSource(
     }
     return;
   }
-  if ((!paths.length && !deleted?.files.length && !options.sourceVerification) || (diff?.paths.length ?? paths.length) > MAX_MANIFEST_FILES) return;
+  if (!selected.size && !options.sourceVerification) return;
   const sizes = await pinnedCommitFileSizes(folder, head, new Set(paths)).catch(() => undefined);
   if (sizes?.size !== paths.length) return;
   const groups: string[][] = [];
@@ -97,7 +115,7 @@ export async function captureWorkbenchSource(
     })));
   }
   for (const group of groups) {
-    const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff ? paths : undefined });
+    const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff && !omittedPaths?.length ? paths : undefined });
     if (!source || source.head !== head || source.base !== diff?.base) return;
     files.push(...source.files.map(file => ({ path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content) })));
     if (pr) {
@@ -109,7 +127,7 @@ export async function captureWorkbenchSource(
     }
   }
   const manifest = { head, files,
-    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}) } } : {}) };
+    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}), ...(omittedPaths?.length ? { omittedPaths } : {}) } } : {}) };
   if (options.sourceVerification && !diff) {
     const candidates = await pinnedCommitFileSizes(folder, head).catch(() => undefined);
     const selected = new Set(paths);
@@ -143,6 +161,7 @@ export function workbenchSourceRevision(folder: string, ref?: string) {
   if (!manifest?.files.length) return;
   const sizes = new Map(manifest.files.flatMap(file => file.bytes === undefined ? [] : [[file.path, file.bytes] as const]));
   return { head: manifest.head, base: manifest.diff?.base, paths: manifest.files.map(file => file.path),
+    ...(manifest.diff?.omittedPaths ? { omittedPaths: manifest.diff.omittedPaths } : {}),
     deletedPaths: manifest.files.filter(file => file.deletedSource !== undefined).map(file => file.path),
     ...(sizes.size === manifest.files.length ? { sizes } : {}) };
 }
@@ -150,7 +169,7 @@ export function workbenchSourceRevision(folder: string, ref?: string) {
 export function workbenchEmptyPrRevision(folder: string, ref: string) {
   const manifest = readManifest(folder, ref);
   if (!manifest?.diff || manifest.files.length) return;
-  return { head: manifest.head, base: manifest.diff.base, partialPr: manifest.diff.partialPr };
+  return { head: manifest.head, base: manifest.diff.base, partialPr: manifest.diff.partialPr, omittedPaths: manifest.diff.omittedPaths };
 }
 
 export function workbenchDiffPaths(folder: string, ref: string): string[] | undefined {
@@ -166,7 +185,8 @@ export function readWorkbenchPrDiff(folder: string, source: PinnedScanSource, re
     || files.some(file => file.baseLines
       ? sourceFiles.get(file.path)?.baseRevision !== manifest.diff?.base
       : sourceFiles.get(file.path)?.baseRevision !== undefined)) return;
-  return { head: manifest.head, base: manifest.diff.base, files };
+  return { head: manifest.head, base: manifest.diff.base, files,
+    ...(manifest.diff.omittedPaths ? { omittedPaths: manifest.diff.omittedPaths } : {}) };
 }
 
 function manifestEntries(manifest: WorkbenchSourceManifest) {

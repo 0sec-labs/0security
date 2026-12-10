@@ -36,16 +36,18 @@ export async function emptyDiffScanOutcome(
   const workbench = pr && resolved.folder === "/workspace" ? workbenchEmptyPrRevision(resolved.folder, diff) : undefined;
   const local = pr && !workbench
     ? await resolvePinnedSourceDiff(resolved.folder, diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
-  const revision = workbench ?? (local && { head: local.head, base: local.base, partialPr: local.paths.length > 0 });
+  const revision = workbench ?? (local && { head: local.head, base: local.base, partialPr: local.paths.length > 0, omittedPaths: local.paths });
   const missingHeadSelection = pr && (!revision || revision.partialPr);
   const summary = missingHeadSelection
     ? `No head-side files were selected from ${diff}, so nothing was scanned.`
     : `No files differ from ${diff}, so nothing was scanned.`;
+  const omitted = revision?.omittedPaths;
   err(missingHeadSelection ? summary : `no files differ from ${diff}; nothing to scan`);
   return {
     target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
     budgetUsd, budgetExhausted: false, failed: false, summary,
     ...(missingHeadSelection && !revision ? { emptyPrSelection: true } : {}),
+    ...(omitted?.length ? { fileCoverage: { inScope: omitted.length, opened: 0, unopened: [...omitted].sort().slice(0, 100), unopenedCount: omitted.length, rounds: { allowed: 0, used: 0 } } } : {}),
     ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
       files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
   };
@@ -105,7 +107,8 @@ export async function tryPiSourceReview(input: {
     && scope && source.files.length < scope.length);
   let prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
-  let omittedPrPaths: string[] = [];
+  let omittedPrPaths = committed ? [] : [...(prDiff?.omittedPaths ?? [])];
+  if (omittedPrPaths.length) partialPr = true;
   if (options.allowPartial && prReview && committed && options.diff && (!prDiff || partialPr)) {
     const diff = await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges });
     if (diff && diff.head === source.head && diff.base === source.base) {
