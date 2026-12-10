@@ -215,11 +215,13 @@ export class CoverageLedger {
     });
   }
 
-  attachedPiGroup(id: string, folder: string, engineKey: string): { id: string; group: StandalonePiGroup } | undefined {
-    const row = this.#db.prepare(`SELECT g.reportJson FROM coverage_pi_groups g
+  attachedPiGroup(folder: string, engineKey: string, id?: string): { id: string; group: StandalonePiGroup } | undefined {
+    const sql = `SELECT g.id, g.reportJson FROM coverage_pi_groups g
       JOIN coverage_pi_group_engines e ON e.groupId = g.id
-      WHERE g.id = ? AND e.folder = ? AND e.engineKey = ?`).get(id, folder, engineKey) as { reportJson: string } | undefined;
-    return row && { id, group: JSON.parse(row.reportJson) as StandalonePiGroup };
+      WHERE e.folder = ? AND e.engineKey = ?
+      ${id === undefined ? "ORDER BY json_extract(g.reportJson, '$.report.startedAt') DESC, e.rowid DESC LIMIT 1" : "AND g.id = ?"}`;
+    const row = this.#db.prepare(sql).get(folder, engineKey, ...(id === undefined ? [] : [id])) as { id: string; reportJson: string } | undefined;
+    return row && { id: row.id, group: JSON.parse(row.reportJson) as StandalonePiGroup };
   }
 
   standalonePiGroup(ref: string, folder: string, byScan: boolean): { id: string; group: StandalonePiGroup } | undefined {

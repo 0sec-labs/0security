@@ -1160,7 +1160,16 @@ describe("bounded committed-source scan", () => {
       status: original.status, threadId: original.threadId, passes: original.passes, findings: original.findings,
       costUsd: 0, tokens: 0, spentUsd: original.costUsd, sourceReview: original.sourceReview,
     });
+    await runScan(dir, { ...resume, resume: "latest" }, f.deps);
+    expect(JSON.parse(String(f.out[2]))).toMatchObject({ threadId: original.threadId, passes: original.passes, costUsd: 0 });
     expect(f.requests).toHaveLength(requestsBeforeResume);
+
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      ledger.createScan({ folder: dir, label: dir, batchSize: 1, budgetUsd: 1 }, [], new Date("2026-01-02T00:00:00Z"));
+    } finally { ledger.close(); }
+    expect(resumeStandalonePiReview(checkout, { ...resume, resume: "latest" })).toBeUndefined();
+    expect(resumeStandalonePiReview(checkout, resume)?.outcome.threadId).toBe(original.threadId);
   });
 
   it.each(["full", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "unreviewable partial diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {

@@ -423,15 +423,14 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
   const engineKey = attachedPiGroupKey(options);
   const ref = options.resume.trim();
   const latest = !ref || ref === "latest";
-  if (engineKey && latest) return;
   const dbPath = resolveOsecDbPath(options.dbPath);
   if (!existsSync(dbPath)) return;
   const ledger = new CoverageLedger(dbPath);
   try {
-    const scan = engineKey ? undefined : latest ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
-    const saved = engineKey ? ledger.attachedPiGroup(ref, resolved.folder, engineKey)
+    const scan = latest ? ledger.latestScan(resolved.folder) : engineKey ? undefined : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
+    const saved = engineKey ? ledger.attachedPiGroup(resolved.folder, engineKey, latest ? undefined : ref)
       : latest ? scan && ledger.standalonePiGroup(scan.id, resolved.folder, true) : ledger.standalonePiGroup(ref, resolved.folder, false);
-    if (saved) {
+    if (saved && (!engineKey || !latest || !scan || saved.group.report.startedAt > scan.createdAt)) {
       const { report, threadIds, passes, model, spentUsd, timedOut } = saved.group;
       const outcome: ScanOutcome = {
         target: resolved.reportTarget, roots: resolved.roots, threadId: saved.id, threadIds, passes,
@@ -445,7 +444,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
       };
       return { outcome, merged: saved.group.jsonFindings ?? report.findings, report };
     }
-    if (!scan || !isStandalonePiReviewKey(scan.attachedSelectionKey)) return;
+    if (engineKey || !scan || !isStandalonePiReviewKey(scan.attachedSelectionKey)) return;
     if (scan.folder !== resolved.folder) throw new UsageError(`Scan ${scan.id} belongs to a different checkout.`);
     const leases = ledger.activeLeases(scan.id);
     if (leases.length) {
