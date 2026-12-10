@@ -478,13 +478,6 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       || sealed.config.type !== "api" || sealed.config.model !== sealed.model || sealed.config.provider !== sealed.provider || !Number.isFinite(sealed.config.timeout) || sealed.config.timeout <= 0) {
       throw new Error("Invalid host worker runtime binding.");
     }
-    if (sealed.provider === "azure") {
-      const diagnostics = getProviderConfigurationDiagnostics({
-        apiKey: sealed.apiKey, provider: sealed.provider, providerLabel: "Azure OpenAI",
-        baseUrl: sealed.baseUrl, model: sealed.model,
-      });
-      if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError, diagnostics);
-    }
     const route = buildPiRoute(sealed.provider, {
       apiKey: sealed.apiKey, baseUrl: sealed.baseUrl, wireApi: sealed.connectionWireApi ?? sealed.wireApi,
       // The captured OAuth state is carried as-is (no discovery); a worker refreshes it itself.

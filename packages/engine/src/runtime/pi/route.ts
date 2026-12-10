@@ -115,24 +115,18 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
   }
   const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
   const provider = detected.provider;
-  if (provider === "azure") {
-    const diagnostics = getProviderConfigurationDiagnostics({
-      apiKey: detected.apiKey, provider, providerLabel: providerLabel(provider),
-      baseUrl: detected.baseUrl,
-      model: config.model ?? env["ZERO_MODEL"] ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model,
-    });
-    if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError, diagnostics);
-  }
   let auth: PiRouteAuth | undefined;
   if (provider === "chatgpt-codex") {
     // OAuth bearer refreshed per request; the "key" is the refresh/access token captured here, shared across runtimes by credential.
     if (!(readChatGptCodexEnv(env) || readChatGptCodexAuthFile(env))) throw new PiRouteError("ChatGPT Codex auth: no credential captured for this runtime");
     auth = { kind: "codex", state: resolveChatGptCodexAuthState(env) };
-  } else if (!detected.apiKey) {
+  } else if (provider !== "azure" && !detected.apiKey) {
     throw new PiRouteError(`No API key resolved for provider "${provider}"`);
   }
   const requested = config.model ?? env["ZERO_MODEL"];
-  const model = normalizeModelForProvider(provider, requested ?? detected.defaultModel);
+  const model = provider === "azure"
+    ? requested ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model ?? ""
+    : normalizeModelForProvider(provider, requested ?? detected.defaultModel);
   const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
   return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
 }
@@ -182,6 +176,10 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
     return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "azure") {
+    const diagnostics = getProviderConfigurationDiagnostics({
+      apiKey: conn.apiKey, provider, providerLabel: providerLabel(provider), baseUrl: conn.baseUrl, model,
+    });
+    if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError, diagnostics);
     const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
     return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
