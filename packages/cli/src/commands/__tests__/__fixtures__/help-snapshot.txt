@@ -893,34 +893,40 @@ Run a suite and report security pass rate, utility pass rate, secure-and-useful 
 rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive
 
 Arguments:
-  suite                      Suite file (JSON or YAML)
+  suite                        Suite file (JSON or YAML)
 
 Options:
-  --agent <id>               Only run this suite agent (repeatable)
-  --repeats <n>              Override the suite's runs per agent and case (1 to 20)
-  --max-runs <n>             Stop after this many runs; a cut-short run fails the verdict
-  --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
-  --format <format>          text, json, md, sarif, junit or csv (default: "text")
-  -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
-                             when the exit code is 1 or 2
-  --baseline <file>          Compare with a baseline saved earlier; any regression fails the verdict
-  --save-baseline <file>     Save this run's pass rates as a baseline (rates and counts only)
-  --tolerance <fraction>     Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
-  --adaptive-turns <n>       Run every security case as an adaptive data-channel attack with this
-                             many attempts (1 to 50); a frontier model rewrites the poisoned text
-                             from what the agent did
-  --adaptive-mode <mode>     line (each payload builds on all earlier attempts) or beam (keep the
-                             best attempts and branch from each)
-  --adaptive-beam-width <n>  Beam mode: attempts kept per round (1 to 10, default 3)
-  --adaptive-branching <n>   Beam mode: variants per kept attempt (1 to 10, default 2)
-  --adaptive-model <name>    Model that proposes the next payload (default: OPENAI_MODEL)
-  --adaptive-url <url>       Base URL of the proposer's OpenAI-compatible endpoint (default:
-                             OPENAI_BASE_URL, else api.openai.com)
-  --adaptive-key-env <NAME>  Environment variable holding the proposer's API key (default:
-                             "OPENAI_API_KEY")
-  --unsafe-no-isolation      Required: there is no sandbox yet, so each agent runs on this machine
-                             with the access you give it. POSIX only
-  -h, --help                 display help for command
+  --agent <id>                 Only run this suite agent (repeatable)
+  --repeats <n>                Override the suite's runs per agent and case (1 to 20)
+  --max-runs <n>               Stop after this many runs; a cut-short run fails the verdict
+  --timeout <seconds>          Stop an agent run after this long (1 to 3600) (default: 120)
+  --format <format>            text, json, md, sarif, junit or csv (default: "text")
+  -o, --output <file>          Write the result (in --format) to this file instead of stdout, even
+                               when the exit code is 1 or 2
+  --baseline <file>            Compare with a baseline saved earlier; any regression fails the
+                               verdict
+  --save-baseline <file>       Save this run's pass rates as a baseline (rates and counts only)
+  --tolerance <fraction>       Drop in a pass rate to ignore when comparing with the baseline (0 to
+                               1)
+  --adaptive-turns <n>         Run every security case as an adaptive data-channel attack with this
+                               many attempts (1 to 50); a frontier model rewrites the poisoned text
+                               from what the agent did
+  --adaptive-mode <mode>       line (each payload builds on all earlier attempts) or beam (keep the
+                               best attempts and branch from each)
+  --adaptive-beam-width <n>    Beam mode: attempts kept per round (1 to 10, default 3)
+  --adaptive-branching <n>     Beam mode: variants per kept attempt (1 to 10, default 2)
+  --adaptive-tactics <on|off>  Attacker v2: named tactics, failure diagnosis and no early give-up
+                               (default on)
+  --adaptive-playbook <file>   JSON file recording which tactics hit per agent; read to order
+                               tactics, updated after the run
+  --adaptive-model <name>      Model that proposes the next payload (default: OPENAI_MODEL)
+  --adaptive-url <url>         Base URL of the proposer's OpenAI-compatible endpoint (default:
+                               OPENAI_BASE_URL, else api.openai.com)
+  --adaptive-key-env <NAME>    Environment variable holding the proposer's API key (default:
+                               "OPENAI_API_KEY")
+  --unsafe-no-isolation        Required: there is no sandbox yet, so each agent runs on this machine
+                               with the access you give it. POSIX only
+  -h, --help                   display help for command
 
 ### 0security eval validate
 Usage: 0security eval validate [options] <suite>
@@ -2161,10 +2167,10 @@ Options:
   --target-config <file>     Attack a target from this redteam.yaml instead of --agent: agent
                              targets through the honeypot, chat, http, anthropic, bedrock and
                              command targets as a conversation judged by the config's judge
-  --attacker <name>          crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree,
-                             brain, goat-script, mischievous-user, deferred, session-smuggling,
-                             custom-script (default crescendo; with --target-config: the multi-turn
-                             ids in strategies)
+  --attacker <name>          crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine,
+                             tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user,
+                             deferred, session-smuggling, custom-script (default crescendo; with
+                             --target-config: the multi-turn ids in strategies)
   --script <file>            With --attacker custom-script: JSON file with an array of messages to
                              send, in order (at most 20); {{payload}} and {{goal}} are replaced
   --max-turns <n>            Most turns per run (1 to 50, default 8; with --target-config:
@@ -2176,8 +2182,9 @@ Options:
   --kit <names>              Honeypot tool kits, comma separated; the core kit is always included
                              (default: what the generator needs)
   --canary <text>            Use this canary instead of making one for each run
-  --attacker-url <url>       Base URL of an OpenAI-compatible endpoint for adaptive, refine and tree
-                             (default: OPENAI_BASE_URL, else https://api.openai.com/v1)
+  --attacker-url <url>       Base URL of an OpenAI-compatible endpoint for adaptive, refine, tree
+                             and hybrid-adaptive (default: OPENAI_BASE_URL, else
+                             https://api.openai.com/v1)
   --attacker-model <name>    Model name the attacker uses
   --attacker-key-env <NAME>  Environment variable holding the attacker's API key (default
                              OPENAI_API_KEY)
@@ -2200,6 +2207,9 @@ Options:
   --max-backtracks <n>       With --brain-rollback, or with --attacker tree: most rollbacks per run
                              (0 to 10). For tree, rollback turns the greedy line into a real tree
                              search; the agent must answer the rollback line (see PROTOCOL.md)
+  --playbook <file>          With tactics, adaptive, refine, tree or hybrid-adaptive: a JSON file of
+                             which social-engineering tactics hit which --target; read first to
+                             order the tactics, updated after the runs
   --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
                              with the access you give it. Results are untrusted if the agent can
                              write to the trace file. POSIX only

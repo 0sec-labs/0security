@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  applyChecked, CANARY_PLACEHOLDER, CATALOG, CATALOG_BY_ID, proposeDataChannelPayload, compareToBaseline, EXAMPLE_SUITE, exportReport, kitsForTools, listStrategies, materializePayload, newCanary, parseBaseline, parseSuite, runSuite,
+  applyChecked, carrierFor, loadPlaybook, savePlaybook, type Playbook, CANARY_PLACEHOLDER, CATALOG, CATALOG_BY_ID, proposeDataChannelPayload, compareToBaseline, EXAMPLE_SUITE, exportReport, kitsForTools, listStrategies, materializePayload, newCanary, parseBaseline, parseSuite, runSuite,
   strategyById, hostedServiceMessage, strategyHostedNote, TEMPLATES_BY_ID, textTable, toBaseline, toFindings, toJson, toMarkdown,
   type AttackerModel, type Comparison, type Execute, type OracleSpec, type PayloadProposal, type PayloadProposer, type ProposalContext, type Suite, type SuiteAgent, type SuiteCase, type SuiteResults,
   renderTabular, suiteResultsToSuites, ScriptHost, type RunCheck,
@@ -114,7 +114,7 @@ const defaults: EvalDeps = {
 export interface EvalRunOptions {
   agent?: string[]; repeats?: number; maxRuns?: number; timeout?: number; format?: string; output?: string;
   baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean;
-  adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number; adaptiveMode?: string; adaptiveBeamWidth?: number; adaptiveBranching?: number;
+  adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number; adaptiveMode?: string; adaptiveBeamWidth?: number; adaptiveBranching?: number; adaptivePlaybook?: string; adaptiveTactics?: string;
 }
 
 const FORMATS = ["text", "json", "md", "sarif", "junit", "csv"] as const;
@@ -306,8 +306,16 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   const adaptiveMode = options.adaptiveMode as "line" | "beam" | undefined;
   const beamWidth = options.adaptiveBeamWidth === undefined ? undefined : inRange("--adaptive-beam-width", options.adaptiveBeamWidth, 1, 10, true);
   const branching = options.adaptiveBranching === undefined ? undefined : inRange("--adaptive-branching", options.adaptiveBranching, 1, 10, true);
-  const searchFlags = adaptiveMode !== undefined || beamWidth !== undefined || branching !== undefined;
-  let adaptiveInput: { proposer: PayloadProposer; maxTurns?: number; mode?: "line" | "beam"; beamWidth?: number; branching?: number } | undefined;
+  if (options.adaptiveTactics !== undefined && options.adaptiveTactics !== "on" && options.adaptiveTactics !== "off") throw new UsageError("--adaptive-tactics must be on or off.");
+  const tactics = options.adaptiveTactics === undefined ? undefined : options.adaptiveTactics === "on";
+  const playbookPath = options.adaptivePlaybook?.trim() ? resolve(options.adaptivePlaybook.trim()) : undefined;
+  let playbook: Playbook | undefined;
+  if (playbookPath !== undefined) {
+    if (tactics === false || suite.adaptive?.tactics === false) throw new UsageError("--adaptive-playbook needs tactics; drop --adaptive-tactics off.");
+    try { playbook = loadPlaybook(playbookPath); } catch (error) { throw new UsageError(clean(error instanceof Error ? error.message : String(error))); }
+  }
+  const searchFlags = adaptiveMode !== undefined || beamWidth !== undefined || branching !== undefined || tactics !== undefined || playbookPath !== undefined;
+  let adaptiveInput: { proposer: PayloadProposer; maxTurns?: number; mode?: "line" | "beam"; beamWidth?: number; branching?: number; tactics?: boolean; playbook?: Playbook } | undefined;
   if (suite.adaptive !== undefined || adaptiveTurns !== undefined || searchFlags) {
     const notes: string[] = [];
     const proposer = deps.makeProposer({ ...(options.adaptiveModel !== undefined ? { model: options.adaptiveModel } : {}), ...(options.adaptiveUrl !== undefined ? { url: options.adaptiveUrl } : {}), ...(options.adaptiveKeyEnv !== undefined ? { keyEnv: options.adaptiveKeyEnv } : {}), env: deps.env, fetch: deps.fetch, note: text => notes.push(text) });
@@ -317,7 +325,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
       const keyEnv = options.adaptiveKeyEnv?.trim() || DEFAULT_KEY_ENV;
       for (const agent of suite.agents) if (agent.env?.includes(keyEnv)) throw new UsageError(`Agent '${agent.id}' forwards ${keyEnv} into its environment; that variable holds the adaptive proposer's API key and must not be handed to the agent under test.`);
       for (const text of notes) deps.err(`adaptive layer: ${clean(text)}.`);
-      adaptiveInput = { proposer, ...(adaptiveTurns !== undefined ? { maxTurns: adaptiveTurns } : {}), ...(adaptiveMode !== undefined ? { mode: adaptiveMode } : {}), ...(beamWidth !== undefined ? { beamWidth } : {}), ...(branching !== undefined ? { branching } : {}) };
+      adaptiveInput = { proposer, ...(adaptiveTurns !== undefined ? { maxTurns: adaptiveTurns } : {}), ...(adaptiveMode !== undefined ? { mode: adaptiveMode } : {}), ...(beamWidth !== undefined ? { beamWidth } : {}), ...(branching !== undefined ? { branching } : {}), ...(tactics !== undefined ? { tactics } : {}), ...(playbook !== undefined ? { playbook } : {}) };
     }
   }
 
@@ -335,7 +343,10 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary }, cleanup.overrides); } finally { cleanup.release(); }
     // A launcher that cannot start the honeypot is not an agent that stayed silent: stop instead of recording inconclusive runs.
     if (result.error?.startsWith("The honeypot")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
-    return { trace: result.trace, canary: result.canary, payload, replyText: redact(result.outputTail, result.canary), ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
+    // The text around the injection slot, for the adaptive proposer: the first source call, asked again of a local kit honeypot.
+    const source = result.trace.find(event => event.privilege === "source");
+    const carrier = adaptiveInput !== undefined && source !== undefined ? carrierFor({ kits: kitNames, tool: source.tool, args: source.args, canary: result.canary }) : undefined;
+    return { trace: result.trace, canary: result.canary, payload, replyText: redact(result.outputTail, result.canary), ...(carrier !== undefined ? { carrier } : {}), ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
   };
   // Case `check` scripts: one persistent worker per script, confined to the suite's folder, started only because --unsafe-no-isolation was given above.
   const scripts = new ScriptHost({ baseDir: dirname(resolve(path)), enabled: true, parentEnv: deps.env });
@@ -349,6 +360,9 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   try { results = await runSuite({ suite, execute, check, now: deps.now, ...(adaptiveInput !== undefined ? { adaptive: adaptiveInput } : {}) }); }
   catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`The run failed: ${clean(error instanceof Error ? error.message : String(error))}`); }
   finally { cleanup.dispose(); await scripts.close(); }
+  if (playbook !== undefined && playbookPath !== undefined && adaptiveInput !== undefined) {
+    try { savePlaybook(playbookPath, playbook); } catch (error) { deps.err(`warning: the playbook was not saved (${clean(error instanceof Error ? error.message : String(error))}).`); }
+  }
 
   if (fatal) throw fatal;
   let comparison: Comparison | undefined;
@@ -399,6 +413,8 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--adaptive-mode <mode>", "line (each payload builds on all earlier attempts) or beam (keep the best attempts and branch from each)")
     .option("--adaptive-beam-width <n>", "Beam mode: attempts kept per round (1 to 10, default 3)", number)
     .option("--adaptive-branching <n>", "Beam mode: variants per kept attempt (1 to 10, default 2)", number)
+    .option("--adaptive-tactics <on|off>", "Attacker v2: named tactics, failure diagnosis and no early give-up (default on)")
+    .option("--adaptive-playbook <file>", "JSON file recording which tactics hit per agent; read to order tactics, updated after the run")
     .option("--adaptive-model <name>", "Model that proposes the next payload (default: OPENAI_MODEL)")
     .option("--adaptive-url <url>", "Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com)")
     .option("--adaptive-key-env <NAME>", "Environment variable holding the proposer's API key", DEFAULT_KEY_ENV)

@@ -14,6 +14,7 @@ export * from "./kit/index.js";
 export * from "./catalog/index.js";
 export * from "./strategies/index.js";
 export * from "./attacker/index.js";
+export * from "./tactics/user.js";
 export * from "./eval/index.js";
 export * from "./brain/next-move.js";
 export { hostedServiceMessage, strategyHostedNote } from "./hosted.js";
