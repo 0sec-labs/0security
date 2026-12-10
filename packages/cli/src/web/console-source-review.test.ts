@@ -1550,11 +1550,18 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([[false, false], [true, false], [false, true], [true, true]])(
-    "reviews deleted files with negotiated PR coverage (mixed %s, mirrored %s)", async (mixed, mirrored) => {
-      const { managed, head: base, fetch, workspacePath, git } = fixture();
-      git("rm", "review.ts");
-      const reviewed = ["review.ts"];
+  it.each([[false, false, false], [true, false, false], [false, true, false], [true, true, false], [false, false, true], [true, true, true]])(
+    "reviews deleted files with negotiated PR coverage (mixed %s, mirrored %s, infrastructure %s)", async (mixed, mirrored, infrastructure) => {
+      const { managed, fetch, workspacePath, git } = fixture();
+      const path = infrastructure ? "network-policy.yaml" : "review.ts";
+      if (infrastructure) {
+        writeFileSync(join(workspacePath, path), "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: default-deny }\nspec: { podSelector: {}, policyTypes: [Ingress] }\n");
+        git("add", path);
+        git("commit", "-m", "add network policy");
+      }
+      const base = git("rev-parse", "HEAD");
+      git("rm", path);
+      const reviewed = [path];
       if (mixed) {
         writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
         git("add", "added.ts");
@@ -1565,9 +1572,13 @@ describe("durable server-owned bounded source review", () => {
       const host = jobHost();
       host.options.sourceReviewWorkspace = workspacePath;
       const request = mirrored
-        ? { version: 1, head, base, paths: reviewed, deletedPaths: ["review.ts"] }
+        ? { version: 1, head, base, paths: reviewed, deletedPaths: [path] }
         : { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true, includeDeletions: true } };
-      fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed, findings: [] })));
+      const findings = infrastructure ? [{
+        path, line: 4, title: "Default-deny policy removed", description: "Restore namespace ingress isolation.",
+        category: "security-misconfiguration", severity: "medium", confidence: 0.9, fixExplanation: "Restore the required network policy.",
+      }] : [];
+      fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed, findings })));
       expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
       await managed.turn;
       const done = consoleSourceReviewStatus(host, managed, { version: 1 });
@@ -1575,8 +1586,12 @@ describe("durable server-owned bounded source review", () => {
       if (done.state !== "complete") throw new Error("Missing report");
       expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
         sourceReview: { head, base, files: reviewed.length, reviewed: reviewed.length },
+        findings: infrastructure ? [{ reviewAnnotation: { path, startLine: 4, baseRevision: base } }] : [],
       });
       expect(String(fetch.mock.lastCall?.[1]?.body)).toContain("baseRevision");
+      const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+      expect(restarted.savedSourceReviewStatus(managed.id)).toEqual(done);
+      expect(await startConsoleSourceReview(host, managed, request)).toEqual(done);
       const changedSelection = mirrored ? { version: 1, head, base, paths: reviewed }
         : { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true } };
       await expect(startConsoleSourceReview(host, managed, changedSelection)).rejects.toMatchObject({ statusCode: 409 });
