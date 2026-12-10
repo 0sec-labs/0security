@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -517,7 +517,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   }).trim();
   git("init", "-q", "--template=", "-b", "main");
   const manifest = profile === "Kubernetes YAML";
-  const portable = profile === "portable patch";
+  const bulk = profile === "bulk Pi patch";
+  const portable = profile === "portable patch" || bulk;
   const workflow = portable || profile === "GitHub Actions workflow";
   const sql = profile === "SQL migration";
   const uncitedMaven = profile === "uncited Maven dependency";
@@ -687,8 +688,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--sandbox", "docker", "--sandbox-image", dockerImage!, "--sandbox-network",
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
-    const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", "fix", "fixture-finding",
-      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+    const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", "1"] : ["fix", "fixture-finding"]),
+      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,
@@ -730,7 +731,13 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       throw new Error(error.stdout ? `${error.message}\nCLI report:\n${error.stdout}` : error.message, { cause: error });
     });
     expect(stderr).toContain(`implementation=pi-ai provider=openai model=${model}`);
-    const report = JSON.parse(stdout);
+    const output = JSON.parse(stdout);
+    let report = output;
+    if (bulk) {
+      expect(output).toMatchObject({ attempted: 1, totals: { committed: 1, failed: 0 }, items: [expect.objectContaining({ result: "committed", checksPassing: true, tokens: 240 })] });
+      expect(stderr).not.toContain("starting one for this scan");
+      report = { ...output.items[0], committed: true, verified: output.items[0].checksPassing, checks: [] };
+    }
     expect(report).toMatchObject({ committed: true, verified: true, tokens: capped ? 4536 : 240, checks: patchOnly ? [] : setup ? [{ command: "network-off canary", code: 0 }, { code: 0 }] : [{ code: 0 }] });
     expect(report.costUsd).toBeGreaterThan(0);
     expect(report.costUsd).toBeLessThan(0.05);
@@ -753,6 +760,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     expect(report.commit).toBe(git("rev-parse", report.branch));
     const fixState = JSON.parse(readFileSync(join(home, ".0", "burndown.json"), "utf8"));
     expect(Object.values(fixState.findings)).toEqual([expect.objectContaining({ commit: report.commit, tokens: report.tokens, costUsd: report.costUsd })]);
+    if (bulk) expect(fixState.runs).toEqual([expect.objectContaining({ attempted: 1, tokens: 240, costUsd: output.costUsd })]);
     expect(git("show", report.branch + ":" + sourcePath)).toContain(edit.replacement);
     if (fileScanTarget) {
       expect(stderr).toContain("source file recorded as the finding’s scan target");

@@ -552,3 +552,5 @@ An uncited Java dependency finding now uses bounded Pi when the deterministic ve
 Remediation now recognizes both committed Pi review receipts and digest-backed Pi snapshot receipts. Committed findings use the saved folder for source selection while keeping repository-relative citations. Snapshot citations are resolved under their saved folder. If neither automatic resolution nor an explicit source file can identify the edit, the Pi finding stays out of the legacy console path.
 
 Bulk remediation opens a shared console only when a fix needs one. Local bounded Pi fixes can run without opening the console. An interrupt reaches in-flight fixes, stops additional dispatch, and writes the partial run with reported usage and skipped findings.
+
+The packaged burndown regression completed a bounded Pi fix through a loopback provider without launching a console. It preserved the original checkout and recorded the exact fix commit, 240 fixture tokens, and cost in history. The first run exposed that burndown resolved its repository using inherited Git overrides. It now uses the same Git environment as standalone fixes. Release smoke includes the bulk case.
