@@ -723,17 +723,30 @@ describe("plan catalog and cancellation", () => {
     }
   });
 
-  it.each([routes[0]!, routes[1]!, routes[4]!, plan])("operator cancellation mid-request is terminal and not retried: $name", async (route) => {
+  it.each(routes)("operator cancellation is terminal and the connection can settle a follow-up: $name", async (route) => {
     for (const impl of implNames) {
       const controller = new AbortController();
       // The request hangs until the operator aborts, as a real fetch would reject on the signal.
       installFetch([() => new Promise<Response>((_, reject) => {
         queueMicrotask(() => controller.abort());
         controller.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-      })]);
-      const result = await impls[impl](route.config()).executeNative("", [user("a")], [], undefined, controller.signal);
+      }), textReply("follow-up")(route)]);
+      const runtime = impls[impl](route.config());
+      const result = await runtime.executeNative("", [user("a")], [], undefined, controller.signal);
       expect(result.cancelled, `${impl} ${route.name}`).toBe(true);
       expect(inference(), impl).toHaveLength(1);
+
+      const followUp = await runtime.executeNative("", [user("b")], []);
+      expect(followUp).toMatchObject({
+        content: [{ type: "text", text: "follow-up" }],
+        usage: { inputTokens: 12, outputTokens: 5 },
+      });
+      expect(inference(), impl).toHaveLength(2);
+      expect(inference().map(call => call.url)).toEqual([route.url, route.url]);
+      if (route.name.startsWith("azure entra")) {
+        expect(calls.filter(isCredentialCall)).toHaveLength(1);
+        expect(inference().map(call => call.headers.get("authorization"))).toEqual(["Bearer entra-token-1", "Bearer entra-token-1"]);
+      }
     }
   });
 });
