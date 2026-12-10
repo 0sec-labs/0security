@@ -187,7 +187,10 @@ export class CliNativeRuntime implements NativeRuntime {
       };
     }
 
-    if (tools.length > 0) return this.executeWithToolBridge(system, messages, tools, callbacks, signal);
+    const reply = tools.length === 0 && this.live ? trailingUserTurn(messages) : undefined;
+    if (tools.length > 0 || (reply && this.live?.canAccept(reply))) {
+      return this.executeWithToolBridge(system, messages, tools, callbacks, signal);
+    }
     // A tool-less call (e.g. a context summary) made while a bridged process
     // is blocked on tool calls runs as an isolated one-off: resuming the same
     // session from a second process would race the live one.

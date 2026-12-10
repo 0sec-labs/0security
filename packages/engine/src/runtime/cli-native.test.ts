@@ -780,7 +780,7 @@ describe("CliNativeRuntime — native tools through the Claude tool bridge", () 
     expect((await turn2).content).toEqual([{ type: "text", text: "Summary." }]);
   });
 
-  it("runs a tool-less call as an isolated one-off while a bridged process is waiting", async () => {
+  it.each([false, true])("isolates a tool-less summary and settles the live call (all tools withdrawn=%s)", async withdrawn => {
     const live = makeLiveChild();
     spawnMock.mockImplementationOnce(() => live).mockImplementationOnce(() =>
       makeFakeChild({ stdoutLines: [JSON.stringify({ type: "result", result: "summary", stop_reason: "end_turn" })], exitCode: 0 }),
@@ -800,8 +800,13 @@ describe("CliNativeRuntime — native tools through the Claude tool bridge", () 
     expect(live.kill).not.toHaveBeenCalled();
 
     // The live process still accepts the pending result afterwards.
-    const turn2 = rt.executeNative("sys", [{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] }], bridgedTools);
+    const turn2 = rt.executeNative("sys", [{ role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "ok" }] }], withdrawn ? [] : bridgedTools);
     expect((await call).content[0]!.text).toBe("ok");
+    if (withdrawn) {
+      const catalog = await fetch(endpoint.url, { method: "POST", headers: { ...endpoint.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) });
+      expect(await catalog.json()).toMatchObject({ result: { tools: [] } });
+    }
     live.line({ type: "result", subtype: "success" });
     live.exit(0);
     await turn2;

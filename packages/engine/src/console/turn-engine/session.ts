@@ -785,7 +785,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         instruction,
       } } };
     };
-    const canUsePiReviewTools = runtime.type === "api" && defensiveReview;
+    const canUsePiReviewTools = defensiveReview && (runtime.type === "api" || runtime.type === "claude");
     const validateCallIds = trackPiHostCallIds(canUsePiReviewTools ? messages : []);
     const toolCallContractError = "The provider returned tool calls outside the console turn contract.";
     const validToolCallIds = (calls: readonly NativeContentBlock[]) => validateCallIds(calls) === undefined;

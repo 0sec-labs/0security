@@ -72,7 +72,8 @@ it.each([
     endTurn("Reviewed the tool inventory."),
   ], type);
   const loop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
-  const session = createConsoleSession({ runtime, role: "review", refineObjective: false });
+  const { listToolsDef } = await import("../agent/deferred-tools.js");
+  const session = createConsoleSession({ runtime, role: "review", tools: [listToolsDef], refineObjective: false });
   const controller = new AbortController();
   try {
     const result = await session.send("Inspect the available review tools.",
@@ -4137,14 +4138,17 @@ it.each([
   { role: "audit", implementation: "pi-ai", general: false },
   { role: "audit", implementation: "legacy", general: false },
   { role: "audit", implementation: "pi-ai", general: true },
+  { role: "review", implementation: "claude-cli", general: false },
+  { role: "audit", implementation: "claude-cli", general: true },
 ] as const)("keeps operator questions and answers in the Pi $role checkpoint over $implementation (general console=$general)", async ({ role, implementation, general }) => {
+  const type = implementation === "claude-cli" ? "claude" : "api";
   const selection = general ? {} : { tools: [askOperatorToolDefinitions.ask_operator!] };
   const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
   const runtime = Object.assign(new ScriptedRuntime([{
     content: [{ type: "tool_use", id: "review-question", name: "ask_operator", input: {
       questions: [{ header: "Priority", question: "Which report should the review summarize?", allow_custom: true }],
     } }], stopReason: "tool_use", durationMs: 1,
-  }, endTurn("Reviewed the parser report.")]), { implementation });
+  }, endTurn("Reviewed the parser report.")], type), { implementation });
   const askOperator = vi.fn(async (request: { requestId: string }) => ({
     requestId: request.requestId, answers: [{ header: "Priority", customText: "Parser report" }],
   }));
@@ -4163,7 +4167,7 @@ it.each([
     expect(runtime.calls).toHaveLength(2);
     for (const call of runtime.calls) expect(call.tools.map(tool => tool.name)).toContain("ask_operator");
     const checkpoint = session.exportCheckpoint();
-    const resumed = Object.assign(new ScriptedRuntime([endTurn("Parser report.")]), { implementation });
+    const resumed = Object.assign(new ScriptedRuntime([endTurn("Parser report.")], type), { implementation });
     const next = createConsoleSession({
       runtime: resumed, initialCheckpoint: checkpoint, ...selection, askOperator, refineObjective: false,
     });
@@ -4178,15 +4182,17 @@ it.each([
 });
 
 it.each([
-  { input: {}, scoped: false },
-  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: false },
-  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: true },
-  { input: { questions: [{ header: "Priority", question: "Which report?", options: [{ label: "A", recommended: "true" }, { label: "B" }] }] }, scoped: true },
-])("pairs a Pi validation error for malformed operator questions (scoped=$scoped)", async ({ input, scoped }) => {
+  { input: {}, scoped: false, runtimeType: "api" },
+  { input: {}, scoped: true, runtimeType: "claude" },
+  { input: {}, scoped: false, runtimeType: "claude" },
+  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: false, runtimeType: "api" },
+  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: true, runtimeType: "api" },
+  { input: { questions: [{ header: "Priority", question: "Which report?", options: [{ label: "A", recommended: "true" }, { label: "B" }] }] }, scoped: true, runtimeType: "api" },
+] as const)("pairs a Pi validation error for malformed operator questions (scoped=$scoped, runtime=$runtimeType)", async ({ input, scoped, runtimeType }) => {
   const runtime = Object.assign(new ScriptedRuntime([{
     content: [{ type: "tool_use", id: "invalid-question", name: "ask_operator", input }],
     stopReason: "tool_use", durationMs: 1,
-  }, endTurn("Review complete.")]), { implementation: "pi-ai" as const });
+  }, endTurn("Review complete.")], runtimeType), { implementation: "pi-ai" as const });
   const askOperator = vi.fn(async () => null);
   const session = createConsoleSession({ runtime, role: "audit", askOperator, refineObjective: false,
     ...(scoped ? { tools: [askOperatorToolDefinitions.ask_operator!] } : {}) });
