@@ -31,6 +31,27 @@ describe("egress lease", () => {
     await b.release();
     await expect(fetchStatus(envB.HTTP_PROXY!)).resolves.toBe("down");
   });
+  it("isolates different scopes in the same audit tree", async () => {
+    const key = {};
+    const floor = lease(key, { target: "fixture" }, { ZERO_EGRESS_PROXY: "floor" });
+    const strict = lease(key, { target: "fixture", egressScope: ["allowed.invalid"] }, {});
+    const sameScope = lease(key, { target: "fixture", egressScope: ["allowed.invalid"] }, {});
+    const floorEnv = await floor.shellEnv();
+    const strictEnv = await strict.shellEnv();
+    expect(strictEnv.HTTP_PROXY).not.toBe(floorEnv.HTTP_PROXY);
+    expect((await sameScope.shellEnv()).HTTP_PROXY).toBe(strictEnv.HTTP_PROXY);
+
+    const port = Number(new URL(strictEnv.HTTP_PROXY!).port);
+    const status = await rawRequest(port, "GET http://outside.invalid/ HTTP/1.1\r\nHost: outside.invalid\r\n\r\n");
+    expect(status).toContain("403");
+    await floor.release();
+    expect(await fetchStatus(strictEnv.HTTP_PROXY!)).toBe("up");
+    await strict.release();
+    expect(await fetchStatus(strictEnv.HTTP_PROXY!)).toBe("up");
+    await sameScope.release();
+    expect(await fetchStatus(strictEnv.HTTP_PROXY!)).toBe("down");
+  });
+
   it("allows the scan target host and audits a denial", async () => {
     const decisions: unknown[] = [];
     const warnSpy = vi.spyOn(diag, "warn");

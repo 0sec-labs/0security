@@ -1,9 +1,9 @@
 /**
  * Scan-wide sharing of the bash egress proxy (egress-proxy.ts).
  *
- * One proxy serves a whole audit tree: every executor that shares an `AuditWorkerTree` (the root and its delegated children)
- * leases the same listener, and the last lease to be released stops it. The proxy starts lazily on the first bash call, so a
- * run that never shells out never opens a socket.
+ * Executors in the same audit tree share a listener when their effective
+ * network policies match. The first Bash call starts the listener, and the
+ * last lease to release stops it.
  *
  * It runs when requested by the operator or when a scope is declared. The
  * host can supply a scope in the tool context, or the operator can supply
@@ -13,7 +13,7 @@ import { readFileSync, statSync } from "node:fs";
 import { parseScopeFile } from "../policy/scoped-target.js";
 import { resolveEgressProxyConfig } from "../policy/egress-config.js";
 import { diag } from "../diagnostics/channel.js";
-import { startEgressProxyFromConfig, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
+import { startEgressProxy, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
 
 export interface EgressLeaseHost {
   target: string;
@@ -22,7 +22,7 @@ export interface EgressLeaseHost {
 }
 
 interface SharedProxy { proxy: Promise<EgressProxy | undefined>; leases: Set<EgressLease> }
-const shared = new WeakMap<object, SharedProxy>();
+const shared = new WeakMap<object, Map<string, SharedProxy>>();
 
 export function egressProxyWanted(host: Pick<EgressLeaseHost, "egressScope">, env: NodeJS.ProcessEnv = process.env): boolean {
   const flag = (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase();
@@ -58,6 +58,7 @@ export function targetHostEntry(target: string): string | undefined {
 
 export class EgressLease {
   private released = false;
+  private active?: { policyKey: string; entry: SharedProxy };
   constructor(
     private readonly key: object,
     private readonly host: EgressLeaseHost,
@@ -68,39 +69,51 @@ export class EgressLease {
   /** Proxy environment for a bash child, or {} when the proxy is not wanted or failed to start. */
   async shellEnv(): Promise<Record<string, string>> {
     if (this.released || !egressProxyWanted(this.host, this.env)) return {};
-    let entry = shared.get(this.key);
-    if (!entry) {
+    if (!this.active) {
       const target = targetHostEntry(this.host.target);
       const scope = declaredEgressScope(this.host, this.env);
-      const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
-      created.proxy = startEgressProxyFromConfig({
-        scope,
-        allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])],
-        env: this.env,
-        onDecision: decision => {
-          if (decision.decision === "deny") {
-            diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
-          }
-          const sink = created.leases.values().next().value;
-          try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
-        },
-      }).catch(error => {
-        if (scope.length) throw error;
-        return undefined;
+      const config = resolveEgressProxyConfig({
+        scope, allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])], env: this.env,
       });
-      shared.set(this.key, entry = created);
+      const policyKey = JSON.stringify([config.mode, [...config.scope].sort(), [...config.allowHosts].sort()]);
+      let policies = shared.get(this.key);
+      if (!policies) shared.set(this.key, policies = new Map());
+      let entry = policies.get(policyKey);
+      if (!entry) {
+        const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
+        created.proxy = startEgressProxy({
+          scope: config.scope,
+          allowHosts: config.allowHosts,
+          onDecision: decision => {
+            if (decision.decision === "deny") {
+              diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
+            }
+            const sink = created.leases.values().next().value;
+            try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
+          },
+        }).catch(error => {
+          if (config.mode === "strict") throw error;
+          return undefined;
+        });
+        policies.set(policyKey, entry = created);
+      }
+      entry.leases.add(this);
+      this.active = { policyKey, entry };
     }
-    entry.leases.add(this);
-    const proxy = await entry.proxy;
+    const proxy = await this.active.entry.proxy;
     return proxy ? { ...proxy.env } : {};
   }
 
   async release(): Promise<void> {
     if (this.released) return;
     this.released = true;
-    const entry = shared.get(this.key);
-    if (!entry?.leases.delete(this) || entry.leases.size > 0) return;
-    shared.delete(this.key);
+    if (!this.active) return;
+    const { entry, policyKey } = this.active;
+    this.active = undefined;
+    if (!entry.leases.delete(this) || entry.leases.size > 0) return;
+    const policies = shared.get(this.key);
+    policies?.delete(policyKey);
+    if (!policies?.size) shared.delete(this.key);
     const proxy = await entry.proxy.catch(() => undefined);
     await proxy?.stop().catch(() => undefined);
   }
