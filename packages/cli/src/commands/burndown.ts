@@ -9,7 +9,7 @@ import { trapInterrupts } from "../scan-interrupt.js";
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Option, type Command } from "commander";
 import { effectiveTriageStatus, homeStateDir, compareFindingsByBusinessContext, parseFindingBusinessContext, type FindingBusinessContext } from "@0/engine/shared";
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
@@ -67,7 +67,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
   repo?: string; base?: string; test?: string[]; ready?: boolean; pr: boolean; model?: string; timeout: string; format?: string; policy?: string; ticket?: string;
   severity?: string; category?: string; tool?: string; source?: string; scan?: string; limit?: string; fingerprint?: string;
   concurrency: string; budget: string; perFix: string; maxConsecutiveFailures: string; maxFailureRate: string; minAttempts?: string;
-  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; signal?: AbortSignal;
+  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; signal?: AbortSignal; engineWorkspace?: string; localModel?: boolean;
   /** Business context file and the repository name its per-repository rules are matched against. */
   context?: string; repository?: string;
 }
@@ -176,7 +176,11 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
   const minAttempts = parseNumber("--min-attempts", options.minAttempts ?? "4", n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
   const limit = options.limit === undefined ? Infinity : parseNumber("--limit", options.limit, n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
   parseNumber("--timeout", options.timeout, n => n > 0, "a positive number of seconds");
-  if (options.computer || options.engineUrl) throw new UsageError("0security findings burndown edits files on this machine; run it against the local console.");
+  const attached = Boolean(options.computer || options.engineUrl);
+  if (options.engineWorkspace !== undefined && (!attached || !isAbsolute(options.engineWorkspace))) {
+    throw new UsageError("--engine-workspace requires an attached engine and an absolute checkout path.");
+  }
+  if (options.localModel && !attached) throw new UsageError("--local-model requires --computer or --engine-url.");
 
   let repo: string;
   try { repo = await deps.repoRoot(resolve(options.repo ?? process.cwd())); }
@@ -349,6 +353,8 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--max-consecutive-failures <n>", "Stop after this many failed fixes in a row", "3")
     .option("--max-failure-rate <fraction>", "Stop when the share of failed fixes is above this (after --min-attempts)", "0.5")
     .option("--min-attempts <n>", "Fixes to attempt before the failure share can stop the run", "4")
+    .option("--engine-workspace <path>", "Absolute path to the matching checkout on the attached engine")
+    .option("--local-model", "Use a local Responses connection for attached Pi remediation")
     .option("--pi", "Require bounded Pi proposals for model-backed fixes")
     .option("--provider <provider>", "API provider for bounded Pi remediation")
     .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
@@ -375,7 +381,9 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
         const shared: FixDeps = {
           ...fixDeps, record: undefined, err: json ? err : fixDeps.err,
           open: async () => {
-            connection ??= connect(options, fixDeps).catch(error => { connection = undefined; throw error; });
+            connection ??= (options.computer || options.engineUrl
+              ? fixDeps.open(options).then(client => ({ client }))
+              : connect(options, fixDeps)).catch(error => { connection = undefined; throw error; });
             return (await connection).client;
           },
           startConsole: async () => () => {},

@@ -2787,7 +2787,7 @@ Fix one finding in an isolated git work tree and open a pull request for review
 
 The command prepares the edit in a separate Git worktree. Findings outside the bounded Pi workflow can still use the local `fix-finding` skill. The command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
 
-Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command edits files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
+Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command validates and applies edits on the machine running the CLI. With `--computer` or `--engine-url`, the attached engine produces the bounded Pi proposal.
 
 Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges. Git repository overrides are cleared so checks use the fix worktree. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
 
@@ -3045,7 +3045,7 @@ The report lists what was proposed, committed, opened or updated as pull request
 
 Burndown applies the same [pull request conventions](#pull-request-conventions) as `findings fix`. Pass a policy with `--policy <file>`, or keep one at `~/.0/fix-policy.json`. Use [findings export-fixes](#findings-export-fixes) to report the outcomes.
 
-Burndown edits files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
+Burndown validates and applies edits in local Git worktrees. Use `--computer` or `--engine-url` to request bounded Pi proposals from an attached engine. If the engine checkout is at a different path, pass its absolute path with `--engine-workspace`. The engine and local worktree must agree on the pinned source.
 
 Exit codes:
 

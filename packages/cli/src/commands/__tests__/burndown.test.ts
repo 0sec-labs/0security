@@ -21,6 +21,12 @@ function harness(candidates: Candidate[], fix: (id: string, o: FixOptions) => Pr
 }
 
 describe("0 findings burndown", () => {
+  it("passes attached proposal scope and bounded budget to each fix", async () => {
+    const h = harness([candidate(1)]);
+    const engineWorkspace = process.platform === "win32" ? "C:/remote" : "/remote";
+    await runBurndown(options({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, pr: false, perFix: "1" }), h.deps);
+    expect(h.calls[0]?.[1]).toMatchObject({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, pr: false, repo: "/repo", budget: "1" });
+  });
   it("forwards cancellation to the active fix and checkpoints without starting another", async () => {
     const controller = new AbortController();
     const h = harness([candidate(1), candidate(2)], async (id, fixOptions) => {
@@ -159,6 +165,7 @@ describe("0 findings burndown", () => {
     const h = harness([]);
     await expect(runBurndown(options({ concurrency: "5" }), h.deps)).rejects.toThrow(/--concurrency/);
     await expect(runBurndown(options({ budget: "0" }), h.deps)).rejects.toThrow(/--budget/);
-    await expect(runBurndown(options({ computer: "c1" }), h.deps)).rejects.toThrow(/local console/);
+    await expect(runBurndown(options({ engineWorkspace: "/remote" }), h.deps)).rejects.toThrow(/--engine-workspace/);
+    await expect(runBurndown(options({ computer: "c1", engineWorkspace: "relative" }), h.deps)).rejects.toThrow(/--engine-workspace/);
   });
 });
