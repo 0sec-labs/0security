@@ -944,3 +944,5 @@ The expanded macOS packaged run passed all 128 provider fixtures and 56 packaged
 The packaged scan subgroup rerun against the `f27be3f61` macOS binary passed all 14 selected scan cases. The branch also passed the architecture, workflow trigger, enterprise boundary, and egress inventory checks, including 30 enterprise-boundary and six egress regressions.
 
 The `f27be3f61` macOS release executable used the retained privacy-policy finding for a live GPT-6 Luna bounded remediation. The local fix commit changed only `retention.ts:2` from 365 days back to 14 days. The original branch stayed at the reviewed head and its checkout stayed clean. The run consumed 337 tokens at $0.0000649 under a $0.03 budget. It used local publication with no external test commands or hosted pull request.
+
+Bounded GPT-6 Luna verification on the packaged macOS binary confirmed the saved retention finding at the original pinned head with repository-source scope and high confidence. The verdict matched the code and applied zero suppressions. The run used 1,735 tokens at $0.000614 under a $0.03 budget, with variant search disabled, and left the fixture checkout clean.
