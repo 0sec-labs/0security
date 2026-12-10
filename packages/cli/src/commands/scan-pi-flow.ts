@@ -64,7 +64,7 @@ interface PiSourceReview {
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
-  scope?: string[]; steering: Steering; eligible: boolean; directoryEligible?: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
+  scope?: string[]; steering: Steering; eligible: boolean; directoryEligible?: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; modelFreeOnly?: boolean; runPrePass: (folder: string, signal: AbortSignal) => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget: scanBudget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
@@ -95,6 +95,24 @@ export async function tryPiSourceReview(input: {
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
   const manifestDeletions = input.workbenchEligible && prReview && !options.matchers && !options.repoMatchers
     ? workbenchSourceRevision(resolved.folder, options.diff)?.deletedPaths : undefined;
+  const emptyPartial = (head: string, base: string, omittedPaths: readonly string[]): PiSourceReview => {
+    const outcome: ScanOutcome = {
+      ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId: "none",
+      startedAt, completedAt: startedAt, budgetUsd: scanBudget, budgetExhausted: false, failed: false,
+      allowPartial: true, costUsd: 0, tokens: 0, summary: "The pinned PR has no files with citable source changes.",
+      sourceReview: { runner: "pi", head, base, files: 0, reviewed: 0, partialPr: true },
+      fileCoverage: emptyPinnedPrCoverage(omittedPaths),
+    };
+    return { review: { outcome, merged: [], report: toScanReport(outcome, emptyStoredReport(startedAt)) } };
+  };
+  if (!committed && input.eligible && prReview && options.allowPartial && options.diff && !files.length
+    && !options.matchers && !options.repoMatchers) {
+    const diff = await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges });
+    const removed = diff && await resolvePinnedSourceDiff(resolved.folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
+    if (diff?.paths.length && removed?.head === diff.head && removed.base === diff.base && !removed.paths.length) {
+      return emptyPartial(diff.head, diff.base, diff.paths);
+    }
+  }
   const pinned = committed
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, manifestDeletions?.length ? [...files, ...manifestDeletions] : files, options.diff) : undefined)
     ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined)
@@ -123,16 +141,8 @@ export async function tryPiSourceReview(input: {
     }
   }
   if (prReview && !prDiff) return { fallbackReason: "the selected diff could not be pinned to supported head lines" };
-  if (prDiff && !source.files.length) {
-    const outcome: ScanOutcome = {
-      ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId: "none",
-      startedAt, completedAt: startedAt, budgetUsd: scanBudget, budgetExhausted: false, failed: false,
-      allowPartial: true, costUsd: 0, tokens: 0, summary: "The pinned PR has no files with citable source changes.",
-      sourceReview: { runner: "pi", head: prDiff.head, base: prDiff.base, files: 0, reviewed: 0, partialPr: true },
-      fileCoverage: emptyPinnedPrCoverage(omittedPrPaths),
-    };
-    return { review: { outcome, merged: [], report: toScanReport(outcome, emptyStoredReport(startedAt)) } };
-  }
+  if (prDiff && !source.files.length) return emptyPartial(prDiff.head, prDiff.base, omittedPrPaths);
+  if (input.modelFreeOnly) return {};
   const rules = options.rules?.length ? rulePackDigests(options.rules) : undefined;
   if (options.rules?.length && !rules) return {};
   const context = boundedSteeringContext(steering.context);

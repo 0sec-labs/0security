@@ -977,8 +977,25 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
-    // Fresh scans need a model before planning. A resume can reuse settled Pi receipts.
-    if (options.resume === undefined && await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
+    // An empty pinned PR and a settled resume need no model.
+    if (options.resume === undefined && await noModelAndNoConsole(options, deps)) {
+      if (options.skill === "pr-diff-review" && options.allowPartial && !pocImage && options.prepass !== "only") {
+        const bounded = await tryPiSourceReview({
+          options, deps, resolved, budget, startedAt, extras, scope, steering, modelFreeOnly: true,
+          eligible: before !== undefined, allowUnrelatedChanges: Boolean(before?.size),
+          runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
+        });
+        if (bounded.review) {
+          const { outcome, merged, report } = bounded.review;
+          scanTelemetry.started = true;
+          await writeReport(outcome, merged, report, "0-scan-empty", options, deps);
+          deps.err(outcome.summary ?? "No reviewable files in the pinned PR.");
+          return;
+        }
+      }
+      await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly });
+      return;
+    }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const { workbenchSource, localDiff, pinnedBase, sourceHead: batchSourceHead, worktreeBatch, preferPinnedBatches } =
       emptyBatch ?? await selectBatchSource();

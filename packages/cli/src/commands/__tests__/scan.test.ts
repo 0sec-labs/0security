@@ -3215,6 +3215,43 @@ describe("a scan with no model connected", () => {
   };
   const sent = (spy: ReturnType<typeof vi.spyOn>) => (spy.mock.calls as unknown[][]).map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");
 
+  it.each([false, true])("requires a model only when the pinned partial PR has reviewable source (reviewable %s)", async reviewable => {
+    const dir = folder();
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com",
+      "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    git("init");
+    writeFileSync(join(dir, "other.yaml"), "displayName: Before\n");
+    git("add", ".");
+    git("commit", "-m", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, "other.yaml"), "displayName: After\n");
+    if (reviewable) writeFileSync(join(dir, "policy.ts"), "export const retentionDays = 14;\n");
+    git("add", ".");
+    git("commit", "-m", "change");
+    const head = git("rev-parse", "HEAD");
+    const { deps, out } = unconfigured({
+      changedFiles: async () => new Set(),
+      diffFiles: async () => reviewable ? ["other.yaml", "policy.ts"] : ["other.yaml"],
+      runPiSourceScan: vi.fn(),
+    });
+    await runScan(dir, options({
+      dbPath: join(folder(), "scans.db"), skill: "pr-diff-review", diff: base, allowPartial: true, prepass: "off",
+    }), deps);
+    if (reviewable) {
+      expect(process.exitCode).toBe(2);
+      expect(out).toEqual([]);
+    } else {
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(JSON.parse(String(out[0]))).toMatchObject({
+        status: "partial", threadId: "none", costUsd: 0, tokens: 0,
+        sourceReview: { base, head, files: 0, reviewed: 0, partialPr: true },
+        fileCoverage: { inScope: 1, opened: 0, unopened: ["other.yaml"] },
+      });
+    }
+    expect(deps.runPiSourceScan).not.toHaveBeenCalled();
+    expect(deps.startConsole).not.toHaveBeenCalled();
+  });
+
   it("starts no console, prints one short message with the two ways in, and exits 2", async () => {
     const spy = vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});
     const { deps, err } = unconfigured();
