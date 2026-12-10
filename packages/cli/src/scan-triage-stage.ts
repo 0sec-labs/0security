@@ -3,8 +3,8 @@
  * The scoring, the rules and the ordering are in `scan-triage.ts`.
  */
 import type { PrePassLeads } from "@0/engine/shared";
-import { estimateCost, withCompletionCap } from "@0/engine";
-import { ensurePricingCatalogue, getRates, hasKnownPricing } from "@0/engine/shared";
+import { withCompletionCap } from "@0/engine";
+import { ensurePricingCatalogue, getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { readWorkbenchCommittedText } from "./workbench-pinned-source.js";
 import { readPinnedCommitText, type ReviewSource } from "./scan-pinned-source.js";
 import type { BatchedSetup } from "./scan-batched.js";
@@ -74,15 +74,31 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
     if (active.reasoningConfiguration?.()?.options.includes("none")) active.setReasoningEffort?.("none");
     return active;
   }));
-  const model: TriageModel = async (prompt, _ceilingUsd, maxOutputTokens) => {
+  const priceCall = async (prompt: string, maxOutputTokens: number) => {
+    const active = await get();
+    const name = active.resolvedModel?.() || label;
+    if (active.outputTokenLimit === undefined) throw new Error("this provider route cannot enforce an output limit, so triage cannot bound its cost");
+    // A routed id (openrouter/vendor/model) is priced by the router, not by the bare model's list price: refuse rather than guess.
+    if (name.includes("/")) throw new Error(`the triage model "${name}" is reached through a router whose price is not known here, so triage cannot bound its cost`);
+    await ensurePricingCatalogue();
+    if (!hasKnownPricing(name)) throw new Error(`no known price for the triage model "${name}", so triage cannot bound its cost`);
+    const rates = getRates(name);
+    const inputRate = Math.max(rates.input, rates.cachedInput ?? rates.input, rates.cacheWrite ?? rates.input * 1.25);
+    const inputTokens = Math.ceil((Buffer.byteLength(TRIAGE_SYSTEM) + Buffer.byteLength(prompt)) / WORST_CASE_BYTES_PER_TOKEN);
+    const outputCap = Math.min(maxOutputTokens, active.outputTokenLimit);
+    return { active, rates, outputCap, worstCaseUsd: (inputTokens * inputRate + outputCap * rates.output) / 1e6 };
+  };
+  const model: TriageModel = async (prompt, ceilingUsd, maxOutputTokens) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(CALL_TIMEOUT_MS, deadline === undefined ? CALL_TIMEOUT_MS : deadline - Date.now())));
     try {
       const callSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
-      const active = await get();
+      const { active, rates, outputCap, worstCaseUsd } = await priceCall(prompt, maxOutputTokens);
       if (callSignal.aborted) return { text: "", costUsd: 0, error: signal?.aborted ? "triage was cancelled" : "the triage call timed out" };
-      const result = await capRunner(maxOutputTokens, () => active.executeNative(TRIAGE_SYSTEM, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], undefined, callSignal));
-      const costUsd = result.usage ? estimateCost(result.usage, active.resolvedModel?.() || label) : undefined;
+      if (worstCaseUsd > ceilingUsd) return { text: "", costUsd: 0, error: "the triage request does not fit its budget" };
+      const result = await capRunner(outputCap, () => active.executeNative(TRIAGE_SYSTEM, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], undefined, callSignal));
+      const cost = result.usage ? splitCost(result.usage, rates) : undefined;
+      const costUsd = cost && cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
       if (result.refusal) return { text: "", costUsd, refused: true };
       if (signal?.aborted) return { text: "", costUsd, error: "triage was cancelled" };
       if (result.cancelled || controller.signal.aborted) return { text: "", costUsd, error: "the triage call timed out" };
@@ -93,19 +109,7 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
       return { text: "", error: error instanceof Error ? error.message : String(error) };
     } finally { clearTimeout(timer); }
   };
-  model.worstCaseUsd = async (prompt, maxOutputTokens) => {
-    const active = await get();
-    const name = active.resolvedModel?.() || label;
-    if (active.outputTokenLimit === undefined) throw new Error("this provider route cannot enforce an output limit, so triage cannot bound its cost");
-    // A routed id (openrouter/vendor/model) is priced by the router, not by the bare model's list price: refuse rather than guess.
-    if (name.includes("/")) throw new Error(`the triage model "${name}" is reached through a router whose price is not known here, so triage cannot bound its cost`);
-    await ensurePricingCatalogue();
-    if (!hasKnownPricing(name)) throw new Error(`no known price for the triage model "${name}", so triage cannot bound its cost`);
-    const rates = getRates(name);
-    const inputRate = Math.max(rates.input, rates.cacheWrite ?? 0);
-    const inputTokens = Math.ceil((Buffer.byteLength(TRIAGE_SYSTEM) + Buffer.byteLength(prompt)) / WORST_CASE_BYTES_PER_TOKEN);
-    return (inputTokens * inputRate + Math.min(maxOutputTokens, active.outputTokenLimit) * rates.output) / 1e6;
-  };
+  model.worstCaseUsd = async (prompt, maxOutputTokens) => (await priceCall(prompt, maxOutputTokens)).worstCaseUsd;
   return model;
 }
 
