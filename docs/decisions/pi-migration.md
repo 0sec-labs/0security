@@ -1064,3 +1064,5 @@ The offline Linux ARM64 artifact at `92f708851` also passed 11 packaged verifica
 The Linux ARM64 offline container also passed ten attached source-review admission fixtures and all 48 local, remote, and HTTP provider relay tests. These checks exercised cancellation during Azure Entra authentication, streamed usage receipts, relay output caps, and credential isolation. They use simulated providers and local transports.
 
 The pinned PR report now returns a partial status when Pi attests to fewer files than were available for review. The resume regression checks that the stored coverage and original spend are preserved with zero new tokens, zero additional cost, no provider call, and the partial exit code. The two focused scan recovery tests passed, along with the architecture, enterprise boundary, and egress inventory checks at `ce3a48a3e`.
+
+The standalone macOS ARM64 release build passed all 15 packaged PR scan cases, including recovery without credentials after a metered Pi response with zero attested files. The live CLI command and recovered report both returned the partial exit code. Incomplete policy reviews retain their failure classification.

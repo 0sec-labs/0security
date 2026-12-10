@@ -311,7 +311,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([
   }
 }, 20_000);
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "multipass recovery", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "unattested recovery", "multipass recovery", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
     "systemd socket": {
@@ -359,6 +359,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
   const attached = scenario === "unqualified attached endpoint";
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
+  const unattested = scenario === "unattested recovery";
   const repo = await realpath(await mkdtemp(join(tmpdir(), "pi-release-pr-")));
   const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
@@ -368,7 +369,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
 
   const requests: string[] = [];
   const review = deployment?.review ?? { fixExplanation: "Require authentication for protected requests." };
-  const reply = JSON.stringify({ reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
+  const reply = JSON.stringify(unattested ? { reviewed: [], findings: [] } : { reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
   const item = { type: "message", id: "m1", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: reply, annotations: [] }] };
   const events = [
@@ -506,9 +507,9 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
       } finally { legacy.close(); }
     }
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
-      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked || multipass ? "json" : "sarif",
-      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", dbPath,
-      ...(multipass ? ["--passes", "2"] : [])],
+      "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked || multipass || unattested ? "json" : "sarif",
+      ...(unattested ? [] : ["--fail-on", "high", "--known", prior]), ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", dbPath,
+      ...(multipass ? ["--passes", "2"] : []), ...(unattested ? ["--coverage-rounds", "0"] : [])],
     { cwd: repo, timeout: 30_000, env: providerEnv })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     if (blocked) {
@@ -520,6 +521,28 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
         sourceReview: { runner: "pi", head, base, files: 1, reviewed: 0 },
       });
       expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
+      return;
+    }
+    if (unattested) {
+      expect(run.code, run.stderr).toBe(3);
+      const original = JSON.parse(run.stdout);
+      expect(original).toMatchObject({
+        status: "partial", threadId: expect.any(String), findings: [],
+        sourceReview: { runner: "pi", head, base, files: 1, reviewed: 0 },
+        fileCoverage: { unopened: [path] },
+      });
+      expect(original.costUsd).toBeGreaterThan(0);
+      expect(requests).toHaveLength(1);
+      const resumed = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!,
+        ["scan", repo, "--resume", original.threadId, "--format", "json", "--db-path", dbPath],
+        { cwd: repo, timeout: 30_000, env: { ...providerEnv, OPENAI_API_KEY: "" } })
+        .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+      expect(resumed.code, resumed.stderr).toBe(3);
+      expect(JSON.parse(resumed.stdout)).toMatchObject({
+        status: "partial", costUsd: 0, spentUsd: original.costUsd, tokens: 0, findings: [],
+        sourceReview: original.sourceReview, fileCoverage: original.fileCoverage,
+      });
+      expect(requests).toHaveLength(1);
       return;
     }
     expect(run.code, run.stderr).toBe(1);

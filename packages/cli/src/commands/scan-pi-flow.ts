@@ -363,10 +363,12 @@ export async function tryPiSourceReview(input: {
     const summary = !dispatched && result.error ? result.error : prDiff && complete && !result.timedOut && !result.budgetExhausted
       ? `${findings.length === 0 ? "No security findings" : "Security review complete"} ${partialPr ? "in the selected PR files for" : "for"} head ${source.head} against base ${source.base}.`
       : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? `files in the ${snapshotDigest ? "directory" : "worktree"} snapshot` : "committed source files"}.`;
+    const meteredPartialReview = result.coverageIncomplete === true && settledReceipt !== undefined
+      && !policies?.length && !options.centralGuard;
     const outcome: ScanOutcome = {
       ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
       ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
-      sourceReview: sourceReceipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
+      sourceReview: sourceReceipt, failed: Boolean(result.error && !meteredPartialReview && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
       ...(result.error ? { error: result.error } : {}), ...(cost !== undefined ? { costUsd: cost } : {}),
       usage: {
         costUsd: cost ?? 0, costComplete: cost !== undefined,
