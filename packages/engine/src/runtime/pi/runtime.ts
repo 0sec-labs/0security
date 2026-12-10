@@ -55,7 +55,7 @@ import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
 import { planKeyRoute, sessionHeaders } from "./key-routes.js";
-import { boundedAnthropicMessagesPayload, boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
+import { boundedAnthropicMessagesPayload, boundedChatPayload, boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
@@ -922,10 +922,19 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         options.onPayload = async (body, selected) => boundedAnthropicMessagesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
 
-      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions"
-        && this.route?.zeroProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase)) {
+      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions") {
         const adapt = options.onPayload;
-        options.onPayload = async (body, selected) => boundedOpenAiChatPayload((await adapt?.(body, selected)) ?? body, maxTokens);
+        const canonical = routeProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase);
+        // The direct OpenAI relay already applies its required streamed Chat wire in the transport plan.
+        const openAiGrant = routeProvider === "openai" && this.route?.auth?.kind === "grant";
+        if (canonical) {
+          options.onPayload = async (body, selected) => boundedOpenAiChatPayload((await adapt?.(body, selected)) ?? body, maxTokens);
+        } else if (!openAiGrant) {
+          options.onPayload = async (body, selected) => {
+            const field = (body as { max_tokens?: unknown } | undefined)?.max_tokens === undefined ? "max_completion_tokens" : "max_tokens";
+            return boundedChatPayload((await adapt?.(body, selected)) ?? body, maxTokens, field);
+          };
+        }
       }
 
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();

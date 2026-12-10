@@ -117,11 +117,15 @@ export function boundedAnthropicMessagesPayload(payload: unknown, maxTokens: num
   return { ...fields, max_tokens: maxTokens };
 }
 
+export function boundedChatPayload(payload: unknown, maxTokens: number, field: "max_tokens" | "max_completion_tokens") {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
+  const { max_tokens: _legacyCap, max_output_tokens: _responsesCap, max_completion_tokens: _chatCap, ...fields } = payload as Record<string, unknown>;
+  return { ...fields, [field]: maxTokens };
+}
+
 /** Send exactly one bounded Chat Completions limit and request streamed usage. */
 export function boundedOpenAiChatPayload(payload: unknown, maxTokens: number) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
-  const { max_tokens: _legacyCap, max_output_tokens: _responsesCap, ...fields } = payload as Record<string, unknown>;
-  return { ...fields, max_completion_tokens: maxTokens, stream_options: { include_usage: true } };
+  return { ...boundedChatPayload(payload, maxTokens, "max_completion_tokens"), stream_options: { include_usage: true } };
 }
 
 /** The plan for a relayed route; undefined for any other route. */

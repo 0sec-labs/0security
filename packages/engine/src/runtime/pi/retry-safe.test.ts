@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PiAiRuntime } from "./runtime.js";
-import { messagesSse } from "./stream-fixtures.js";
+import { chatSse, messagesSse } from "./stream-fixtures.js";
 
 const saved = { ...process.env };
 beforeEach(() => {
@@ -43,6 +43,26 @@ it.each([undefined, 2048])("keeps a bounded Responses request's final output cap
   expect(body).toMatchObject({ max_output_tokens: 24 });
   expect(body).not.toHaveProperty("max_tokens");
   expect(body).not.toHaveProperty("max_completion_tokens");
+});
+
+it.each([undefined, 4096])("preserves the reserved cap on a bounded Chat Completions gateway (adapter cap %s)", async adapterCap => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => chatSse("ok", { prompt_tokens: 10, completion_tokens: 2 }));
+  let capField: "max_tokens" | "max_completion_tokens" | undefined;
+  const runtime = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {
+    OPENAI_API_KEY: "fixture", OPENAI_BASE_URL: "http://127.0.0.1:3001/api/inference/v1", OPENAI_WIRE_API: "chat_completions",
+    ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch, onPayload: payload => {
+    const body = payload as Record<string, unknown>;
+    capField = "max_tokens" in body ? "max_tokens" : "max_completion_tokens";
+    return { ...body, max_tokens: adapterCap, max_completion_tokens: adapterCap, max_output_tokens: 4096 };
+  } } });
+  expect((await run(runtime)).stopReason).toBe("end_turn");
+  expect(fetch).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(capField).toBeDefined();
+  expect(body[capField!]).toBe(24);
+  expect(body).not.toHaveProperty(capField === "max_tokens" ? "max_completion_tokens" : "max_tokens");
+  expect(body).not.toHaveProperty("max_output_tokens");
 });
 
 it.each([undefined, 4096])("keeps a bounded Anthropic request's final output cap (adapter cap %s)", async adapterCap => {
