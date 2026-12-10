@@ -3,7 +3,7 @@ import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.j
 import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, GMI_DEFAULT_MODEL, gmiBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { resolveFailoverProvider } from "./fallback.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
-import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled, configuredAzureBaseUrl } from "./azure-entra.js";
+import { configuredAzureBaseUrl, configuredAzureCredential } from "./azure-entra.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv } from "./codex-auth.js";
 
 export interface ApiRuntimeDiagnostics {
@@ -35,7 +35,7 @@ export function providerForModel(model: string | undefined, env: Readonly<NodeJS
   // DeepSeek failover key; otherwise env priority would send the Azure model
   // to the direct endpoint.
   if (AZURE_FOUNDRY_DEPLOYMENT_IDS[m]) {
-    return env.AZURE_OPENAI_API_KEY || azureEntraEnabled(env) ? "azure" : undefined;
+    return configuredAzureCredential(env) ? "azure" : undefined;
   }
   // Alibaba Token Plan DeepSeek revision: qwen-served, exact id.
   if (m === QWEN_TOKEN_PLAN_DEEPSEEK_MODEL) {
@@ -259,7 +259,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
         baseUrl: env.DEEPSEEK_BASE_URL ?? DEEPSEEK_DEFAULT_BASE_URL,
         defaultModel: DEEPSEEK_DEFAULT_MODEL, wireApi: "responses" };
     case "azure": {
-      const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
+      const azureKey = configuredAzureCredential(env);
       if (!azureKey) break;
       return discoveredAzureConnection(azureKey, preferredModel, env);
     }
@@ -371,7 +371,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     };
   }
 
-  const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
+  const azureKey = configuredAzureCredential(env);
   if (azureKey) {
     return discoveredAzureConnection(azureKey, preferredModel, env);
   }

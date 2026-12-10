@@ -14,7 +14,7 @@
  */
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
-import { assertAzureEntraEndpoint, azureEntraEnabled, AZURE_ENTRA_PLACEHOLDER } from "../providers/azure-entra.js";
+import { assertAzureEntraEndpoint, isAzureEntraCredential } from "../providers/azure-entra.js";
 import { detectProvider, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { getAzureConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
@@ -138,7 +138,7 @@ export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnectio
     ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi,
     ...(conn.auth ? { auth: conn.auth } : {}), ...(conn.reasoningEffort ? { configuredEffort: conn.reasoningEffort } : {}),
   };
-  if (provider === "azure" && (azureEntraEnabled(env) || conn.apiKey === AZURE_ENTRA_PLACEHOLDER)) {
+  if (provider === "azure" && isAzureEntraCredential(conn.apiKey, env)) {
     try {
       assertAzureEntraEndpoint(route.rawBaseUrl);
     } catch (error) {

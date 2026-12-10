@@ -15,7 +15,7 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { NativeToolDef } from "../types.js";
 import { siwcHeaders } from "../siwc-connection.js";
-import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { assertAzureEntraEndpoint, isAzureEntraCredential, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { refreshChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { PROCESS_SESSION_ID, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { buildHeaders, buildUrl, type WireSource } from "../providers/wire-shape.js";
@@ -89,7 +89,7 @@ export async function providerAuthHeaders(
 
 /** Recognize explicit Entra configuration and the marker carried by a captured connection. */
 export function usesAzureEntra(route: Pick<PiRoute, "zeroProvider" | "apiKey">, env: Readonly<NodeJS.ProcessEnv>): boolean {
-  return route.zeroProvider === "azure" && (azureEntraEnabled(env) || route.apiKey === AZURE_ENTRA_PLACEHOLDER);
+  return route.zeroProvider === "azure" && isAzureEntraCredential(route.apiKey, env);
 }
 
 // ── Responses body ─────────────────────────────────────────────────────────
