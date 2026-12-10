@@ -186,6 +186,7 @@ it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing rep
     const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport };
     const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1, { selection });
     expect(result?.failure).toEqual(mode === "verified" ? failure : undefined);
+    if (mode === "unresolved") expect(result?.done.error).toContain("Its reservation remains held. No replacement request was sent.");
     if (mode === "unresolved" || mode === "wrong paths") {
       expect(result?.costUsd).toBeUndefined();
       expect(loadReport).not.toHaveBeenCalled();
