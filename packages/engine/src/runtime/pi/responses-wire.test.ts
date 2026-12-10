@@ -140,6 +140,7 @@ it.each(["legacy", undefined] as const)("streams through a restored worker bindi
   const binding = runtime().exportPrivateWorkerBinding();
   if (runtimeKind === undefined) delete binding.runtimeKind;
   else binding.runtimeKind = runtimeKind;
+  binding.env.ZERO_SUPPRESS_PROVIDER_STARTUP_LOG = "1";
   const worker = runtimeFromPrivateWorkerBinding(JSON.parse(JSON.stringify(binding)));
   const result = await worker.executeNative("Review the supplied source.", go, []);
   expect(result).toMatchObject({
@@ -149,7 +150,9 @@ it.each(["legacy", undefined] as const)("streams through a restored worker bindi
   expect(inference()).toHaveLength(1);
   expect(inference()[0]).toMatchObject({ url: "https://receipt.fixture/v1/responses", body: { model: "gpt-5.5" } });
   expect(inference()[0]?.headers.get("authorization")).toBe("Bearer synthetic-only");
-  expect(worker.exportPrivateWorkerBinding().runtimeKind).toBe("pi-ai");
+  const reexported = worker.exportPrivateWorkerBinding();
+  expect(reexported.runtimeKind).toBe("pi-ai");
+  expect(reexported.env).not.toHaveProperty("ZERO_SUPPRESS_PROVIDER_STARTUP_LOG");
 });
 
 describe("server-side compaction (opt-in)", () => {
