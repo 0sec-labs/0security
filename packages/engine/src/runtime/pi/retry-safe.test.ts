@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PiAiRuntime } from "./runtime.js";
+import { messagesSse } from "./stream-fixtures.js";
 
 const saved = { ...process.env };
 beforeEach(() => {
@@ -56,6 +57,28 @@ it.each([undefined, 4096])("keeps a bounded Anthropic request's final output cap
   expect(body).toMatchObject({ max_tokens: 24 });
   expect(body).not.toHaveProperty("max_output_tokens");
   expect(body).not.toHaveProperty("max_completion_tokens");
+});
+
+it.each(["valid", "nullable delta", "malformed", "missing", "truncated"] as const)("validates the bounded Anthropic receipt (%s)", async mode => {
+  const stream = await messagesSse([{ type: "text", text: "ok" }], "end_turn", {
+    input_tokens: 20, output_tokens: 5, cache_read_input_tokens: 3, cache_creation_input_tokens: 2,
+  }).text();
+  const payload = mode === "truncated" ? stream.split("event: message_stop")[0]
+    : mode === "missing" ? stream.replace('"usage":{"output_tokens":5}', '"usage":{}')
+    : mode === "nullable delta" ? stream.replace('"usage":{"output_tokens":5}', '"usage":{"input_tokens":null,"cache_creation_input_tokens":null,"cache_read_input_tokens":null,"output_tokens":5}')
+    : mode === "malformed" ? stream.replace('"output_tokens":5', '"output_tokens":"5"') : stream;
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(payload, { headers: { "content-type": "text/event-stream" } }));
+  const runtime = new PiAiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-5", timeout: 1000, env: {
+    ANTHROPIC_API_KEY: "fixture", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch } });
+  const result = await run(runtime);
+  expect(fetch).toHaveBeenCalledOnce();
+  if (mode === "valid" || mode === "nullable delta") {
+    expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 5, cachedInputTokens: 3, cacheWriteTokens: 2 } });
+  } else {
+    expect(result.usage).toBeUndefined();
+    expect(runtime.lastRequestCostUsd()).toBe(0);
+  }
 });
 
 it("keeps the adapter cap for an ordinary Responses request", async () => {

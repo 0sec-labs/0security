@@ -868,7 +868,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         }
         : programFetch;
       // pi coerces a missing or malformed usage into numbers; the receipt is validated off the raw stream instead.
-      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning) : undefined;
+      const boundedMessages = model.api === "anthropic-messages" && this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1";
+      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) || boundedMessages
+        ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedMessages) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
@@ -915,7 +917,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         options.onPayload = async (body, selected) => boundedResponsesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
 
-      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "anthropic-messages") {
+      if (boundedMessages) {
         const adapt = options.onPayload;
         options.onPayload = async (body, selected) => boundedAnthropicMessagesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
@@ -984,7 +986,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const usage = measuredUsage && workbenchRequestId ? { ...measuredUsage, workbenchRequestId } : measuredUsage;
       let cost = final.usage.cost?.total ?? 0;
       if (receipt && !receipt.usage) cost = 0;
-      else if (receipt?.usage && (final.stopReason === "error" || final.stopReason === "aborted") && !final.usage.cost?.totalFromProvider) {
+      else if (receipt?.usage && (boundedMessages || final.stopReason === "error" || final.stopReason === "aborted") && !final.usage.cost?.totalFromProvider) {
         cost = priceTerminalUsage(model, receipt.usage);
       }
       this.lastCostUsd = cost;

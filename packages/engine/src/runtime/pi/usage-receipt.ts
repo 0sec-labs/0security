@@ -1,5 +1,5 @@
 /**
- * Provider usage receipts for the OpenAI wires pi streams natively (Responses and chat completions). pi coerces a
+ * Provider usage receipts for Responses, Chat Completions, and bounded Anthropic Messages. Pi can coerce a
  * missing or malformed `usage` into numbers (zeros, or string concatenation for a string count), which would turn an
  * unknown receipt into a billed-looking one. The raw terminal usage is read off the stream as it passes and validated
  * with the same bounded-integer rules the default client always applied: invalid means unknown, invalid cache
@@ -7,7 +7,7 @@
  */
 import { calculateCost } from "@earendil-works/pi-ai/models";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { readChatUsage, readResponsesUsage } from "../providers/usage-parsing.js";
+import { isTokenCount, readChatUsage, readResponsesUsage } from "../providers/usage-parsing.js";
 import type { NativeRuntimeResult } from "../types.js";
 import { observeSseEvents } from "./access-program.js";
 
@@ -69,15 +69,48 @@ export function normalizeCodexSse(response: Response): Response {
   return new Response(body, { status: response.status, statusText: response.statusText, headers });
 }
 
+function readMessagesUsage(usage: Record<string, unknown>): UsageObservation["usage"] {
+  const { input_tokens: input, output_tokens: output } = usage;
+  const cacheRead = usage.cache_read_input_tokens ?? 0;
+  const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+  if (!isTokenCount(input) || !isTokenCount(output) || !isTokenCount(cacheRead) || !isTokenCount(cacheWrite)) return undefined;
+  const totalInput = input + cacheRead + cacheWrite;
+  if (!isTokenCount(totalInput)) return undefined;
+  return {
+    inputTokens: totalInput, outputTokens: output,
+    ...(cacheRead > 0 ? { cachedInputTokens: cacheRead } : {}),
+    ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
+  };
+}
+
 /** One call's observer: `wrap` the dispatching fetch, then read the last terminal receipt of the final attempt. */
-export function createUsageObserver(retainCompaction = false): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
+export function createUsageObserver(retainCompaction = false, messages = false): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
   let observed: UsageObservation | undefined;
   const wrap = (base: typeof fetch): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await base(input, init);
     if ((init?.method ?? "GET").toUpperCase() !== "POST") return response;
     // A response that never reports usage is unknown, not zero: pi would otherwise coerce it to a billed-looking 0/0.
     observed = { usage: undefined };
+    let messageUsage: Record<string, unknown> | undefined;
     return observeSseEvents(response, (event) => {
+      if (messages) {
+        if (event.type === "message_start") {
+          const initial = (event.message as { usage?: Record<string, unknown> } | undefined)?.usage;
+          messageUsage = { input_tokens: initial?.input_tokens, cache_read_input_tokens: initial?.cache_read_input_tokens,
+            cache_creation_input_tokens: initial?.cache_creation_input_tokens };
+        } else if (event.type === "message_delta" && messageUsage) {
+          const delta = event.usage as Record<string, unknown> | undefined;
+          messageUsage = {
+            input_tokens: delta?.input_tokens ?? messageUsage.input_tokens,
+            cache_read_input_tokens: delta?.cache_read_input_tokens ?? messageUsage.cache_read_input_tokens,
+            cache_creation_input_tokens: delta?.cache_creation_input_tokens ?? messageUsage.cache_creation_input_tokens,
+            output_tokens: delta?.output_tokens,
+          };
+        } else if (event.type === "message_stop") {
+          observed = { usage: messageUsage && readMessagesUsage(messageUsage), terminal: true };
+        }
+        return;
+      }
       const envelope = event.response;
       if ((event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
         const { usage, output } = envelope as { usage?: unknown; output?: unknown };
