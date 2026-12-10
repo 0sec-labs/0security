@@ -9,7 +9,7 @@ export interface EvidenceVerifyDeps { out(text: string): void; err(text: string)
 
 const defaults: EvidenceVerifyDeps = { out: text => process.stdout.write(`${text}\n`), err: text => process.stderr.write(`${text}\n`) };
 
-/** Exit 0 when the signature and every file match, 1 when something does not, 2 for a usage error. */
+/** Exit 0 when the signature and every file match, 1 when something does not, 2 for a usage error or a signed format version this build does not know. */
 export function runEvidenceVerify(folder: string, options: EvidenceVerifyOptions, deps: EvidenceVerifyDeps = defaults): EvidenceVerification | undefined {
   try {
     if (!options.pub) throw new UsageError("--pub <file> is required: the public key (PEM) that matches the signing key.");
@@ -30,7 +30,7 @@ export function runEvidenceVerify(folder: string, options: EvidenceVerifyOptions
       deps.out(`Verification FAILED for '${folder}'.`);
       for (const problem of result.problems) deps.out(`- ${problem.message}`);
     }
-    process.exitCode = result.ok ? 0 : 1;
+    process.exitCode = result.ok ? 0 : result.problems.some(p => p.kind === "unsupported-version") ? 2 : 1;
     return result;
   } catch (error) {
     finishWithError(error, deps, options.json);
@@ -44,6 +44,6 @@ export function registerEvidenceCommand(program: Command, deps: EvidenceVerifyDe
     .description(`Check offline that ${EVIDENCE_SIGNATURE_FILE} is signed by this key and no file was changed, added or removed`)
     .option("--pub <file>", "Public key (PEM) that matches the signing key (required)")
     .option("--json", "Print the result as JSON")
-    .addHelpText("after", "\nFree and offline: needs no license. Exit 0 when valid, 1 when not.")
+    .addHelpText("after", "\nFree and offline: needs no license. Exit 0 when valid, 1 when not, 2 for a usage error or an unknown newer format version.")
     .action((folder: string, options: EvidenceVerifyOptions) => { runEvidenceVerify(folder, options, deps); });
 }

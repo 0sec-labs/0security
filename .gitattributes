@@ -13,3 +13,6 @@ packages/engine/src/inventory/matchers.generated.ts text eol=lf
 packages/engine/src/findings-events/__golden__/** text eol=lf
 docs/src/content/docs/redteam-generators.md text eol=lf
 docs/src/content/docs/redteam-strategies.md text eol=lf
+
+# Evidence test vectors are hashed byte for byte: never rewrite line endings.
+spec/evidence-v1/** -text

@@ -5,7 +5,8 @@
  *
  *   node verify-evidence.mjs <folder> --pub <public-key.pem> [--json]
  *
- * Exit 0 when the signature and every file match, 1 when something does not, 2 for a usage error.
+ * Exit 0 when the signature and every file match, 1 when something does not, 2 when the check cannot be completed
+ * (usage error, or a signed format version this verifier does not know).
  * The format is described in docs/src/content/docs/evidence-format.md. This file must give the same answer as
  * `0 evidence verify`; packages/cli/src/commands/__tests__/evidence-standalone.test.ts checks that.
  */
@@ -66,8 +67,11 @@ export function verifyEvidenceFolder(folder, publicKeyPem) {
   let statement;
   try {
     statement = JSON.parse(payload.toString("utf8"));
-    if (statement._type !== STATEMENT_TYPE || statement.predicateType !== PREDICATE_TYPE || !Array.isArray(statement.subject)) throw new Error("shape");
+    if (statement._type !== STATEMENT_TYPE || typeof statement.predicateType !== "string" || !Array.isArray(statement.subject)) throw new Error("shape");
+    if (statement.predicateType !== PREDICATE_TYPE && !/^https:\/\/0\.security\/evidence\/v[0-9]+$/.test(statement.predicateType)) throw new Error("shape");
   } catch { return fail("malformed", "The signed statement is not a 0security evidence statement."); }
+  // A genuine signature over a format version this verifier does not know: inconclusive, not tampering.
+  if (statement.predicateType !== PREDICATE_TYPE) return fail("unsupported-version", `The folder is signed, but its format (${String(statement.predicateType)}) is newer than this verifier understands (${PREDICATE_TYPE}). Use a newer verifier.`);
   result.signedAt = typeof statement.predicate?.signedAt === "string" ? statement.predicate.signedAt : null;
   result.commit = typeof statement.predicate?.repository?.commit === "string" ? statement.predicate.repository.commit : null;
 
@@ -122,7 +126,7 @@ function main(argv) {
     process.stdout.write(`Verification FAILED for '${positional[0]}'.\n`);
     for (const problem of result.problems) process.stdout.write(`- ${problem.message}\n`);
   }
-  return result.ok ? 0 : 1;
+  return result.ok ? 0 : result.problems.some((p) => p.kind === "unsupported-version") ? 2 : 1;
 }
 
 import { fileURLToPath } from "node:url";

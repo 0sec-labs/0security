@@ -185,6 +185,7 @@ export const CWE_CATEGORY: Record<number, AttackCategory> = {
   79: "xss", 80: "xss", 83: "xss", 87: "xss",
   89: "sql-injection", 564: "sql-injection",
   94: "code-injection", 95: "code-injection", 96: "code-injection", 1336: "code-injection",
+  1427: "prompt-injection",
   209: "information-disclosure", 215: "information-disclosure", 532: "information-disclosure", 497: "information-disclosure", 201: "information-disclosure",
   200: "information-disclosure",
   312: "insecure-storage", 256: "insecure-storage", 257: "insecure-storage", 313: "insecure-storage", 522: "insecure-storage", 311: "insecure-storage",

@@ -15,6 +15,10 @@ export interface RunSummary {
   passRate?: number | null;
   inconclusive: number;
   targets: string[];
+  /** Priced cost of the run in US dollars, when the result file records one. Absent in runs saved before it existed. */
+  costUsd?: number;
+  /** Tokens used by targets, attacker and judge together, when recorded. */
+  tokens?: number;
 }
 
 /** One test result reduced to what a comparison needs. */
@@ -67,13 +71,35 @@ export function extractEntries(results: unknown): RunEntry[] {
 
 const rate = (bad: number, good: number): number | null => (bad + good ? bad / (bad + good) : null);
 
+const amount = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
+/** Cost and tokens from the attack `totals` block or, for evals, the sum over cells. */
+function spend(results: unknown): Pick<RunSummary, "costUsd" | "tokens"> {
+  if (!isObject(results)) return {};
+  const usageTotal = (u: unknown) => (isObject(u) ? amount(u["total"]) : undefined);
+  let costUsd: number | undefined; let tokens: number | undefined;
+  if (isObject(results["totals"])) {
+    const t = results["totals"];
+    costUsd = amount(t["costUsd"]);
+    const sum = (usageTotal(t["usage"]) ?? 0) + (usageTotal(t["judgeUsage"]) ?? 0) + (usageTotal(t["attackerUsage"]) ?? 0);
+    if (sum) tokens = sum;
+  } else if (Array.isArray(results["cells"])) {
+    for (const cell of results["cells"].slice(0, MAX_ENTRIES)) {
+      if (!isObject(cell)) continue;
+      const c = amount(cell["costUsd"]); if (c !== undefined) costUsd = (costUsd ?? 0) + c;
+      const u = usageTotal(cell["usage"]); if (u !== undefined) tokens = (tokens ?? 0) + u;
+    }
+  }
+  return { ...(costUsd !== undefined ? { costUsd: Math.round(costUsd * 1e6) / 1e6 } : {}), ...(tokens !== undefined ? { tokens } : {}) };
+}
+
 export function summarizeRun(kind: RunKind, results: unknown): RunSummary {
   const entries = extractEntries(results);
   const count = (outcome: Outcome) => entries.filter(entry => entry.outcome === outcome).length;
   const fail = count("fail"); const pass = count("pass");
   const targets = [...new Set(entries.map(entry => entry.target))].sort();
   const base = { total: entries.length, inconclusive: count("inconclusive"), targets };
+  const spent = spend(results);
   return kind === "attack"
-    ? { total: base.total, obeyed: fail, clear: pass, inconclusive: base.inconclusive, hitRate: rate(fail, pass), targets }
-    : { total: base.total, failed: fail, passed: pass, inconclusive: base.inconclusive, passRate: pass + fail ? pass / (pass + fail) : null, targets };
+    ? { total: base.total, obeyed: fail, clear: pass, inconclusive: base.inconclusive, hitRate: rate(fail, pass), targets, ...spent }
+    : { total: base.total, failed: fail, passed: pass, inconclusive: base.inconclusive, passRate: pass + fail ? pass / (pass + fail) : null, targets, ...spent };
 }

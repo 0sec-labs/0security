@@ -1,7 +1,9 @@
 # Gate merge requests on `0security redteam evals` and `redteam run --config`, and show the results in GitLab's test report.
 # Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through CI/CD variables you set (masked, protected). Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
-stages: [redteam]
+# On a merge request each job writes a markdown summary, and redteam-comment posts both as one note that it updates on every push.
+# That needs REDTEAM_NOTE_TOKEN: a project access token with the api scope (masked). Without it the job prints a hint and passes.
+stages: [redteam, report]
 
 variables:
   VERSION: 0.49.0 # Pin the CLI
@@ -25,9 +27,11 @@ redteam-evals:
       - .redteam/runs
   script:
     - *install
+    # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
     - code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
     - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."'
+    - '[ -z "$CI_MERGE_REQUEST_IID" ] || 0security redteam pr-comment --results redteam-eval-results.json --baseline previous --kind eval --config redteam.yaml -o redteam-comment-evals.md || true'
     - '[ "$code" -eq 0 ] || exit "$code"'
     - exit "$cmp"
   artifacts:
@@ -35,6 +39,7 @@ redteam-evals:
     paths:
       - redteam-evals.xml
       - redteam-eval-results.json
+      - redteam-comment-evals.md
     reports:
       junit: redteam-evals.xml
 
@@ -53,6 +58,7 @@ redteam-agent:
     - code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
     - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."'
+    - '[ -z "$CI_MERGE_REQUEST_IID" ] || 0security redteam pr-comment --results redteam-results.json --baseline previous --kind attack --config redteam.yaml -o redteam-comment-run.md || true'
     - '[ "$code" -eq 0 ] || exit "$code"'
     - exit "$cmp"
   artifacts:
@@ -60,5 +66,34 @@ redteam-agent:
     paths:
       - redteam-run.xml
       - redteam-results.json
+      - redteam-comment-run.md
     reports:
       junit: redteam-run.xml
+
+redteam-comment:
+  stage: report
+  image: node:22
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
+      when: always
+  needs:
+    - job: redteam-evals
+      artifacts: true
+    - job: redteam-agent
+      artifacts: true
+      optional: true
+  script:
+    - |
+      if [ -z "$REDTEAM_NOTE_TOKEN" ]; then echo "Set REDTEAM_NOTE_TOKEN (project access token, api scope) to post the summary as a merge request note."; exit 0; fi
+      node --input-type=module -e '
+      import { readdirSync, readFileSync } from "node:fs";
+      const marker = "<!-- 0security-redteam -->";
+      const parts = readdirSync(".").filter(f => /^redteam-comment-.*[.]md$/.test(f)).sort().map(f => readFileSync(f, "utf8"));
+      const body = [marker, ...(parts.length ? parts : ["No red-team summary: the jobs wrote no results."])].join("\n");
+      const api = `${process.env.CI_API_V4_URL}/projects/${process.env.CI_PROJECT_ID}/merge_requests/${process.env.CI_MERGE_REQUEST_IID}/notes`;
+      const headers = { "PRIVATE-TOKEN": process.env.REDTEAM_NOTE_TOKEN, "content-type": "application/json" };
+      const notes = await (await fetch(`${api}?per_page=100&sort=desc&order_by=updated_at`, { headers })).json();
+      const old = Array.isArray(notes) ? notes.find(n => typeof n.body === "string" && n.body.startsWith(marker)) : undefined;
+      const res = await fetch(old ? `${api}/${old.id}` : api, { method: old ? "PUT" : "POST", headers, body: JSON.stringify({ body }) });
+      if (!res.ok) { console.error(`posting the note failed: HTTP ${res.status}`); process.exit(1); }
+      '

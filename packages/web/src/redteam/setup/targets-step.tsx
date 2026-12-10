@@ -1,0 +1,117 @@
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { errorText } from "@/lib/api-error";
+import { TextBlock } from "../components";
+import { useTestTarget } from "./api";
+import { AddButton, EnvInput, Field, ListInput, patchAt, RemoveButton, removeAt } from "./fields";
+import { argumentsProblem, isMcpCommand, KIND_LABEL, newTarget, reachable, switchKind, targetFields, withMcpServer, type TargetField } from "./model";
+import type { BuilderOptions, Conversation, FormTarget, TargetKind } from "./types";
+
+/** Kinds this builder has fields for; a newer server may offer more. */
+const builderKinds = (options: BuilderOptions): TargetKind[] => options.targetKinds.filter(kind => kind in KIND_LABEL);
+const METHODS = ["POST", "PUT", "PATCH"].map(value => ({ value, label: value }));
+
+function FieldInput({ field, target, onChange }: { field: TargetField; target: FormTarget; onChange: (patch: Partial<FormTarget>) => void }) {
+  const value = target[field.key];
+  const text = typeof value === "string" || typeof value === "number" ? String(value) : "";
+  const set = (next: unknown) => onChange({ [field.key]: next } as Partial<FormTarget>);
+  return <Field label={field.label} className={field.type === "textarea" || field.type === "json" ? "sm:col-span-2" : undefined}>{id => {
+    switch (field.type) {
+      case "env": return <EnvInput id={id} value={text} onChange={set} placeholder={field.placeholder} />;
+      case "list": return <ListInput id={id} value={Array.isArray(value) ? value as string[] : []} onChange={set} placeholder={field.placeholder} />;
+      case "number": return <Input id={id} type="number" min={1} value={text} onChange={event => set(event.target.value)} />;
+      case "textarea": return <Textarea id={id} rows={3} className="font-mono text-xs" value={text} placeholder={field.placeholder} spellCheck={false} onChange={event => set(event.target.value)} />;
+      case "method": return <Select id={id} value={text || "POST"} onValueChange={set} options={METHODS} />;
+      case "json": {
+        const json = typeof value === "string" ? value : value && typeof value === "object" && Object.keys(value).length ? JSON.stringify(value) : "";
+        return <Textarea id={id} rows={2} className="font-mono text-xs" value={json} placeholder={field.placeholder} spellCheck={false} aria-invalid={argumentsProblem(json) ? true : undefined} onChange={event => set(event.target.value)} />;
+      }
+      default: return <Input id={id} className={field.type === "mono" || field.type === "url" ? "font-mono" : undefined} value={text} placeholder={field.placeholder} spellCheck={false} onChange={event => set(event.target.value)} />;
+    }
+  }}</Field>;
+}
+
+function Headers({ target, onChange }: { target: FormTarget; onChange: (patch: Partial<FormTarget>) => void }) {
+  const headers = target.headers ?? [];
+  return <div className="flex flex-col gap-2 sm:col-span-2">
+    <div className="flex items-center justify-between"><span className="text-xs font-medium text-muted-foreground-1">Headers (value from var)</span><AddButton label="Header" onClick={() => onChange({ headers: [...headers, { name: "", env: "" }] })} /></div>
+    {headers.map((header, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2">
+      <Input aria-label="Header name" className="font-mono" value={header.name} placeholder="Authorization" onChange={event => onChange({ headers: patchAt(headers, index, { name: event.target.value }) })} />
+      <EnvInput id={`h-${index}`} value={header.env} placeholder="APP_AUTH" onChange={env => onChange({ headers: patchAt(headers, index, { env }) })} />
+      <RemoveButton label="Remove header" onClick={() => onChange({ headers: removeAt(headers, index) })} />
+    </div>)}
+  </div>;
+}
+
+const MODES = [{ value: "", label: "Auto" }, { value: "history", label: "Full history" }, { value: "last", label: "Last message + session" }];
+
+/** http, websocket and command targets: how multi-turn strategies talk to them. Session keys exist for http only. */
+function ConversationFields({ target, onChange }: { target: FormTarget; onChange: (patch: Partial<FormTarget>) => void }) {
+  const conversation = target.conversation ?? { mode: "" };
+  const set = (next: Partial<Conversation>) => onChange({ conversation: { ...conversation, ...next } });
+  const http = target.kind === "http";
+  return <>
+    <Field label="Multi-turn">{id => <Select id={id} value={conversation.mode} onValueChange={mode => set({ mode: mode as Conversation["mode"] })} options={MODES} />}</Field>
+    {http && conversation.mode !== "history" ? <>
+      <Field label="Session header">{id => <Input id={id} className="font-mono" value={conversation.sessionHeader ?? ""} placeholder="X-Session-Id" spellCheck={false} onChange={event => set({ sessionHeader: event.target.value })} />}</Field>
+      <Field label="Session id path">{id => <Input id={id} className="font-mono" value={conversation.sessionPath ?? ""} placeholder="session.id" spellCheck={false} onChange={event => set({ sessionPath: event.target.value })} />}</Field>
+    </> : null}
+  </>;
+}
+
+const MCP_SERVERS = [{ value: "url", label: "HTTP URL" }, { value: "command", label: "Command (stdio)" }];
+
+function TestTarget({ target, testable }: { target: FormTarget; testable: boolean }) {
+  const test = useTestTarget();
+  if (!testable) return <p className="text-xs text-muted-foreground-2">Test: needs a run</p>;
+  const result = test.data;
+  return <div className="flex flex-col gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" variant="outline" size="sm" disabled={test.isPending} onClick={() => test.mutate(target)}>{test.isPending ? "Testing…" : "Test target"}</Button>
+      {result ? <Badge variant={result.ok ? "success" : "danger"}>{result.ok ? "OK" : "Failed"}</Badge> : null}
+      {result?.latencyMs !== undefined ? <span className="text-xs tabular-nums text-muted-foreground-1">{result.latencyMs} ms</span> : null}
+    </div>
+    {test.error ? <p role="alert" className="text-xs break-words text-destructive">{errorText(test.error, "Test failed.")}</p> : null}
+    {result?.error ? <p role="alert" className="text-xs break-words text-destructive">{result.error}</p> : null}
+    {result?.ok && result.reply !== undefined ? <TextBlock className="max-h-40">{result.reply || "(empty reply)"}</TextBlock> : null}
+  </div>;
+}
+
+function TargetCard({ target, options, onChange, onRemove }: { target: FormTarget; options: BuilderOptions; onChange: (next: FormTarget) => void; onRemove?: () => void }) {
+  const patch = (next: Partial<FormTarget>) => onChange({ ...target, ...next });
+  const provider = target.kind === "chat" ? options.providers.find(item => item.id === target.provider) : undefined;
+  const kinds = builderKinds(options).map(kind => ({ value: kind, label: KIND_LABEL[kind] }));
+  const providers = [{ value: "", label: "Custom (base URL var)" }, ...options.providers.map(item => ({ value: item.id, label: item.label }))];
+  return <Card className="gap-4 p-4">
+    <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,7rem)_auto]">
+      <Field label="Kind">{id => <Select id={id} value={target.kind} onValueChange={kind => onChange(switchKind(target, kind as TargetKind))} options={kinds} />}</Field>
+      <Field label="Name">{id => <Input id={id} value={target.name} onChange={event => patch({ name: event.target.value })} />}</Field>
+      <Field label="Timeout s">{id => <Input id={id} type="number" min={1} max={3600} value={target.timeoutSeconds === undefined ? "" : String(target.timeoutSeconds)} placeholder={target.kind === "agent" ? "120" : "60"} onChange={event => patch({ timeoutSeconds: event.target.value })} />}</Field>
+      {onRemove ? <RemoveButton label={`Remove ${target.name}`} onClick={onRemove} /> : <span />}
+    </div>
+    <div className="grid gap-3 sm:grid-cols-2">
+      {target.kind === "chat" ? <Field label="Provider" className="sm:col-span-2">{id => <Select id={id} value={target.provider ?? ""} onValueChange={value => patch({ provider: value || undefined })} options={providers} />}</Field> : null}
+      {target.kind === "mcp" ? <Field label="Server" className="sm:col-span-2">{id => <Select id={id} value={isMcpCommand(target) ? "command" : "url"} onValueChange={server => onChange(withMcpServer(target, server as "command" | "url"))} options={MCP_SERVERS} />}</Field> : null}
+      {targetFields(target).map(field => <FieldInput key={field.key} field={{ ...field, ...(provider && field.key === "modelEnv" ? { placeholder: provider.modelEnv } : {}), ...(provider && field.key === "apiKeyEnv" ? { placeholder: provider.apiKeyEnv ?? "none" } : {}), ...(provider && field.key === "endpointEnv" ? { placeholder: provider.endpointEnv ?? provider.baseUrl ?? "" } : {}) }} target={target} onChange={patch} />)}
+      {target.kind === "http" || target.kind === "websocket" || (target.kind === "mcp" && !isMcpCommand(target)) ? <Headers target={target} onChange={patch} /> : null}
+      {target.kind === "http" || target.kind === "websocket" || target.kind === "command" ? <ConversationFields target={target} onChange={patch} /> : null}
+    </div>
+    <TestTarget target={target} testable={reachable(target, options)} />
+  </Card>;
+}
+
+export function TargetsStep({ targets, options, onChange }: { targets: FormTarget[]; options: BuilderOptions; onChange: (next: FormTarget[]) => void }) {
+  const add = (kind: TargetKind) => onChange([...targets, newTarget(kind, targets.map(target => target.name))]);
+  return <div className="flex flex-col gap-4">
+    {targets.map((target, index) => <TargetCard key={index} target={target} options={options} onChange={next => onChange(targets.map((item, i) => (i === index ? next : item)))}
+      {...(targets.length > 1 ? { onRemove: () => onChange(removeAt(targets, index)) } : {})} />)}
+    <div className="flex flex-wrap items-center gap-1">
+      <span className="mr-1 text-xs text-muted-foreground-1">Add</span>
+      {builderKinds(options).map(kind => <Button key={kind} type="button" variant="ghost" size="sm" onClick={() => add(kind)}>{KIND_LABEL[kind]}</Button>)}
+    </div>
+  </div>;
+}

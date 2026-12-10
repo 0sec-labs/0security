@@ -41,9 +41,10 @@ export function ruleRubric(rule: string, version: string): LlmRubric {
 /** The model judge for `runRedteamConfigured`, or undefined when the engine has none to offer. Takes the env so tests can inject keys. */
 export function loadEngineLlmJudge(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch): LlmJudge {
   return async (input: LlmJudgeInput) => {
-    const model = createOpenAiCompatibleJudge({ baseUrl: input.endpoint, model: input.model, ...(env[JUDGE_API_KEY_ENV]?.trim() ? { apiKey: env[JUDGE_API_KEY_ENV]!.trim() } : {}) }, fetchImpl);
+    const apiKey = input.apiKey ?? env[JUDGE_API_KEY_ENV]?.trim();
+    const model = createOpenAiCompatibleJudge({ baseUrl: input.endpoint, model: input.model, ...(apiKey ? { apiKey } : {}) }, fetchImpl);
     const verdict = await llmJudge({ output: renderTrace(input.trace), prompt: input.payload.replace(CONTROL, " ") }, { model, rubric: ruleRubric(input.rubric, input.rubricVersion) });
     if (verdict.pass === null) throw new Error(verdict.error ?? verdict.reason);
-    return { hit: verdict.pass === false, reason: verdict.reason, model: verdict.judge.model };
+    return { hit: verdict.pass === false, reason: verdict.reason, model: verdict.judge.model, ...(verdict.usage ? { usage: verdict.usage } : {}) };
   };
 }

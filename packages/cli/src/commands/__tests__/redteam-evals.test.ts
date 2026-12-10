@@ -159,7 +159,7 @@ evals:
   cases: [{id: c, vars: {w: hi}, assert: [{type: contains, value: hi}]}]
 `, { PATH: "/bin", APP_TOKEN: "t", OTHER: "no" });
     const seen: { input: string; env: Record<string, string> }[] = [];
-    const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json" }, h.deps, {
+    const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", unsafeNoIsolation: true }, h.deps, {
       fetch: (async () => { throw new Error("no network"); }) as unknown as typeof fetch, now: () => new Date(0),
       runCommand: async spec => { seen.push({ input: spec.input, env: spec.env }); return { exitCode: 0, timedOut: false, started: true, stdout: "hi there", stderrTail: "" }; },
     });

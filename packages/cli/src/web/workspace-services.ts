@@ -12,6 +12,8 @@ import { WebWorkflowService } from "./workflows.js";
 import { WorkflowEngineService } from "../workflow-engine-service.js";
 import { GitHubPublicationAuth } from "./github-auth.js";
 import { WebSentinelService } from "./sentinels.js";
+import { SentinelRedteam } from "./sentinel-redteam.js";
+import { consoleJobs } from "./redteam-jobs-routes.js";
 import type { TeamAuth } from "./team-auth.js";
 import type { UpdateManager } from "./update-manager.js";
 import { getSettings } from "../state/settings-store.js";
@@ -103,7 +105,7 @@ export async function createWorkspaceServices(options: Options) {
           });
         } finally { db.close(); }
       },
-    }, scheduler: true });
+    }, scheduler: true, redteam: { create: deps => new SentinelRedteam({ ...deps, root: options.workspace ?? process.cwd(), jobs: consoleJobs, ...(options.stateDir ? { stateDir: options.stateDir } : {}) }) } });
     return { remoteProviderRelays, skills, gateway, engagements, operator, workflows: workflow, engine, github, sentinels, dispose };
   } catch (cause) { await dispose().catch(() => {}); throw cause; }
 }
