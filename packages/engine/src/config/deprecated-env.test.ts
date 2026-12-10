@@ -35,10 +35,10 @@ describe("applyEnvAliases", () => {
 
   it("is quiet with ZERO_NO_DEPRECATION_WARNINGS but still aliases", async () => {
     const { applyEnvAliases } = await load();
-    const env: NodeJS.ProcessEnv = { ZERO_SKIP_PROVIDER_BANNER: "1", ZERO_NO_DEPRECATION_WARNINGS: "1" };
+    const env: NodeJS.ProcessEnv = { ZERO_CHATGPT_AUTH_FILE: "/a", ZERO_NO_DEPRECATION_WARNINGS: "1" };
     const warn = vi.fn();
     applyEnvAliases(env, warn);
-    expect(env["ZERO_SUPPRESS_PROVIDER_STARTUP_LOG"]).toBe("1");
+    expect(env["ZERO_CODEX_AUTH_JSON_PATH"]).toBe("/a");
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -75,7 +75,6 @@ describe("applyEnvAliases", () => {
     expect(DEPRECATED_ENV.map((e) => `${e.old}>${e.replacement}`)).toEqual([
       "ZERO_CHATGPT_AUTH_FILE>ZERO_CODEX_AUTH_JSON_PATH",
       "ZERO_WPSCAN_API_TOKEN>WPSCAN_API_TOKEN",
-      "ZERO_SKIP_PROVIDER_BANNER>ZERO_SUPPRESS_PROVIDER_STARTUP_LOG",
     ]);
     expect(typeof applyEnvAliases).toBe("function");
   });

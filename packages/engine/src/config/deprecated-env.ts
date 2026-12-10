@@ -16,7 +16,6 @@ export interface DeprecatedEnvEntry {
 export const DEPRECATED_ENV: readonly DeprecatedEnvEntry[] = [
   { old: "ZERO_CHATGPT_AUTH_FILE", replacement: "ZERO_CODEX_AUTH_JSON_PATH", note: "Same codex auth.json path, two names." },
   { old: "ZERO_WPSCAN_API_TOKEN", replacement: "WPSCAN_API_TOKEN" },
-  { old: "ZERO_SKIP_PROVIDER_BANNER", replacement: "ZERO_SUPPRESS_PROVIDER_STARTUP_LOG" },
 ] as const;
 
 const warned = new Set<string>();

@@ -91,7 +91,7 @@ export async function runBoundedPiText(input: {
     ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
     env: { ...(credentialEnvironment ?? webRuntimeEnv()), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
       ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
-      ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
+      ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens) },
   });
   if (input.reasoning) {
     try { runtime.setReasoningEffort(input.reasoning); } catch { return undefined; }

@@ -105,7 +105,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
 | `ZERO_DB_PATH` | Database file. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
-| `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line and `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG` are gone; setting it is harmless.) |
+| `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` turns on proactive summarising of old messages once the prompt passes `ZERO_COMPACTION_THRESHOLD` (default 77k tokens). Off by default. The request-size check and the recovery from a provider context-overflow error always run. |
@@ -153,7 +153,7 @@ Restart after changing them. Concurrency, depth and fan-out are also settings (`
 
 `ZERO_SCAN_MAX_CONCURRENCY` (default `8`) is the highest `0security scan --concurrency` accepts; raise it to at most 16.
 
-Deprecated names still work and print one stderr notice (`ZERO_NO_DEPRECATION_WARNINGS=1` silences it): `ZERO_CHATGPT_AUTH_FILE` is now `ZERO_CODEX_AUTH_JSON_PATH`, `ZERO_SKIP_PROVIDER_BANNER` is now `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG`.
+Deprecated names still work and print one stderr notice (`ZERO_NO_DEPRECATION_WARNINGS=1` silences it): `ZERO_CHATGPT_AUTH_FILE` is now `ZERO_CODEX_AUTH_JSON_PATH`.
 
 ## Telemetry
 

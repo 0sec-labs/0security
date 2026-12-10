@@ -327,7 +327,7 @@ export async function inferPiFix(
 ): Promise<PiFixOutcome & { output?: string }> {
   const { system, payload, expandedContext } = input;
   const env = { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
-    ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" };
+    ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS) };
   const runtime = createRuntime({ type: "api", ...(input.model ? { model: input.model } : {}), ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
     timeout: input.timeoutMs, env, singleModel: true, autoRoute: false });
   if (input.reasoning) {

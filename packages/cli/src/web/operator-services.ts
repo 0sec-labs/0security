@@ -637,7 +637,7 @@ export class WebOperatorServices {
    * model ID and endpoint end to end, and says plainly when AWS could not be reached. No credential value is returned.
    */
   async #testBedrock() {
-    const env: Record<string, string> = { ...webRuntimeEnv(), AWS_MAX_ATTEMPTS: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" };
+    const env: Record<string, string> = { ...webRuntimeEnv(), AWS_MAX_ATTEMPTS: "1", ZERO_LLM_FALLBACK: "" };
     const region = bedrockRegion(env) ?? "us-east-1";
     const sources = bedrockCredentialSources(env);
     const base = { region, credentialSources: sources, endpoint: env.BEDROCK_BASE_URL ? new URL(env.BEDROCK_BASE_URL).origin : `https://bedrock-runtime.${region}.amazonaws.com` };
