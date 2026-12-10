@@ -74,7 +74,12 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   let total = 0;
   for (const row of tree.split("\0").filter(Boolean)) {
     const pathStart = row.indexOf("\t");
-    if (fullTree && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration ? "source-and-config" : "source"))) continue;
+    if (fullTree) {
+      if (pathStart < 0) continue;
+      const path = row.slice(pathStart + 1);
+      const knownConfiguration = discoverSource && (isDeploymentConfig(path) || isJavaBuildFile(path) || isGitHubWorkflowPath(path));
+      if (!sourcePath(folder, path, includeConfiguration || knownConfiguration ? "source-and-config" : "source")) continue;
+    }
     const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match) return undefined;
     const [, oid, size, path] = match;

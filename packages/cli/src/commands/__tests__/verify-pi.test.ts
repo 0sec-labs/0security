@@ -13,13 +13,13 @@ vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }))
 const modelEnabled = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: modelEnabled }));
 
-it("does not dispatch inferred verification when several committed source files qualify", async () => {
+it.each([["app.ts", "settings.ts"], ["app.ts", "nginx.conf"]])("does not infer a citation with both %s and %s", async (first, second) => {
   const folder = mkdtempSync(join(tmpdir(), "verify-pi-ambiguous-"));
   try {
     const git = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=Fixture",
       "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args]);
     git("init", "-q");
-    for (const name of ["app.ts", "settings.ts"]) writeFileSync(join(folder, name), "export const retentionDays = 20;\n");
+    for (const name of [first, second]) writeFileSync(join(folder, name), "export const retentionDays = 20;\n");
     git("add", ".");
     git("commit", "-qm", "Settings");
     const runtime = vi.fn();
@@ -27,6 +27,35 @@ it("does not dispatch inferred verification when several committed source files 
       findings: [{ id: "fixture", title: "Retention", description: "Check retention.", category: "privacy" }],
     }, runtime)).toBeUndefined();
     expect(runtime).not.toHaveBeenCalled();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it("uses a sole committed deployment configuration as advisory evidence", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "verify-pi-deployment-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", ["-C", folder, "-c", "user.name=Fixture",
+      "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+    git("init", "-q");
+    writeFileSync(join(folder, "nginx.conf"), "server { autoindex off; }\n");
+    git("add", ".");
+    git("commit", "-qm", "Configuration");
+    const executeNative = vi.fn(async (_system: string, messages: unknown) => {
+      expect(JSON.stringify(messages)).toContain("1: server { autoindex off; }");
+      return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
+    });
+    const runtime = () => ({
+      resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+      resolvedProvider: () => "openai", connectionIdentity: () => "fixture", outputTokenLimit: 2048,
+      isAvailable: async () => true, executeNative,
+    });
+    const result = await verifyOnPi({ folder, inferSource: true, budget: 0.1, timeoutMs: 5000,
+      findings: [{ id: "fixture", title: "Directory listing", description: "Check that directory listing is disabled.", category: "configuration" }],
+    }, runtime as never);
+    expect(result).toMatchObject({ reply: "verdict", evidence: { head: git("rev-parse", "HEAD") } });
+    expect(result?.evidence?.lines.get("nginx.conf")).toBe(1);
+    expect(result?.evidence?.applyCurrent).toBeUndefined();
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
@@ -218,17 +247,17 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source", "sole deployment configuration"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
-  const apache = kind === "apache";
+  const apache = kind === "apache" || kind === "sole deployment configuration";
   const directory = kind === "directory";
   const subdirectory = kind === "subdirectory";
   const historicalSarif = kind === "historical SARIF";
   const githubCitation = kind === "GitHub code scanning citation";
   const importedCitation = historicalSarif || githubCitation;
   const explicitSourceFile = kind === "explicit source file";
-  const soleCommittedSource = kind === "sole committed source";
+  const soleCommittedSource = kind === "sole committed source" || kind === "sole deployment configuration";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const checkout = join(root, "repo");
   const repo = subdirectory ? join(checkout, "service") : checkout;
