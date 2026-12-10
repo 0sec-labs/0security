@@ -380,10 +380,9 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
         let connection: ReturnType<typeof connect> | undefined;
         const shared: FixDeps = {
           ...fixDeps, record: undefined, err: json ? err : fixDeps.err,
-          open: async () => {
-            connection ??= (options.computer || options.engineUrl
-              ? fixDeps.open(options).then(client => ({ client }))
-              : connect(options, fixDeps)).catch(error => { connection = undefined; throw error; });
+          open: async transport => {
+            if (options.computer || options.engineUrl) return fixDeps.open(transport);
+            connection ??= connect(options, fixDeps).catch(error => { connection = undefined; throw error; });
             return (await connection).client;
           },
           startConsole: async () => () => {},

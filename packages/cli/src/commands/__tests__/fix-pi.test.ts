@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "bulk Pi patch", "attached bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -517,7 +517,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   }).trim();
   git("init", "-q", "--template=", "-b", "main");
   const manifest = profile === "Kubernetes YAML";
-  const bulk = profile === "bulk Pi patch";
+  const attachedBulk = profile === "attached bulk Pi patch";
+  const bulk = profile === "bulk Pi patch" || attachedBulk;
   const portable = profile === "portable patch" || bulk;
   const workflow = portable || profile === "GitHub Actions workflow";
   const sql = profile === "SQL migration";
@@ -548,6 +549,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     : sql ? { startLine: 1, endLine: 1, replacement: "alter table tenant_notes enable row level security;",
       summary: "Enabled row-level security." } : proposal;
   const siblingPath = "app/(fixture)/s/owner's settings, 本地 & policy;.js";
+  const secondWorkflow = ".github/workflows/second.yml";
   const configPath = "app/config.js";
   const multi = profile === "multi-file host";
   const explicitRepoSource = profile === "sole source under explicit repo";
@@ -571,8 +573,9 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   }
   writeFileSync(join(repo, sourcePath), prefix + source);
   if (snapshotCollision) writeFileSync(join(repo, relativePath), original);
+  if (attachedBulk) writeFileSync(join(repo, secondWorkflow), source);
   if (explicitRepoSource) writeFileSync(join(repo, configPath), "const debug = true;\n");
-  git("--literal-pathspecs", "add", "--", sourcePath, ...(snapshotCollision ? [relativePath] : []), ...(explicitRepoSource ? [configPath] : []), ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
+  git("--literal-pathspecs", "add", "--", sourcePath, ...(snapshotCollision ? [relativePath] : []), ...(attachedBulk ? [secondWorkflow] : []), ...(explicitRepoSource ? [configPath] : []), ...(soleSource ? ["README.md"] : [siblingPath, configPath]));
   git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Add synthetic source");
   const sourceHead = git("rev-parse", "HEAD");
   if (absentFromCheckout) {
@@ -600,6 +603,11 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       } }),
       evidence: { request: "synthetic fixture", response: "The logger receives a token field." },
     });
+    if (attachedBulk) db.saveFinding("fixture-scan", {
+      id: "fixture-second", templateId: "review", title: "Second workflow has broad permissions", description: "The workflow only reads repository content.",
+      severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
+      reviewAnnotation: { path: secondWorkflow, startLine: 2 }, evidence: { request: "second workflow", response: "Broad permissions." },
+    });
     db.completeScan("fixture-scan", snapshotCollision || uncitedMaven ? {
       source: "pi-committed-review", folder: snapshotCollision ? join(repo, dirname(sourcePath)) : repo,
       originalReport: { sourceReview: { runner: "pi", head: sourceHead, ...(snapshotCollision ? { worktreeDigest: "a".repeat(64) } : {}) } },
@@ -609,10 +617,32 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const interrupted = profile === "interrupted proposal";
   let cancelCli: (() => void) | undefined;
   let streamClosed = false;
+  let handshakes = 0;
   const received: { header?: string; body: string }[] = [];
   const server = createServer(async (request, response) => {
     if (request.url === "/v1/models") {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: model }] }));
+      return;
+    }
+    if (attachedBulk && request.url?.startsWith("/api/")) {
+      const send = (body: unknown) => response.writeHead(200, { "content-type": "application/json", "x-0-engine-id": "fixture-engine" }).end(JSON.stringify(body));
+      expect(request.headers.authorization).toBe("Bearer synthetic-loopback-fixture-engine-token");
+      if (request.url === "/api/backend/handshake") {
+        handshakes++;
+        send({ protocolVersion: 1, engineId: "fixture-engine", capabilities: ["sessions", "source-review-fix-proposal-v1"], platform: { os: "linux", pathStyle: "posix" } });
+      } else if (request.url === "/api/console/sessions") {
+        send({ session: { id: "fixture-session" } });
+      } else if (request.url.endsWith("/configuration")) {
+        send({});
+      } else if (request.url.endsWith("/fix-proposal")) {
+        const parts: Buffer[] = [];
+        for await (const part of request) parts.push(part as Buffer);
+        const body = Buffer.concat(parts).toString("utf8");
+        received.push({ header: request.headers.authorization, body });
+        const payload = JSON.parse(body);
+        send({ proposal: { failed: false, timedOut: false, budgetExhausted: false, tokens: 240, costUsd: 0.001,
+          sourceHead, proposal: { payloadDigest: payload.payloadDigest, output: JSON.stringify(edit) } } });
+      } else response.writeHead(404).end();
       return;
     }
     if (request.url !== (capped ? "/v1/responses" : "/v1/chat/completions")) { response.writeHead(404).end(); return; }
@@ -688,11 +718,13 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--sandbox", "docker", "--sandbox-image", dockerImage!, "--sandbox-network",
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
-    const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", "1"] : ["fix", "fixture-finding"]),
+    const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", attachedBulk ? "2" : "1"] : ["fix", "fixture-finding"]),
       "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+      ...(attachedBulk ? ["--engine-url", "http://127.0.0.1:" + port, "--engine-token-env", "ZERO_FIX_FIXTURE_ENGINE_TOKEN", "--engine-workspace", repo] : []),
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
     ], { cwd: repo, timeout: 45000, env: { ...gitEnv,
+      ZERO_FIX_FIXTURE_ENGINE_TOKEN: "synthetic-loopback-fixture-engine-token",
       ...(setup || online ? { TMPDIR: root, TEMP: root, TMP: root } : {}),
       DOCKER_HOST: process.env.DOCKER_HOST, DOCKER_CONTEXT: process.env.DOCKER_CONTEXT,
       DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? (process.env.HOME ? join(process.env.HOME, ".docker") : undefined),
@@ -730,8 +762,22 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     const { stdout, stderr } = await execution.catch(error => {
       throw new Error(error.stdout ? `${error.message}\nCLI report:\n${error.stdout}` : error.message, { cause: error });
     });
-    expect(stderr).toContain(`implementation=pi-ai provider=openai model=${model}`);
     const output = JSON.parse(stdout);
+    if (attachedBulk) {
+      expect(handshakes).toBe(2);
+      expect(output).toMatchObject({ attempted: 2, costUsd: 0.002, totals: { committed: 2, failed: 0 } });
+      expect(received.map(entry => JSON.parse(entry.body).finding.path).sort()).toEqual([sourcePath, secondWorkflow].sort());
+      const state = JSON.parse(readFileSync(join(home, ".0", "burndown.json"), "utf8"));
+      expect(state.runs).toEqual([expect.objectContaining({ attempted: 2, tokens: 480, costUsd: 0.002 })]);
+      for (const item of output.items) {
+        const path = item.finding === "fixture-second" ? secondWorkflow : sourcePath;
+        expect(git("diff", "--name-only", sourceHead, item.commit)).toBe(path);
+      }
+      expect(git("rev-parse", "HEAD")).toBe(sourceHead);
+      expect(git("status", "--porcelain")).toBe("");
+      return;
+    }
+    expect(stderr).toContain(`implementation=pi-ai provider=openai model=${model}`);
     let report = output;
     if (bulk) {
       expect(output).toMatchObject({ attempted: 1, totals: { committed: 1, failed: 0 }, items: [expect.objectContaining({ result: "committed", checksPassing: true, tokens: 240 })] });
