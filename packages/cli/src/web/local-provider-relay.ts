@@ -1,6 +1,6 @@
 import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
 import type { ConsoleRuntimeSelection, ConsoleRuntimeSnapshot } from "@0/engine/shared";
-import type { WorkbenchProviderGrant } from "@0/engine";
+import type { ConsoleRuntime, WorkbenchProviderGrant } from "@0/engine";
 import type { RelayProvider } from "./remote-provider-relay.js";
 import type { WorkbenchProviderTransport } from "../workbench-console-session.js";
 
@@ -11,10 +11,21 @@ export interface LocalRelayProvider {
   transport: WorkbenchProviderTransport;
 }
 
-/** The picker and grant issuer use the same canonical Responses endpoint rules. */
-export function supportsLocalRelayRoute(provider: string, route: { baseUrl: string; wireApi: string }): boolean {
-  if (provider === "anthropic") return route.wireApi === "anthropic_messages" && route.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com";
-  return provider === "chatgpt-codex" ? route.wireApi === "responses" : isCanonicalResponsesRoute(provider, route);
+/** Use the same provider wire checks for the model picker and grant issuer. */
+export function localRelayWire(
+  provider: string,
+  route: ReturnType<ConsoleRuntime["workbenchBrokerRoute"]>,
+  runtime: Pick<ConsoleRuntime, "exportPrivateWorkerBinding">,
+  modelCount = 1,
+): "responses" | NonNullable<LocalRelayProvider["wireApi"]> | undefined {
+  if (provider === "anthropic") {
+    if (route.wireApi === "anthropic_messages" && route.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com") return "anthropic_messages";
+    return undefined;
+  }
+  if (provider === "chatgpt-codex" ? route.wireApi === "responses" : isCanonicalResponsesRoute(provider, route)) return "responses";
+  if (route.wireApi !== "chat_completions" || modelCount !== 1) return undefined;
+  const binding = runtime.exportPrivateWorkerBinding();
+  if (isQualifiedAzureChatRoute(binding) || isQualifiedOpenAiChatRoute(binding)) return "chat_completions";
 }
 
 /** Resolve the selected local account without exporting credentials or host resources. */
@@ -42,14 +53,11 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   const routing = runtime.modelSelection();
   const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto"), ...(additionalModel ? [additionalModel] : [])])];
   const route = runtime.workbenchBrokerRoute();
-  let wireApi: LocalRelayProvider["wireApi"] = provider === "anthropic" ? "anthropic_messages" : undefined;
-  if (!supportsLocalRelayRoute(provider, route)) {
-    const binding = route.wireApi === "chat_completions" && models.length === 1 ? runtime.exportPrivateWorkerBinding() : undefined;
-    if (!binding || !(isQualifiedAzureChatRoute(binding) || isQualifiedOpenAiChatRoute(binding))) {
-      throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Chat Completions deployment.");
-    }
-    wireApi = "chat_completions";
+  const wire = localRelayWire(provider, route, runtime, models.length);
+  if (!wire) {
+    throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Chat Completions deployment.");
   }
+  const wireApi = wire === "responses" ? undefined : wire;
   const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson: provider === "azure" && wireApi === "chat_completions", signal });
   return { info, ...(wireApi ? { wireApi } : {}), grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
