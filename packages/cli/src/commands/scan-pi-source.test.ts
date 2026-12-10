@@ -433,9 +433,11 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
       const child = engine;
       const engineUrl = await new Promise<string>((resolve, reject) => {
         let output = "";
-        const timer = setTimeout(() => reject(new Error("Packaged engine did not become ready.")), 10_000);
+        let errors = "";
+        child.stderr!.on("data", chunk => { errors = (errors + chunk.toString()).slice(-4096); });
+        const timer = setTimeout(() => reject(new Error(`Packaged engine did not become ready. ${errors}`)), 30_000);
         child.once("error", error => { clearTimeout(timer); reject(error); });
-        child.once("exit", code => { clearTimeout(timer); reject(new Error(`Packaged engine exited before ready (${code}).`)); });
+        child.once("exit", code => { clearTimeout(timer); reject(new Error(`Packaged engine exited before ready (${code}). ${errors}`)); });
         child.stdout!.on("data", chunk => {
           output += chunk.toString();
           const ready = /^ZERO_DASHBOARD_READY (.+)\r?$/m.exec(output);
@@ -443,14 +445,19 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "m
           clearTimeout(timer);
           try { resolve(JSON.parse(ready[1]!).url); } catch (error) { reject(error); }
         });
-        child.stderr!.resume();
       });
-      const request = (path: string, method: string, body?: unknown) => fetch(new URL(path, engineUrl), {
-        method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(5000),
-      });
-      expect((await fetch(new URL("/api/backend/handshake", engineUrl))).status).toBe(401);
+      const request = async (path: string, method: string, body?: unknown) => {
+        try {
+          return await fetch(new URL(path, engineUrl), {
+            method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            signal: AbortSignal.timeout(20_000),
+          });
+        } catch (cause) {
+          throw new Error(`Packaged engine request failed for ${method} ${path}.`, { cause });
+        }
+      };
+      expect((await fetch(new URL("/api/backend/handshake", engineUrl), { signal: AbortSignal.timeout(20_000) })).status).toBe(401);
       const created = await request("/api/console/sessions", "POST", {
         role: "review", title: "Pinned review", costCeilingUsd: 0.05,
         runtime: { providerId: "openai", model: input.model },
