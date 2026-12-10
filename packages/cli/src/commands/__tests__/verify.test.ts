@@ -129,6 +129,26 @@ it("does not dispatch a wide-context check after its session setup consumes the 
   } finally { clock.mockRestore(); }
 });
 
+it("does not record a verdict or spend from a cancelling console snapshot", async () => {
+  const h = harness([cand("a")], () => undefined);
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const request = vi.fn(async (method: string, path: string) => {
+    if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+    if (path.endsWith("/messages")) now += 1000;
+    if (method === "GET") return { snapshot: { session: { status: "cancelling" },
+      usage: { costUsd: 0.01, inputTokens: 10, outputTokens: 5 },
+      messages: [{ role: "assistant", content: [{ type: "text", text: block({ finding: "a", verdict: "true-positive", reasoning: "Partial reply." }) }] }],
+    } };
+    return {};
+  });
+  try {
+    const result = await runVerify(["a"], options({ timeout: "1" }), h.deps, { client: { request, dispose() {} } });
+    expect(result).toMatchObject({ failed: 1, costUsd: null, items: [{ reason: expect.stringContaining("usage settled") }] });
+    expect(h.saved.size).toBe(0);
+  } finally { clock.mockRestore(); }
+});
+
 describe("bounded Pi verification", () => {
   it("does not dispatch verification when engine setup consumes the deadline", async () => {
     let now = Date.now();

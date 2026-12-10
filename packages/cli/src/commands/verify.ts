@@ -379,7 +379,9 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   }
   const prompt = verificationClaims(group);
   await client.request("POST", `${path}/messages`, { text: verifyPrompt(prompt) });
-  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
+  const { snapshot, timedOut, interrupted, unsettled } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
+  if (unsettled) return { id, timedOut, costUnknown: true,
+    error: interrupted ? "Verification cancelled before usage settled." : "Verification timed out before usage settled." };
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;

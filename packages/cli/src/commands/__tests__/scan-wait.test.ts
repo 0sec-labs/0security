@@ -9,6 +9,7 @@ describe("waitForThread and an interrupt", () => {
     const result = await waitForThread(client as never, { sleep: async () => { stop = true; } }, "t1", Infinity, true, () => stop);
     expect(result.interrupted).toBe(true);
     expect(result.timedOut).toBe(false);
+    expect(result.unsettled).toBe(true);
     expect(requests).toContain("POST /api/console/sessions/t1/cancel");
   });
 

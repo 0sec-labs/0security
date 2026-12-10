@@ -21,8 +21,14 @@ export async function configureThreadWorkspace(client: ConsoleClient, path: stri
 const POLL_WINDOW = 20;
 /** Consecutive failed status requests before the scan gives up on the console (about a minute with the backoff). */
 const MAX_FAILED_POLLS = 12;
+function finished(snapshot: Json): boolean {
+  const status = asJson(snapshot.session).status;
+  return status === "failed" || status === "closed" || status === "waiting"
+    || (status === "ready" && (lastAssistantText(snapshot) !== undefined || snapshot.lastOutcome != null));
+}
+
 /** Poll a thread until it finishes, the deadline passes (it is then cancelled) or the console is lost for too long. */
-export async function waitForThread(client: ConsoleClient, deps: { sleep(ms: number): Promise<void> }, id: string, deadline: number, windowed = false, interrupted?: () => boolean): Promise<{ snapshot: Json; timedOut: boolean; interrupted?: boolean }> {
+export async function waitForThread(client: ConsoleClient, deps: { sleep(ms: number): Promise<void> }, id: string, deadline: number, windowed = false, interrupted?: () => boolean): Promise<{ snapshot: Json; timedOut: boolean; interrupted?: boolean; unsettled?: true }> {
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   // A scan's thread can be long: ask for the end of it only (windowed), which holds the status, usage and last reply.
   const poll = windowed ? `${path}?window=${POLL_WINDOW}&workers=summary` : path;
@@ -35,7 +41,8 @@ export async function waitForThread(client: ConsoleClient, deps: { sleep(ms: num
       await client.request("POST", `${path}/cancel`, {}).catch(() => undefined);
       await deps.sleep(stopped ? 1000 : 2000);
       snapshot = await readSnapshot().catch(() => snapshot);
-      return stopped ? { snapshot, timedOut: false, interrupted: true } : { snapshot, timedOut: true };
+      return { snapshot, timedOut: !stopped, ...(stopped ? { interrupted: true } : {}),
+        ...(finished(snapshot) ? {} : { unsettled: true }) };
     }
     await deps.sleep(1000);
     try {
@@ -50,8 +57,6 @@ export async function waitForThread(client: ConsoleClient, deps: { sleep(ms: num
       await deps.sleep(Math.min(5000, 1000 * failedPolls, deadline - Date.now()));
       continue;
     }
-    const session = asJson(snapshot.session);
-    const finished = ["failed", "closed", "waiting"].includes(String(session.status)) || (session.status === "ready" && (lastAssistantText(snapshot) !== undefined || snapshot.lastOutcome != null));
-    if (finished) return { snapshot, timedOut: false };
+    if (finished(snapshot)) return { snapshot, timedOut: false };
   }
 }

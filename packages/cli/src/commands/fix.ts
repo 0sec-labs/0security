@@ -1007,7 +1007,9 @@ async function runThread(client: ConsoleClient, deps: FixDeps, folder: string, f
   }
   await client.request("POST", `${path}/messages`, { text: fixPrompt(finding, { tests: options.test ?? [], policy, sandboxed, ...(isJavaDependencyFinding(finding) ? { skill: "java-dependency-fix" } : options.sandboxProfile === "java" ? { skill: "java-security-fix" } : {}) }) });
   deps.err(`working in thread ${id} (budget $${Number(budget.toFixed(4))})`);
-  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
+  const { snapshot, timedOut, interrupted, unsettled } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
+  if (unsettled) return { id, failed: true, budgetExhausted: false, timedOut, costUnknown: true,
+    error: interrupted ? "Remediation cancelled before usage settled." : "Remediation timed out before usage settled." };
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
