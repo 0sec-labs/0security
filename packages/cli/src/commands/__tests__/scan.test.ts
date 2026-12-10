@@ -1262,6 +1262,24 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1 } });
   });
 
+  it("pins surviving lines next to a deletion in an otherwise unchanged file", async () => {
+    const { dir, dbPath, commit } = committed();
+    writeFileSync(join(dir, "app.js"), "export const defaults = {};\ndefaults.retentionDays = 14;\nexport { defaults as settings };\n");
+    const base = commit();
+    writeFileSync(join(dir, "app.js"), "export const defaults = {};\nexport { defaults as settings };\n");
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.01, tokens: 50 }));
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      prDiff: { head, base, files: [{ path: "app.js", patch: expect.stringContaining("-defaults.retentionDays = 14;"), addedLines: [], deletionAnchors: [1, 2] }] },
+    }));
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 } });
+  });
+
   it("reports a deletion-only PR as an empty partial review without starting a model", async () => {
     const { dir, dbPath, commit, head: base } = committed();
     rmSync(join(dir, "app.js"));

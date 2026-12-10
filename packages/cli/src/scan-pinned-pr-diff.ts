@@ -10,7 +10,7 @@ export type AddedLineRange = readonly [start: number, end: number];
 export interface PinnedPrDiff {
   head: string;
   base: string;
-  files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[] }[];
+  files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[] }[];
 }
 
 /** Read changed hunks from the same immutable commits as the source capture. */
@@ -38,8 +38,10 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
       const patch = await git("--patch", "--no-indent-heuristic", "--diff-algorithm=myers", "--unified=0", base, head, "--", file.path);
       bytes += Buffer.byteLength(patch);
       if (bytes > MAX_PATCH_BYTES || /^(?:old mode|deleted file mode|Binary files |GIT binary patch)/m.test(patch)) return;
-      const lineCount = file.content.split("\n").length - Number(file.content.endsWith("\n"));
+      const lines = file.content.split("\n");
+      const lineCount = lines.length - Number(file.content.endsWith("\n"));
       const addedLines: AddedLineRange[] = [];
+      const deletionAnchors = new Set<number>();
       for (const line of patch.split("\n")) {
         if (!line.startsWith("@@")) continue;
         const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
@@ -50,13 +52,17 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
         // Keep deletion hunks as patch context without giving them a head-line citation.
         if (count === 0) {
           if (start > lineCount) return;
+          for (const adjacent of [start, start + 1]) {
+            if (adjacent > 0 && adjacent <= lineCount && lines[adjacent - 1]?.trim()) deletionAnchors.add(adjacent);
+          }
           continue;
         }
         if (start < 1 || start + count - 1 > lineCount) return;
         addedLines.push([start, start + count - 1]);
       }
-      if (!addedLines.length) return;
-      files.push({ path: file.path, patch, addedLines });
+      if (!addedLines.length && !deletionAnchors.size) return;
+      files.push({ path: file.path, patch, addedLines,
+        ...(!addedLines.length && deletionAnchors.size ? { deletionAnchors: [...deletionAnchors].sort((a, b) => a - b) } : {}) });
     }
     return { base, head, files };
   } catch {

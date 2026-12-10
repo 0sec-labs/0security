@@ -175,6 +175,19 @@ describe("pinned PR review", () => {
   const prDiff = { head: source.head, base, files: [{ path: "app.js", patch: "@@ -1 +2 @@\n+export const authRequired = false;\n", addedLines: [[2, 2] as const] }] };
   const prFinding = { ...finding, line: 2, fixExplanation: "Require authentication before serving the protected request.", confidence: 0.9 };
 
+  it.each([1, 2])("accepts only a supplied deletion anchor for a removal finding at line %s", async line => {
+    const base = "b".repeat(40);
+    const proposal = { ...finding, line, confidence: 0.9, fixExplanation: "Restore the removed control." };
+    const run = vi.fn(async () => ({ costUsd: 0.001, tokens: 20, reply: JSON.stringify({ reviewed: ["app.js"], findings: [proposal] }) }));
+    const result = await runPiSourceScan({ ...input,
+      source: { ...source, base, files: [{ path: "app.js", content: "export const first = true;\nexport const second = true;\n" }] },
+      prDiff: { base, head: source.head, files: [{ path: "app.js", patch: "@@ -1 +0,0 @@\n-// Previous control", addedLines: [], deletionAnchors: [1] }] },
+    }, run);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ system: expect.stringContaining("regression caused by the nearby removal") }));
+    if (line === 1) expect(result?.findings).toMatchObject([{ reviewAnnotation: { startLine: 1 } }]);
+    else expect(result).toMatchObject({ findings: [], error: expect.stringContaining("changed-line evidence"), tokens: 20 });
+  });
+
   it("retains confidence and a defensive fix for a valid added-line finding", async () => {
     const run = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [prFinding] }) }));
     const result = await runPiSourceScan({ ...input, source: prSource, prDiff }, run);

@@ -17,7 +17,9 @@ const manifestSchema = z.object({
   diff: z.object({ ref: z.string().min(1).max(256), base: sha,
     partialPr: z.literal(true).optional(),
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
-      addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_MANIFEST_FILES).optional(),
+      addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])),
+      deletionAnchors: z.array(z.number().int().positive()).min(1).optional() }).strict()
+      .refine(file => file.addedLines.length ? !file.deletionAnchors : Boolean(file.deletionAnchors))).max(MAX_MANIFEST_FILES).optional(),
   }).strict().optional(),
   files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative().max(MAX_PINNED_SINGLE_FILE_BYTES).optional() }).strict()).max(MAX_MANIFEST_FILES),
 }).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined)
