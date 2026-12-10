@@ -2813,7 +2813,6 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--host <host>` | — | Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin) |
 | `--bitbucket-url <url>` | — | Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL) |
 | `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
-| `--local-model` | — | Use a local Responses connection for bounded attached remediation (OpenAI by default) |
 | `--engine-receipt <id>` | — | Recover a pinned remediation proposal from an attached engine without requesting inference |
 | `--engine-workspace <path>` | — | Absolute path to the pinned checkout on the attached engine |
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
@@ -3080,7 +3079,6 @@ Exit codes:
 | `--max-failure-rate <fraction>` | `0.5` | Stop when the share of failed fixes is above this (after --min-attempts) |
 | `--min-attempts <n>` | `4` | Fixes to attempt before the failure share can stop the run |
 | `--engine-workspace <path>` | — | Absolute path to the matching checkout on the attached engine |
-| `--local-model` | — | Use a local Responses connection for attached Pi remediation |
 | `--pi` | — | Require bounded Pi proposals for model-backed fixes |
 | `--provider <provider>` | — | API provider for bounded Pi remediation |
 | `--reasoning <effort>` | — | Reasoning effort for bounded Pi remediation on a model that supports it |
@@ -3380,7 +3378,6 @@ Exit codes:
 | `--scan <id>` | — | Only findings of this scan (id prefix) |
 | `--limit <n>` | — | Check at most this many findings in this run; the next run continues with the rest |
 | `--force` | — | Check findings again that already have a verdict |
-| `--local-model` | — | Use a local Responses connection for bounded attached verification (OpenAI by default) |
 | `--engine-receipt <session>` | — | Recover an attached verification for the original findings without a new model request |
 | `--apply` | — | Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status) |
 | `--batch <n>` | `1` | Findings in one file that share a thread (1 to 5) |

@@ -186,7 +186,7 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
   if (options.engineWorkspace !== undefined && (!attached || !isAbsolute(options.engineWorkspace))) {
     throw new UsageError("--engine-workspace requires an attached engine and an absolute checkout path.");
   }
-  if (options.localModel && !attached) throw new UsageError("--local-model requires --computer or --engine-url.");
+  if (options.localModel) throw new UsageError("--local-model is unavailable for burndown. Attached burndown uses the engine provider.");
 
   let repo: string;
   try { repo = await deps.repoRoot(resolve(options.repo ?? process.cwd())); }
@@ -361,7 +361,6 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--max-failure-rate <fraction>", "Stop when the share of failed fixes is above this (after --min-attempts)", "0.5")
     .option("--min-attempts <n>", "Fixes to attempt before the failure share can stop the run", "4")
     .option("--engine-workspace <path>", "Absolute path to the matching checkout on the attached engine")
-    .option("--local-model", "Use a local Responses connection for attached Pi remediation")
     .option("--pi", "Require bounded Pi proposals for model-backed fixes")
     .option("--provider <provider>", "API provider for bounded Pi remediation")
     .option("--reasoning <effort>", "Reasoning effort for bounded Pi remediation on a model that supports it")
