@@ -2806,6 +2806,27 @@ describe("runScan", () => {
     expect(process.exitCode).toBe(3);
   });
 
+  it.each([false, true])("only resumes a failed defensive scan within its deadline (expired=%s)", async expired => {
+    const { deps, requests } = fakes({
+      ...finishedSnapshot({ status: "failed" }), lastOutcome: { error: "Provider HTTP 503: Service unavailable." },
+    });
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let retryWaits = 0;
+    deps.sleep = async ms => {
+      if (ms === 2000) {
+        retryWaits++;
+        if (expired) now += 5000;
+      }
+    };
+    try {
+      await runScan(folder(), options({ timeout: "5", retries: "1" }), deps);
+      expect(retryWaits).toBe(1);
+      expect(requests.filter(([method, path]) => method === "POST" && path.endsWith("/messages")))
+        .toHaveLength(expired ? 1 : 2);
+    } finally { clock.mockRestore(); }
+  });
+
   it("keeps scanning when a few status requests fail", async () => {
     const { deps, client, out, err } = fakes(finishedSnapshot());
     let gets = 0;

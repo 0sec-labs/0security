@@ -412,16 +412,18 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   let resumed = false;
   // A thread that is not a batch has no retry loop around it. When the connection or the provider fails it once, ask it to
   // continue: its context and the findings it recorded stay.
-  if (!extra.batch && retryCount(options) > 0 && !waited.timedOut) {
+  if (!extra.batch && retryCount(options) > 0 && !waited.timedOut && !waited.interrupted) {
     const first = finishedThread(waited.snapshot);
     const firstFailure = threadFailure(first, false, false);
     if (first.failed && firstFailure?.transient && Date.now() < limit && !asJson(first.session).costCeilingExceeded) {
-      deps.err(`${firstFailure.message}; asking thread ${id} to continue (the findings so far are kept)`);
       try {
-        await deps.sleep(2000);
-        await client.request("POST", `${path}/messages`, { text: RESUME_TEXT });
-        waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
-        resumed = true;
+        await deps.sleep(Math.min(2000, Math.max(0, limit - Date.now())));
+        if (Date.now() < limit && !ctx.interrupt?.requested()) {
+          deps.err(`${firstFailure.message}; asking thread ${id} to continue (the findings so far are kept)`);
+          await client.request("POST", `${path}/messages`, { text: RESUME_TEXT });
+          waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
+          resumed = true;
+        }
       } catch (error) { deps.err(`could not continue thread ${id}: ${error instanceof Error ? error.message : String(error)}`); }
     }
   }
