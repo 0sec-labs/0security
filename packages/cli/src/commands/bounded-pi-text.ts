@@ -30,8 +30,10 @@ const uncappedSubscription = (provider: string | undefined) => provider === "cha
 export function supportsBoundedPiOutputCap(
   provider: string | undefined, wire: string | undefined,
   runtime?: Pick<ReturnType<typeof createNativeApiRuntime>, "exportPrivateWorkerBinding">
-    & Partial<Pick<ReturnType<typeof createNativeApiRuntime>, "hasBoundedProviderTransport" | "resolvedModel">>,
+    & Partial<Pick<ReturnType<typeof createNativeApiRuntime>, "hasBoundedProviderTransport" | "resolvedModel" | "outputTokenLimit">>,
 ): boolean {
+  // Match the Pi runtime pre-dispatch minimum before reserving a budget.
+  if (wire === "responses" && runtime?.outputTokenLimit !== undefined && runtime.outputTokenLimit < 16) return false;
   if (provider === "azure" && wire !== "responses") {
     if (wire !== "chat_completions") return false;
     if (runtime?.hasBoundedProviderTransport?.() && runtime.resolvedModel?.()?.toLowerCase() === "deepseek-v4-pro") return true;

@@ -171,3 +171,31 @@ it.each([
   if (accepted) expect(result).toMatchObject({ reply: "Reviewed.", tokens: 52, provider: "azure", model });
   else expect(result).toBeUndefined();
 });
+
+it.each([15, 16])("checks the Responses wire minimum before reserving a %i-token limit", async outputTokenLimit => {
+  const isAvailable = vi.fn(async () => true);
+  const executeNative = vi.fn(async () => ({ stopReason: "end_turn", content: [{ type: "text", text: "Reviewed." }],
+    usage: { inputTokens: 40, outputTokens: 12 } }));
+  const beforeDispatch = vi.fn(() => true);
+  const result = await runBoundedPiText({
+    system: "Review the supplied configuration.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: outputTokenLimit, beforeDispatch,
+  }, (() => ({
+    resolvedModel: () => "gpt-4o-mini",
+    resolvedPricingModel: () => "gpt-4o-mini",
+    resolvedProvider: () => "openai",
+    resolvedWireApi: () => "responses",
+    connectionIdentity: () => "fixture",
+    outputTokenLimit, isAvailable, executeNative,
+  })) as never);
+  if (outputTokenLimit === 15) {
+    expect(result).toBeUndefined();
+    expect(isAvailable).not.toHaveBeenCalled();
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(executeNative).not.toHaveBeenCalled();
+  } else {
+    expect(result).toMatchObject({ reply: "Reviewed." });
+    expect(beforeDispatch).toHaveBeenCalledOnce();
+    expect(executeNative).toHaveBeenCalledOnce();
+  }
+});
