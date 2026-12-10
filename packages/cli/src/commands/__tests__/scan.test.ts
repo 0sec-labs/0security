@@ -349,6 +349,38 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
+  it.each(["deletion only", "mixed", "recreated manifest"])("pins deleted manifests beside unrelated worktree edits (%s)", async mode => {
+    const { dir, dbPath, commit } = committed();
+    const path = "policy.yml";
+    const content = "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: { name: default-deny }\n";
+    writeFileSync(join(dir, path), content);
+    const base = commit();
+    rmSync(join(dir, path));
+    if (mode === "mixed") writeFileSync(join(dir, "app.js"), "export const authRequired = true;\n");
+    const head = commit();
+    const dirty = mode === "recreated manifest" ? path : "draft.md";
+    writeFileSync(join(dir, dirty), "Uncommitted fixture.\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([dirty]);
+    f.deps.diffFiles = async () => mode === "mixed" ? ["app.js"] : [];
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(source).toMatchObject({ head, base, files: expect.arrayContaining([{ path, content, baseRevision: base }]) });
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, diff: base, skill: "pr-diff-review", prepass: "off", batches: "off" }), f.deps);
+    expect(readFileSync(join(dir, dirty), "utf8")).toBe("Uncommitted fixture.\n");
+    expect(f.client.request).not.toHaveBeenCalled();
+    if (mode === "recreated manifest") {
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    } else {
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({
+        sourceReview: { runner: "pi", head, base, files: mode === "mixed" ? 2 : 1, reviewed: mode === "mixed" ? 2 : 1 },
+      });
+    }
+  });
+
   it.each(["off", "on"])("checks central policy on pinned review dispatch (batches=%s)", async batches => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());

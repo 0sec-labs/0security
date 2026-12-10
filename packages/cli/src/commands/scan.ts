@@ -941,10 +941,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const emptyMirroredPr = scope?.length === 0 && !pocImage && !tier?.prepassOnly
       ? await captureEmptyMirroredPr(resolved.folder, options, openClient) : undefined;
     if (options.diff && scope?.length === 0 && options.resume === undefined && !emptyMirroredPr && !(emptyBatch?.preferPinnedBatches && emptyBatch.localDiff?.deletedPaths.length)) {
-      if (options.skill === "pr-diff-review" && before !== undefined && before.size === 0 && options.prepass !== "only" && !tier?.prepassOnly) {
+      if (options.skill === "pr-diff-review" && before !== undefined && options.prepass !== "only" && !tier?.prepassOnly) {
         const bounded = await tryPiSourceReview({
           options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
-          eligible: true, directoryEligible: false,
+          eligible: true, directoryEligible: false, allowUnrelatedChanges: before.size > 0,
           runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
         });
         if (bounded.review) {

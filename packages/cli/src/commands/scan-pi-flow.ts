@@ -81,12 +81,12 @@ export async function tryPiSourceReview(input: {
   const repoPrepass = options.prepass !== "off" && options.repoIgnores === true;
   const liveWorktreePrepass = allowUnrelatedChanges && !options.diff && repoPrepass;
   const pinCommitted = async (selected: string[]): Promise<PinnedScanSource | undefined> => {
-    const allowDeleted = prReview && options.diff && !options.matchers && !options.repoMatchers && !allowUnrelatedChanges;
+    const allowDeleted = prReview && options.diff && !options.matchers && !options.repoMatchers;
     const snapshot = selected.length || !allowDeleted ? await pinScanSource(resolved.folder, selected, options.diff, { changedPaths: scope, allowUnrelatedChanges })
-      : await resolvePinnedSourceDiff(resolved.folder, options.diff!, { onlyDeletions: true }).then(revision => revision?.paths.length
+      : await resolvePinnedSourceDiff(resolved.folder, options.diff!, { onlyDeletions: true, allowUnrelatedChanges }).then(revision => revision?.paths.length
         ? { head: revision.head, base: revision.base, files: [] } : undefined);
     if (!snapshot || !allowDeleted) return snapshot;
-    const withDeleted = await includeDeletedPrFiles(resolved.folder, options.diff!, snapshot);
+    const withDeleted = await includeDeletedPrFiles(resolved.folder, options.diff!, snapshot, allowUnrelatedChanges);
     return withDeleted.files.length ? withDeleted : undefined;
   };
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
