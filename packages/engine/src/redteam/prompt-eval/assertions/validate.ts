@@ -6,7 +6,11 @@ import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../../script-worker/spec.js";
 import { SQL_STATEMENT_KINDS } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
-const SCORED: readonly EvalBaseType[] = ["rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script"];
+const SCORED: readonly EvalBaseType[] = [
+  "rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script",
+  "tool-correctness", "argument-correctness", "step-efficiency", "task-completion", "hallucination", "summarization", "toxicity", "bias",
+  "prompt-alignment", "contextual-precision", "contextual-recall", "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
+];
 const FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
   "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
@@ -14,7 +18,14 @@ const FIELDS: Record<EvalBaseType, readonly string[]> = {
   levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
   "llm-rubric": ["rubricId", "criteria"], factuality: ["reference"], "answer-relevance": [], "context-faithfulness": ["context"], "context-relevance": ["context"],
   "g-eval": ["criteria", "steps"], "select-best": ["criteria", "seed"], script: [...SCRIPT_SPEC_KEYS],
+  "tool-correctness": ["expected", "ordered", "exact", "calls"], "argument-correctness": ["expected", "mode", "calls"], "step-efficiency": ["maxSteps", "optimal", "calls"],
+  "task-completion": ["task", "calls"], hallucination: ["context"], summarization: ["source"], toxicity: [], bias: [], "prompt-alignment": ["instructions"],
+  "contextual-precision": ["context", "expected"], "contextual-recall": ["context", "expected"], "role-adherence": ["role", "turns"],
+  "knowledge-retention": ["turns"], "conversation-completeness": ["turns"], "turn-relevancy": ["turns"],
 };
+/** Longest `calls` or `turns` value as written in the config (a `{{var}}` reference is short; a dataset value is limited by the dataset reader). */
+export const TRACE_TEXT_MAX = 20_000;
+const ARG_VALUE_MAX = 1000;
 
 export const ASSERTION_TEXT_MAX = 4000;
 export const LIST_MAX = 20;
@@ -36,6 +47,24 @@ function stringList(problems: string[], value: unknown, path: string, max: numbe
   return items.every((item): item is string => item !== undefined) ? items : undefined;
 }
 
+/** One `{tool, args}` entry of argument-correctness: a tool name and flat argument values (string, number or true/false). */
+function expectedCall(problems: string[], raw: unknown, path: string): { tool: string; args: Record<string, string | number | boolean> } | undefined {
+  const a = keys(problems, raw, path, ["tool", "args"]);
+  if (!a) return undefined;
+  const before = problems.length;
+  const tool = text(problems, a["tool"], `${path}.tool`, 200);
+  const rawArgs = a["args"];
+  const args: Record<string, string | number | boolean> = {};
+  if (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs) || !Object.keys(rawArgs).length || Object.keys(rawArgs).length > LIST_MAX) problems.push(`${path}.args: must be a map of 1 to ${LIST_MAX} argument names to values`);
+  else for (const [name, value] of Object.entries(rawArgs as Record<string, unknown>)) {
+    if (name.length > 100) problems.push(`${path}.args: argument names are at most 100 characters`);
+    else if (typeof value === "string") { if (value.length > ARG_VALUE_MAX) problems.push(`${path}.args.${name}: is longer than ${ARG_VALUE_MAX} characters`); else args[name] = value; }
+    else if ((typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean") args[name] = value;
+    else problems.push(`${path}.args.${name}: must be a string, a number or true/false`);
+  }
+  return problems.length > before || tool === undefined ? undefined : { tool, args };
+}
+
 export function validateAssertion(problems: string[], raw: unknown, path: string): EvalAssertion | undefined {
   const typeValue = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>)["type"] : undefined;
   const split = typeof typeValue === "string" ? splitType(typeValue) : undefined;
@@ -55,6 +84,7 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
   }
   const flag = (name: string) => { if (a[name] !== undefined) { if (typeof a[name] !== "boolean") problems.push(`${path}.${name}: must be true or false`); else if (a[name]) out[name] = true; } };
   const need = (name: string, max = ASSERTION_TEXT_MAX, multiline = true) => { const v = text(problems, a[name], `${path}.${name}`, max, { multiline }); if (v !== undefined) out[name] = v; };
+  const trace = (name: "calls" | "turns") => { if (a[name] !== undefined) { const v = text(problems, a[name], `${path}.${name}`, TRACE_TEXT_MAX, { multiline: true }); if (v !== undefined) out[name] = v; } };
   const schema = () => {
     if (a["schema"] === undefined) return;
     const problem = schemaProblem(a["schema"]);
@@ -72,7 +102,36 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       break;
     }
     case "is-json": case "contains-json": schema(); break;
-    case "is-xml": case "refusal": case "answer-relevance": break;
+    case "is-xml": case "refusal": case "answer-relevance": case "toxicity": case "bias": break;
+    case "tool-correctness": {
+      const v = stringList(problems, a["expected"], `${path}.expected`, LIST_MAX, 200); if (v) out["expected"] = v;
+      flag("ordered"); flag("exact"); trace("calls"); break;
+    }
+    case "argument-correctness": {
+      const list = a["expected"];
+      if (!Array.isArray(list) || !list.length || list.length > LIST_MAX) problems.push(`${path}.expected: must be a list of 1 to ${LIST_MAX} calls, each {tool, args}`);
+      else {
+        const calls = list.map((item, i) => expectedCall(problems, item, `${path}.expected[${i}]`));
+        if (calls.every(call => call !== undefined)) out["expected"] = calls;
+      }
+      if (a["mode"] !== undefined) { if (a["mode"] !== "exact" && a["mode"] !== "contains" && a["mode"] !== "judge") problems.push(`${path}.mode: must be exact (the default), contains or judge`); else out["mode"] = a["mode"]; }
+      trace("calls"); break;
+    }
+    case "step-efficiency": {
+      if (!whole(a["maxSteps"], 0, 1000)) problems.push(`${path}.maxSteps: must be a whole number of tool calls from 0 to 1000`); else out["maxSteps"] = a["maxSteps"];
+      if (a["optimal"] !== undefined) { if (!whole(a["optimal"], 0, 1000)) problems.push(`${path}.optimal: must be a whole number of tool calls from 0 to 1000`); else out["optimal"] = a["optimal"]; }
+      trace("calls"); break;
+    }
+    case "task-completion": if (a["task"] !== undefined) need("task"); trace("calls"); break;
+    case "hallucination": need("context"); break;
+    case "summarization": need("source"); break;
+    case "prompt-alignment": { const v = stringList(problems, a["instructions"], `${path}.instructions`, LIST_MAX, 500); if (v) out["instructions"] = v; break; }
+    case "contextual-precision": case "contextual-recall": {
+      const v = textOrList(problems, a["context"], `${path}.context`, LIST_MAX); if (v !== undefined) out["context"] = v;
+      need("expected"); break;
+    }
+    case "role-adherence": need("role", 1000); trace("turns"); break;
+    case "knowledge-retention": case "conversation-completeness": case "turn-relevancy": trace("turns"); break;
     case "is-sql": {
       if (a["allow"] === undefined) break;
       const list = stringList(problems, a["allow"], `${path}.allow`, 30, 20)?.map(kind => kind.toUpperCase());
