@@ -103,6 +103,13 @@ export function proxyAdmissionBlock(env: Readonly<NodeJS.ProcessEnv>): () => voi
   };
 }
 
+/** Apply the reserved Responses cap after the provider adapter has built the body. */
+export function boundedResponsesPayload(payload: unknown, maxTokens: number) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Responses request.");
+  const { max_tokens: _chatCap, max_completion_tokens: _chatCompletionCap, ...fields } = payload as Record<string, unknown>;
+  return { ...fields, max_output_tokens: maxTokens };
+}
+
 /** Send exactly one bounded Chat Completions limit and request streamed usage. */
 export function boundedOpenAiChatPayload(payload: unknown, maxTokens: number) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");

@@ -29,6 +29,32 @@ const completed = (): Response => {
   return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
 };
 
+it.each([undefined, 2048])("keeps a bounded Responses request's final output cap (adapter cap %s)", async adapterCap => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => completed());
+  const rt = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {
+    OPENAI_API_KEY: "fixture", OPENAI_BASE_URL: "http://127.0.0.1:3001/api/inference/v1", OPENAI_WIRE_API: "responses",
+    ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch, onPayload: payload => ({ ...(payload as object), max_output_tokens: adapterCap, max_tokens: 4096, max_completion_tokens: 4096 }) } });
+  const result = await run(rt);
+  expect(result.stopReason).toBe("end_turn");
+  expect(fetch).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(body).toMatchObject({ max_output_tokens: 24 });
+  expect(body).not.toHaveProperty("max_tokens");
+  expect(body).not.toHaveProperty("max_completion_tokens");
+});
+
+it("keeps the adapter cap for an ordinary Responses request", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => completed());
+  const rt = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {
+    OPENAI_API_KEY: "fixture", OPENAI_BASE_URL: "http://127.0.0.1:3001/api/inference/v1", OPENAI_WIRE_API: "responses",
+    ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "0", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch, onPayload: payload => ({ ...(payload as object), max_output_tokens: 48 }) } });
+  expect((await run(rt)).stopReason).toBe("end_turn");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({ max_output_tokens: 48 });
+});
+
 it("does not resend unacknowledged 502 or transport failures", async () => {
   const fetch = vi.fn().mockResolvedValue(new Response("discarded provider body", { status: 502 }));
   vi.stubGlobal("fetch", fetch);

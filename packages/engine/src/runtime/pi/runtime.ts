@@ -55,7 +55,7 @@ import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
 import { planKeyRoute, sessionHeaders } from "./key-routes.js";
-import { boundedOpenAiChatPayload, planGrantRoute } from "./transport.js";
+import { boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
@@ -907,16 +907,12 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         options.onPayload = withServerCompactionPayload(options.onPayload, Math.max(1000, this.config.serverCompactionTokens));
       }
 
+      const routeProvider = this.route?.zeroProvider;
       if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-responses"
-        && this.route?.zeroProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase)) {
-        // A catalog compatibility flag can omit a supported output cap. A reserved request must carry its exact cap.
-        if (maxTokens < 16) throw new Error("OpenAI Responses requires at least 16 output tokens; no inference request sent.");
+        && routeProvider !== "chatgpt-codex" && routeProvider !== "chatgpt-plan" && routeProvider !== "xai") {
+        if (maxTokens < 16) throw new Error("Bounded Responses requires at least 16 output tokens; no inference request sent.");
         const adapt = options.onPayload;
-        options.onPayload = async (body, selected) => {
-          const payload = (await adapt?.(body, selected)) ?? body;
-          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Responses request.");
-          return { ...payload, max_output_tokens: maxTokens };
-        };
+        options.onPayload = async (body, selected) => boundedResponsesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
 
       if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions"
