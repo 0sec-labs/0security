@@ -489,8 +489,8 @@ describe("batched scan", () => {
     const planned = harness(db);
     await runScan(dir, opts(db, { plan: true }), planned.deps);
     const plan = JSON.parse(planned.out.join(""));
-    expect(plan.batchCount).toBe(2);
-    expect(plan.modules.map((row: { module: string; batches: number }) => [row.module, row.batches])).toEqual([["core", 1], ["web", 1]]);
+    expect(plan.batchCount).toBe(4); // Each module has a route batch and a Maven descriptor batch.
+    expect(plan.modules.map((row: { module: string; batches: number }) => [row.module, row.batches])).toEqual([["core", 2], ["web", 2]]);
     const text = harness(db);
     await runScan(dir, opts(db, { plan: true, format: "md" }), text.deps);
     expect(text.out.join("")).toMatch(/Modules: 2/);
@@ -501,6 +501,10 @@ describe("batched scan", () => {
     expect(first.messages[0]).not.toContain("web/src");
     expect(first.messages[1]).toContain("build module web");
     expect(first.messages[1]).not.toContain("core/src");
+    for (const module of ["core", "web"]) {
+      const descriptorBatch = first.messages.find(message => message.includes(`${module}/pom.xml`));
+      expect(descriptorBatch).toContain(`build module ${module}`);
+    }
     process.exitCode = undefined;
 
     const second = harness(db, () => "ok", () => "abc1234567", 10);

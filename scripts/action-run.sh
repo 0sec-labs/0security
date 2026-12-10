@@ -194,7 +194,7 @@ read_report() {
         status: ($r.properties.status // ""),
         coverage: ($r.properties.coverage.statement // ""),
         failure: ($r.properties.failure.message // ""),
-        files: (($r.properties.coverage // $r.properties.fileCoverage // {}) as $c | if ($c.opened // null) != null and ($c.inScope // null) != null then "\($c.opened) of \($c.inScope) source files opened, \($c.rounds.used // 0) follow-up round\(if ($c.rounds.used // 0) == 1 then "" else "s" end)" else "" end),
+        files: (($r.properties.coverage.files // $r.properties.fileCoverage // $r.properties.coverage // {}) as $c | if ($c.opened // null) != null and ($c.inScope // null) != null then "\($c.opened) of \($c.inScope) source files opened, \($c.rounds.used // 0) follow-up round\(if ($c.rounds.used // 0) == 1 then "" else "s" end)" else "" end),
         total: ($f | length),
         outOfScope: ($o | length),
         critical: ([$f[] | select(.properties.severity == "critical")] | length),
@@ -228,7 +228,7 @@ read_report() {
   [ -z "$KNOWN_HIDDEN" ] || KNOWN_HIDDEN=$(num "$KNOWN_HIDDEN")
   if [ -z "$COVERAGE" ]; then
     case $STATUS in
-      partial) COVERAGE="The review stopped early (budget or time limit); the findings are partial." ;;
+      partial) COVERAGE="The findings cover only part of the requested review scope." ;;
       skipped) COVERAGE="Nothing was scanned: the tier skipped this repository." ;;
       prepass_only) COVERAGE="Only the pattern scanners ran; no model reviewed the code." ;;
       complete) COVERAGE="The scan finished the review it planned." ;;
@@ -469,7 +469,7 @@ cmd_result() {
   case "$status" in
     skipped) echo "::notice::The scan was skipped by the tier map. Nothing was reviewed." ;;
     prepass_only) warn "Only the pattern scanners ran. No model reviewed the code." ;;
-    partial) warn "The scan did not review everything, so the findings are partial. Raise budget, or continue with: 0 scan <folder> --resume latest" ;;
+    partial) warn "The scan reviewed only part of the requested scope. See the report for coverage and any available resume command." ;;
   esac
   case "$code" in
     0) ;;

@@ -314,14 +314,18 @@ test("status, coverage and summary come from the report and are neutralised", { 
 test("the CI summary shows validated pinned commits without changing partial status", { skip: !hasJq }, () => {
   const f = fixture();
   const base = "a".repeat(40), head = "b".repeat(64);
+  const files = { opened: 1, inScope: 2, rounds: { used: 0 } };
   for (const properties of [
-    { sourceReview: { base, head } },
-    { coverage: { pinnedDiff: { base, head } } },
+    { sourceReview: { base, head }, fileCoverage: files },
+    { coverage: { pinnedDiff: { base, head }, files } },
+    { coverage: { pinnedDiff: { base, head }, ...files } },
   ]) {
     writeFileSync(f.sarif, JSON.stringify({ runs: [{ properties: { ...properties, status: "ceiling_stop" } }] }));
     const result = f.run("scan", { FAKE_EXIT: "3" });
     assert.equal(result.outputs.status, "partial");
     assert.ok(result.summary.includes(`Reviewed commits: ${base} → ${head}`));
+    assert.match(result.summary, /Files opened: 1 of 2 source files opened/);
+    assert.match(result.outputs.coverage, /only part of the requested review scope/);
   }
   writeFileSync(f.sarif, JSON.stringify({ runs: [{ properties: { sourceReview: { base: "<invalid>", head } } }] }));
   assert.ok(!f.run("scan").summary.includes("Reviewed commits:"));
