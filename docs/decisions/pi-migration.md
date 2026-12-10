@@ -1002,3 +1002,5 @@ On `eb3b723bd`, all 93 local GitHub Action contract tests and 21 focused CLI tes
 On `479d05a06`, 191 selected native-loop and console turn tests passed. Coverage included Pi scheduling for defensive rounds, cancellation before host dispatch, mailbox permissions, tool-call ID validation, and restoring persisted tool results and provider checkpoints.
 
 The release build and all seven bundled loopback provider checks also passed on `54a759052`, after the Azure selection, fallback, sealed-worker, and subagent changes above.
+
+The JavaScript bundle built from `54a759052` ran a live GPT-6 Luna review on a comment-only PR. The report matched the exact head and base, reviewed one of one files, and reported zero findings. The run used 856 tokens at $0.0001852 under a $0.03 ceiling. Resuming by the saved thread ID with the OpenAI API key removed recovered the same source and finding data at zero additional cost. Only migration documentation had changed between the built revision and the checkout used for this rehearsal.
