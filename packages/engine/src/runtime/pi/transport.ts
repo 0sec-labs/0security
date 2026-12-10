@@ -110,6 +110,13 @@ export function boundedResponsesPayload(payload: unknown, maxTokens: number) {
   return { ...fields, max_output_tokens: maxTokens };
 }
 
+/** Apply the reserved Messages cap after the provider adapter has built the body. */
+export function boundedAnthropicMessagesPayload(payload: unknown, maxTokens: number) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Anthropic Messages request.");
+  const { max_output_tokens: _responsesCap, max_completion_tokens: _chatCap, ...fields } = payload as Record<string, unknown>;
+  return { ...fields, max_tokens: maxTokens };
+}
+
 /** Send exactly one bounded Chat Completions limit and request streamed usage. */
 export function boundedOpenAiChatPayload(payload: unknown, maxTokens: number) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
@@ -137,11 +144,7 @@ export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRouteP
       baseFetch: relay, transformsBody: true, retainsReasoning: true,
       options: {
         cacheRetention: "none",
-        onPayload: async (body, model) => {
-          const payload = (await ctx.innerOnPayload?.(body, model)) ?? body;
-          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid relayed Anthropic Messages request.");
-          return { ...payload, max_tokens: ctx.maxTokens };
-        },
+        onPayload: async (body, model) => boundedAnthropicMessagesPayload((await ctx.innerOnPayload?.(body, model)) ?? body, ctx.maxTokens),
       },
     };
   }

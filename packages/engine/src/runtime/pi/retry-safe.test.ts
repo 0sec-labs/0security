@@ -44,6 +44,20 @@ it.each([undefined, 2048])("keeps a bounded Responses request's final output cap
   expect(body).not.toHaveProperty("max_completion_tokens");
 });
 
+it.each([undefined, 4096])("keeps a bounded Anthropic request's final output cap (adapter cap %s)", async adapterCap => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("fixture", { status: 400 }));
+  const rt = new PiAiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-5", timeout: 1000, env: {
+    ANTHROPIC_API_KEY: "fixture", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24",
+    ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+  } }, { requestOptions: { fetch, onPayload: payload => ({ ...(payload as object), max_tokens: adapterCap, max_output_tokens: 4096, max_completion_tokens: 4096 }) } });
+  await run(rt);
+  expect(fetch).toHaveBeenCalledOnce();
+  const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+  expect(body).toMatchObject({ max_tokens: 24 });
+  expect(body).not.toHaveProperty("max_output_tokens");
+  expect(body).not.toHaveProperty("max_completion_tokens");
+});
+
 it("keeps the adapter cap for an ordinary Responses request", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () => completed());
   const rt = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {

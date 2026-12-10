@@ -55,7 +55,7 @@ import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
 import { planKeyRoute, sessionHeaders } from "./key-routes.js";
-import { boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
+import { boundedAnthropicMessagesPayload, boundedOpenAiChatPayload, boundedResponsesPayload, planGrantRoute } from "./transport.js";
 import { features } from "../../config/features.js";
 import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
 import { createUsageObserver, normalizeCodexSse, priceTerminalUsage, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
@@ -913,6 +913,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         if (maxTokens < 16) throw new Error("Bounded Responses requires at least 16 output tokens; no inference request sent.");
         const adapt = options.onPayload;
         options.onPayload = async (body, selected) => boundedResponsesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
+      }
+
+      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "anthropic-messages") {
+        const adapt = options.onPayload;
+        options.onPayload = async (body, selected) => boundedAnthropicMessagesPayload((await adapt?.(body, selected)) ?? body, maxTokens);
       }
 
       if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions"
