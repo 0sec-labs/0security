@@ -30,6 +30,7 @@ fi
 
 tag=""; tag_lines=0; seen_assets=" "
 while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"
   case "$line" in ''|'#'*) continue ;; esac
   read -r -a w <<< "$line"
   case "${w[0]}" in
@@ -61,7 +62,7 @@ base="${FOXGUARD_BASE_URL:-https://github.com/$repo/releases/download/$tag}"
 mkdir -p "$dest"
 for asset in "$@"; do
   printf '%s' "$asset" | grep -Eq '^foxguard-[A-Za-z0-9._-]+$' || fail "not a foxguard asset name: $asset" 2
-  expected="$(awk -v a="$asset" '$1 == "sha256" && $3 == a { print $2; exit }' "$pin_file")"
+  expected="$(awk -v a="$asset" '{ sub(/\r$/, ""); if ($1 == "sha256" && $3 == a) { print $2; exit } }' "$pin_file")"
   [ -n "$expected" ] || fail "$pin_file has no sha256 for $asset"
   tmp="$(mktemp "$dest/.$asset.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
