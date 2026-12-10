@@ -8,8 +8,8 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { scopedPrepassLeads, type PinnedPrepassLead } from "../scan-pinned-prepass.js";
 import { reviewScopeFiles } from "../scan-review.js";
-import { includeDeletedPrFiles } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, type PinnedScanSource } from "../scan-pinned-source.js";
+import { includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { providerRetryFailure, scrubFailureText } from "../scan-failure.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
@@ -71,6 +71,20 @@ const sourceStatus = z.object({
 const envelope = z.object({ sourceReview: sourceStatus });
 type SourceStatus = z.infer<typeof sourceStatus>;
 
+export async function captureEmptyMirroredPr(
+  folder: string, options: PassContext["options"], openClient: () => Promise<ConsoleClient>,
+): Promise<PinnedScanSource | undefined> {
+  const { diff } = options;
+  if (!diff || options.skill !== "pr-diff-review" || !(options.engineUrl || options.computer)
+    || options.matchers || options.repoMatchers || options.prepass === "only" || options.resume || options.rescan || options.force
+    || options.batches === "on" || (options.centralGuard && !options.centralPolicyDigest)) return;
+  const revision = await resolvePinnedSourceDiff(folder, diff, { allChanges: true, allowUnrelatedChanges: true });
+  if (!revision?.paths.length) return;
+  const source = await includeDeletedPrFiles(folder, revision.base, { head: revision.head, base: revision.base, files: [] }, true);
+  if (source.files.length !== revision.paths.length || !await pinPrDiff(folder, source)) return;
+  if (await (await openClient()).supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY)) return source;
+}
+
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
   const { options } = ctx;
   const localScanner = Boolean(options.scanner?.length || options.rules?.length);
@@ -78,7 +92,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
   const pinnedAttachedPr = Boolean((options.engineUrl || options.computer) && options.skill === "pr-diff-review" && options.diff && ctx.sourceHead);
   return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && (ctx.total === 1 || pinnedAttachedPr) && !batch && (!hasLeads || localScanner || (!options.repoIgnores && options.prepassTimeout === undefined))
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
-    && (!(options.diff || options.onlyFiles || customMatchers) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
+    && (!(options.diff || options.onlyFiles || customMatchers) || Boolean(ctx.sourceHead && (ctx.scopeFiles.length || ctx.emptyMirroredPr) && ctx.scopeFiles.length <= 40))
     && !options.resume && !options.rescan
     && !options.force
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
@@ -119,6 +133,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     { changedPaths: ctx.scope, allowUnrelatedChanges });
   const includeDeletions = pr && !customMatchers && await client.supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY);
   const captureSelection = async (paths: readonly string[]) => {
+    if (ctx.emptyMirroredPr) return includeDeletions ? ctx.emptyMirroredPr : undefined;
     const source = await pinSelection(paths);
     if (!source || !source.base || !includeDeletions) return source;
     return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges);
