@@ -83,7 +83,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     if (remaining <= 0) return finish({ tokens: 0, costUsd: 0, timedOut: true, error: "The verification deadline expired before inference." });
     const result = await verifyOnPi({
       folder: workspacePath, model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      findings: request.data.findings, policies: request.data.policies, budget, timeoutMs: remaining,
+      allowDirectorySnapshot: request.data.allowDirectorySnapshot, findings: request.data.findings, policies: request.data.policies, budget, timeoutMs: remaining,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
     if (!result) return finish(Date.now() >= deadline
@@ -94,7 +94,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     }
     const { reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown, evidence } = result;
     return finish({ reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown,
-      ...(evidence ? { evidence: { head: evidence.head, lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });
+      ...(evidence ? { evidence: { head: evidence.head, sourceDigest: evidence.sourceDigest, lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });
   } finally {
     db.close();
     if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;

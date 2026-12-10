@@ -75,32 +75,35 @@ describe("bounded Pi verification", () => {
     } finally { clock.mockRestore(); }
   });
 
-  it("records an advisory verdict from engine-only source without opening a local console", async () => {
+  it.each([false, true])("records an advisory verdict from engine-only source (directory=%s)", async directory => {
     const h = harness([cand("a")], () => undefined);
     h.deps.exists = () => false;
     h.deps.piVerify = vi.fn();
-    const head = "a".repeat(40);
+    const identity = directory ? { sourceDigest: "d".repeat(64) } : { head: "a".repeat(40) };
     const requests: string[] = [];
     const dispose = vi.fn();
     h.deps.open = async () => ({
       dispose,
-      supportsCapability: async id => id === "source-review-verify-advisory-v1",
+      supportsCapability: async id => id === "source-review-verify-advisory-v1" || (directory && id === "source-review-verify-directory-v1"),
       async request(method, path, body) {
         requests.push(`${method} ${path}`);
         if (path === "/api/console/sessions") return { session: { id: "fixture" } };
         if (path.endsWith("/configuration")) expect(body).toEqual({ workspacePath: "/engine/source" });
-        if (path.endsWith("/verify")) return { verification: {
-          model: "gpt-6-luna", tokens: 15, costUsd: 0.001, evidence: { head, lines: [["src/a.ts", 3]] },
-          reply: block({ finding: "a", verdict: "false-positive", claim_matches_code: true, confidence: "high",
-            control: "src/a.ts:2", reasoning: "Authorization is checked at src/a.ts:2." }),
-        } };
+        if (path.endsWith("/verify")) {
+          expect((body as { allowDirectorySnapshot?: boolean }).allowDirectorySnapshot).toBe(directory || undefined);
+          return { verification: {
+            model: "gpt-6-luna", tokens: 15, costUsd: 0.001, evidence: { ...identity, lines: [["src/a.ts", 3]] },
+            reply: block({ finding: "a", verdict: "false-positive", claim_matches_code: true, confidence: "high",
+              control: "src/a.ts:2", reasoning: "Authorization is checked at src/a.ts:2." }),
+          } };
+        }
         return {};
       },
     });
     const config = options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna", variants: true });
     const report = await runVerify([], config, h.deps);
     expect(report).toMatchObject({ verified: 1, applied: 0, costUsd: 0.001 });
-    expect(h.saved.get("a")).toMatchObject({ sourceHead: head, sourceScope: "finding-files", verdict: "false-positive" });
+    expect(h.saved.get("a")).toMatchObject({ ...(directory ? { sourceDigest: identity.sourceDigest } : { sourceHead: identity.head }), sourceScope: "finding-files", verdict: "false-positive" });
     expect(requests).toEqual(["POST /api/console/sessions", "PATCH /api/console/sessions/fixture/configuration",
       "POST /api/console/sessions/fixture/source-review/verify", "POST /api/console/sessions/fixture/delete"]);
     expect(h.deps.piVerify).not.toHaveBeenCalled();

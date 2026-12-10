@@ -6,6 +6,7 @@ import { z } from "zod";
 export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 
 export const REMOTE_PI_VERIFICATION_CAPABILITY = "source-review-verify-advisory-v1";
+export const REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY = "source-review-verify-directory-v1";
 export const REMOTE_PI_POLICY_VERIFICATION_CAPABILITY = "source-review-verify-policy-v1";
 
 const line = z.number().int().positive();
@@ -47,6 +48,7 @@ export const remotePiVerificationInput = z.object({
   centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   timeoutMs: z.number().int().positive().max(25_000),
+  allowDirectorySnapshot: z.literal(true).optional(),
 }).strict().refine(({ findings, policies }) => !policies || (
   policies.length === findings.length && new Set(policies.map(entry => entry.finding)).size === policies.length
     && findings.every(finding => finding.category === "policy-violation" && policies.some(entry => entry.finding === finding.id))
@@ -62,9 +64,10 @@ export const remotePiVerificationResult = z.object({
   timedOut: z.boolean().optional(),
   costUnknown: z.literal(true).optional(),
   evidence: z.object({
-    head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+    sourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     lines: z.array(z.tuple([path, z.number().int().nonnegative()])).max(MAX_VERIFY_FINDINGS_PER_PROMPT),
     excerpts: z.array(z.tuple([path, z.array(z.tuple([line, line])).max(MAX_VERIFY_FINDINGS_PER_PROMPT)]))
       .max(MAX_VERIFY_FINDINGS_PER_PROMPT).optional(),
-  }).strict().optional(),
+  }).strict().refine(evidence => Boolean(evidence.head) !== Boolean(evidence.sourceDigest)).optional(),
 }).strict().refine(result => !result.reply || (result.evidence && result.costUsd !== undefined && result.tokens !== undefined && !result.costUnknown));

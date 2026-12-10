@@ -283,6 +283,31 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("retains a metered directory verdict only when the attached client requests digest evidence", async () => {
+    const { managed, fetch } = fixture();
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "0-engine-directory-verify-")));
+    roots.push(directory);
+    writeFileSync(join(directory, "review.ts"), "export const retentionDays = 30;\n");
+    const settings = { ...jobHost().options, sourceReviewWorkspace: directory };
+    const session = { ...managed, workspacePath: directory, execution: { ...managed.execution, workspacePath: directory } };
+    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the captured setting.",
+      category: "privacy", path: "review.ts", startLine: 1 }] };
+    const signal = new AbortController().signal;
+    await expect(verifyConsoleSource({ ...session, id: "old-client" }, input, settings, signal))
+      .resolves.toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("could not pin") });
+    expect(fetch).not.toHaveBeenCalled();
+
+    fetch.mockResolvedValueOnce(reviewResponse("A setting is present at review.ts:1."));
+    const result = await verifyConsoleSource(session, { ...input, allowDirectorySnapshot: true }, settings, signal);
+    expect(result).toMatchObject({ costUsd: expect.any(Number), tokens: 17, evidence: {
+      sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/), lines: [["review.ts", 1]],
+    } });
+    expect(result.evidence?.head).toBeUndefined();
+    const retained = readConsoleSourceVerification(settings.dbPath, session.id);
+    expect(retained).toMatchObject({ state: "complete", verification: JSON.parse(JSON.stringify(result)), workspace: directory });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("applies the signed engine policy before accepting attached verification", async () => {
     const { managed, workspacePath, fetch, head } = fixture();
     const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };

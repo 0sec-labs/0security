@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
 import { attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
-import { REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
+import { REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
 
 const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSION }) });
@@ -15,7 +15,7 @@ function verifiedOutcome(verification: z.infer<typeof remotePiVerificationResult
   }
   const paths = evidence?.lines.map(([path]) => path);
   if (paths && new Set(paths).size !== paths.length) throw new Error("The engine returned duplicate source paths.");
-  return { ...result, ...(evidence ? { evidence: { head: evidence.head,
+  return { ...result, ...(evidence ? { evidence: { ...(evidence.head ? { head: evidence.head } : {}), ...(evidence.sourceDigest ? { sourceDigest: evidence.sourceDigest } : {}),
     lines: new Map(evidence.lines), ...(evidence.excerpts ? { excerpts: new Map(evidence.excerpts) } : {}) } } : {}) };
 }
 
@@ -65,7 +65,12 @@ export async function verifyOnAttachedPi(input: {
   let sessionId: string | undefined;
   let route: string | undefined;
   let dispatched = false;
+  let allowDirectorySnapshot = false;
   const settle = (verification: z.infer<typeof remotePiVerificationResult>): PiVerificationOutcome & { id?: string } => {
+    if (verification.evidence?.sourceDigest && !allowDirectorySnapshot) {
+      return { costUsd: verification.costUsd, tokens: verification.tokens, id: sessionId,
+        error: "The engine returned directory evidence without negotiating support." };
+    }
     const result = verifiedOutcome(verification, budget);
     if (!signal.aborted && !timedOut()) return { ...result, id: sessionId };
     const { costUsd, tokens, costUnknown } = result;
@@ -75,6 +80,7 @@ export async function verifyOnAttachedPi(input: {
     if (input.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       return { costUsd: 0, tokens: 0, error: "The selected engine cannot confirm the CLI's signed central policy." };
     }
+    allowDirectorySnapshot = Boolean(await client.supportsCapability?.(REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY));
     const forwardedPolicy = await attachedPolicyEnvelopeFor(client, input.attachedPolicyEnvelope);
     const runtime = { model, providerId: provider, reasoningEffort: reasoning };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions",
@@ -86,7 +92,7 @@ export async function verifyOnAttachedPi(input: {
     if (signal.aborted || remaining <= 0) return { tokens: 0, costUsd: 0, ...stopped() };
     dispatched = true;
     const { verification } = response.parse(await client.request(
-      "POST", `${route}/source-review/verify`, { ...payload.data, ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), timeoutMs: Math.min(payload.data.timeoutMs, remaining) }, signal,
+      "POST", `${route}/source-review/verify`, { ...payload.data, ...(allowDirectorySnapshot ? { allowDirectorySnapshot: true } : {}), ...(forwardedPolicy ? { attachedPolicyEnvelope: forwardedPolicy } : {}), timeoutMs: Math.min(payload.data.timeoutMs, remaining) }, signal,
     ));
     return settle(verification);
   } catch (error) {
