@@ -1125,7 +1125,7 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode).toBe(3);
   });
 
-  it.each(["complete", "unresolved", "exception"] as const)("runs attached PR passes with separate budgets (second pass=%s)", async second => {
+  it.each(["complete", "partial", "unresolved", "exception"] as const)("runs attached PR passes with separate budgets (second pass=%s)", async second => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     const reportIds = ["0548c530-383d-4c4d-9875-2bf576cfa62e", "0548c530-383d-4c4d-9875-2bf576cfa62f"];
@@ -1143,14 +1143,17 @@ describe("bounded committed-source scan", () => {
       if (second === "unresolved" && sessionId === "pass-2") return { sourceReview: {
         version: 1, state: "unresolved", sessionId, head, base, files: 1, opened: 0,
       } } as never;
-      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: 1,
+      return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: second === "partial" && sessionId === "pass-2" ? 0 : 1,
         pathsDigest: sourceReviewPathsDigest(["app.js"]), reportId: reportIds[Number(sessionId.split("-")[1]) - 1],
         usage: { inputTokens: 12, outputTokens: 3, costUsd: 0.02 } } } as never;
     });
     f.deps.loadReport = vi.fn((_client, reportId) => {
       if (second === "exception" && reportId === reportIds[1]) throw new Error("Report reader closed after settlement.");
-      return Promise.resolve({ ...storedReport([storedFinding]),
-        sourceReview: { runner: "pi", head, base, files: 1, reviewed: 1 },
+      const partial = second === "partial" && reportId === reportIds[1];
+      return Promise.resolve({ ...storedReport(second === "partial" && !partial ? [] : [storedFinding]),
+        ...(partial ? { scanStatus: "partial" } : {}),
+        sourceReview: { runner: "pi", head, base, files: 1, reviewed: partial ? 0 : 1 },
+        fileCoverage: { inScope: 1, opened: partial ? 0 : 1, unopened: partial ? ["app.js"] : [], unopenedCount: partial ? 1 : 0, rounds: { allowed: 0, used: 0 } },
       } as never);
     });
     await runScan(dir, options({ computer: "attached", localModel: true, dbPath, prepass: "off", batches: "off",
@@ -1162,8 +1165,9 @@ describe("bounded committed-source scan", () => {
     expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
     expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(false);
     expect(JSON.parse(String(f.out[0]))).toMatchObject({
-      ...(second !== "complete" ? { status: "partial", costUsd: null, costLowerBoundUsd: 0.02 } : { status: "complete", costUsd: 0.04, tokens: 30 }),
-      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: second === "complete" ? 2 : 1, failed: second === "complete" ? 0 : 1 },
+      status: second === "complete" ? "complete" : "partial",
+      ...(second === "unresolved" || second === "exception" ? { costUsd: null, costLowerBoundUsd: 0.02 } : { costUsd: 0.04, tokens: 30 }),
+      sourceReview: { runner: "pi", head, base, reviewed: 1 }, fileCoverage: { inScope: 1, opened: 1 }, passes: { requested: 2, completed: second === "complete" ? 2 : 1, failed: second === "complete" ? 0 : 1 },
       counts: { total: 1 },
     });
     if (second === "exception") expect(JSON.parse(String(f.out[0]))).toMatchObject({ usage: { tokensComplete: false, threads: { total: 2, unmeasured: 1 } } });
