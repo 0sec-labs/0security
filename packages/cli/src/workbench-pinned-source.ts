@@ -100,14 +100,16 @@ export async function captureWorkbenchSource(
   const prFiles: PinnedPrDiff["files"][number][] = [];
   let patchBytes = 0;
   if (deleted?.files.length) {
-    const patch = await pinPrDiff(folder, deleted, { allowSubset: true });
+    const patch = await pinPrDiff(folder, deleted, { allowSubset: true, omitUncitable: allowPartial });
     if (!patch) return !paths.length && diff && ref
       ? { head, diff: { ref, base: diff.base, partialPr: true }, files: [] } : undefined;
     prFiles.push(...patch.files);
     patchBytes += patch.files.reduce((total, file) => total + Buffer.byteLength(file.patch), 0);
-    files.push(...deleted.files.map(file => ({
-      path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content), deletedSource: file.content,
-    })));
+    const citable = new Set(patch.files.map(file => file.path));
+    for (const file of deleted.files) {
+      if (!citable.has(file.path)) omittedPaths.push(file.path);
+      else files.push({ path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content), deletedSource: file.content });
+    }
   }
   for (const group of groups) {
     const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff && !omittedPaths.length ? paths : undefined });

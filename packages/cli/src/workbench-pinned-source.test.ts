@@ -176,6 +176,18 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
         diff: { base: partialHead, partialPr: true, omittedPaths: ["archive.ts"] }, files: [],
       });
     }
+    writeFileSync(join(folder, "blank.ts"), "  \n");
+    git("add", "blank.ts");
+    git("commit", "-qm", "add blank source");
+    const blankBase = git("rev-parse", "HEAD");
+    git("rm", "-q", "blank.ts");
+    writeFileSync(join(folder, "archive.ts"), content + "export const retained = true;\n");
+    git("add", "archive.ts");
+    git("commit", "-qm", "delete blank source and update archive");
+    expect(await captureWorkbenchSource(folder, [...prArgs, blankBase, "--allow-partial"])).toMatchObject({
+      diff: { base: blankBase, omittedPaths: ["blank.ts"], prFiles: [{ path: "archive.ts" }] },
+      files: [{ path: "archive.ts" }],
+    });
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

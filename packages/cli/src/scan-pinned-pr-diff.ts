@@ -107,9 +107,13 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
       const lines = file.content.split("\n");
       const lineCount = lines.length - Number(file.content.endsWith("\n"));
       if (deleted) {
+        if (!lines.some(line => line.trim())) {
+          if (options.omitUncitable) continue;
+          return;
+        }
         const hunks = patch.split("\n").filter(line => line.startsWith("@@"));
         const entireFile = /^@@ -1(?:,(\d+))? \+0,0 @@/.exec(hunks[0] ?? "");
-        if (hunks.length !== 1 || !entireFile || Number(entireFile[1] ?? 1) !== lineCount || !lines.some(line => line.trim())) return;
+        if (hunks.length !== 1 || !entireFile || Number(entireFile[1] ?? 1) !== lineCount) return;
         files.push({ path: file.path, patch, addedLines: [], baseLines: [[1, lineCount] as const] });
         continue;
       }
