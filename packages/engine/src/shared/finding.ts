@@ -328,6 +328,8 @@ export interface Finding {
     path: string;
     startLine: number;
     endLine?: number;
+    /** Base commit for a cited line in a file deleted by a pull request. */
+    baseRevision?: string;
     /** Replacement text for a provider-native suggestion block. */
     suggestion?: string;
     /**

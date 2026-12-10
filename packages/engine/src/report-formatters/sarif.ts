@@ -199,9 +199,10 @@ function messageOf(finding: Finding): string {
 }
 
 function findingToResult(finding: Finding, target: string, suppressOutOfScope = false, options: SarifOptions = {}): SarifResult | undefined {
-  let place: ReturnType<typeof findingLocation> = findingLocation(finding, target);
+  const baseLocation = finding.reviewAnnotation?.baseRevision ? finding.reviewAnnotation : undefined;
+  let place: ReturnType<typeof findingLocation> = baseLocation ? undefined : findingLocation(finding, target);
   let synthetic = false;
-  if (!place) {
+  if (!place && !baseLocation) {
     if (options.unlocated === "skip") return undefined;
     if (options.unlocated === "repo-root") {
       place = { artifactLocation: artifactLocation(options.anchorPath ?? "README.md"), region: { startLine: 1 } };
@@ -261,6 +262,11 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
     ...(score ? { "security-severity": score } : {}),
     status: finding.status,
     evidence: finding.evidence,
+  };
+  const basePath = baseLocation ? annotationUri(baseLocation.path, target) : undefined;
+  if (baseLocation && basePath) result.properties.baseLocation = {
+    path: basePath, startLine: baseLocation.startLine, baseRevision: baseLocation.baseRevision,
+    ...(baseLocation.endLine !== undefined ? { endLine: baseLocation.endLine } : {}),
   };
   if (synthetic) result.properties["syntheticLocation"] = true;
   if (finding.mergedFrom?.length) { result.properties["mergedFindingIds"] = finding.mergedFrom.map(item => item.id); result.properties["mergedFrom"] = finding.mergedFrom; }

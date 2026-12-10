@@ -193,6 +193,7 @@ const defaults: FixDeps = {
     try {
       const row = resolveRow(db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>, id);
       const annotation = db.getFindingReviewFields(String(row.id)).reviewAnnotation;
+      if (annotation?.baseRevision) throw new UsageError("This finding cites a deleted file in the PR base. Review the removal before applying a fix.");
       const scan = typeof row.scanId === "string" ? db.getScan(row.scanId) : undefined;
       const sourceReview = recordedPiSourceReview(scan?.summary);
       const importCitation = annotation ? undefined : importedSourceCitation(scan?.summary, row.evidenceRequest, row.evidenceAnalysis);

@@ -126,6 +126,12 @@ export function parseFindingVerificationResult(value: unknown): VerificationResu
 export function parseFindingReviewAnnotation(value: unknown): FindingReviewAnnotation | undefined {
   const parsed = parseJsonObjectColumn(value);
   if (!parsed || typeof parsed.path !== "string" || parsed.path.length === 0) return undefined;
+  if (parsed.baseRevision !== undefined) {
+    if (typeof parsed.baseRevision !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(parsed.baseRevision)
+        || typeof parsed.startLine !== "number" || !Number.isSafeInteger(parsed.startLine) || parsed.startLine < 1) return undefined;
+    const { suggestion: _suggestion, ...annotation } = parsed;
+    return annotation as unknown as FindingReviewAnnotation;
+  }
   return parsed as unknown as FindingReviewAnnotation;
 }
 

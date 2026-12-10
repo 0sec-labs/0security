@@ -422,15 +422,15 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",
-      ...(finding.reviewAnnotation ? { location: { path: finding.reviewAnnotation.path, startLine: finding.reviewAnnotation.startLine, ...(finding.reviewAnnotation.endLine !== undefined ? { endLine: finding.reviewAnnotation.endLine } : {}) } } : {}),
+      ...(finding.reviewAnnotation ? { location: { path: finding.reviewAnnotation.path, startLine: finding.reviewAnnotation.startLine, ...(finding.reviewAnnotation.baseRevision ? { baseRevision: finding.reviewAnnotation.baseRevision } : {}), ...(finding.reviewAnnotation.endLine !== undefined ? { endLine: finding.reviewAnnotation.endLine } : {}) } } : {}),
       evidence: finding.evidence,
       ...(finding.confidence !== undefined ? { confidence: finding.confidence } : {}),
       ...(finding.cvssScore !== undefined ? { cvssScore: finding.cvssScore } : {}),
       ...(finding.cvssVector ? { cvssVector: finding.cvssVector } : {}),
       ...(finding.impactAssessment ? { impact: finding.impactAssessment } : {}),
       // `explanation` is plain-language advice and may appear without a replacement; `replacement` is code for the cited lines.
-      ...(finding.reviewAnnotation?.suggestion || finding.reviewAnnotation?.fixExplanation ? { suggestedFix: {
-        ...(finding.reviewAnnotation.suggestion ? { replacement: finding.reviewAnnotation.suggestion } : {}),
+      ...((finding.reviewAnnotation?.suggestion && !finding.reviewAnnotation.baseRevision) || finding.reviewAnnotation?.fixExplanation ? { suggestedFix: {
+        ...(finding.reviewAnnotation.suggestion && !finding.reviewAnnotation.baseRevision ? { replacement: finding.reviewAnnotation.suggestion } : {}),
         ...(finding.reviewAnnotation.fixExplanation ? { explanation: finding.reviewAnnotation.fixExplanation } : {}),
       } } : {}),
     })),

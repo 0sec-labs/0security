@@ -48,7 +48,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
   scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
-  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true; sourceFolder?: string; piSourceReview?: true;
+  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredImportCitation?: true; sourceFolder?: string; piSourceReview?: true; baseRevision?: string;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
   live?: FindingLiveVerification;
@@ -170,6 +170,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
           ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...("endLine" in annotation && typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
           ...(!recorded && annotation ? { recoveredImportCitation: true as const } : {}),
           ...(source ? { piSourceReview: true as const } : {}),
+          ...(recorded?.baseRevision ? { baseRevision: recorded.baseRevision } : {}),
           ...(source?.folder && (source.relativePaths || !annotation?.path) ? { sourceFolder: source.folder } : {}),
           ...(impact ? { impact } : {}),
           ...(verification ? { verification } : {}),
@@ -514,6 +515,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const queue: VerifyCandidate[] = [];
   for (const c of selectedAll) {
     const candidateFolder = folderFor(c);
+    if (c.baseRevision) {
+      items.set(c.id, { ...base(c), result: "skipped", reason: "The source citation refers to a deleted file in the PR base." });
+      continue;
+    }
     if (!attached && !options.sourceFile && c.sourceFolder && !sameVerificationFolder(candidateFolder, c.sourceFolder)) {
       items.set(c.id, { ...base(c), result: "skipped", reason: "This finding uses paths relative to its saved Pi scan folder. Pass that directory with --folder." });
       continue;
