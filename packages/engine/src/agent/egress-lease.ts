@@ -5,10 +5,13 @@
  * leases the same listener, and the last lease to be released stops it. The proxy starts lazily on the first bash call, so a
  * run that never shells out never opens a socket.
  *
- * It runs only when asked: `ZERO_EGRESS_PROXY=floor|strict`, or the host declared a scope on the tool context
- * (`ToolContext.egressScope`). Without either, bash is unchanged, because a default floor would break `npm install` and any
- * scan of a private-range target. When it runs, the scan target's own host is always allowed.
+ * It runs when requested by the operator or when a scope is declared. The
+ * host can supply a scope in the tool context, or the operator can supply
+ * ZERO_EGRESS_SCOPE and ZERO_EGRESS_SCOPE_FILE.
  */
+import { readFileSync, statSync } from "node:fs";
+import { parseScopeFile } from "../policy/scoped-target.js";
+import { resolveEgressProxyConfig } from "../policy/egress-config.js";
 import { diag } from "../diagnostics/channel.js";
 import { startEgressProxyFromConfig, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
 
@@ -23,7 +26,23 @@ const shared = new WeakMap<object, SharedProxy>();
 
 export function egressProxyWanted(host: Pick<EgressLeaseHost, "egressScope">, env: NodeJS.ProcessEnv = process.env): boolean {
   const flag = (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase();
-  return flag === "floor" || flag === "strict" || (host.egressScope?.length ?? 0) > 0;
+  return resolveEgressProxyConfig({ env }).enabled && (flag === "floor" || flag === "strict"
+    || Boolean(host.egressScope?.length || env.ZERO_EGRESS_SCOPE?.trim() || env.ZERO_EGRESS_SCOPE_FILE?.trim()));
+}
+
+function declaredEgressScope(host: EgressLeaseHost, env: NodeJS.ProcessEnv): readonly string[] {
+  if (host.egressScope?.length) return host.egressScope;
+  const inline = env.ZERO_EGRESS_SCOPE?.split(",").map(entry => entry.trim()).filter(Boolean) ?? [];
+  const file = env.ZERO_EGRESS_SCOPE_FILE?.trim();
+  if (!file) {
+    if (env.ZERO_EGRESS_SCOPE?.trim() && !inline.length) throw new Error("The egress scope contains no destinations.");
+    return inline;
+  }
+  const info = statSync(file);
+  if (!info.isFile() || info.size > 64 * 1024) throw new Error("The egress scope file must be a regular file of at most 64 KiB.");
+  const entries = [...inline, ...parseScopeFile(readFileSync(file, "utf8"))];
+  if (!entries.length) throw new Error("The egress scope file contains no destinations.");
+  return entries;
 }
 
 /** `host[:port]` of the scan target when it is a URL, host or host:port; undefined for a folder, repo or free text. */
@@ -52,9 +71,10 @@ export class EgressLease {
     let entry = shared.get(this.key);
     if (!entry) {
       const target = targetHostEntry(this.host.target);
+      const scope = declaredEgressScope(this.host, this.env);
       const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
       created.proxy = startEgressProxyFromConfig({
-        scope: this.host.egressScope,
+        scope,
         allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])],
         env: this.env,
         onDecision: decision => {
@@ -64,7 +84,10 @@ export class EgressLease {
           const sink = created.leases.values().next().value;
           try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
         },
-      }).catch(() => undefined);
+      }).catch(error => {
+        if (scope.length) throw error;
+        return undefined;
+      });
       shared.set(this.key, entry = created);
     }
     entry.leases.add(this);
@@ -78,6 +101,7 @@ export class EgressLease {
     const entry = shared.get(this.key);
     if (!entry?.leases.delete(this) || entry.leases.size > 0) return;
     shared.delete(this.key);
-    await (await entry.proxy)?.stop().catch(() => undefined);
+    const proxy = await entry.proxy.catch(() => undefined);
+    await proxy?.stop().catch(() => undefined);
   }
 }

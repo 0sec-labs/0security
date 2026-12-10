@@ -533,9 +533,14 @@ export class ToolExecutor {
     const cwd = this.ctx.scopePath ?? this.ctx.workspaceRoot;
     const extensionRun = this.ctx.extensionRuns?.prepare(command, { cwd });
     if (extensionRun && !extensionRun.ok) return { success: false, output: null, error: `bash refused: ${extensionRun.error}` };
+    let egressEnv: Record<string, string> = {};
+    if (!extensionRun) {
+      try { egressEnv = await this._egress.shellEnv(); }
+      catch { return { success: false, output: null, error: "Bash refused because its configured network scope could not be loaded or enforced." }; }
+    }
     const env = agentChildEnv(extensionRun
       ? extensionRun.env
-      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...this._cliBridge?.env, ...await this._egress.shellEnv() }) as Record<string, string>;
+      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...this._cliBridge?.env, ...egressEnv }) as Record<string, string>;
 
     // The command the OPERATOR asked for (the value may have been rewritten by
     // auth-header injection above; the card shows the model's original intent).

@@ -43,6 +43,7 @@ on:
       - "packages/engine/src/runtime/providers/codex-auth.ts"
       - "packages/engine/src/runtime/codex-models.ts"
       - "packages/engine/src/agent/native-loop/**"
+      - "packages/engine/src/agent/egress-lease*.ts"
       - "packages/engine/src/agent/tools/exec-helpers.ts"
       - "packages/engine/src/agent/tools/bash-background.test.ts"
       - "packages/engine/src/agent/workspace-identity.ts"

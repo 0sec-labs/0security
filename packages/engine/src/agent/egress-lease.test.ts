@@ -15,8 +15,9 @@ describe("egress lease", () => {
   });
   it("is wanted by ZERO_EGRESS_PROXY or a declared scope", () => {
     expect(egressProxyWanted({}, { ZERO_EGRESS_PROXY: "floor" })).toBe(true);
+    expect(egressProxyWanted({}, { ZERO_EGRESS_SCOPE: "allowed.example" })).toBe(true);
     expect(egressProxyWanted({ egressScope: ["a.com"] }, {})).toBe(true);
-    expect(egressProxyWanted({ egressScope: ["a.com"] }, { ZERO_EGRESS_PROXY: "off" })).toBe(true);
+    expect(egressProxyWanted({ egressScope: ["a.com"] }, { ZERO_EGRESS_PROXY: "off" })).toBe(false);
   });
   it("shares one proxy across leases on the same tree and stops after the last release", async () => {
     const key = {};
@@ -49,6 +50,24 @@ describe("egress lease", () => {
       warnSpy.mockRestore();
     }
   });
+  it("uses the operator's declared scope file for proxy admission", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "0-egress-scope-"));
+    const scopeFile = join(folder, "allowed.txt");
+    const audit = vi.fn();
+    const scoped = lease({}, { target: folder }, { ZERO_EGRESS_SCOPE_FILE: scopeFile }, audit);
+    try {
+      writeFileSync(scopeFile, "# local fixture\nlocalhost:9\n");
+      const env = await scoped.shellEnv();
+      const port = Number(new URL(env.HTTP_PROXY!).port);
+      const status = await rawRequest(port, "GET http://outside.invalid/ HTTP/1.1\r\nHost: outside.invalid\r\n\r\n");
+      expect(status).toContain("403");
+      expect(audit).toHaveBeenCalledWith(expect.objectContaining({ decision: "deny", host: "outside.invalid", mode: "strict" }));
+    } finally {
+      await scoped.release();
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("derives a host entry from a target", () => {
     expect(targetHostEntry("https://app.example.com:8443/x")).toBe("app.example.com:8443");
     expect(targetHostEntry("localhost:3000")).toBe("localhost:3000");
@@ -71,7 +90,7 @@ async function fetchStatus(proxyUrl: string): Promise<string> {
   return new Promise(resolve => { const s = connect(port, "127.0.0.1", () => { s.destroy(); resolve("up"); }); s.on("error", () => resolve("down")); });
 }
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolExecutor } from "./tools.js";
@@ -84,7 +103,7 @@ describe("bash through a real ToolExecutor", () => {
     const executor = new ToolExecutor({ target: "", scanId: "egress-scan", role: "audit", consoleSession: true, scopePath: folder, workspaceRoot: folder, findings: [], attackResults: [], targetInfo: {}, ...ctx }, null);
     try {
       const result = await executor.execute({ id: "1", name: "bash", arguments: { command: "printf '%s' \"$HTTP_PROXY\"" } });
-      return String(result.output ?? "");
+      return String(result.output ?? result.error ?? "");
     } finally {
       await executor.cleanup();
       rmSync(folder, { recursive: true, force: true });
@@ -97,5 +116,8 @@ describe("bash through a real ToolExecutor", () => {
     expect(url).toBeDefined();
     await expect(fetchStatus(url!)).resolves.toBe("down");
     expect(await run({ ZERO_EGRESS_PROXY: undefined, HTTP_PROXY: undefined }, { egressScope: ["example.com"] })).toMatch(/127\.0\.0\.1/);
+    expect(await run({ ZERO_EGRESS_PROXY: undefined, ZERO_EGRESS_SCOPE: "example.com" })).toMatch(/127\.0\.0\.1/);
+    expect(await run({ ZERO_EGRESS_PROXY: undefined, ZERO_EGRESS_SCOPE: "https://invalid.example/path" }))
+      .toBe("Bash refused because its configured network scope could not be loaded or enforced.");
   });
 });
