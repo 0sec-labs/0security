@@ -82,7 +82,7 @@ const requestSchema = z.object({
     && (!input.remoteBatch || input.remoteBatchPr) && input.deletedPaths.every(path => input.paths?.includes(path))), "Base-side paths require a pinned PR selection")
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
   .refine(input => !input.remoteMultipassId || input.remoteMultipassBudgetUsd, "A shared review ID requires a multipass budget")
-  .refine(input => !input.remoteMultipassBudgetUsd || input.remoteWorkspace, "Multipass requires an engine-owned selection")
+  .refine(input => !input.remoteMultipassBudgetUsd || input.remoteWorkspace || input.head, "Multipass requires a pinned source selection")
   .refine(input => !input.remoteExpectedRevision || (input.remoteWorkspace && Boolean(input.remoteDiff) === Boolean(input.remoteExpectedRevision.base)), "Expected revisions require an engine-owned selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.engineReportPolicy || (input.remoteBatch && input.enginePolicyDigest), "Engine report policy requires a bound remote batch")
