@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { normalizeWorkspaceInput, resolveWorkspaceInput } from "./workspace-input.js";
 
@@ -11,9 +12,9 @@ mkdirSync(spaced); mkdirSync(unicode); symlinkSync(spaced, link); writeFileSync(
 describe("workspace input", () => {
   it("expands ~, quotes and file URLs", () => {
     expect(normalizeWorkspaceInput("~", "/h")).toBe("/h");
-    expect(normalizeWorkspaceInput("~/p q", "/h")).toBe("/h/p q");
+    expect(normalizeWorkspaceInput("~/p q", "/h")).toBe(resolve("/h", "p q"));
     expect(normalizeWorkspaceInput(`"${spaced}"`)).toBe(spaced);
-    expect(normalizeWorkspaceInput("file:///a%20b")).toBe("/a b");
+    expect(normalizeWorkspaceInput(pathToFileURL(spaced).href)).toBe(spaced);
   });
   it("accepts spaces, unicode, symlinks and trailing slashes repeatedly (A to B to A)", () => {
     for (const [input, want] of [[spaced + "/", spaced], [unicode, unicode], [link + "/", spaced], [spaced, spaced]] as const) expect(resolveWorkspaceInput(input, root)).toBe(want);

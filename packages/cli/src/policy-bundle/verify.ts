@@ -23,7 +23,10 @@ export function parseTrustedKey(text: string): TrustedKey {
     let key: KeyObject;
     if (value.includes("BEGIN")) key = createPublicKey(value);
     else {
-      const raw = /^[0-9a-f]{64}$/i.test(value) ? Buffer.from(value, "hex") : Buffer.from(value, "base64");
+      const isHex = /^[0-9a-f]{64}$/i.test(value);
+      // Node's base64 decoder skips characters outside the alphabet, so a file path could otherwise decode to 32 bytes and be trusted as a key.
+      if (!isHex && !B64.test(value)) throw new Error("not hex or base64");
+      const raw = isHex ? Buffer.from(value, "hex") : Buffer.from(value, "base64");
       if (raw.length !== 32) throw new Error("not 32 bytes");
       key = createPublicKey({ key: Buffer.concat([SPKI_ED25519_PREFIX, raw]), format: "der", type: "spki" });
     }

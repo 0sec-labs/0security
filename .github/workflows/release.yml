@@ -74,6 +74,8 @@ on:
       - "packages/cli/src/remote-batch-plan.ts"
       - "packages/cli/src/web/console-source-batch-plan.ts"
       - "packages/cli/src/web/console-source-central-policy.ts"
+      - "packages/cli/src/policy-bundle/**"
+      - "packages/cli/src/web/workspace-input*.ts"
       - "packages/cli/src/web/console-source-review*.ts"
       - "packages/cli/src/workbench*.ts"
       - "packages/engine/src/runtime/smolvm*.ts"
