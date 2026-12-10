@@ -1038,6 +1038,23 @@ describe("bounded committed-source scan", () => {
     },
   );
 
+  it.each([1, 2])("reports the console PR fallback once when %s bounded passes cannot start", async passes => {
+    const { dir, head, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+
+    await runScan(dir, options({ dbPath, prepass: "off", skill: "pr-diff-review", diff: base, passes: String(passes) }), f.deps);
+
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(passes);
+    expect(f.requests.some(([method, path]) => method === "POST" && path.endsWith("/messages"))).toBe(true);
+    expect(f.err.filter(line => line.startsWith("Using console PR review"))).toEqual([
+      "Using console PR review because bounded Pi review could not start with the selected source and connection.",
+    ]);
+  });
+
   it.each([2, 5])("runs %s local PR passes against the same snapshot without opening a console", async passes => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);

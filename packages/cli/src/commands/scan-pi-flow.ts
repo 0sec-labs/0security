@@ -168,7 +168,7 @@ export async function tryPiSourceReview(input: {
     const passError = errors[0]?.passError;
     if (!reviews.length) {
       if (errors.length) throw passError;
-      return { prePass };
+      return { prePass, fallbackReason: attempts.find(attempt => attempt.fallbackReason)?.fallbackReason };
     }
     const first = reviews[0]!;
     const outcomes = reviews.map(review => review.outcome);
@@ -335,7 +335,12 @@ export async function tryPiSourceReview(input: {
     const stopped = interruptExitCode !== undefined;
     if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
     if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
-    if (!result) return allowUnrelatedChanges || source.worktreeDigest ? {} : { prePass };
+    if (!result) {
+      return {
+        ...(allowUnrelatedChanges || source.worktreeDigest ? {} : { prePass }),
+        ...(prReview ? { fallbackReason: "bounded Pi review could not start with the selected source and connection" } : {}),
+      };
+    }
 
     const held = attempt.reservation;
     const threadId = held?.claim.runId ?? randomUUID();
