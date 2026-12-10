@@ -420,7 +420,7 @@ jobs:
           else
             gh release create "$TAG" "${assets[@]}" \
               --repo "${{ github.repository }}" \
-              --title "$TAG" \
+              --title "0security $TAG" \
               --notes-file release-notes.md \
               --verify-tag
           fi
