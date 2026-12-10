@@ -327,7 +327,8 @@ export function parseCodexAzureConfig(env: Readonly<NodeJS.ProcessEnv> = process
   wireApi?: WireApi;
   reasoningEffort?: string;
 } {
-  const configPath = `${env.HOME ?? ""}/.codex/config.toml`;
+  if (!env.HOME) return {};
+  const configPath = `${env.HOME}/.codex/config.toml`;
   if (!existsSync(configPath)) return {};
 
   try {
