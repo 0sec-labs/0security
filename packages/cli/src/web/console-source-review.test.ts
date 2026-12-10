@@ -255,6 +255,33 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a signed remote multipass deadline after the first receipt settles", async () => {
+    const { managed, head, workspacePath, fetch } = fixture();
+    const host = jobHost();
+    host.options.homeDir = dirname(host.options.dbPath!);
+    host.options.sourceReviewWorkspace = workspacePath;
+    stubSignedPolicy(host.options.homeDir, { budgets: { maxScanUsd: 0.1, maxTimeoutSeconds: 5 } });
+    const first = { ...managed, id: "deadline-first" };
+    const second = { ...managed, id: "deadline-second" };
+    const input = { version: 1, remoteWorkspace: true, remoteExpectedRevision: { head }, timeoutMs: 5_000,
+      remoteMultipassBudgetUsd: 0.1, remoteMultipassId: "d".repeat(32) };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, first, input)).toMatchObject({ state: "running" });
+    await first.turn;
+    expect(consoleSourceReviewStatus(host, first, { version: 1 })).toMatchObject({ state: "complete" });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 6_000);
+    try {
+      expect(await startConsoleSourceReview(host, second, input)).toMatchObject({
+        state: "blocked", timedOut: true, error: "The signed remote multipass deadline expired.",
+      });
+    } finally { clock.mockRestore(); }
+    expect(fetch).toHaveBeenCalledOnce();
+    const ledger = new CoverageLedger(host.options.dbPath);
+    try { expect(ledger.getScan(attachedPinnedSourceScanId(second.id))).toBeUndefined(); }
+    finally { ledger.close(); }
+  });
+
   it("admits a larger file alone when the captured model can fit the whole source", async () => {
     const { managed, workspacePath, fetch, git } = fixture();
     const source = "export const padding = \"" + "a".repeat(90 * 1024) + "\";\n";

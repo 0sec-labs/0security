@@ -276,7 +276,7 @@ export async function prepareConsoleSourceReview(
   coverageFollowups?: number;
   hotspotFollowUp?: true;
   selectionKey?: string;
-  batchBudget?: { key: string; capUsd: number; multipassBinding?: string };
+  batchBudget?: { key: string; capUsd: number; multipassBinding?: string; multipassPolicyTimeoutMs?: number };
   partialPr?: true;
 }> {
   const request = validateSourceReviewInput(input);
@@ -400,7 +400,7 @@ export async function prepareConsoleSourceReview(
     throw new ConsoleGatewayError("A supplied scanner lead falls outside the pinned review source.", 403);
   }
   const runtimeForReview = boundedAttachedSourceRuntime(managed, runtime, options);
-  const { budget, timeoutMs, scanCapUsd } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
+  const { budget, timeoutMs, scanCapUsd, scanTimeoutMs } = await applyEngineSourcePolicy({ workspacePath, runtime: runtimeForReview, options,
     skill: prDiff ? "pr-diff-review" : request.policies?.length ? "policy-check" : "scan",
     expectedPolicyDigest: request.centralPolicyDigest, enginePolicyDigest: request.enginePolicyDigest, engineReportPolicy: request.engineReportPolicy, enforceBatchReporting: request.remoteBatch, attachedPolicyEnvelope: request.attachedPolicyEnvelope, budget: requestedBudget, timeoutMs: Math.min(options.sourceReviewTimeoutMs ?? 120_000, request.timeoutMs ?? 120_000),
   });
@@ -410,6 +410,7 @@ export async function prepareConsoleSourceReview(
   } : request.remoteMultipassId ? {
     key: createHash("sha256").update(JSON.stringify(["remote-multipass", workspacePath, request.remoteMultipassId])).digest("hex"),
     capUsd: Math.min(request.remoteMultipassBudgetUsd!, scanCapUsd ?? Infinity),
+    multipassPolicyTimeoutMs: scanTimeoutMs,
     multipassBinding: createHash("sha256").update(JSON.stringify([
       source.head, source.base, source.files.map(file => file.path).sort(), request.remoteMultipassBudgetUsd, request.centralPolicyDigest,
     ])).digest("hex"),

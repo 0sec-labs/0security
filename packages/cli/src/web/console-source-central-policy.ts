@@ -45,7 +45,7 @@ export async function applyEngineSourcePolicy(input: {
   workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
   command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string; enginePolicyDigest?: string; engineReportPolicy?: EngineReportPolicy; enforceBatchReporting?: boolean; attachedPolicyEnvelope?: string;
   budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
-}): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number }> {
+}): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number; scanTimeoutMs?: number }> {
   const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
   const { expectedPolicyDigest, enginePolicyDigest } = input;
   if (expectedPolicyDigest && enginePolicyDigest && expectedPolicyDigest !== enginePolicyDigest) {
@@ -95,7 +95,9 @@ export async function applyEngineSourcePolicy(input: {
     if ((effective?.failOn !== undefined || (input.enforceBatchReporting && reporting?.labelScope)) && !expectedPolicyDigest && !acknowledgment) {
       throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
     }
-    return { fixPolicy: enforced?.fixPolicy, scanCapUsd: enforced?.scoped.rules.budgets?.maxScanUsd, budget: Math.min(budget, effective?.budgetUsd ?? budget),
+    const scanTimeoutSeconds = enforced?.scoped.rules.budgets?.maxTimeoutSeconds;
+    return { fixPolicy: enforced?.fixPolicy, scanCapUsd: enforced?.scoped.rules.budgets?.maxScanUsd,
+      scanTimeoutMs: scanTimeoutSeconds === undefined ? undefined : scanTimeoutSeconds * 1000, budget: Math.min(budget, effective?.budgetUsd ?? budget),
       timeoutMs: Math.min(timeoutMs, (effective?.timeoutSeconds ?? timeoutMs / 1000) * 1000) };
   } catch {
     throw new ConsoleGatewayError("The engine's central policy did not admit this bounded source review.", 403);

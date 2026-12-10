@@ -22,7 +22,7 @@ type Terminal = z.infer<typeof terminalSchema>;
 export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
   | { version: 1; state: "empty"; sessionId: string; head: string; base: string; partialPr?: true; fileCoverage?: ReturnType<typeof emptyPinnedPrCoverage> }
-  | { version: 1; state: "blocked"; sessionId: string; error: string }
+  | { version: 1; state: "blocked"; sessionId: string; error: string; timedOut?: true }
   | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; base?: string; files: number; pathsDigest?: string; opened: number }
     & { cancelled?: boolean; timedOut?: boolean; authenticationRejected?: true })
   | ({ version: 1; state: "complete"; sessionId: string; head: string; base?: string; files: number; pathsDigest?: string; opened: number; reportId: string } & Terminal);
@@ -84,17 +84,23 @@ function jobStatus(managed: ReviewIdentity, dbPath?: string,
 
 type Prepared = Awaited<ReturnType<typeof prepareConsoleSourceReview>>;
 class NoReviewReservation extends Error {}
+class MultipassDeadlineElapsed extends Error {}
 
-function reserve(dbPath: string | undefined, id: string, prepared: Prepared): PinnedSourceClaim | null {
+function reserve(dbPath: string | undefined, id: string, prepared: Prepared): { claim: PinnedSourceClaim; deadlineMs?: number } | null {
   const ledger = new CoverageLedger(dbPath);
   try {
     return ledger.transaction(() => {
       if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
       const files = prepared.source.files;
       const batch = prepared.batchBudget;
-      if (batch?.multipassBinding && !ledger.bindAttachedMultipassBudget(batch.key, batch.multipassBinding)) {
+      const now = Date.now();
+      const binding = batch?.multipassBinding
+        ? ledger.bindAttachedMultipassBudget(batch.key, batch.multipassBinding, now, batch.multipassPolicyTimeoutMs)
+        : undefined;
+      if (batch?.multipassBinding && !binding) {
         throw new ConsoleGatewayError("The remote multipass budget is already bound to another selection or budget.", 403);
       }
+      if (binding?.deadlineMs !== undefined && binding.deadlineMs <= now) throw new MultipassDeadlineElapsed();
       const budget = batch ? Math.min(prepared.budget, batch.capUsd - ledger.attachedBatchExposureUsd(batch.key)) : prepared.budget;
       if (budget < prepared.receipt.maximumCostUsd) throw new NoReviewReservation();
       const scan = ledger.createScan({ attachedSessionId: id, attachedSelectionKey: prepared.selectionKey, attachedBatchKey: batch?.key, folder: prepared.workspacePath, label: "Committed source review",
@@ -105,7 +111,7 @@ function reserve(dbPath: string | undefined, id: string, prepared: Prepared): Pi
         minBudgetUsd: prepared.receipt.maximumCostUsd, maxBudgetUsd: budget, requirePinnedMode: true,
       });
       if (!claim) throw new NoReviewReservation();
-      return claim;
+      return { claim, deadlineMs: binding?.deadlineMs };
     });
   } finally { ledger.close(); }
 }
@@ -225,9 +231,12 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   if (prepared.requestDeadline !== undefined && Date.now() >= prepared.requestDeadline) {
     return { version: 1, state: "blocked", sessionId: managed.id, error: "The bounded source review deadline expired before reservation." };
   }
-  let claim: PinnedSourceClaim | null;
-  try { claim = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
+  let reserved: ReturnType<typeof reserve>;
+  try { reserved = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
   catch (error) {
+    if (error instanceof MultipassDeadlineElapsed) {
+      return { version: 1, state: "blocked", sessionId: managed.id, timedOut: true, error: "The signed remote multipass deadline expired." };
+    }
     if (error instanceof ConsoleGatewayError && error.statusCode === 403) {
       return { version: 1, state: "blocked", sessionId: managed.id, error: error.message };
     }
@@ -235,7 +244,9 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
     if (!Number.isFinite(prepared.batchBudget?.capUsd)) return ineligible;
     return { version: 1, state: "blocked", sessionId: managed.id, error: "The engine's central policy batch budget is exhausted or reserved." };
   }
-  if (!claim) return jobStatus(managed, host.options.dbPath, request)!;
+  if (!reserved) return jobStatus(managed, host.options.dbPath, request)!;
+  const { claim, deadlineMs } = reserved;
+  if (deadlineMs !== undefined) prepared.requestDeadline = Math.min(prepared.requestDeadline ?? Infinity, deadlineMs);
   const abort = new AbortController();
   managed.sourceReviewAbort = abort;
   managed.abort = abort;

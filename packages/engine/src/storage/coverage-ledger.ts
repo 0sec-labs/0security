@@ -176,7 +176,9 @@ export class CoverageLedger {
         );
         CREATE TABLE IF NOT EXISTS coverage_pi_budget_bindings (
           budgetKey TEXT PRIMARY KEY,
-          selectionKey TEXT NOT NULL
+          selectionKey TEXT NOT NULL,
+          startedAtMs INTEGER,
+          deadlineMs INTEGER
         );
         CREATE TABLE IF NOT EXISTS coverage_pi_group_engines (
           groupId TEXT PRIMARY KEY REFERENCES coverage_pi_groups(id),
@@ -184,6 +186,10 @@ export class CoverageLedger {
           engineKey TEXT NOT NULL
         );
       `);
+
+      const bindingColumns = (this.#db.prepare("PRAGMA table_info(coverage_pi_budget_bindings)").all() as Row[]).map(column => String(column["name"]));
+      if (!bindingColumns.includes("startedAtMs")) this.#db.exec("ALTER TABLE coverage_pi_budget_bindings ADD COLUMN startedAtMs INTEGER");
+      if (!bindingColumns.includes("deadlineMs")) this.#db.exec("ALTER TABLE coverage_pi_budget_bindings ADD COLUMN deadlineMs INTEGER");
 
       const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
       if (!leaseColumns.includes("attachedReview")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN attachedReview TEXT");
@@ -267,11 +273,21 @@ export class CoverageLedger {
     });
   }
 
-  /** Bind the requested source and cap in the reservation transaction. */
-  bindAttachedMultipassBudget(budgetKey: string, selectionKey: string): boolean {
-    this.#db.prepare("INSERT OR IGNORE INTO coverage_pi_budget_bindings(budgetKey, selectionKey) VALUES (?, ?)").run(budgetKey, selectionKey);
-    const row = this.#db.prepare("SELECT selectionKey FROM coverage_pi_budget_bindings WHERE budgetKey = ?").get(budgetKey) as Row;
-    return row["selectionKey"] === selectionKey;
+  /** Bind the source, cap and signed deadline in the reservation transaction. */
+  bindAttachedMultipassBudget(budgetKey: string, selectionKey: string, nowMs: number, policyTimeoutMs?: number): { deadlineMs?: number } | undefined {
+    this.#db.prepare("INSERT OR IGNORE INTO coverage_pi_budget_bindings(budgetKey, selectionKey, startedAtMs) VALUES (?, ?, ?)")
+      .run(budgetKey, selectionKey, nowMs);
+    const row = this.#db.prepare("SELECT selectionKey, startedAtMs, deadlineMs FROM coverage_pi_budget_bindings WHERE budgetKey = ?").get(budgetKey) as Row;
+    if (row["selectionKey"] !== selectionKey) return;
+    const existing = this.#db.prepare("SELECT MIN(createdAt) AS startedAt FROM coverage_scans WHERE attachedBatchKey = ?").get(budgetKey) as Row;
+    const startedAtMs = typeof row["startedAtMs"] === "number" ? row["startedAtMs"]
+      : typeof existing["startedAt"] === "string" ? Date.parse(existing["startedAt"]) : nowMs;
+    const deadlineMs = Math.min(typeof row["deadlineMs"] === "number" ? row["deadlineMs"] : Infinity,
+      policyTimeoutMs === undefined ? Infinity : startedAtMs + policyTimeoutMs);
+    const deadline = Number.isFinite(deadlineMs) ? deadlineMs : undefined;
+    this.#db.prepare("UPDATE coverage_pi_budget_bindings SET startedAtMs = ?, deadlineMs = ? WHERE budgetKey = ?")
+      .run(startedAtMs, deadline ?? null, budgetKey);
+    return { deadlineMs: deadline };
   }
 
   /** Read inside the same write transaction that creates the next attached review reservation. */
