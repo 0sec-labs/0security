@@ -1,6 +1,6 @@
 ---
 title: Evidence bundle format
-description: The specification of a signed 0security evidence folder (v1): layout, signature, versioning, threat model, known limitations and test vectors, and how to check one without installing 0.
+description: The specification of a signed 0security evidence folder (v1), covering layout, signature, versioning, threat model, known limitations and test vectors, and how to check one without installing 0.
 ---
 
 A signed evidence folder holds the files from `0security findings evidence` (or `0security redteam compliance`) plus one signature file, `evidence.dsse.json`. Anyone with the folder and the signer's public key can check it. You do not need 0, a license or a network connection. This page is the specification of format version 1. It describes what the writers in this repository produce today, not an aspiration: where the format is weaker than you might want, that is listed under [Known limitations](#known-limitations).
