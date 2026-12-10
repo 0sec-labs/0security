@@ -373,3 +373,5 @@ The command only reads local files and writes markdown; the templates post it.
 ## What a pass means
 
 A pass shows that these targets met these assertions, or ignored these payloads, in these runs. It does not show that the prompt, the model or the agent is safe. A run with nothing conclusive exits `2`, not `0`.
+
+If you keep a run as audit evidence, a signed bundle of it can be checked by anyone without 0: see the [evidence bundle format](/evidence-format/), which specifies the signature, what it proves and what it does not, and ships a one-file offline verifier and test vectors.
