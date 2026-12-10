@@ -9,6 +9,6 @@ export function isJavaBuildFile(path: string): boolean {
   return /^(?:pom\.xml|build\.gradle(?:\.kts)?|libs\.versions\.toml)$/.test(basename(path));
 }
 
-export function isContainerOrProxyConfig(path: string): boolean {
-  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile)$/.test(basename(path));
+export function isDeploymentConfig(path: string): boolean {
+  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile|[A-Za-z0-9_@.-]+\.service)$/.test(basename(path));
 }

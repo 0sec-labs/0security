@@ -5,7 +5,7 @@ import { readFolderFile } from "./folder-files.js";
 import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
-import { isContainerOrProxyConfig, isJavaBuildFile } from "./commands/review-source-paths.js";
+import { isDeploymentConfig, isJavaBuildFile } from "./commands/review-source-paths.js";
 
 const MAX_MANIFEST_BYTES = 512 * 1024;
 const MAX_MANIFEST_FILES = 2000;
@@ -97,7 +97,7 @@ export async function captureWorkbenchSource(
     for (const [path, size] of candidates ?? []) {
       if (files.length + configs.length >= MAX_MANIFEST_FILES) break;
       if (selected.has(path) || size > MAX_PINNED_SINGLE_FILE_BYTES
-        || (!isContainerOrProxyConfig(path) && !isJavaBuildFile(path))) continue;
+        || (!isDeploymentConfig(path) && !isJavaBuildFile(path))) continue;
       const text = (await readPinnedCommitText(folder, head, [path], size).catch(() => undefined))?.get(path);
       if (text !== undefined) configs.push({ path, digest: digest(text), bytes: size });
     }

@@ -9,7 +9,7 @@ import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 import { MAX_PINNED_SOURCE_BYTES } from "../scan-pinned-source.js";
 import { fitsVerifiedPiContext, supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
-import { isContainerOrProxyConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
+import { isDeploymentConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
 const MAX_PRIMARY_FILE_BYTES = 512 * 1024;
@@ -39,7 +39,7 @@ function refused(error: string): PiFixOutcome {
 
 function supportsPath(path: string): boolean {
   return /^[\p{L}\p{M}\p{N}._/@+()\[\]',&; -]{1,300}$/u.test(path)
-    && (isPiReviewSourceFile(path) || isIaCYamlPath(path) || isContainerOrProxyConfig(path) || isJavaBuildFile(path))
+    && (isPiReviewSourceFile(path) || isIaCYamlPath(path) || isDeploymentConfig(path) || isJavaBuildFile(path))
     && (isGitHubWorkflowPath(path) || path.split("/").every(part => part && !part.startsWith(".")));
 }
 

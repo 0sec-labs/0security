@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -524,16 +524,19 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const nginx = profile === "NGINX configuration";
   const apache = profile === "Apache configuration";
   const caddy = profile === "Caddy configuration";
+  const systemd = profile === "systemd service";
   const container = profile === "Containerfile";
   const moduleExtension = profile === "ES module" ? ".mjs" : ".js";
-  const sourcePath = workflow ? ".github/workflows/ci.yml" : container ? "deploy/Containerfile.release" : maven ? "app/pom.xml" : caddy ? "deploy/Caddyfile" : nginx ? "deploy/nginx.conf" : apache ? "deploy/httpd.conf" : manifest ? "app/pod.yaml" : sql ? "supabase/migrations/001_policy.sql" : `app/(fixture)/[setting]/owner's settings, 本地 & policy;${moduleExtension}`;
+  const sourcePath = workflow ? ".github/workflows/ci.yml" : container ? "deploy/Containerfile.release" : maven ? "app/pom.xml" : systemd ? "deploy/app.service" : caddy ? "deploy/Caddyfile" : nginx ? "deploy/nginx.conf" : apache ? "deploy/httpd.conf" : manifest ? "app/pod.yaml" : sql ? "supabase/migrations/001_policy.sql" : `app/(fixture)/[setting]/owner's settings, 本地 & policy;${moduleExtension}`;
   const source = workflow ? "on: push\npermissions: write-all\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n" : container ? "FROM alpine:3.20\nUSER root\n" : maven
     ? "<project><dependencyManagement><dependencies>\n  <!-- Local transitive dependency pins -->\n</dependencies></dependencyManagement></project>\n"
+    : systemd ? "[Service]\nNoNewPrivileges=false\n"
     : caddy ? "localhost {\n  header X-Content-Type-Options off\n}\n"
     : nginx ? "http {\n  server_tokens on;\n}\n"
     : apache ? "<Directory /srv/www>\n  Options +Indexes\n</Directory>\n" : manifest ? "apiVersion: v1\nkind: Pod\nmetadata:\n  name: review-fixture\nspec:\n  hostNetwork: true\n"
     : sql ? "alter table tenant_notes disable row level security;\n" : original;
   const edit = workflow ? { startLine: 2, endLine: 2, replacement: "permissions: { contents: read }", summary: "Reduced workflow token permissions." } : container ? { ...proposal, replacement: "USER 10001", summary: "Set a non-root runtime user." } : maven ? { startLine: 2, endLine: 2, replacement: "  <dependency><groupId>org.apache.commons</groupId><artifactId>commons-text</artifactId><version>1.10.0</version></dependency>", summary: "Pinned the fixed transitive dependency version." }
+    : systemd ? { ...proposal, replacement: "NoNewPrivileges=true", summary: "Prevented privilege elevation." }
     : caddy ? { startLine: 2, endLine: 2, replacement: "  header X-Content-Type-Options nosniff", summary: "Enabled the nosniff header." }
     : nginx ? { startLine: 2, endLine: 2, replacement: "  server_tokens off;", summary: "Disabled version disclosure." }
     : apache ? { startLine: 2, endLine: 2, replacement: "  Options -Indexes", summary: "Disabled directory listing." }
@@ -582,8 +585,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   try {
     db.createScan({ target: fileScanTarget ? join(repo, sourcePath) : (directoryScanTarget || relativeFindingPath && !snapshotCollision) ? join(repo, dirname(sourcePath)) : snapshotCollision ? "service" : repo, depth: "default", format: "json" }, "fixture-scan");
     db.saveFinding("fixture-scan", {
-      id: "fixture-finding", templateId: "review", title: workflow ? "Workflow token has broad write permissions" : container ? "Container runs as root" : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659" : manifest ? "Host networking enabled" : sql ? "Row-level security disabled" : apache ? "Apache directory listing enabled" : "Credential appears in logs",
-      description: workflow ? "The workflow only reads repository content." : container ? "Use a non-root runtime user." : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659. Fixed in 1.10.0." : manifest ? "The workload uses the host network." : sql ? "The migration disables row-level security." : apache ? "Disable directory listing for /srv/www." : "Use the public name in the log.",
+      id: "fixture-finding", templateId: "review", title: systemd ? "Service can gain privileges" : workflow ? "Workflow token has broad write permissions" : container ? "Container runs as root" : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659" : manifest ? "Host networking enabled" : sql ? "Row-level security disabled" : apache ? "Apache directory listing enabled" : "Credential appears in logs",
+      description: systemd ? "Enable NoNewPrivileges for the service." : workflow ? "The workflow only reads repository content." : container ? "Use a non-root runtime user." : maven ? "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659. Fixed in 1.10.0." : manifest ? "The workload uses the host network." : sql ? "The migration disables row-level security." : apache ? "Disable directory listing for /srv/www." : "Use the public name in the log.",
       severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
       ...(unlocated ? {} : { reviewAnnotation: {
         path: profile === "absolute finding path" ? join(git("rev-parse", "--show-toplevel"), sourcePath)

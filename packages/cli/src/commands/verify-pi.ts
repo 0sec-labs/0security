@@ -7,7 +7,7 @@ import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.j
 import { readWorkbenchCommittedText, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { pinDirectorySource } from "../scan-pinned-source.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
-import { isContainerOrProxyConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
+import { isDeploymentConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
 
 const exec = promisify(execFile);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -32,7 +32,7 @@ function sourcePath(folder: string, value?: string, scope: "source" | "source-an
   if (scope !== "source" && isGitHubWorkflowPath(path)) return path;
   if (path.split("/").some(part => !part || part.startsWith(".") || EXCLUDED_SEGMENTS.has(part.toLowerCase()))) return undefined;
   if (isPiReviewSourceFile(path) || (scope !== "source" && isIaCYamlPath(path))) return path;
-  if (scope === "source-and-config" && (isContainerOrProxyConfig(path) || isJavaBuildFile(path))) return path;
+  if (scope === "source-and-config" && (isDeploymentConfig(path) || isJavaBuildFile(path))) return path;
 }
 
 async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean) {
@@ -67,7 +67,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   if (!COMMIT.test(head) || (apply && gitPrefix.trim()) || !await clean()) return undefined;
   const isCurrent = async () => await prefixBefore() === gitPrefix && await clean() && await headBefore() === head;
   const authorized = new Set(paths);
-  const includeConfiguration = apply && paths.some(path => isIaCYamlPath(path) || isContainerOrProxyConfig(path) || isJavaBuildFile(path));
+  const includeConfiguration = apply && paths.some(path => isIaCYamlPath(path) || isDeploymentConfig(path) || isJavaBuildFile(path));
   const tree = (await git(["--literal-pathspecs", "ls-tree", "-r", "-z", "-l", head, "--", ...(apply ? [] : paths)])).toString("utf8");
   const blobs = new Map<string, { oid: string; bytes: number }>();
   let total = 0;
