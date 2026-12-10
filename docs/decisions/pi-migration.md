@@ -1068,3 +1068,5 @@ The pinned PR report now returns a partial status when Pi attests to fewer files
 The standalone macOS ARM64 release build passed all 15 packaged PR scan cases, including recovery without credentials after a metered Pi response with zero attested files. The live CLI command and recovered report both returned the partial exit code. Incomplete policy reviews retain their failure classification.
 
 The full CLI scan suite passed all 283 tests at `ce3a48a3e`. A follow-up rejects negative and non-finite standalone Pi usage costs before settling a receipt or reporting spend. The invalid-cost fixture preserves the reservation and returns a failed report with unknown cost. All three focused recovery and receipt cases and the CLI build passed after that change.
+
+A fresh Linux ARM64 standalone artifact built from `c354c6050` passed all nine provider route smoke cases in a container with external networking disabled. The loopback tests covered Bedrock, Anthropic, OpenAI Chat Completions and Responses, Azure Chat Completions and Responses, Google, and rejection before dispatch for two incomplete Azure configurations.
