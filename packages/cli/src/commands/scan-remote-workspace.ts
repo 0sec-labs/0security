@@ -160,9 +160,9 @@ export async function scanRemoteWorkspace(
       ...(typeof inputTokens === "number" && typeof outputTokens === "number" ? { tokens: inputTokens + outputTokens } : {}),
       ...(result.done.error ? { error: result.done.error } : {}),
       ...(result.done.reply ? { summary: result.done.reply } : {}),
-      ...(sourceReview?.model ? { usage: usageOf([result], sourceReview.model, undefined, {
-        reviewed: !result.done.failed && sourceReview.reviewed === sourceReview.files ? 1 : 0, total: 1,
-      }) } : {}),
+      usage: usageOf([result], sourceReview?.model ?? "unknown", undefined, {
+        reviewed: !result.done.failed && sourceReview && sourceReview.reviewed === sourceReview.files ? 1 : 0, total: 1,
+      }),
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
       ...reportPolicy,

@@ -1149,6 +1149,29 @@ describe("bounded committed-source scan", () => {
   });
 
 
+  it("reports unknown usage for an unresolved engine-only Pi review", async () => {
+    const { head, dbPath } = committed();
+    const target = join(folder(), "remote-only");
+    const f = fakes(finishedSnapshot(), []);
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-remote-workspace-v1" });
+    const request = f.client.request.getMockImplementation()!;
+    f.client.request.mockImplementation(async (method, path, body) => {
+      if (!path.endsWith("/source-review/start")) return request(method, path, body);
+      return { sourceReview: { version: 1, state: "unresolved", sessionId: "t1", head, files: 1, opened: 0 } } as never;
+    });
+
+    await runScan(target, options({ computer: "attached", dbPath, prepass: "off", batches: "off" }), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({
+      status: "failed", costUsd: null, costKnown: false, costLowerBoundUsd: 0,
+      usage: { costComplete: false, tokensComplete: false, threads: { total: 1, unmeasured: 1 } },
+      error: expect.stringContaining("Its reservation remains held."),
+    });
+    expect(report).not.toHaveProperty("tokens");
+    expect(report).not.toHaveProperty("sourceReview");
+    expect(process.exitCode).toBe(1);
+  });
+
   it.each(["auto", "off", "on"])("reports an empty engine-owned PR without opening a model session (batches %s)", async batches => {
     const { head, base, dbPath } = committed();
     const target = join(folder(), "engine-only");
