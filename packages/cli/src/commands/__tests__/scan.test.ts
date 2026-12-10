@@ -258,6 +258,31 @@ describe("bounded committed-source scan", () => {
     if (changesDuringPrepass) expect(f.err.join("\n")).toContain("Selected source changed");
   });
 
+  it("reviews only the selected Git subdirectory through a captured Pi snapshot", async () => {
+    const { dir, dbPath } = committed();
+    const nested = join(dir, "policy");
+    mkdirSync(nested);
+    const contents = "export const retentionDays = 14;\n";
+    writeFileSync(join(nested, "retention.ts"), contents);
+    execFileSync("git", ["add", "policy/retention.ts"], { cwd: dir });
+    execFileSync("git", ["commit", "-qm", "Add policy fixture"], { cwd: dir });
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(source).toEqual({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+        files: [{ path: "retention.ts", content: contents }] });
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["retention.ts"], costUsd: 0.01 };
+    });
+
+    await runScan(nested, options({ dbPath, prepass: "off" }), f.deps);
+
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { head, reviewed: 1 } });
+  });
+
   it("runs the prepass and Pi on the same captured dirty source", async () => {
     const { dir, head, dbPath } = committed(1);
     const captured = "export const retentionDays = 60;\n";

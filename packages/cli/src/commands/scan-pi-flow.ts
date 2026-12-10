@@ -83,7 +83,7 @@ export async function tryPiSourceReview(input: {
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
   const pinned = committed
     ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
-    ?? (allowUnrelatedChanges && !options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
+    ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
   if (!pinned) return {};
   const source = pinned;
   const partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
@@ -147,9 +147,9 @@ export async function tryPiSourceReview(input: {
 
   async function preparePrepass() {
     const scan = (folder: string) => input.runPrePass(folder, controller.signal);
-    const snapshotPrepass = allowUnrelatedChanges && !repoPrepass;
+    const snapshotPrepass = (allowUnrelatedChanges || Boolean(source.worktreeDigest)) && !repoPrepass;
     const prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
-    if (!snapshotPrepass && !controller.signal.aborted && (committed || liveWorktreePrepass)) {
+    if (!snapshotPrepass && !controller.signal.aborted && (committed || source.worktreeDigest)) {
       const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
       const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
       if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
@@ -261,7 +261,7 @@ export async function tryPiSourceReview(input: {
     const stopped = interruptExitCode !== undefined;
     if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
     if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
-    if (!result) return allowUnrelatedChanges ? {} : { prePass };
+    if (!result) return allowUnrelatedChanges || source.worktreeDigest ? {} : { prePass };
 
     const held = attempt.reservation;
     const threadId = held?.claim.runId ?? randomUUID();
@@ -270,7 +270,7 @@ export async function tryPiSourceReview(input: {
     const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
     const completedAt = deps.now().toISOString();
     const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-    const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...(allowUnrelatedChanges && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+    const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), head: source.head, ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...((allowUnrelatedChanges || source.worktreeDigest) && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
     const cost = result.costUnknown ? undefined : result.costUsd;
     const measured = (!dispatched && cost === 0 && result.tokens === 0)
       || (result.inputTokens !== undefined && result.outputTokens !== undefined);

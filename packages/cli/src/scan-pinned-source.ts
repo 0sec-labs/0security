@@ -218,7 +218,7 @@ async function captureWorktreeSource(
   try {
     const root = realpathSync(folder);
     const { run, resolve } = pinnedGit(root);
-    if (decode(await run("rev-parse", "--show-prefix")).trim()) return;
+    if (mode === "batch" && decode(await run("rev-parse", "--show-prefix")).trim()) return;
     const head = await resolve("HEAD");
     if (!SHA.test(head) || (expected && expected.head !== head)) return;
     const sorted = [...paths].sort();
