@@ -140,7 +140,14 @@ it.each(["legacy", undefined] as const)("streams through a restored worker bindi
   const binding = runtime().exportPrivateWorkerBinding();
   if (runtimeKind === undefined) delete binding.runtimeKind;
   else binding.runtimeKind = runtimeKind;
-  binding.env.ZERO_SUPPRESS_PROVIDER_STARTUP_LOG = "1";
+  const retiredEnv = {
+    ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+    CLINE_API_KEY: "fixture-cline-key",
+    COPILOT_API_KEY: "fixture-copilot-key",
+    ZERO_COPILOT_ACCESS_TOKEN: "fixture-copilot-token",
+    ZERO_GEMINI_ACCESS_TOKEN: "fixture-gemini-oauth-token",
+  };
+  Object.assign(binding.env, retiredEnv);
   const worker = runtimeFromPrivateWorkerBinding(JSON.parse(JSON.stringify(binding)));
   const result = await worker.executeNative("Review the supplied source.", go, []);
   expect(result).toMatchObject({
@@ -152,7 +159,7 @@ it.each(["legacy", undefined] as const)("streams through a restored worker bindi
   expect(inference()[0]?.headers.get("authorization")).toBe("Bearer synthetic-only");
   const reexported = worker.exportPrivateWorkerBinding();
   expect(reexported.runtimeKind).toBe("pi-ai");
-  expect(reexported.env).not.toHaveProperty("ZERO_SUPPRESS_PROVIDER_STARTUP_LOG");
+  for (const name of Object.keys(retiredEnv)) expect(reexported.env).not.toHaveProperty(name);
 });
 
 describe("server-side compaction (opt-in)", () => {

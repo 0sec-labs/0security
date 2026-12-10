@@ -190,7 +190,7 @@ export function opencodeWireApiForModel(model: string | undefined): WireApi {
   throw new Error(`OpenCode Zen has no wire mapping for model "${bare}"`);
 }
 
-/** Providers served by the legacy API runtime. `google` (pi-ai Gemini API key) is excluded: it is never a legacy-runtime provider. */
+/** Provider IDs used by connection discovery. Direct Gemini bindings are resolved separately by Pi. */
 export type ApiProvider = Exclude<NonNullable<RuntimeConfig["provider"]>, "google">;
 
 /**
