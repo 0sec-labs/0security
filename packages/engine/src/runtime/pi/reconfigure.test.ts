@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAiRuntime } from "./runtime.js";
 import { chatFixture, responsesFixture } from "./chat-fixtures.js";
@@ -40,6 +43,29 @@ it("keeps a restored worker sealed across reconnect and reconfiguration", async 
   worker.refreshConnection({ OPENAI_API_KEY: "fixture-explicit-key", OPENAI_BASE_URL: "https://explicit.fixture/v1", OPENAI_WIRE_API: "chat_completions" });
   expect(await worker.executeNative("", messages, [])).toMatchObject({ stopReason: "end_turn" });
   expect(seen).toMatchObject([{ url: "https://explicit.fixture/v1/chat/completions", authorization: "Bearer fixture-explicit-key" }]);
+});
+
+it("requires an explicit Codex credential source when reconfiguring a restored worker", () => {
+  const home = mkdtempSync(join(tmpdir(), "pi-worker-home-"));
+  try {
+    const codex = join(home, ".codex");
+    mkdirSync(codex);
+    const authPath = join(codex, "auth.json");
+    writeFileSync(authPath, JSON.stringify({ tokens: { access_token: "fixture-disk-token", account_id: "fixture-disk-account" } }));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-openai-key" } });
+    const worker = PiAiRuntime.fromPrivateWorkerBinding(parent.exportPrivateWorkerBinding());
+    const identity = worker.connectionIdentity();
+    expect(() => worker.reconfigure({ provider: "chatgpt-codex", env: {} })).toThrow(/credential|auth/i);
+    expect(worker.connectionIdentity()).toBe(identity);
+    worker.reconfigure({ provider: "chatgpt-codex", env: { ZERO_CODEX_AUTH_JSON_PATH: authPath } });
+    expect(worker.resolvedProvider()).toBe("chatgpt-codex");
+    expect(worker.exportPrivateWorkerBinding().codexAuthState?.accountId).toBe("fixture-disk-account");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 it("binds the host workbench credential closure to the selected account across ambient and runtime switches", async () => {

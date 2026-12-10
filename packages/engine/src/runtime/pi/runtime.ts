@@ -1159,7 +1159,10 @@ function piEnv(config: RuntimeConfig, sealed: boolean): Readonly<NodeJS.ProcessE
     });
   }
   if (config.provider === "chatgpt-plan") return Object.freeze({});
-  return Object.freeze(sealed ? { ...config.env } : { ...process.env, ...config.env });
+  // A sealed runtime may use an explicitly supplied Codex path, but never discover one in the worker's home.
+  return Object.freeze(sealed
+    ? { ZERO_CODEX_AUTH_JSON_PATH: "", ...config.env }
+    : { ...process.env, ...config.env });
 }
 
 /** AWS_* settings forwarded to pi's provider-scoped env so config.env wins over the process env. */
