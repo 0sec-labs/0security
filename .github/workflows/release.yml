@@ -47,7 +47,10 @@ on:
       - "deploy/ci/scripts/0-ci-scan.sh"
       - "deploy/ci/scripts/0-ci-publish.sh"
       - "install.sh"
-      - "packages/foxguard/**"
+      # Foxguard itself is not listed: packages/foxguard changes ship through foxguard-release.yml and
+      # deploy/foxguard.pin. Main's `foxguard` and `glibc baseline` jobs test the source on every change.
+      - "deploy/foxguard.pin"
+      - "scripts/fetch-foxguard.sh"
   schedule:
     - cron: "43 2 * * *"
   workflow_dispatch:
@@ -169,9 +172,41 @@ jobs:
           # install, first run and scan to the production project every time.
           ZERO_RELEASE_POSTHOG_KEY: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && secrets.ZERO_RELEASE_POSTHOG_KEY || '' }}
         run: bash scripts/bun-compile.sh "" "dist-bin/${{ matrix.asset }}"
+      - name: Choose the Foxguard source
+        id: foxguard-source
+        # deploy/foxguard.pin names a published foxguard-release.yml release, or `tag none` before the first one.
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$(bash scripts/fetch-foxguard.sh --status)"
+          echo "foxguard pin: $status"
+          case "$status" in
+            "pinned "*) echo "mode=pinned" >> "$GITHUB_OUTPUT"; echo "tag=${status#pinned }" >> "$GITHUB_OUTPUT" ;;
+            unpinned) echo "mode=build" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::unexpected pin status: $status"; exit 1 ;;
+          esac
+      - name: Fetch the pinned Foxguard
+        # Not compiled here. Each asset must match the SHA-256 pinned in deploy/foxguard.pin, must carry a
+        # build-provenance attestation from foxguard-release.yml, and must report the pinned version.
+        if: steps.foxguard-source.outputs.mode == 'pinned'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FOXGUARD_TAG: ${{ steps.foxguard-source.outputs.tag }}
+        run: |
+          set -euo pipefail
+          platform="${{ matrix.asset }}"; platform="${platform#0-}"
+          mkdir -p dist-bin
+          bash scripts/fetch-foxguard.sh dist-bin "foxguard-${platform}"
+          gh attestation verify "dist-bin/foxguard-${platform}" --repo "${{ github.repository }}" \
+            --signer-workflow "${{ github.repository }}/.github/workflows/foxguard-release.yml"
+          reported="$("dist-bin/foxguard-${platform}" --version)"
+          echo "foxguard-${platform} --version: $reported"
+          case "$reported" in *"${FOXGUARD_TAG#foxguard-v}") ;; *) echo "::error::pinned ${FOXGUARD_TAG} reports '$reported'"; exit 1 ;; esac
       - name: Build Foxguard from packages/foxguard
-        # The default scanner ships beside `0` as foxguard-<platform>, built from
-        # this commit with the toolchain pinned in packages/foxguard/rust-toolchain.toml.
+        # Until a foxguard release is pinned: the default scanner ships beside `0` as foxguard-<platform>, built
+        # from this commit with the toolchain pinned in packages/foxguard/rust-toolchain.toml.
+        if: steps.foxguard-source.outputs.mode == 'build'
         shell: bash
         run: |
           set -euo pipefail
