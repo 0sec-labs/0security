@@ -646,7 +646,7 @@ export function registerDashboardCommand(program: Command): void {
               // Red team runs and setup: files inside the folder this console was started in, the same folder the local engine registers.
               if (requestUrl.pathname.startsWith("/api/redteam/")) {
                 const { handleRedteamRequest } = await import("../web/redteam-routes.js");
-                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd() })) return;
+                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
               }
               const consoleHandled = await handleWebConsoleApiRequest(req, res, requestUrl, consoleGateway, operator, workflows, github, sentinels, engineRequest ? undefined : { auth: teamAuth, collaboration }, skills, webhookConsole);
               if (consoleHandled) return;

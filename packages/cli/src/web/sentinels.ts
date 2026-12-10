@@ -7,6 +7,7 @@ import { SecurityWorkflowStore, SentinelStore, SentinelStoreError } from "@0/eng
 import { budgetCapSchema, utcDayStart, utcMonthStart, SENTINEL_FILE_FOLDERS, SENTINEL_PRESETS, SENTINEL_STATUSES, describeSentinelSchedule, getSentinelPreset, sentinelNeedsReview, type Sentinel, type SentinelActivation, type SentinelAttention, type SentinelTrigger } from "@0/engine/shared";
 import type { GithubEvent } from "./sentinel-github-events.js";
 import { SentinelRunError, SentinelRunner, type SentinelActor, type SentinelGhClient, type SentinelMissionRuntime } from "./sentinel-runner.js";
+import type { SentinelRedteam, SentinelRedteamOptions } from "./sentinel-redteam.js";
 
 const PREFIX = "/api/console/";
 const idSchema = z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9_.:-]+$/);
@@ -31,11 +32,13 @@ export class WebSentinelService {
   readonly #missions: SentinelMissionRuntime;
   readonly #now: () => number;
   readonly #runner: SentinelRunner;
+  /** Scheduled red team runs with regression alerts; absent where the console has no project folder (embed, tests). */
+  #redteam?: SentinelRedteam;
   /**
    * `scheduler` starts the background tick (schedules, GitHub PR polling, run tracking). Off by default so tests and
    * tools that only need the HTTP surface do not run autonomous work; the dashboard turns it on.
    */
-  constructor(options: { mayPoll?: () => boolean; metrics?: MetricSink; dbPath?: string; missions: SentinelMissionRuntime; now?: () => number; scheduler?: boolean | { pollIntervalMs?: number }; gh?: SentinelGhClient; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: ConstructorParameters<typeof SentinelRunner>[0]["bitbucket"] }) {
+  constructor(options: { mayPoll?: () => boolean; metrics?: MetricSink; dbPath?: string; missions: SentinelMissionRuntime; now?: () => number; scheduler?: boolean | { pollIntervalMs?: number }; gh?: SentinelGhClient; executionProfile?: () => "local" | "smolvm"; checkout?: (repo: string) => Promise<string | undefined>; persistentThread?: () => boolean; bitbucket?: ConstructorParameters<typeof SentinelRunner>[0]["bitbucket"]; redteam?: { create: (options: Pick<SentinelRedteamOptions, "sentinel" | "mayPoll">) => SentinelRedteam } }) {
     this.#store = new SentinelStore(options.dbPath);
     this.#workflows = new SecurityWorkflowStore(options.dbPath);
     this.#missions = options.missions;
@@ -43,6 +46,10 @@ export class WebSentinelService {
     this.#runner = new SentinelRunner({ ...(options.mayPoll ? { mayPoll: options.mayPoll } : {}), metrics: options.metrics, store: this.#store, workflows: this.#workflows, missions: options.missions, now: this.#now, ...(options.gh ? { gh: options.gh } : {}), ...(options.executionProfile ? { executionProfile: options.executionProfile } : {}), ...(options.checkout ? { checkout: options.checkout } : {}), ...(options.persistentThread ? { persistentThread: options.persistentThread } : {}), ...(options.bitbucket ? { bitbucket: options.bitbucket } : {}) });
     if (options.scheduler) this.#noteAccessUpgrade();
     if (options.scheduler) this.#runner.start(typeof options.scheduler === "object" ? options.scheduler.pollIntervalMs : undefined);
+    if (options.redteam) {
+      this.#redteam = options.redteam.create({ sentinel: id => this.#store.get(id) ?? undefined, ...(options.mayPoll ? { mayPoll: options.mayPoll } : {}) });
+      if (options.scheduler) this.#redteam.start();
+    }
   }
   /** First start after access collapsed to one mode: record how many Sentinels and threads already existed (one audit entry) and leave one dismissible notice next to the setting. */
   #noteAccessUpgrade(): void {
@@ -70,7 +77,7 @@ export class WebSentinelService {
   tick(nowMs?: number): Promise<void> { return this.#runner.tick(nowMs); }
   /** Resolves when the Bitbucket reviews started so far have finished (tests). */
   settled(): Promise<void> { return this.#runner.settled(); }
-  async dispose(): Promise<void> { await this.#runner.dispose(); this.#store.close(); this.#workflows.close(); }
+  async dispose(): Promise<void> { await this.#redteam?.dispose(); await this.#runner.dispose(); this.#store.close(); this.#workflows.close(); }
 
   /** Auth (control token / team session) is enforced before this is reached; this layer adds team roles. */
   async handle(pathname: string, method: string, input: unknown, query: URLSearchParams, actor?: SentinelActor): Promise<{ status: number; data: unknown } | null> {
@@ -188,6 +195,7 @@ export class WebSentinelService {
         this.#store.delete(id, parse(z.number().int().positive(), Number(query.get("version"))));
         // Hard delete detaches the automations it owned so no dangling ownerSentinelId survives; triggers went with the record.
         const detached = this.#workflows.clearOwnerSentinel(id);
+        this.#redteam?.forget(id);
         return { status: 200, data: { ok: true, detachedAutomations: detached } };
       }
       throw new SentinelRequestError("Use GET, PATCH or DELETE for a Sentinel.", 405);
@@ -202,6 +210,11 @@ export class WebSentinelService {
       this.#requireWriter(actor);
       const { version } = parse(z.object({ version: z.number().int().positive().optional() }).strict(), bodyOf(input));
       return { status: 200, data: { sentinel: this.#view(this.#store.acknowledge(id, version)) } };
+    }
+    if (rest === "redteam" || rest.startsWith("redteam/")) {
+      if (!this.#redteam) throw new SentinelRequestError("Red team watches need the console's project folder.", 404);
+      if (method !== "GET" && method !== "HEAD") this.#requireWriter(actor);
+      return this.#redteam.handle(this.#requireSentinel(id), rest.slice("redteam".length).replace(/^\//, ""), method, input, actor?.role);
     }
     if (rest === "triggers" || rest.startsWith("triggers/")) return await this.#triggers(id, rest === "triggers" ? "" : rest.slice("triggers/".length), method, input, actor);
     if (rest === "thread" && method === "POST") {

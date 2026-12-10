@@ -90,7 +90,7 @@ test("the gate asks for JUnit and the right saved-run kind, and keeps the report
     if (!name.startsWith("bitbucket")) assert.ok(script.includes(`history compare previous latest --kind ${name.endsWith("evals") ? "eval" : "attack"} --config redteam.yaml --fail-on-new`), name);
   }
   const github = parse(read(FILES[0])).jobs;
-  for (const job of Object.values(github)) assert.equal(job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact")).if, "always()");
+  for (const job of [github.evals, github.agent]) assert.equal(job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact")).if, "always()");
   for (const key of ["redteam-evals", "redteam-agent"]) assert.equal(parse(read(FILES[1]))[key].artifacts.when, "always");
   assert.equal(parse(read(FILES[1]))["redteam-evals"].artifacts.reports.junit, "redteam-evals.xml");
 });
@@ -110,6 +110,32 @@ test("the gate exits with the run's code first, then the history comparison's", 
     // The report is requested before anything can fail the step.
     assert.match(runGate(script, { run: 1 }).calls[0], /--format junit/);
   }
+});
+
+test("pull and merge requests get one sticky summary, written by the gate jobs and posted by a separate job", () => {
+  const github = parse(read(FILES[0]));
+  for (const [job, kind, file] of [["evals", "eval", "redteam-eval-results.json"], ["agent", "attack", "redteam-results.json"]]) {
+    const steps = github.jobs[job].steps;
+    const summary = steps.find((s) => s.name === "Summarise for the pull request");
+    assert.equal(summary.if, "always() && github.event_name == 'pull_request'");
+    assert.match(summary.run, new RegExp(`redteam pr-comment --results ${file} --baseline previous --kind ${kind} .*\\|\\| true$`));
+    assert.ok(steps.indexOf(summary) < steps.findIndex((s) => s.uses?.startsWith("actions/upload-artifact")), "the summary is uploaded");
+    assert.equal(github.jobs[job].permissions, undefined, "the gate jobs cannot write to the pull request");
+  }
+  const comment = github.jobs.comment;
+  assert.deepEqual(comment.needs, ["evals", "agent"]);
+  assert.deepEqual(comment.permissions, { "pull-requests": "write" });
+  assert.match(comment.if, /^always\(\) && github\.event_name == 'pull_request'/);
+  const post = comment.steps.find((s) => s.run);
+  assert.equal(post.env.GH_TOKEN, "${{ github.token }}");
+  assert.match(post.run, /select\(\.user\.type == \\"Bot\\" and \(\.body \| startswith/, "updates only its own comment");
+  assert.match(post.run, /-X PATCH/);
+  const gitlab = parse(read(FILES[1]));
+  for (const key of ["redteam-evals", "redteam-agent"]) assert.ok(gitlab[key].script.some((l) => typeof l === "string" && l.startsWith('[ -z "$CI_MERGE_REQUEST_IID" ] || 0security redteam pr-comment') && l.endsWith("|| true")), key);
+  const note = gitlab["redteam-comment"];
+  assert.equal(note.stage, "report");
+  assert.match(note.rules[0].if, /CI_MERGE_REQUEST_SOURCE_PROJECT_ID == \$CI_PROJECT_ID/);
+  assert.match(note.script[0], /REDTEAM_NOTE_TOKEN[\s\S]*method: old \? "PUT" : "POST"/);
 });
 
 test("the docs page shows every template as it is in deploy/ci/redteam/", () => {
@@ -176,7 +202,7 @@ test("every template says plainly that exit 2 is inconclusive, never a pass, and
 test("the example folders fail and pass the gate as described", { skip: !existsSync(join(repo, "packages/cli/dist/index.js")) }, () => {
   for (const [folder, expected] of [["failing", 1], ["passing", 0]]) {
     const dir = join(repo, "examples/redteam-ci", folder);
-    const run = spawnSync(process.execPath, [join(repo, "packages/cli/dist/index.js"), "redteam", "evals", "--config", "redteam.yaml", "--no-history", "--results", join(mkdtempSync(join(tmpdir(), "0-redteam-example-")), "r.json")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ZERO_TELEMETRY: "0", DO_NOT_TRACK: "1" } });
+    const run = spawnSync(process.execPath, [join(repo, "packages/cli/dist/index.js"), "redteam", "evals", "--config", "redteam.yaml", "--no-history", "--unsafe-no-isolation", "--results", join(mkdtempSync(join(tmpdir(), "0-redteam-example-")), "r.json")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ZERO_TELEMETRY: "0", DO_NOT_TRACK: "1" } });
     assert.equal(run.status, expected, `${folder}: ${run.stderr}`);
   }
 });

@@ -8,26 +8,36 @@
  * run-id pattern, from `.redteam/runs` next to the config, and nothing is ever served by path. Run content is untrusted: the
  * store clips it, removes control characters and masks credentials, and every answer is JSON or a download.
  */
-import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { ConfigError, evalResultsToSuites, parseResults, planTests, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults } from "@0/engine";
+import { burpPayloads, ConfigError, dpoRowsFromEval, evalResultsToSuites, parseConfigText, renderDpo, parseResults, planTests, renderTabular, type EvalResults, type RedteamConfig, type RedteamResults } from "@0/engine";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { compareRuns, listRuns, loadRun, rawResults, RUN_ID, type RunView } from "./redteam-store.js";
-import { configFromForm, setupOptions, toYaml } from "./redteam-setup-form.js";
+import { configFromForm, discoverSetupTarget, formFromConfig, setupOptions, testTarget, toYaml, type SetupDiscoverDeps, type TestTargetDeps } from "./redteam-setup-form.js";
 
-export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv"] as const;
+export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv", "burp", "failed", "dpo"] as const;
 type ExportFormat = (typeof EXPORT_FORMATS)[number];
-const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html", junit: "application/xml", csv: "text/csv" };
+const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html", junit: "application/xml", csv: "text/csv", burp: "text/plain", failed: "application/json", dpo: "application/x-ndjson" };
+const EXPORT_EXTENSIONS: Partial<Record<ExportFormat, string>> = { junit: "xml", burp: "txt", failed: "failed.json", dpo: "jsonl" };
 const DEFAULT_CONFIG = "redteam.yaml";
 const MAX_PATH = 1024;
 const MAX_FORM_BYTES = 64 * 1024;
+const MAX_LOAD_BYTES = 512 * 1024;
 
 export interface RedteamRouteContext {
   /** The console's project folder. Every file read or written by these routes is inside it. */
   root: string;
   /** Test seam for the setup write. */
   write?: (path: string, text: string, exclusive: boolean) => void;
+  /** Test seam for the setup target test (environment and fetch). */
+  testTarget?: TestTargetDeps;
+  /** Test seam for setup discover (environment, fetch, a fake discoverTarget). */
+  discover?: SetupDiscoverDeps;
+  /** The console's findings database; results sent from a review are imported into it. */
+  dbPath?: string;
+  /** The signed-in team member's display name, for review comments; undefined without team mode. */
+  actor?: (req: IncomingMessage) => string | undefined;
 }
 
 const isInside = (root: string, target: string): boolean => {
@@ -67,10 +77,22 @@ export function evalMarkdown(run: RunView): string {
   return `${lines.join("\n")}\n`;
 }
 
-/** One run in a report format, or undefined when the format does not apply to the run. Reuses the `redteam report` renderers. */
-export async function exportRun(dir: string, run: RunView, format: ExportFormat): Promise<string | undefined> {
+/**
+ * One run in a report format, or undefined when the format does not apply to the run. Reuses the `redteam report` renderers.
+ * `burp` lists the failing inputs (Burp Intruder payloads), `failed` is the JSON cut to failing results, `dpo` pairs a passing and a
+ * failing reply of the same eval input as JSONL (eval runs only).
+ */
+export async function exportRun(dir: string, run: RunView, format: ExportFormat, options: { jsonEscape?: boolean } = {}): Promise<string | undefined> {
   if (run.kind === "eval") {
     if (format === "json") return `${JSON.stringify(rawResults(dir, run.id), null, 2)}\n`;
+    if (format === "burp" || format === "failed" || format === "dpo") {
+      const raw = rawResults(dir, run.id) as Partial<EvalResults> | undefined;
+      if (!raw || !Array.isArray(raw.cells)) return undefined;
+      const failing = raw.cells.filter(cell => cell.status === "fail");
+      if (format === "burp") return burpPayloads(failing.map(cell => cell.input), options);
+      if (format === "failed") return `${JSON.stringify({ ...raw, cells: failing }, null, 2)}\n`;
+      return renderDpo(dpoRowsFromEval(raw.cells));
+    }
     if (format === "md") return evalMarkdown(run);
     if (format === "junit" || format === "csv") {
       const raw = rawResults(dir, run.id) as Partial<EvalResults> | undefined;
@@ -80,16 +102,17 @@ export async function exportRun(dir: string, run: RunView, format: ExportFormat)
     }
     return undefined;
   }
+  if (format === "dpo") return undefined;
   let results: RedteamResults;
   try { results = parseResults(JSON.stringify(rawResults(dir, run.id))); } catch { return undefined; }
   const { renderFormat } = await import("../commands/redteam-report.js");
-  return renderFormat(results, format);
+  return renderFormat(results, format, options);
 }
 
 function download(res: ServerResponse, body: string, format: ExportFormat, id: string): void {
   const data = Buffer.from(body, "utf8");
   res.writeHead(200, {
-    "Content-Type": `${EXPORT_TYPES[format]}; charset=utf-8`, "Content-Disposition": `attachment; filename="redteam-${id}.${format === "junit" ? "xml" : format}"`,
+    "Content-Type": `${EXPORT_TYPES[format]}; charset=utf-8`, "Content-Disposition": `attachment; filename="redteam-${id}.${EXPORT_EXTENSIONS[format] ?? format}"`,
     "Content-Length": data.length, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
   });
   res.end((res.req as IncomingMessage | undefined)?.method === "HEAD" ? undefined : data);
@@ -116,9 +139,45 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
   const method = req.method ?? "GET";
   const reading = method === "GET" || method === "HEAD";
 
+  // Runs started from the console, and the triage of results, each live in their own module.
+  if (route === "jobs" || route.startsWith("jobs/")) {
+    const { handleRedteamJobsRequest } = await import("./redteam-jobs-routes.js");
+    if (await handleRedteamJobsRequest(req, res, url, context)) return true;
+  }
+  if (route === "reviews" || route.startsWith("reviews/")) {
+    const { handleRedteamReviewRequest } = await import("./redteam-review-routes.js");
+    if (await handleRedteamReviewRequest(req, res, url, context)) return true;
+  }
+
   if (route === "setup/options") {
     if (!reading) throw new WebRequestError("Use GET to read the setup options.", 405);
     json(res, 200, setupOptions(), { conditional: true });
+    return true;
+  }
+  if (route === "setup/load") {
+    if (!reading) throw new WebRequestError("Use GET to load a config.", 405);
+    const file = resolveInProject(context.root, url.searchParams.get("config") || DEFAULT_CONFIG, "config", { followLeaf: true });
+    if (![".yaml", ".yml", ".json"].includes(extname(file).toLowerCase())) throw new WebRequestError("config must end in .yaml, .yml or .json.", 400);
+    let stat: ReturnType<typeof lstatSync> | undefined;
+    try { stat = lstatSync(file); } catch { stat = undefined; }
+    if (!stat) { json(res, 404, { error: "config does not exist." }); return true; }
+    if (!stat.isFile()) throw new WebRequestError("config is not a regular file.", 400);
+    if (stat.size > MAX_LOAD_BYTES) throw new WebRequestError(`config is larger than ${MAX_LOAD_BYTES / 1024} KiB.`, 400);
+    let config: RedteamConfig;
+    try { config = parseConfigText(readFileSync(file, "utf8")); } catch (error) { json(res, 422, { error: problem(error) }); return true; }
+    json(res, 200, { path: file, output: relative(realpathSync(context.root), file), form: formFromConfig(config) });
+    return true;
+  }
+  if (route === "setup/test-target") {
+    if (method !== "POST") throw new WebRequestError("Use POST with one target.", 405);
+    const body = await readJsonObject<Record<string, unknown>>(req, MAX_FORM_BYTES);
+    try { json(res, 200, await testTarget(body["target"], context.testTarget)); } catch (error) { json(res, 400, { error: problem(error) }); }
+    return true;
+  }
+  if (route === "setup/discover") {
+    if (method !== "POST") throw new WebRequestError("Use POST with one target.", 405);
+    const body = await readJsonObject<Record<string, unknown>>(req, MAX_FORM_BYTES);
+    try { json(res, 200, await discoverSetupTarget(body["target"], context.discover)); } catch (error) { json(res, 400, { error: problem(error) }); }
     return true;
   }
   if (route === "setup" || route === "setup/preview") {
@@ -128,7 +187,10 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     try { config = configFromForm(form); } catch (error) { json(res, 400, { error: problem(error) }); return true; }
     if (route === "setup/preview") {
       const plan = planTests(config);
-      json(res, 200, { tests: plan.tests.map(test => `${test.kind === "generator" ? test.generatorId ?? test.id : test.id}  (${test.area})`), warnings: plan.warnings });
+      const line = (test: (typeof plan.tests)[number]) => `${test.kind === "generator" ? test.generatorId ?? test.id : test.id}  (${test.area})`;
+      const agents = config.targets.filter(target => target.kind === "agent").length, replies = config.targets.length - agents;
+      const total = (plan.tests.length * agents + plan.chatTests.length * replies) * plan.strategies.length * config.runsPerTest;
+      json(res, 200, { tests: plan.tests.map(line), chatTests: plan.chatTests.map(line), strategies: plan.strategies, targets: config.targets.length, total, warnings: plan.warnings, yaml: toYaml(config) });
       return true;
     }
     if (form["overwrite"] !== undefined && typeof form["overwrite"] !== "boolean") throw new WebRequestError("overwrite must be true or false.", 400);
@@ -160,7 +222,7 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     if (!one[2]) { json(res, 200, loaded.run); return true; }
     const format = url.searchParams.get("format") ?? "json";
     if (!(EXPORT_FORMATS as readonly string[]).includes(format)) { json(res, 400, { error: `format must be one of: ${EXPORT_FORMATS.join(", ")}` }); return true; }
-    const body = await exportRun(dir, loaded.run, format as ExportFormat);
+    const body = await exportRun(dir, loaded.run, format as ExportFormat, url.searchParams.get("escape") === "json" ? { jsonEscape: true } : {});
     if (body === undefined) { json(res, 400, { error: `${format} export is not available for ${loaded.run.kind} runs` }); return true; }
     download(res, body, format as ExportFormat, loaded.run.id);
     return true;

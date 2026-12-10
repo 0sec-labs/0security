@@ -1,0 +1,239 @@
+/**
+ * Red team jobs started from the console: `redteam run` or `redteam evals` on one config, as a child process of this CLI.
+ * The argv is fixed (subcommand, --config, and --unsafe-no-isolation only when the caller sent it as true); there is no shell.
+ * The child runs in its own process group so cancel and console shutdown stop everything it started. Output is untrusted:
+ * ANSI and control characters are removed, credentials masked like the run store does, and only a bounded tail is kept.
+ */
+import type { ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { basename, dirname, relative } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { killTree, spawnOwned } from "../child-lifecycle.js";
+import { redact } from "../commands/redteam-run.js";
+import { clip, RUN_ID } from "./redteam-store.js";
+
+export type JobKind = "run" | "evals";
+export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";
+export interface JobView {
+  id: string; kind: JobKind; status: JobStatus;
+  /** The config, relative to the project folder (what `?config=` takes). */
+  config: string;
+  startedAt: string; endedAt?: string; exitCode?: number; runId?: string;
+  unsafeNoIsolation: boolean;
+  /** The CLI refused because the config needs --unsafe-no-isolation; the console may ask and start it again with it. */
+  needsUnsafe?: boolean;
+}
+export interface JobDetail extends JobView { log: string; truncated: boolean }
+export type JobEvent = { type: "output"; lines: string[] } | { type: "end"; job: JobView };
+
+/** What the jobs need from a started child; the real one wraps child_process, tests pass a fake. */
+export interface JobProcess {
+  stdout: NodeJS.ReadableStream | null;
+  stderr: NodeJS.ReadableStream | null;
+  /** Called once, after the output streams closed. */
+  onClose(listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+  onError(listener: (error: Error) => void): void;
+  kill(signal: NodeJS.Signals): void;
+}
+export type JobSpawner = (command: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => JobProcess;
+
+export const JOB_LIMITS = { kept: 20, running: 2, logBytes: 64 * 1024, lineChars: 4000, killGraceMs: 5000 } as const;
+
+/** This CLI again: the same executable, plus the entry script when it runs from source or a bundle (not a compiled binary). */
+export function cliLaunch(): { command: string; prefix: string[] } {
+  let entry: string | undefined = process.argv[1];
+  try { if (entry) entry = realpathSync(entry); } catch { entry = undefined; }
+  const script = entry && /\.[cm]?[jt]s$/.test(entry) && !/[\/]\$bunfs[\/]|[\\/]~BUN[\\/]/i.test(entry);
+  return { command: process.execPath, prefix: script ? [entry!] : [] };
+}
+
+export const defaultSpawner: JobSpawner = (command, args, options) => {
+  const child: ChildProcess = spawnOwned(command, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  return {
+    stdout: child.stdout, stderr: child.stderr,
+    onClose: listener => { child.once("close", listener); },
+    onError: listener => { child.once("error", listener); },
+    kill: signal => killTree(child, signal),
+  };
+};
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|\u001b[@-Z\\-_]|\u009b[0-?]*[ -/]*[@-~]/g;
+/** One output line as plain text: no escape sequences, no control or bidirectional characters, credentials masked, length capped. */
+export const cleanLine = (line: string): string => redact(clip(line.replace(ANSI, ""), JOB_LIMITS.lineChars), "");
+
+/** Exit to status: 0 passed, 1 failed, 2 inconclusive, a signal or a cancel is cancelled. A 1 or 2 without a saved run is a CLI error. */
+export function jobStatus(code: number | null, signal: NodeJS.Signals | null, runId: string | undefined, cancelled: boolean): Exclude<JobStatus, "running"> {
+  if (cancelled || signal) return "cancelled";
+  if (code === 0) return "passed";
+  if ((code === 1 || code === 2) && runId) return code === 1 ? "failed" : "inconclusive";
+  return "error";
+}
+
+const SAVED = /Saved as run (\d{8}T\d{6}Z-[0-9a-f]{8})/;
+const runIds = (dir: string): Set<string> => {
+  try { return new Set(readdirSync(dir).filter(name => name.endsWith(".json")).map(name => name.slice(0, -5)).filter(id => RUN_ID.test(id))); } catch { return new Set(); }
+};
+
+interface Job {
+  view: JobView; configPath: string; runsDir: string; before: Set<string>;
+  lines: string[]; bytes: number; truncated: boolean; partial: Record<"stdout" | "stderr", string>;
+  process?: JobProcess; cancelled: boolean; killTimer?: ReturnType<typeof setTimeout>;
+  listeners: Set<(event: JobEvent) => void>;
+}
+
+export class JobBusyError extends Error {
+  constructor(message: string, readonly job?: JobView) { super(message); }
+}
+
+export interface JobsOptions { spawn?: JobSpawner; launch?: () => { command: string; prefix: string[] }; env?: NodeJS.ProcessEnv; killGraceMs?: number; now?: () => Date }
+
+/** The jobs of one console process: at most 2 running, one per config, the last 20 kept in memory. */
+export class RedteamJobs {
+  private readonly jobs = new Map<string, Job>();
+  private hooked = false;
+  constructor(private readonly options: JobsOptions = {}) {}
+
+  list(): JobView[] { return [...this.jobs.values()].map(job => ({ ...job.view })).reverse(); }
+  get(id: string): JobDetail | undefined {
+    const job = this.jobs.get(id);
+    return job && { ...job.view, log: job.lines.join("\n"), truncated: job.truncated };
+  }
+  private running(): Job[] { return [...this.jobs.values()].filter(job => job.view.status === "running"); }
+
+  /** Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it. */
+  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean }): JobView {
+    const busy = this.running().find(job => job.configPath === input.configPath);
+    if (busy) throw new JobBusyError(`${busy.view.config} is already running.`, { ...busy.view });
+    if (this.running().length >= JOB_LIMITS.running) throw new JobBusyError(`${JOB_LIMITS.running} jobs are already running.`);
+    const now = this.options.now ?? (() => new Date());
+    const view: JobView = {
+      id: `${now().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z")}-${randomBytes(4).toString("hex")}`,
+      kind: input.kind, status: "running", config: relative(realpathSync(input.root), input.configPath) || basename(input.configPath),
+      startedAt: now().toISOString(), unsafeNoIsolation: input.unsafeNoIsolation,
+    };
+    const job: Job = { view, configPath: input.configPath, runsDir: input.runsDir, before: runIds(input.runsDir), lines: [], bytes: 0, truncated: false, partial: { stdout: "", stderr: "" }, cancelled: false, listeners: new Set() };
+    this.jobs.set(view.id, job);
+    this.prune();
+    const launch = (this.options.launch ?? cliLaunch)();
+    const args = [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : [])];
+    const env = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
+    if (!this.options.spawn) this.hookShutdown();
+    try {
+      job.process = (this.options.spawn ?? defaultSpawner)(launch.command, args, { cwd: dirname(input.configPath), env });
+    } catch (error) {
+      this.append(job, [`Could not start: ${error instanceof Error ? error.message : String(error)}`]);
+      this.finish(job, null, null, true);
+      return { ...view };
+    }
+    for (const stream of ["stdout", "stderr"] as const) {
+      const source = job.process[stream]; if (!source) continue;
+      const decoder = new StringDecoder("utf8");
+      source.on("data", (chunk: Buffer | string) => this.output(job, stream, typeof chunk === "string" ? chunk : decoder.write(chunk)));
+    }
+    job.process.onError(error => { this.append(job, [cleanLine(`Could not start: ${error.message}`)]); this.finish(job, null, null, true); });
+    job.process.onClose((code, signal) => this.finish(job, code, signal));
+    return { ...view };
+  }
+
+  /** SIGTERM to the job's process group now, SIGKILL after the grace period if it has not ended. */
+  cancel(id: string): JobView | undefined {
+    const job = this.jobs.get(id);
+    if (!job) return undefined;
+    if (job.view.status !== "running" || job.cancelled) return { ...job.view };
+    job.cancelled = true;
+    try { job.process?.kill("SIGTERM"); } catch { /* already gone */ }
+    job.killTimer = setTimeout(() => { if (job.view.status === "running") try { job.process?.kill("SIGKILL"); } catch { /* gone */ } }, this.options.killGraceMs ?? JOB_LIMITS.killGraceMs);
+    job.killTimer.unref?.();
+    return { ...job.view };
+  }
+
+  /** Every running job, stopped at once (console shutdown). */
+  stopAll(signal: NodeJS.Signals = "SIGTERM"): void {
+    for (const job of this.running()) { job.cancelled = true; try { job.process?.kill(signal); } catch { /* gone */ } }
+  }
+
+  /** Listen to a job's new output and its end. Returns the unsubscribe, or undefined for an unknown job. */
+  subscribe(id: string, listener: (event: JobEvent) => void): (() => void) | undefined {
+    const job = this.jobs.get(id);
+    if (!job) return undefined;
+    job.listeners.add(listener);
+    return () => { job.listeners.delete(listener); };
+  }
+
+  private output(job: Job, stream: "stdout" | "stderr", text: string): void {
+    const parts = (job.partial[stream] + text).replace(/\r\n?/g, "\n").split("\n");
+    let rest = parts.pop() ?? "";
+    // A line that never ends is flushed in pieces, so the buffer stays bounded.
+    while (rest.length > JOB_LIMITS.lineChars) { parts.push(rest.slice(0, JOB_LIMITS.lineChars)); rest = rest.slice(JOB_LIMITS.lineChars); }
+    job.partial[stream] = rest;
+    const lines = parts.map(cleanLine);
+    if (lines.length) this.append(job, lines);
+  }
+
+  private append(job: Job, lines: string[]): void {
+    for (const line of lines) {
+      const runId = SAVED.exec(line)?.[1];
+      if (runId) job.view.runId = runId;
+      if (/--unsafe-no-isolation/.test(line) && !job.view.unsafeNoIsolation) job.view.needsUnsafe = true;
+      job.lines.push(line); job.bytes += Buffer.byteLength(line) + 1;
+    }
+    while (job.bytes > JOB_LIMITS.logBytes && job.lines.length > 1) { job.bytes -= Buffer.byteLength(job.lines.shift()!) + 1; job.truncated = true; }
+    this.emit(job, { type: "output", lines });
+  }
+
+  private finish(job: Job, code: number | null, signal: NodeJS.Signals | null, failed = false): void {
+    if (job.view.status !== "running") return;
+    const tail = [job.partial.stdout, job.partial.stderr].filter(Boolean).map(cleanLine);
+    job.partial = { stdout: "", stderr: "" };
+    if (tail.length) this.append(job, tail);
+    if (job.killTimer) clearTimeout(job.killTimer);
+    if (!job.view.runId) {
+      const created = [...runIds(job.runsDir)].filter(id => !job.before.has(id)).sort();
+      if (created.length) job.view.runId = created.at(-1)!;
+    }
+    job.view.status = failed ? "error" : jobStatus(code, signal, job.view.runId, job.cancelled);
+    if (job.view.status === "passed" || job.view.status === "cancelled") delete job.view.needsUnsafe;
+    if (code !== null) job.view.exitCode = code;
+    job.view.endedAt = (this.options.now ?? (() => new Date()))().toISOString();
+    job.process = undefined;
+    this.emit(job, { type: "end", job: { ...job.view } });
+    job.listeners.clear();
+    this.prune();
+  }
+
+  private emit(job: Job, event: JobEvent): void {
+    for (const listener of [...job.listeners]) { try { listener(event); } catch { /* a closed stream */ } }
+  }
+
+  /** Oldest finished jobs go first; running ones are never dropped. */
+  private prune(): void {
+    for (const [id, job] of this.jobs) {
+      if (this.jobs.size <= JOB_LIMITS.kept) return;
+      if (job.view.status !== "running") this.jobs.delete(id);
+    }
+  }
+
+  /** The console stopping (signal or exit) stops the jobs too; children also stop by themselves when this process is gone. */
+  private hookShutdown(): void {
+    if (this.hooked) return;
+    this.hooked = true;
+    process.once("exit", () => this.stopAll("SIGKILL"));
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => this.stopAll("SIGTERM"));
+  }
+}
+
+/** A config the jobs may start: a regular .yaml or .yml file. Returns why not, or undefined when it may. */
+export function configProblem(configPath: string): string | undefined {
+  let stat;
+  try { stat = lstatSync(configPath); } catch { return `${basename(configPath)} does not exist.`; }
+  if (stat.isSymbolicLink() || !stat.isFile()) return `${basename(configPath)} is not a regular file.`;
+  if (!/\.ya?ml$/i.test(configPath)) return "config must end in .yaml or .yml.";
+  return undefined;
+}
+
+/** The kind the console offers for a config: evals when it has a top-level `evals:` block, else run. */
+export function configKind(text: string): JobKind {
+  return /^evals\s*:/m.test(text) ? "evals" : "run";
+}

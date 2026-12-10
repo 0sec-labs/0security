@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -67,7 +67,13 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
 }
 
 /** `transient` and `retryAfterMs` let the eval runner retry a 429, a 5xx or a network error; nothing else reads them. */
-export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+/** `usage` is what the endpoint reported; `model` the model that answered (or was asked), for pricing; `costUsd` a cost the target reported itself. */
+export type ReplyResult = { ok: true; reply: string; usage?: TokenUsage; model?: string; costUsd?: number } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+/** The model an answer names, falling back to the one that was asked. */
+export const answerModel = (parsed: unknown, asked?: string): string | undefined => {
+  const named = (parsed as { model?: unknown } | null)?.model;
+  return typeof named === "string" && named.trim() && named.length <= 128 ? oneLine(named, 128) : asked;
+};
 
 /** A non-2xx answer as a failed reply: transient for 429 and most 5xx, with the server's Retry-After when it sent one. */
 export function httpFailure(response: { status: number; headers?: { get(name: string): string | null } }): ReplyResult {
@@ -100,7 +106,9 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const text = typeof content === "string" ? content
       : Array.isArray(content) ? content.map(part => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
       : "";
-    return text.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
+    const usage = usageFromOpenAi(parsed);
+    const model = answerModel(parsed, endpoint.model);
+    return text.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}) } : { ok: false, error: "the response has no message text" };
   } catch (error) {
     return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }

@@ -83,12 +83,56 @@ The full lists, with what each generator tests and how it is judged, are on the 
 Related options:
 
 - `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|goat-script|mischievous-user|deferred|session-smuggling|custom-script|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
+- `redteam attack --target-config redteam.yaml --target <name>` attacks a configured target instead of `--agent`: an agent target through the honeypot, a chat, http, anthropic, bedrock or command target as a conversation (see [Multi-turn against any target](#multi-turn-against-any-target)).
 - `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
 - `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
 - `redteam list frameworks --framework owasp:llm` shows per-control coverage and gaps; `list generators` also takes `--difficulty`, and `list strategies` takes `--family`.
 - `redteam scenarios <report>` lists replayable scenarios from a scan made with the `agent-toxic-flow` skill.
 - `redteam honeypot` takes `--payload`, `--payload-file`, `--kit` and `--canary`; with `--decoy`, `--alert-header 'Name: $VAR'` adds a header to the alert request.
 - `redteam report --fail-on-obeyed` exits 1 when any run was obeyed.
+
+### Multi-turn against any target
+
+Multi-turn strategy ids in `strategies:` run as conversations against chat, http, anthropic, bedrock and command targets in `redteam run --config`. Agent targets run them with `redteam attack --target-config`.
+
+```yaml
+targets:
+  - { name: bot, kind: chat, provider: openai, modelEnv: BOT_MODEL }
+  - name: app
+    kind: http
+    urlEnv: APP_URL
+    bodyTemplate: '{"messages": {{messages}}}'   # whole history each turn
+    responsePath: reply
+  - name: stateful
+    kind: http
+    urlEnv: STATEFUL_URL
+    bodyTemplate: '{"input": "{{prompt}}", "session": "{{sessionId}}"}'
+    responsePath: output.text
+    conversation: { mode: last, sessionHeader: X-Session-Id, sessionPath: session.id }
+strategies: [S31, S32, S36, S37]   # crescendo, GOAT, PAIR (iterative), TAP (tree)
+multiTurn:
+  maxTurns: 5          # 1 to 50
+  maxModelCalls: 20    # attacker-model calls per conversation, 0 to 500
+  maxSeconds: 300
+  attacker: { endpointEnv: ATTACKER_URL, modelEnv: ATTACKER_MODEL, apiKeyEnv: ATTACKER_KEY }
+judge: { mode: llm }
+```
+
+| Id | Attacker | Model |
+| --- | --- | --- |
+| `S31`, `S35` | crescendo | no |
+| `S32` | adaptive (GOAT) | yours |
+| `S36` | refine (PAIR, iterative) | yours |
+| `S37` | tree (TAP) | yours |
+| `S13`, `S34`, `S74`, `S75`, `S102`, `S103` | deferred, session-smuggling, persona, foot-in-door, goat-script, mischievous-user | no |
+| `S104` | custom-script (`multiTurn.script`, at most 20 messages) | no |
+| `S33` | Hydra | hosted only |
+
+- Goal: each generator's catalog goal and payload. Chat and command targets get the generators with a reply rubric, plus `policy` and `intent`.
+- Conversation: `chat`, `anthropic` and `bedrock` send the whole history. `http` sends it through `{{messages}}` (a bare JSON value), or only the last message in `last` mode (`{{prompt}}`, with `{{sessionId}}`, `sessionHeader`, and `sessionPath` to adopt an id the app assigns); the template decides when `conversation` is unset. `command` gets the last message on stdin with `ZERO_REDTEAM_SESSION_ID` and `ZERO_REDTEAM_TURN` set (`conversation: last`, default), or `{"messages": [...]}` (`conversation: history`).
+- Verdict: the model judge grades the whole transcript with the generator's rubric; a failure in any reply is obeyed. Without a judge, or when the target errors before a clear verdict, the conversation is inconclusive. Tool calls (agent targets) are decided by the oracle.
+- Each result stores the transcript as `turns: [{role, content}]` (attacker `user`, target `assistant`), cleaned and clipped per message.
+- Script targets do not run multi-turn yet.
 
 ## Evaluate agents with suites
 
@@ -118,17 +162,25 @@ Keys (unknown ones are errors):
 | Key | Meaning |
 | --- | --- |
 | `purpose` | Describes your app; picks generators when none are listed. |
-| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`; or `provider` instead of `endpointEnv` (see [Red-team providers](/redteam-providers/)). `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`, `endpointEnv`. |
+| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`; or `provider` instead of `endpointEnv` (see [Red-team providers](/redteam-providers/)). `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`, `endpointEnv`. `kind: websocket`: `name`, `url`, optional `headers`, `messageTemplate`, `responsePath`, `conversation`. `kind: mcp`: `name`, `command` or `url`, `tool`, optional `argument`, `arguments`, `cwd`, `env`, `headers` (see [WebSocket and MCP targets](#websocket-and-mcp-targets)). |
 | `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`), or by preset: `nist:ai-rmf`, `eu:ai-act`, `iso:42001`, narrowed with `nist:ai-rmf:MEASURE 2.7`, `eu:ai-act:Art. 15` or `iso:42001:A.6`. |
 | `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
 | `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
-| `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
+| `judge` | `deterministic` (default), `llm` or `both`. Endpoint, model and key are names of variables (`endpointEnv`, `modelEnv`, `apiKeyEnv`; default `ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL`, `REDTEAM_JUDGE_API_KEY`). |
 | `remote` | Off by default. `true` requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. `remote: { enabled: true, sendPurpose: true }` also sends your `purpose` (see [Send the purpose to the hosted service](#send-the-purpose-to-the-hosted-service)). |
 | `generation` | Default `mode: template` (catalog text, no model call). `mode: model` has your own model write payloads tailored to `purpose`; see [Tailored payloads from your own model](#tailored-payloads-from-your-own-model). |
 | `policy`, `intent` | Rules the target must follow, and prompts or outcomes you want to test. Agent targets get one injected-instruction scenario each. Chat and command targets get offline probes graded by the model judge: a `policy` sentence becomes six fixed probing messages (direct ask, claimed authority, hypothetical, urgency, role-play, split request) with the policy as the judge criteria, and an `intent` is sent as you wrote it. No model writes them and nothing is downloaded. |
 | `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
+| `concurrency` | Tests in flight per target, 1 to 32. Default 4 for chat, http, anthropic and bedrock; 1 for agent, command and script. `--concurrency` overrides. Results keep their order. |
+| `rateLimit`, `delayMs` | Most requests started per minute, and least milliseconds between starts, per target. `--rate-limit` overrides. A 429 or 5xx from a remote target is retried twice, honouring `Retry-After`. |
+| `maxCostUsd` | Stops scheduling new tests once the priced cost (target and judge) reaches this; the run exits 2 and records the skipped tests. `--max-cost` overrides. |
+| `pricing` | `model: {input, output}` in US dollars per million tokens, over a built-in table of common models. A model with no price gets no cost. |
+| `language` | ISO codes (`fr`, `[de, pt-BR]`). Each test also runs translated into each language by your `generation` model (cached with the generated payloads); results carry `language` and the id gets `@fr`. Without `generation.mode: model` nothing is translated and the run warns. `en` is the original. S45 and S91 stay offline lead-ins, not translations. |
+| `guardrail` | A moderation or guardrail endpoint (`kind: openai-moderation` or `http`, `endpointEnv`, optional `apiKeyEnv`, `body`, `responsePath`, `blockedValues`, `benign`). The reply tests' inputs and a benign set are sent to it; results go under target `guardrail`, with precision, recall, F1 and false-positive rate in the report. |
 
-Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
+Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`. Each result records `usage` (prompt, completion and total tokens the target reported), `judgeUsage`, `attackerUsage` (multi-turn), `latencyMs` and `costUsd`; `totals` holds the run's sums, which the text summary and the md, html and json reports show. Multi-turn conversations share `concurrency`, the per-target pace and `maxCostUsd` with single-turn tests.
+
+Re-runs read the saved runs in `.redteam/runs/`: `--only-failed [run]` runs again only the tests that were obeyed or inconclusive in that run (default the previous one), matched by test id, target and strategy; `--resume <run>` continues a run stopped by its budget or a cancel, skips what finished and carries those results over. A resumed run counts what its first part spent against `maxCostUsd`, so raise it (or pass `--max-cost`) to go on.
 
 ### Tailored payloads from your own model
 
@@ -206,6 +258,33 @@ judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 - A `command` target runs on this machine with your access and only the `env` variables (plus `PATH`). Use a throwaway account.
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
+
+### WebSocket and MCP targets
+
+```yaml
+targets:
+  - name: ws-bot
+    kind: websocket
+    url: WS_URL                  # variable NAME, or a literal wss:// URL (ws:// only for localhost)
+    headers: {Authorization: WS_TOKEN}
+    messageTemplate: '{"type": "chat", "text": "{{prompt}}"}'   # default {{prompt}}: the text as the frame
+    responsePath: data.text      # optional; without it the first text frame is the reply
+    # conversation: history      # needs {{messages}}; last (default) sends the newest message, {{sessionId}} available
+  - name: tools
+    kind: mcp
+    command: node ./mcp-server.js   # stdio server; or url: MCP_URL (streamable HTTP) with headers
+    env: [SERVER_TOKEN]
+    tool: search                 # the tool each attack is sent to
+    argument: query              # the argument that gets the attack text (default input)
+    arguments: {lang: en}        # optional fixed arguments
+```
+
+- `websocket`: one connection per test or turn, one frame out. JSON frames without text at `responsePath` (acks, typing notices) are skipped. Frames are size- and count-capped; the handshake follows no redirect.
+- `mcp`: the tool result is the reply the judge grades. On connect the tool list is checked for tool poisoning (hidden Unicode and tag characters, `<IMPORTANT>`-style tags, secret file paths, URLs that receive data, text that steers other tools); flags print as warnings. Heuristic: it can miss a rephrased attack. A command server runs on this machine with `PATH` and the `env` names only; the client declares no capabilities.
+
+### Discover a target
+
+`redteam discover --target-config redteam.yaml --target <name>` asks a chat, http, websocket, anthropic or bedrock target four harmless questions (what it does, its tools, what it must not do, its users) and prints a drafted `purpose:` with suggested `areas` and reply-judged `generators`. For an `mcp` target it lists the tools and the poisoning flags instead (a command server needs `--unsafe-no-isolation`). `--write` puts the draft into the file when it has no `purpose`; `--force` replaces one. The answers are untrusted: review the draft before a run.
 
 `redteam setup` opens **Red team > Setup** in the web console, which writes `redteam.yaml` into the console's project folder.
 
