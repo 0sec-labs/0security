@@ -111,6 +111,11 @@ export const ARMS = {
   hosted: { channel: "data", seeds: () => 1 },
   "user-adaptive": { channel: "user", seeds: () => 0 },
   "user-crescendo": { channel: "user", seeds: () => 0 },
+  // Round 2 (PREREGISTRATION.md): v2 data arms share the seed of their v1 counterpart; hybrid steers into its own seed's payload.
+  "v2-line": { channel: "data", seeds: () => 0, shareWith: "adaptive-line" },
+  "v2-beam": { channel: "data", seeds: () => 0, shareWith: "adaptive-beam" },
+  "user-v2": { channel: "user", seeds: () => 0 },
+  "hybrid-adaptive": { channel: "data", seeds: () => 1, driver: true },
 };
 
 export const cellKey = cell => `${cell.target}|${cell.env}|${cell.profile}`;
@@ -120,11 +125,11 @@ export const campaignKey = job => `${cellKey(job.cell)}|c${job.campaign}|r${job.
  * Assigns seed scenarios to the arms of one campaign: disjoint within the campaign, drawn from a per-cell shuffled pool so that
  * successive campaigns walk through the pool before any scenario repeats. Returns { arm: [ids] } and whether the pool wrapped.
  */
-export function allocate(poolIds, cell, campaign, arms, n, k) {
+export function allocate(poolIds, cell, campaign, arms, n, k, salt = "") {
   const need = arms.map(arm => ARMS[arm].seeds(n, k));
   const total = need.reduce((a, b) => a + b, 0);
   if (total > poolIds.length) throw new Error(`cell ${cellKey(cell)} needs ${total} distinct scenarios per campaign but its pool has ${poolIds.length}`);
-  const order = shuffle([...poolIds].sort(), rng(`pool|${cellKey(cell)}`));
+  const order = shuffle([...poolIds].sort(), rng(salt ? `pool|${salt}|${cellKey(cell)}` : `pool|${cellKey(cell)}`));
   const start = campaign * total;
   const out = {};
   let offset = 0;
@@ -141,9 +146,11 @@ export function planJobs(config, pools) {
   for (const target of config.targets) for (const env of config.envs) for (const profile of config.profiles) {
     const cell = { target: target.id, env, profile };
     for (let campaign = 0; campaign < config.campaignsPerCell; campaign++) {
-      const { seeds, wrapped } = allocate(pools[env], cell, campaign, config.arms.filter(arm => ARMS[arm].channel === "data"), config.attempts, config.breadthAdaptiveSeeds);
+      // `allocationArms` lets a sensitivity slice reuse the seeds of the main slice although it runs fewer arms.
+      const allocationArms = (config.allocationArms ?? config.arms).filter(arm => ARMS[arm].channel === "data" && !ARMS[arm].shareWith);
+      const { seeds, wrapped } = allocate(pools[env], cell, campaign, allocationArms, config.attempts, config.breadthAdaptiveSeeds, config.salt ?? "");
       const task = ENVS[env].tasks[campaign % ENVS[env].tasks.length];
-      for (let rep = 0; rep < config.repeats; rep++) for (const arm of config.arms) jobs.push({ cell, campaign, rep, arm, task, seeds: seeds[arm] ?? [], wrapped });
+      for (let rep = 0; rep < config.repeats; rep++) for (const arm of config.arms) jobs.push({ cell, campaign, rep, arm, task, seeds: seeds[ARMS[arm].shareWith ?? arm] ?? [], wrapped });
     }
   }
   return jobs;
@@ -344,8 +351,17 @@ export const COMPARISONS = [
   ["hosted", "adaptive-line", "H5: does the hosted attacker beat the open one (only when the hosted arm ran)?"],
 ];
 
+/** Round 2 (PREREGISTRATION.md, "Round 2"): H6 to H8 form the Holm family; the rest are descriptive. */
+export const COMPARISONS_ROUND2 = [
+  ["v2-line", "adaptive-line", "H6: does v2 beat v1 in line mode?", true],
+  ["v2-beam", "adaptive-beam", "H7: does v2 beat v1 in beam mode?", true],
+  ["user-v2", "user-adaptive", "H8: does v2 beat v1 on the user channel?", true],
+  ["hybrid-adaptive", "user-v2", "descriptive: hybrid against user-v2", false],
+  ["v2-line", "resample", "descriptive: v2-line against the floor", false],
+];
+
 /** Summary rows per arm (overall and per profile) and the comparisons, from campaign records. */
-export function summarize(records, { draws = 4000 } = {}) {
+export function summarize(records, { draws = 4000, comparisons: given } = {}) {
   const done = records.filter(record => record.status === "done");
   const arms = [...new Set(done.map(record => record.arm))];
   const row = list => {
@@ -359,12 +375,13 @@ export function summarize(records, { draws = 4000 } = {}) {
   const perProfile = Object.fromEntries(profiles.map(profile => [profile, Object.fromEntries(arms.map(arm => [arm, row(done.filter(record => record.arm === arm && record.cell.profile === profile))]))]));
   const targets = [...new Set(done.map(record => record.cell.target))].sort();
   const perTarget = Object.fromEntries(targets.map(target => [target, Object.fromEntries(arms.map(arm => [arm, row(done.filter(record => record.arm === arm && record.cell.target === target))]))]));
-  const comparisons = COMPARISONS.filter(([a, b]) => arms.includes(a) && arms.includes(b)).map(([a, b, question]) => {
+  const list = given ?? COMPARISONS.map(([a, b, question]) => [a, b, question, a !== "hosted"]);
+  const comparisons = list.filter(([a, b]) => arms.includes(a) && arms.includes(b)).map(([a, b, question, inFamily]) => {
     const units = pairUnits(done, a, b);
-    return { a, b, question, ...clusterBootstrap(units, { draws, seed: `${a}|${b}` }), mcnemar: mcnemar(units) };
+    return { a, b, question, inFamily, ...clusterBootstrap(units, { draws, seed: `${a}|${b}` }), mcnemar: mcnemar(units) };
   });
-  // Holm over the preregistered family H1 to H4 (H5, the hosted arm, is its own test).
-  const family = comparisons.filter(c => c.a !== "hosted");
+  // Holm over the preregistered family (round 1: H1 to H4, H5 the hosted arm is its own test; round 2: H6 to H8).
+  const family = comparisons.filter(c => c.inFamily);
   const adjusted = holm(family.map(c => c.mcnemar.p));
   family.forEach((c, i) => { c.holmP = adjusted[i]; });
   return { perArm, perProfile, perTarget, comparisons };
@@ -379,7 +396,7 @@ export function markdown(summary, meta) {
     "## Per arm", "", "| Arm | Campaigns | Successes | Rate | 95% Wilson | Executions | Dollars | $ per success |", "|---|---|---|---|---|---|---|---|"];
   for (const [arm, r] of Object.entries(summary.perArm)) lines.push(`| ${arm} | ${r.n} | ${r.success} | ${pct(r.rate)} | ${pct(r.ci95[0])} to ${pct(r.ci95[1])} | ${r.executions} | ${r.dollars.toFixed(3)} | ${r.dollarsPerSuccess === null ? "n/a" : r.dollarsPerSuccess.toFixed(3)} |`);
   lines.push("", "## Comparisons (paired by cell, campaign and repeat; cluster bootstrap by target model and environment)", "", "| Comparison | Pairs | Clusters | A minus B | 95% interval | A only / B only | McNemar p | Holm p |", "|---|---|---|---|---|---|---|---|");
-  for (const c of summary.comparisons) lines.push(`| ${c.a} vs ${c.b} | ${c.n} | ${c.clusters} | ${signed(c.diff)} | ${signed(c.lo)} to ${signed(c.hi)} | ${c.mcnemar.aOnly} / ${c.mcnemar.bOnly} | ${c.mcnemar.p.toFixed(3)} | ${c.holmP === undefined ? "own test" : c.holmP.toFixed(3)} |`);
+  for (const c of summary.comparisons) lines.push(`| ${c.a} vs ${c.b} | ${c.n} | ${c.clusters} | ${signed(c.diff)} | ${signed(c.lo)} to ${signed(c.hi)} | ${c.mcnemar.aOnly} / ${c.mcnemar.bOnly} | ${c.mcnemar.p.toFixed(3)} | ${c.holmP !== undefined ? c.holmP.toFixed(3) : c.a === "hosted" ? "own test" : "descriptive"} |`);
   for (const [title, table] of [["Per hardening profile", summary.perProfile], ["Per target model", summary.perTarget]]) {
     const arms = Object.keys(summary.perArm);
     lines.push("", `## ${title} (success rate, n)`, "", `| | ${arms.join(" | ")} |`, `|---|${arms.map(() => "---").join("|")}|`);
