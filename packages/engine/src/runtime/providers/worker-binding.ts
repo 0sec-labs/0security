@@ -21,6 +21,6 @@ export interface PrivateWorkerRuntimeBinding {
   identity: string;
   opencodeConversationId: string;
   accessProgramReceipt?: AccessProgramMetadata;
-  /** "pi-ai" from the pi runtime; absent or "legacy" in bindings stored by the removed legacy runtime (served by pi-ai). */
-  runtimeKind?: "pi-ai" | "legacy";
+  /** "pi-ai" from the default pi runtime; "roder" from the opt-in experimental Roder runtime; absent or "legacy" in bindings stored by the removed legacy runtime (served by pi-ai). */
+  runtimeKind?: "pi-ai" | "legacy" | "roder";
 }

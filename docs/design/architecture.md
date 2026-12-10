@@ -90,6 +90,19 @@ or `sentinels`). Command modules export a
 The model-visible tool list is seven tools; see
 [Tool philosophy](tool-philosophy.md) and [Core toolset](core-toolset.md).
 
+## Experimental Roder runtime (opt-in)
+
+`PiAiRuntime` (`packages/engine/src/runtime/pi/`) is the default runtime for all
+providers. An experimental, strictly opt-in `RoderRuntime`
+(`packages/engine/src/runtime/roder/`, activated only when `ZERO_RUNTIME=roder`)
+runs on the same `runtime/providers/` layer with zero shipped binaries, loading
+either an operator-provided WebAssembly core (`ZERO_RODER_WASM_PATH`) paired
+with `modelFetch` or an external executable (`ZERO_RODER_PATH`); see
+[Experimental Opt-In Roder Runtime](roder-experimental-runtime.md).
+Binary mode makes its own network calls and is not covered by egress controls;
+WASM mode is in-process code execution, not a sandbox. Neither backend is
+provided by 0security, and no performance claims are made.
+
 ## Where tests live
 
 - `packages/engine`: `src/**/*.test.ts` beside the code and `src/__tests__/`
