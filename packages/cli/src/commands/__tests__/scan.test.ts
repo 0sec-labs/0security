@@ -1147,6 +1147,20 @@ describe("bounded committed-source scan", () => {
     });
     if (second === "exception") expect(JSON.parse(String(f.out[0]))).toMatchObject({ usage: { tokensComplete: false, threads: { total: 2, unmeasured: 1 } } });
     expect(process.exitCode ?? 0).toBe(second === "complete" ? 0 : 3);
+
+    const original = JSON.parse(String(f.out[0]));
+    const requestsBeforeResume = f.requests.length;
+    const resume = options({ dbPath, resume: original.threadId, batches: "auto", computer: "attached" });
+    const { resumeStandalonePiReview } = await import("../scan-pi-flow.js");
+    const checkout = { folder: dir, roots: [dir], label: dir, reportTarget: dir };
+    expect(resumeStandalonePiReview(checkout, { ...resume, computer: "other-engine" })).toBeUndefined();
+    expect(resumeStandalonePiReview({ ...checkout, folder: folder() }, resume)).toBeUndefined();
+    await runScan(dir, resume, f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({
+      status: original.status, threadId: original.threadId, passes: original.passes, findings: original.findings,
+      costUsd: 0, tokens: 0, spentUsd: original.costUsd, sourceReview: original.sourceReview,
+    });
+    expect(f.requests).toHaveLength(requestsBeforeResume);
   });
 
   it.each(["full", "diff", "diff with base-side coverage", "partial diff", "empty diff", "deletion-only diff", "unreviewable partial diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {

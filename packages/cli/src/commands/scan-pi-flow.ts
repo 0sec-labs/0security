@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { riskyFunctionsInSource, type RiskyFunction, type PrePassLeads, type ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, directorySnapshotKey, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { consoleExecutionProfile } from "../console-execution.js";
@@ -396,19 +396,41 @@ export async function tryPiSourceReview(input: {
   }
 }
 
+function attachedPiGroupKey(options: ScanOptions): string | undefined {
+  if (!options.engineUrl && !options.computer) return;
+  return createHash("sha256").update(JSON.stringify([options.engineUrl, options.computer, options.computersConfig])).digest("hex");
+}
+
+export function saveAttachedPiReviewGroup(
+  resolved: ResolvedTarget, options: ScanOptions, outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport,
+): void {
+  const engineKey = attachedPiGroupKey(options);
+  if (!engineKey || !outcome.passes || !outcome.threadIds || !outcome.usage
+    || resolveOsecDbPath(options.dbPath) === ":memory:") return;
+  const ledger = new CoverageLedger(options.dbPath);
+  try {
+    ledger.saveAttachedPiGroup(outcome.threadId, resolved.folder, engineKey, {
+      report: toScanReport(outcome, stored), jsonFindings: shapeFindings(outcome, merged).shaped,
+      threadIds: [...outcome.threadIds], passes: outcome.passes, model: outcome.usage.model,
+      spentUsd: outcome.usage.spentUsd, timedOut: outcome.timedOut === true,
+    });
+  } finally { ledger.close(); }
+}
+
 /** Recover standalone receipts without revisiting source or asking a model to repeat the request. */
 export function resumeStandalonePiReview(resolved: ResolvedTarget, options: ScanOptions): PiSourceReview["review"] {
-  if (options.resume === undefined || options.engineUrl || options.computer) return;
+  if (options.resume === undefined) return;
+  const engineKey = attachedPiGroupKey(options);
+  const ref = options.resume.trim();
+  const latest = !ref || ref === "latest";
+  if (engineKey && latest) return;
   const dbPath = resolveOsecDbPath(options.dbPath);
   if (!existsSync(dbPath)) return;
   const ledger = new CoverageLedger(dbPath);
   try {
-    const ref = options.resume.trim();
-    const latest = !ref || ref === "latest";
-    const scan = latest ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
-    const saved = latest
-      ? scan && ledger.standalonePiGroup(scan.id, resolved.folder, true)
-      : ledger.standalonePiGroup(ref, resolved.folder, false);
+    const scan = engineKey ? undefined : latest ? ledger.latestScan(resolved.folder) : ledger.getScan(ref) ?? ledger.scanOfThread(ref);
+    const saved = engineKey ? ledger.attachedPiGroup(ref, resolved.folder, engineKey)
+      : latest ? scan && ledger.standalonePiGroup(scan.id, resolved.folder, true) : ledger.standalonePiGroup(ref, resolved.folder, false);
     if (saved) {
       const { report, threadIds, passes, model, spentUsd, timedOut } = saved.group;
       const outcome: ScanOutcome = {

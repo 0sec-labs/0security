@@ -174,6 +174,11 @@ export class CoverageLedger {
           scanId TEXT PRIMARY KEY REFERENCES coverage_scans(id),
           groupId TEXT NOT NULL REFERENCES coverage_pi_groups(id)
         );
+        CREATE TABLE IF NOT EXISTS coverage_pi_group_engines (
+          groupId TEXT PRIMARY KEY REFERENCES coverage_pi_groups(id),
+          folder TEXT NOT NULL,
+          engineKey TEXT NOT NULL
+        );
       `);
 
       const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
@@ -201,6 +206,20 @@ export class CoverageLedger {
       const link = this.#db.prepare("INSERT INTO coverage_pi_group_scans(scanId, groupId) VALUES (?, ?)");
       for (const scanId of scanIds) link.run(scanId, id);
     });
+  }
+
+  saveAttachedPiGroup(id: string, folder: string, engineKey: string, group: StandalonePiGroup): void {
+    this.transaction(() => {
+      this.#db.prepare("INSERT INTO coverage_pi_groups(id, reportJson) VALUES (?, ?)").run(id, JSON.stringify(group));
+      this.#db.prepare("INSERT INTO coverage_pi_group_engines(groupId, folder, engineKey) VALUES (?, ?, ?)").run(id, folder, engineKey);
+    });
+  }
+
+  attachedPiGroup(id: string, folder: string, engineKey: string): { id: string; group: StandalonePiGroup } | undefined {
+    const row = this.#db.prepare(`SELECT g.reportJson FROM coverage_pi_groups g
+      JOIN coverage_pi_group_engines e ON e.groupId = g.id
+      WHERE g.id = ? AND e.folder = ? AND e.engineKey = ?`).get(id, folder, engineKey) as { reportJson: string } | undefined;
+    return row && { id, group: JSON.parse(row.reportJson) as StandalonePiGroup };
   }
 
   standalonePiGroup(ref: string, folder: string, byScan: boolean): { id: string; group: StandalonePiGroup } | undefined {
