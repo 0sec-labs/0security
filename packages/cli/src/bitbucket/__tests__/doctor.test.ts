@@ -2,10 +2,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderDoctor, remoteRepo, runDoctor, type DoctorDeps, type DoctorOptions } from "../doctor.js";
 import type { Exec } from "../runner.js";
 import type { Http } from "../client.js";
+
+const getRuntimeAvailability = vi.hoisted(() => vi.fn());
+vi.mock("../../utils.js", () => ({ getRuntimeAvailability }));
 
 const TOKEN = "doctor-secret-token-1234";
 const model = async () => ({ configured: true, valid: true, label: "TestAI" });
@@ -53,6 +56,18 @@ describe("bitbucket doctor", () => {
     expect(calls.some(call => call.startsWith("DELETE ") && call.includes("/reports/0-doctor-abcd1234"))).toBe(true);
     expect(JSON.stringify(report) + renderDoctor(report)).not.toContain(TOKEN);
     expect(renderDoctor(report)).toContain("Next step: Everything required passed");
+  });
+
+  it("requires a configured Pi provider when only subprocess binaries are installed", async () => {
+    getRuntimeAvailability.mockResolvedValue({
+      hasApiKey: false,
+      availableRuntimes: ["claude", "codex"],
+      apiRuntime: { configured: false, valid: false, providerLabel: "none" },
+    });
+    const { http } = scripted(cloudOk);
+    const report = await runDoctor({ ...base, readOnly: true }, { http, env: { BITBUCKET_TOKEN: TOKEN } });
+    expect(report.ok).toBe(false);
+    expect(byId(report, "model").status).toBe("FAIL");
   });
 
   it("explains 401, 403 and 404 in plain words and skips what depends on them", async () => {

@@ -231,9 +231,8 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
 
 async function defaultModelStatus(): Promise<ModelStatus> {
   const { getRuntimeAvailability } = await import("../utils.js");
-  const { hasApiKey, apiRuntime, availableRuntimes } = await getRuntimeAvailability();
+  const { hasApiKey, apiRuntime } = await getRuntimeAvailability();
   if (hasApiKey) return { configured: true, valid: true, label: apiRuntime.providerLabel };
-  if (!apiRuntime.configured && availableRuntimes.length) return { configured: true, valid: true, label: `local runtime ${availableRuntimes.join(", ")}` };
   return { configured: apiRuntime.configured, valid: false, label: apiRuntime.providerLabel, error: apiRuntime.error };
 }
 
