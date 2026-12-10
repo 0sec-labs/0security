@@ -1,3 +1,4 @@
+import { storedSarifCitation } from "./stored-sarif-citation.js";
 import { isJavaBuildFile } from "./review-source-paths.js";
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
@@ -150,18 +151,6 @@ function recordedPiSourceReview(summary: string | null | undefined): { folder?: 
   } catch { /* Old scan summaries may not contain structured provenance. */ }
 }
 
-function storedSarifCitation(summary: string | null | undefined, evidence: unknown): { path: string; startLine?: number } | undefined {
-  if (!summary || typeof evidence !== "string" || evidence.length > 320) return;
-  let provenance;
-  try { provenance = JSON.parse(summary)?.ciImport; }
-  catch { return; }
-  if (provenance?.source !== "sarif" && !(provenance?.source === "findings-server" && provenance.format === "sarif")) return;
-  const match = /^([^:\r\n]+)(?::([1-9][0-9]*))?$/.exec(evidence);
-  if (!match || isAbsolute(match[1]!)) return;
-  const citation = { path: match[1]!, ...(match[2] ? { startLine: Number(match[2]) } : {}) };
-  if (supportsPiSourceFix(citation)) return citation;
-}
-
 function resolveRow(rows: Array<Record<string, unknown>>, id: string): Record<string, unknown> {
   try {
     const row = resolveFindingId(rows as Array<{ id: string } & Record<string, unknown>>, id);
@@ -232,7 +221,7 @@ const defaults: FixDeps = {
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
-        ...(sarifCitation ? { sarifCitation } : {}),
+        ...(sarifCitation && supportsPiSourceFix(sarifCitation) ? { sarifCitation } : {}),
         ...(typeof row.evidenceResponse === "string" && row.evidenceResponse ? { snippet: row.evidenceResponse } : {}),
       };
     } finally { db.close(); }

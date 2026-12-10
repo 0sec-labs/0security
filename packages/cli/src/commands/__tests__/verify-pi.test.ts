@@ -199,12 +199,13 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
   const directory = kind === "directory";
   const subdirectory = kind === "subdirectory";
+  const historicalSarif = kind === "historical SARIF";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const checkout = join(root, "repo");
   const repo = subdirectory ? join(checkout, "service") : checkout;
@@ -237,9 +238,9 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         id: "fixture-finding", templateId: "review", title: apache ? "Directory listing is enabled" : "Retention is unbounded",
         description: apache ? "Review Apache directory listing settings." : "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
-        reviewAnnotation: { path, startLine: line }, evidence: { request: "", response: "" },
+        ...(historicalSarif ? {} : { reviewAnnotation: { path, startLine: line } }), evidence: { request: historicalSarif ? citation : "", response: "" },
       });
-      db.completeScan("fixture-scan", { totalAttacks: 0 });
+      db.completeScan("fixture-scan", { totalAttacks: 0, ...(historicalSarif ? { ciImport: { source: "sarif" } } : {}) });
     } finally { db.close(); }
 
     const model = "gpt-4o-mini";
@@ -274,7 +275,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       const port = (server.address() as { port: number }).port;
       const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
-        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory ? ["--apply"] : []),
+        "--no-variants", "--model", model, "--format", "json", ...(directory || subdirectory || historicalSarif ? ["--apply"] : []),
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,
@@ -282,8 +283,8 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
-      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
-      if (directory || subdirectory) expect(JSON.parse(stdout).applied).toBe(0);
+      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" }] });
+      if (directory || subdirectory || historicalSarif) expect(JSON.parse(stdout).applied).toBe(0);
     if (directory) {
       expect(JSON.parse(stdout).items[0]).not.toHaveProperty("sourceHead");
     }
@@ -310,7 +311,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         const row = stored.prepare("SELECT modelVerification FROM findings WHERE id = ?").get("fixture-finding");
         const verification = typeof row?.modelVerification === "string"
           ? parseFindingModelVerification(row.modelVerification) : undefined;
-        expect(verification).toMatchObject({ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
+        expect(verification).toMatchObject({ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : historicalSarif ? "repository-source" : "finding-files" });
       } finally { stored.close(); }
     } finally {
       server.closeAllConnections();

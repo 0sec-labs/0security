@@ -1,3 +1,4 @@
+import { storedSarifCitation } from "./stored-sarif-citation.js";
 /**
  * `0 findings verify`: a second look at findings, one fresh thread each (or a few findings in one file).
  *
@@ -46,7 +47,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
   scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
-  path?: string; startLine?: number; endLine?: number; impact?: string;
+  path?: string; startLine?: number; endLine?: number; impact?: string; recoveredSarifCitation?: true;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
   live?: FindingLiveVerification;
@@ -147,7 +148,9 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
     try {
       for (const row of db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>) {
         const id = String(row.id);
-        const annotation = db.getFindingReviewFields(id).reviewAnnotation;
+        const recorded = db.getFindingReviewFields(id).reviewAnnotation;
+        const annotation = recorded ?? (typeof row.scanId === "string"
+          ? storedSarifCitation(db.getScan(row.scanId)?.summary, row.evidenceRequest) : undefined);
         let impact: string | undefined;
         try { impact = row.impactAssessment ? attackerImpactSentence({ impactAssessment: JSON.parse(String(row.impactAssessment)), category: String(row.category) }) : undefined; } catch { /* unreadable assessment: no impact text */ }
         const verification = db.getFindingModelVerification(id);
@@ -157,7 +160,8 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
           id, dbPath: path, fingerprint: String(row.fingerprint ?? id), title: String(row.title), severity: String(row.severity), category: String(row.category),
           tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), ...(ledgerOf.has(String(row.scanId)) ? { ledgerScan: ledgerOf.get(String(row.scanId))! } : {}), status: String(row.status),
           triage: String(row.triageStatus ?? "new"), timestamp: Number(row.timestamp ?? 0),
-          ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...(typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
+          ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...("endLine" in annotation && typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
+          ...(!recorded && annotation ? { recoveredSarifCitation: true as const } : {}),
           ...(impact ? { impact } : {}),
           ...(verification ? { verification } : {}),
           ...(rootCause ? { rootCause } : {}),
@@ -544,7 +548,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     let applied = false; let applyRefused: string | undefined;
     let storedTransactionally = false;
     if (options.apply && verdict === "false-positive") {
-      applyRefused = applyRefusal(c, stored, folder, deps.exists);
+      applyRefused = c.recoveredSarifCitation ? "automatic suppression requires a structured source citation" : applyRefusal(c, stored, folder, deps.exists);
       if (!applyRefused) {
         const sourceCurrent = thread.evidence?.applyCurrent;
         if (!sourceCurrent || !deps.saveAndSuppress) applyRefused = "verification had no complete pinned source for automatic suppression";
