@@ -54,3 +54,10 @@ read_resolved_under_data() {
   esac
   cat -- "$p"
 }
+
+remove_resolved_stderr_discarded() {
+  local p
+  p=$(realpath -- "$1" 2>/dev/null) || return 1
+  [[ "$p" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p"
+}

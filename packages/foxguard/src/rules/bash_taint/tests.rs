@@ -399,6 +399,41 @@ fn realpath_then_prefix_check_clears_path_taint() {
 }
 
 #[test]
+fn a_stderr_redirect_to_dev_null_keeps_the_resolved_path() {
+    for src in [
+        "f() {\n  p=$(realpath -- \"$1\" 2>/dev/null)\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+        "f() {\n  p=$(readlink -f -- \"$1\" 2> /dev/null) || return 1\n  case \"$p\" in /safe/*) ;; *) return 1 ;; esac\n  cat -- \"$p\"\n}\n",
+        "f() {\n  local p=$(realpath -m \"$1\" 2>>/dev/null)\n  [[ \"$p\" == /safe/* ]] || exit 1\n  cp -- \"$p\" /tmp/out\n}\n",
+        "f() {\n  p=$(readlink -f -- \"$1\" 2>'/dev/null')\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n",
+    ] {
+        assert_eq!(path_findings(src), 0, "{src}");
+    }
+}
+
+#[test]
+fn a_non_devnull_or_stdout_redirect_does_not_keep_the_resolved_path() {
+    for redirect in [
+        ">/dev/null",
+        "2>&1",
+        "1>/dev/null 2>/dev/null",
+        "&>/dev/null",
+        "2>&-",
+        "2>/dev/stdout",
+        "2>/dev/fd/1",
+        "2> >(cat)",
+        "2>/tmp/err",
+        "2>/dev/null \"$2\"",
+    ] {
+        let src = format!(
+            "f() {{\n  p=$(realpath -- \"$1\" {redirect})\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}}\n"
+        );
+        assert_eq!(path_findings(&src), 1, "{redirect}");
+    }
+    let leading = "f() {\n  p=$(>/dev/null realpath -- \"$1\" 2>/dev/null)\n  [[ \"$p\" == /safe/* ]] || return 1\n  rm -- \"$p\"\n}\n";
+    assert_eq!(path_findings(leading), 1);
+}
+
+#[test]
 fn realpath_without_a_prefix_check_still_reports() {
     for src in [
         "f() {\n  p=$(realpath -- \"$1\")\n  rm -- \"$p\"\n}\n",
