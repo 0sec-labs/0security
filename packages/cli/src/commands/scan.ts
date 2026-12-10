@@ -213,6 +213,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
   tiers?: string; failOnSkip?: boolean; known?: string[]; onlyNew?: boolean;
+  centralFailOn?: typeof SEVERITIES[number];
   retries?: string; batchCeiling?: string; batchTimeout?: string; coverageRounds?: string; hotspotFollowUp?: boolean; centralGuard?: (options: ScanOptions) => ScanOptions;
   centralEnvironmentCredentialsOnly?: true;
   centralPolicyDigest?: string; attachedPolicyEnvelope?: string;

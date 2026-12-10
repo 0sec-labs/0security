@@ -200,6 +200,8 @@ export interface ScanReport extends ScanPlanExecution {
   scopeInfo?: { source: string; inScopeVectors: string[]; outOfScopeVectors: string[]; unmatched?: number; sarifSuppress?: boolean };
   /** How the scan ended (complete, partial, budget_exhausted, timed_out, skipped, prepass_only, failed); written to the SARIF run properties. */
   scanStatus?: string;
+  /** Whether the original signed severity check failed for this retained review. */
+  retainedPolicyFailure?: true;
   /** Why a failed or stopped scan did not finish: a cause such as provider_connection or timeout, and a plain message without secrets. Written to the SARIF run properties. */
   scanFailure?: { cause: string; message: string; refusal?: { provider: string; model: string | null; signal: string } };
   /** Present on a report built from another scanner's SARIF file (`findings import`): the file it came from and the tool names in it. `target` keeps its `sarif:<tool>` value. */

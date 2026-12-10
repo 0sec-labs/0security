@@ -108,6 +108,7 @@ export interface ScanOutcome {
   /** `--known`: what other tools already reported. Findings are labelled against it; `onlyNew` leaves the matched ones out. */
   known?: { items: readonly KnownItem[]; tools: readonly string[]; onlyNew?: boolean };
   savedKnownSummary?: ScanKnownSummary;
+  retainedPolicyFailure?: true;
   /** `--scope` or `--repo-scope`: the declared scope. Findings it names out of scope are labelled, listed apart and left out of the counts and the exit code. */
   scope?: ScopeDeclaration;
   /** `--suppressions` or `--suppressions-ref`: committed accepted risks. Findings an active entry covers are labelled accepted, kept in every report and left out of the counts and the exit code. */
@@ -446,7 +447,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
  * everything (budget, time limit, units not reached), else 0. With `allowPartial` a partial scan exits by its findings only.
  */
 export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[], failOn: ScanSeverity | undefined): number {
-  if (outcome.failed) return 1;
+  if (outcome.failed || outcome.retainedPolicyFailure) return 1;
   // A refusal in any pass or batch comes again: a failure, not a stop that --resume or --allow-partial can clear.
   if (outcome.failure?.cause === "provider_refusal") return 1;
   // A refused batch will be refused again, so it is a failure, not a "not finished" stop that --resume or --allow-partial can clear.

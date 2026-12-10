@@ -199,6 +199,27 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each(["1", "2"])("retains the signed severity decision on credential-free Pi resume (%s passes)", async passes => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.03)).toBe(true);
+      return { findings: [{ ...storedFinding, severity: "high" } as never], reviewed: ["app.js"],
+        costUsd: 0.02, tokens: 15, inputTokens: 12, outputTokens: 3 };
+    });
+    await runScan(dir, options({ dbPath, passes, prepass: "off", budget: "0.1", failOn: "high", centralFailOn: "high" }), f.deps);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
+
+    await runScan(dir, options({ dbPath, resume: "latest", batches: "auto", failOn: "critical" }), f.deps);
+    expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: Number(passes) * 0.02,
+      findings: [expect.objectContaining({ severity: "high" })] });
+    expect(process.exitCode).toBe(1);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(Number(passes));
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it.each(["timeout", "budget"] as const)("preserves a recovered standalone %s stop under the current partial policy", async stop => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);

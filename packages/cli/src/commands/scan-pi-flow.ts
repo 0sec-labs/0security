@@ -14,7 +14,7 @@ import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision, wor
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { emptyPinnedPrCoverage, includeDeletedPrFiles, pinPrDiff, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
-import { emptyStoredReport, mergePasses, shapeFindings, toScanReport, type ScanOutcome } from "../scan-report.js";
+import { emptyStoredReport, mergePasses, scanExitCode, shapeFindings, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
@@ -199,6 +199,7 @@ export async function tryPiSourceReview(input: {
       summary: `Completed ${completed} of ${passes} pinned Pi review passes.`,
     };
     const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
+    retainSignedSeverityDecision(report, outcome, merged, options);
     if (groupScanIds.length) {
       const ledger = new CoverageLedger(options.dbPath);
       try {
@@ -375,6 +376,7 @@ export async function tryPiSourceReview(input: {
       fileCoverage: { inScope: source.files.length + omittedPrPaths.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
     };
     const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
+    retainSignedSeverityDecision(report, outcome, merged, options);
     const db = new osecDB(options.dbPath);
     try {
       db.transaction(() => {
@@ -396,6 +398,10 @@ export async function tryPiSourceReview(input: {
   }
 }
 
+function retainSignedSeverityDecision(report: ScanReport, outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, options: ScanOptions): void {
+  if (options.centralFailOn && scanExitCode(outcome, merged, options.centralFailOn) === 1) report.retainedPolicyFailure = true;
+}
+
 function attachedPiGroupKey(options: ScanOptions): string | undefined {
   if (!options.engineUrl && !options.computer) return;
   return createHash("sha256").update(JSON.stringify([options.engineUrl, options.computer, options.computersConfig])).digest("hex");
@@ -409,8 +415,10 @@ export function saveAttachedPiReviewGroup(
     || resolveOsecDbPath(options.dbPath) === ":memory:") return;
   const ledger = new CoverageLedger(options.dbPath);
   try {
+    const report = toScanReport(outcome, stored);
+    retainSignedSeverityDecision(report, outcome, merged, options);
     ledger.saveAttachedPiGroup(outcome.threadId, resolved.folder, engineKey, {
-      report: toScanReport(outcome, stored), jsonFindings: shapeFindings(outcome, merged).shaped,
+      report, jsonFindings: shapeFindings(outcome, merged).shaped,
       threadIds: [...outcome.threadIds], passes: outcome.passes, model: outcome.usage.model,
       spentUsd: outcome.usage.spentUsd, timedOut: outcome.timedOut === true,
     });
@@ -438,7 +446,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
         costUsd: 0, tokens: 0, failed: report.scanStatus === "failed", interrupted: report.scanStatus === "interrupted",
         budgetExhausted: report.costCeilingExceeded === true, timedOut, allowPartial: options.allowPartial,
         sourceReview: report.sourceReview, fileCoverage: report.fileCoverage, error: report.error, savedKnownSummary: report.known,
-        failure: report.scanFailure, summary: "Recovered the combined Pi review from its saved report.",
+        failure: report.scanFailure, retainedPolicyFailure: report.retainedPolicyFailure, summary: "Recovered the combined Pi review from its saved report.",
         usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
           spentUsd, model, threads: { total: 0, unmeasured: 0 }, batches: { total: passes.requested, reviewed: passes.completed } },
       };
@@ -467,7 +475,7 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
       interrupted: status === "interrupted", timedOut: status === "timed_out" || (status === "partial" && scan.status === "timed_out"),
       budgetExhausted: status === "budget_exhausted" || stored.costCeilingExceeded === true,
       allowPartial: options.allowPartial, sourceReview: stored.sourceReview, fileCoverage: stored.fileCoverage, error: stored.error,
-      savedKnownSummary: stored.known,
+      savedKnownSummary: stored.known, retainedPolicyFailure: stored.retainedPolicyFailure,
       summary: `Recovered standalone Pi scan ${scan.id} from its saved receipt.`,
       usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
         spentUsd, model: stored.benchmarkMeta?.model ?? options.model ?? "saved provider model",

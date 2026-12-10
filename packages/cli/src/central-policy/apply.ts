@@ -76,6 +76,7 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
     return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
   };
   return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(rules.severity?.failOn ? { centralFailOn: rules.severity.failOn } : {}),
     ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
     ...(rules.keySources?.storedCredentials === false ? { centralEnvironmentCredentialsOnly: true } : {}),
   };
