@@ -1329,7 +1329,8 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       prDiff: {
-        base, head, files: [{ path: "app.js", patch: expect.stringContaining("-export const authRequired = true;"), addedLines: [[1, 1]] }],
+        base, head, ...(partial ? { omittedPaths: ["notes.unreviewed"] } : {}),
+        files: [{ path: "app.js", patch: expect.stringContaining("-export const authRequired = true;"), addedLines: [[1, 1]] }],
       },
     }));
     const report = JSON.parse(String(f.out[0]));
