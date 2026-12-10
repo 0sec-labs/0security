@@ -174,9 +174,9 @@ describe("launchers that start node", () => {
     expect(p.kind).toBe("sandboxed");
     if (p.kind !== "sandboxed") return;
     p.cleanup();
-    expect(p.file).toBe(nodePath);
+    expect(path.normalize(p.file)).toBe(nodePath); // env -S rows give forward slashes on Windows
     expect(p.args[0]).toBe("--permission");
-    expect(p.args.at(-1)).toBe(script);
+    expect(path.normalize(p.args.at(-1)!)).toBe(script);
     expect(p.args).not.toContain(ENV);
     for (const [k, v] of Object.entries(row.childEnv ?? {})) expect(p.env[k]).toBe(v);
   });

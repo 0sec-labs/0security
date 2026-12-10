@@ -1675,12 +1675,12 @@ describe("ToolExecutor engine handoff", () => {
 describe("approved workspace shell directory", () => {
 
   it("runs bash in the selected directory without changing the server cwd", async () => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-shell-workspace-")));
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "zero-shell-workspace-")));
     const previous = process.cwd();
     try {
       const executor = new ToolExecutor({ target: "", scanId: "workspace-cwd", findings: [], attackResults: [], targetInfo: {}, approvals: "auto" }, null);
       executor.configureWorkspace(directory);
-      const result = await executor.execute({ name: "bash", arguments: { command: "pwd" } });
+      const result = await executor.execute({ name: "bash", arguments: { command: process.platform === "win32" ? "pwd -W | tr / '\\\\'" : "pwd" } });
       expect(result.success).toBe(true);
       expect(String(result.output).trim()).toMatch(new RegExp(`^${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\[exit 0, \\d+\\.\\ds\\]$`));
       expect(process.cwd()).toBe(previous);

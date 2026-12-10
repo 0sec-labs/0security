@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -58,7 +58,8 @@ describe("storage robustness", () => {
     try {
       const p = spawn(tsx, [tsxCli, child, path, "k", "1000", "5"], { env: cleanEnv(dir), cwd: pkgDir, detached: true });
       await new Promise<void>((ok, bad) => { p.stdout.on("data", d => String(d).includes("READY") && ok()); p.on("error", bad); p.on("close", () => bad(new Error("exited"))); });
-      process.kill(-p.pid!, "SIGKILL");
+      if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(p.pid), "/T", "/F"], { stdio: "ignore" }); // no process groups or SIGKILL on Windows
+      else process.kill(-p.pid!, "SIGKILL");
       await new Promise(r => p.on("close", r));
       let db: osecDB | undefined;
       for (let i = 0; i < 50 && !db; i++) { try { db = new osecDB(path); } catch (e) { if (i === 49) throw e; await new Promise(r => setTimeout(r, 200)); } }

@@ -1538,10 +1538,10 @@ describe("createConsoleSession — context compaction", () => {
 
 describe("operator-approved workspace configuration", () => {
   it("binds shell cwd and checkpoint context to the approved folder while keeping action approval", async () => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
     const approveTool = vi.fn(async () => true);
     const runtime = new ScriptedRuntime([
-      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: "pwd" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: process.platform === "win32" ? "pwd -W | tr / '\\\\'" : "pwd" } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("Done"),
     ]);
     const session = createConsoleSession({ runtime, role: "discovery", autonomyMode: "standard", refineObjective: false, approveTool });

@@ -112,7 +112,8 @@ describe("extension MCP servers and ZERO_SANDBOX", () => {
     const launch = connector.launches[0] as Extract<McpLaunch, { kind: "stdio" }>;
     console.log("[wiring] mcp launch:", launch.command, launch.args.slice(0, 2).join(" ").slice(0, 60));
     expect(launch.command).toMatch(backend === "seatbelt" ? /sandbox-exec$/ : backend === "windows" ? /powershell/i : /bwrap$/);
-    expect(launch.args).toContain(process.execPath);
+    // On Windows the program is inside the PowerShell script text, not a separate argument.
+    if (!win32) expect(launch.args).toContain(process.execPath);
     expect(launch.env.TMPDIR).toMatch(/0-sandbox-/);
     expect(!r.ok && r.message).toMatch(/ran in an OS sandbox/);
   });

@@ -69,7 +69,7 @@ describe("tenant-local durable learning", () => {
   });
   it("normalizes local source prefixes, relative paths, and existing symlinks to the native root identity", () => {
     const dir = mkdtempSync(join(tmpdir(), "learning-source-")); directories.push(dir);
-    const canonical = realpathSync(dir);
+    const canonical = realpathSync.native(dir);
     expect(learningProjectId(`source:${dir}`)).toBe(learningProjectId(canonical));
     expect(learningProjectId(`source:${relative(process.cwd(), dir)}`)).toBe(learningProjectId(canonical));
     expect(learningProjectId(`./${relative(process.cwd(), dir)}`)).toBe(learningProjectId(canonical));
