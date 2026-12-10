@@ -1,15 +1,6 @@
 import { type ApiProvider } from "./provider-config.js";
 import { type ApiRuntimeDiagnostics } from "./provider-detect.js";
 
-/** Plain-data input for the diagnostics helpers: the fields they read, never the runtime. */
-interface ProviderDiagnosticsInput {
-  apiKey: string;
-  provider: ApiProvider;
-  providerLabel: string;
-  baseUrl: string;
-  model?: string;
-}
-
 /** Friendly provider name for error messages. */
 export function providerLabel(provider: ApiProvider): string {
   switch (provider) {
@@ -51,30 +42,15 @@ export function noKeyError(): string {
   );
 }
 
-export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsInput): ApiRuntimeDiagnostics {
-  // chatgpt-codex's "key" is an OAuth refresh token in env, not
-  // a Platform API key field — skip the missing-key guard for it
-  // and let the refresh attempt surface real errors at request time.
-  if (!input.apiKey && input.provider !== "chatgpt-codex" && input.provider !== "chatgpt-plan") {
-    return {
-      valid: false,
-      provider: input.provider,
-      providerLabel: input.providerLabel,
-      reason: "missing_key",
-      fatalError: noKeyError(),
-    };
-  }
-
-  if (input.provider !== "azure") {
-    return {
-      valid: true,
-      provider: input.provider,
-      providerLabel: input.providerLabel,
-    };
+export function getAzureConfigurationDiagnostics(input: { apiKey: string; baseUrl: string; model: string }): ApiRuntimeDiagnostics {
+  const provider = "azure" as const;
+  const label = providerLabel(provider);
+  if (!input.apiKey) {
+    return { valid: false, provider, providerLabel: label, reason: "missing_key", fatalError: noKeyError() };
   }
 
   const hasConfiguredBaseUrl = !!input.baseUrl.trim();
-  const hasConfiguredModel = !!input.model?.trim();
+  const hasConfiguredModel = !!input.model.trim();
 
   const missing: string[] = [];
   if (!hasConfiguredBaseUrl) {
@@ -87,8 +63,8 @@ export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsIn
   if (missing.length > 0) {
     return {
       valid: false,
-      provider: input.provider,
-      providerLabel: input.providerLabel,
+      provider,
+      providerLabel: label,
       reason: "invalid_config",
       fatalError:
         "Azure OpenAI runtime is selected, but the configuration is incomplete.\n" +
@@ -99,7 +75,7 @@ export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsIn
 
   return {
     valid: true,
-    provider: input.provider,
-    providerLabel: input.providerLabel,
+    provider,
+    providerLabel: label,
   };
 }
