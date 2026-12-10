@@ -77,6 +77,20 @@ describe("azure entra token provider", () => {
     expect(new Headers(init?.headers).get("X-IDENTITY-HEADER")).toBe("synthetic-header");
   });
 
+  it.each([
+    ["null body", null, "was not a JSON object"],
+    ["array body", [], "was not a JSON object"],
+    ["malformed token", { access_token: "credential-fixture\n invalid" }, "contained an invalid access token"],
+  ] as const)("rejects a %s without caching the response", async (_name, body, message) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(body))
+      .mockResolvedValueOnce(Response.json(ENTRA_BODY));
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    await expect(provider.getToken()).rejects.toThrow(new Error(`Entra ID token response ${message}.`));
+    await expect(provider.getToken()).resolves.toBe(ENTRA_BODY.access_token);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("caches until shortly before expiry, then refreshes", async () => {
     let clock = 0;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ access_token: `t${fetchImpl.mock.calls.length}`, expires_in: 3600 }));

@@ -122,7 +122,11 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     const res = await doFetch(url, { ...init, redirect: "error", signal: timeout });
     if (!res.ok) throw new Error(`Entra ID token request failed with HTTP ${res.status}. Check the identity's access to the Azure OpenAI resource.`);
-    return await res.json() as TokenResponse;
+    const payload: unknown = await res.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Entra ID token response was not a JSON object.");
+    }
+    return payload;
   }
 
   async function fetchToken(): Promise<{ token: string; expiresAt: number }> {
@@ -161,6 +165,7 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
     if (typeof body.access_token !== "string" || body.access_token.length === 0) {
       throw new Error("Entra ID token response had no access token.");
     }
+    if (/[^!-~]/.test(body.access_token)) throw new Error("Entra ID token response contained an invalid access token.");
     const expiresAt = expiryOf(body, startedAt);
     if (expiresAt <= now()) throw new Error("Entra ID token response contained an expired access token.");
     return { token: body.access_token, expiresAt };
