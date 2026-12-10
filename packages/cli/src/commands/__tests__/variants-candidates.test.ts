@@ -2,7 +2,7 @@
  * The variant hunt with a code-computed checklist: a seed with no root cause gets a short root-cause thread, the
  * candidate finder runs on that root cause, the hunt prompt carries the numbered list, and every verdict is recorded.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ParsedVariant, RootCause } from "@0/engine/shared";
 import { huntVariants, variantFinding, type CandidateFinder, type VariantParent, type VariantStore } from "../variants.js";
 
@@ -45,6 +45,28 @@ const finder: CandidateFinder = async () => ({
 });
 
 describe("variant hunt with a candidate checklist", () => {
+  it("stops after an unsettled root-cause turn without treating its provisional usage as final", async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const memory = memoryStore();
+    const request = vi.fn(async (method: string, path: string) => {
+      if (path.endsWith("/sessions")) return { session: { id: "fixture" } };
+      if (path.endsWith("/messages")) now += 1000;
+      if (method === "GET") return { snapshot: { session: { status: "cancelling" },
+        usage: { inputTokens: 100, outputTokens: 10, costUsd: 0.01 },
+      } };
+      return {};
+    });
+    try {
+      const result = await huntVariants({ request, dispose() {} }, { store: memory.store, err: () => {}, sleep: async () => {} },
+        "/tmp/none", parent, { timeout: "1", budget: "1" });
+      expect(result).toMatchObject({ created: [], error: expect.stringContaining("before usage settled") });
+      expect(result).not.toHaveProperty("costUsd");
+      expect(result).not.toHaveProperty("tokens");
+      expect(request.mock.calls.filter(([, path]) => path.endsWith("/messages"))).toHaveLength(1);
+    } finally { clock.mockRestore(); }
+  });
+
   it("derives the root cause first, lists the candidates, stores variants with their candidate id and counts the verdicts", async () => {
     const model = fakeClient(prompt => {
       if (!prompt.includes("<candidate>")) return block({ root_cause: ROOT_CAUSE });
