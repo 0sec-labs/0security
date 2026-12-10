@@ -36,6 +36,7 @@ const requestSchema = z.object({
   base: revision.optional(),
   committedDiff: z.literal(true).optional(),
   partialPr: z.literal(true).optional(),
+  deletedPaths: pathList.optional(),
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   attachedBatchMember: z.literal(true).optional(),
@@ -73,6 +74,8 @@ const requestSchema = z.object({
   paths: pathList.optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !input.committedDiff || (input.base && !input.remoteBatch), "A committed diff needs an exact standalone selection")
+  .refine(input => !input.deletedPaths || (input.base && !input.committedDiff && !input.remoteWorkspace
+    && (!input.remoteBatch || input.remoteBatchPr) && input.deletedPaths.every(path => input.paths?.includes(path))), "Base-side paths require a pinned PR selection")
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.engineReportPolicy || (input.remoteBatch && input.enginePolicyDigest), "Engine report policy requires a bound remote batch")
@@ -116,6 +119,10 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
   if (request.attachedBatchId) {
     const selection = attachedSelectionKey({ ...request, attachedBatchId: undefined });
     return createHash("sha256").update(JSON.stringify([request.attachedBatchId, selection])).digest("hex");
+  }
+  if (request.deletedPaths) {
+    const selection = attachedSelectionKey({ ...request, deletedPaths: undefined });
+    return createHash("sha256").update(JSON.stringify([selection, request.head, request.base, [...request.paths!].sort(), [...request.deletedPaths].sort()])).digest("hex");
   }
   if (request.attachedBatchMember) return createHash("sha256").update(JSON.stringify({ attachedBatchMember: true, head: request.head, base: request.base, paths: [...request.paths!].sort() })).digest("hex");
   if (request.committedDiff) return "committed-diff-v1";
@@ -310,7 +317,9 @@ export async function prepareConsoleSourceReview(
   }
   try { if (realpathSync.native(workspacePath) !== workspacePath) throw notReady(); }
   catch { throw notReady(); }
-  const selectedPaths = remoteFiles ?? requestedPaths;
+  const deletedPaths = request.deletedPaths;
+  const deleted = new Set(deletedPaths);
+  const selectedPaths = remoteFiles ?? requestedPaths?.filter(path => !deleted.has(path));
   const inventory = diff && !diff.paths.length ? [] : reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;
   if (paths.some(path => !inventory.includes(path))) {
@@ -325,11 +334,14 @@ export async function prepareConsoleSourceReview(
   }
   const headSource = diff && !diff.paths.length && remoteDiff?.includeDeletions
     ? { head: diff.head, base: diff.base, files: [] }
+    : deletedPaths && !paths.length && head && base ? { head, base, files: [] }
     : await pinScanSource(workspacePath, paths, diff?.base ?? base, {
       changedPaths: diff?.paths ?? explicitDiff?.paths, allowUnrelatedChanges: Boolean(diff || explicitDiff),
     });
   const source = headSource && diff && remoteDiff?.includeDeletions
-    ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true) : headSource;
+    ? await includeDeletedPrFiles(workspacePath, diff.base, headSource, true)
+    : headSource && deletedPaths && base ? await includeDeletedPrFiles(workspacePath, base, headSource, true, deletedPaths) : headSource;
+  if (deletedPaths && source?.files.length !== requestedPaths?.length) throw notReady();
   if (diff && !diff.paths.length && !source?.files.length) {
     const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
     if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();

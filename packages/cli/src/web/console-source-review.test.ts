@@ -1502,34 +1502,38 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("reviews deleted files with negotiated PR coverage (mixed %s)", async mixed => {
-    const { managed, head: base, fetch, workspacePath, git } = fixture();
-    git("rm", "review.ts");
-    const reviewed = ["review.ts"];
-    if (mixed) {
-      writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
-      git("add", "added.ts");
-      reviewed.push("added.ts");
-    }
-    git("commit", "-m", "change source");
-    const head = git("rev-parse", "HEAD");
-    const host = jobHost();
-    host.options.sourceReviewWorkspace = workspacePath;
-    const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true, includeDeletions: true } };
-    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed, findings: [] })));
-    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
-    await managed.turn;
-    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
-    expect(done).toMatchObject({ state: "complete", head, base, pathsDigest: sourceReviewPathsDigest(reviewed) });
-    if (done.state !== "complete") throw new Error("Missing report");
-    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
-      sourceReview: { head, base, files: reviewed.length, reviewed: reviewed.length },
+  it.each([[false, false], [true, false], [false, true], [true, true]])(
+    "reviews deleted files with negotiated PR coverage (mixed %s, mirrored %s)", async (mixed, mirrored) => {
+      const { managed, head: base, fetch, workspacePath, git } = fixture();
+      git("rm", "review.ts");
+      const reviewed = ["review.ts"];
+      if (mixed) {
+        writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
+        git("add", "added.ts");
+        reviewed.push("added.ts");
+      }
+      git("commit", "-m", "change source");
+      const head = git("rev-parse", "HEAD");
+      const host = jobHost();
+      host.options.sourceReviewWorkspace = workspacePath;
+      const request = mirrored
+        ? { version: 1, head, base, paths: reviewed, deletedPaths: ["review.ts"] }
+        : { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true, includeDeletions: true } };
+      fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed, findings: [] })));
+      expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
+      await managed.turn;
+      const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+      expect(done).toMatchObject({ state: "complete", head, base, pathsDigest: sourceReviewPathsDigest(reviewed) });
+      if (done.state !== "complete") throw new Error("Missing report");
+      expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+        sourceReview: { head, base, files: reviewed.length, reviewed: reviewed.length },
+      });
+      expect(String(fetch.mock.lastCall?.[1]?.body)).toContain("baseRevision");
+      const changedSelection = mirrored ? { version: 1, head, base, paths: reviewed }
+        : { version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true } };
+      await expect(startConsoleSourceReview(host, managed, changedSelection)).rejects.toMatchObject({ statusCode: 409 });
+      expect(fetch).toHaveBeenCalledOnce();
     });
-    expect(String(fetch.mock.lastCall?.[1]?.body)).toContain("baseRevision");
-    await expect(startConsoleSourceReview(host, managed, { ...request, remoteDiff: { ref: base, pr: true } }))
-      .rejects.toMatchObject({ statusCode: 409 });
-    expect(fetch).toHaveBeenCalledOnce();
-  });
 
   it("rejects an expired client inference deadline before it reserves or dispatches", async () => {
     const { managed, fetch } = fixture();

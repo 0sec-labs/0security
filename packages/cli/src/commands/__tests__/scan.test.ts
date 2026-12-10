@@ -757,6 +757,31 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
+  it("sends the exact base-side path in a standalone mirrored PR review", async () => {
+    const { dir, dbPath, commit, head: base } = committed();
+    rmSync(join(dir, "app.js"));
+    writeFileSync(join(dir, "new.js"), "export const current = true;\n");
+    const head = commit();
+    const paths = ["new.js", "app.js"];
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["new.js"];
+    Object.assign(f.client, { supportsCapability: async (id: string) => ["source-review-pr-v1", "source-review-pinned-pr-deletions-v1"].includes(id) });
+    const reply = f.client.request.getMockImplementation()!;
+    const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
+    f.client.request.mockImplementation(async (method, path, body) => {
+      if (!path.endsWith("/source-review/start")) return reply(method, path, body);
+      expect(body).toEqual({ version: 1, head, base, paths, deletedPaths: ["app.js"] });
+      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, base,
+        pathsDigest: sourceReviewPathsDigest(paths), files: 2, opened: 2, reportId, usage: { costUsd: 0.02 } } } as never;
+    });
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, base, files: 2, reviewed: 2 } }) as never);
+    await runScan(dir, options({ computer: "attached", dbPath, skill: "pr-diff-review", diff: base, prepass: "off", batches: "off" }), f.deps);
+    expect(f.deps.loadReport).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { head, base, files: 2, reviewed: 2 } });
+  });
+
   it.each(["accepted", "lost response", "unresolved", "ineligible", "ineligible local relay", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher partial PR", "custom matcher older engine PR", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {

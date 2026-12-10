@@ -8,7 +8,8 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { scopedPrepassLeads, type PinnedPrepassLead } from "../scan-pinned-prepass.js";
 import { reviewScopeFiles } from "../scan-review.js";
-import { pinScanSource } from "../scan-pinned-source.js";
+import { includeDeletedPrFiles } from "../scan-pinned-pr-diff.js";
+import { pinScanSource, type PinnedScanSource } from "../scan-pinned-source.js";
 import { providerRetryFailure, scrubFailureText } from "../scan-failure.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
@@ -23,8 +24,9 @@ export const SOURCE_REVIEW_HOTSPOT_CAPABILITY = "source-review-hotspot-v1";
 export const SOURCE_POLICY_HOTSPOT_CAPABILITY = "source-review-policy-hotspot-v1";
 export const SOURCE_REVIEW_COVERAGE_CAPABILITY = "source-review-coverage-v1";
 export const SOURCE_REVIEW_RETRY_CAPABILITY = "source-review-retry-v1";
-type SourceSelection = { head: string; base?: string; paths: readonly string[]; committedDiff?: true; partialPr?: true };
+type SourceSelection = { head: string; base?: string; paths: readonly string[]; deletedPaths?: readonly string[]; committedDiff?: true; partialPr?: true };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
+export const PINNED_PR_DELETIONS_CAPABILITY = "source-review-pinned-pr-deletions-v1";
 export const REMOTE_PR_DELETIONS_CAPABILITY = "source-review-remote-pr-deletions-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
 export const REPOSITORY_CONTEXT_CAPABILITY = "source-review-repo-context-v1";
@@ -115,9 +117,16 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const allowUnrelatedChanges = pinnedDiff && Boolean(ctx.options.computer || ctx.options.engineUrl);
   const pinSelection = (paths: readonly string[]) => pinScanSource(ctx.resolved.folder, paths, pinnedDiff ? ctx.options.diff : undefined,
     { changedPaths: ctx.scope, allowUnrelatedChanges });
-  const selectionForDiff = (head: string, base: string | undefined, paths: readonly string[]): SourceSelection => ({
-    head, base, paths, ...(committedDiff ? { committedDiff: true } : {}),
-    ...(pr && customMatchers && paths.length < new Set(ctx.scope).size ? { partialPr: true } : {}),
+  const includeDeletions = pr && !customMatchers && await client.supportsCapability?.(PINNED_PR_DELETIONS_CAPABILITY);
+  const captureSelection = async (paths: readonly string[]) => {
+    const source = await pinSelection(paths);
+    if (!source || !source.base || !includeDeletions) return source;
+    return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges);
+  };
+  const selectionForDiff = (source: PinnedScanSource, paths: readonly string[]): SourceSelection => ({
+    head: source.head, base: source.base, paths: source.files.length > paths.length ? source.files.map(file => file.path) : paths,
+    ...(source.files.some(file => file.baseRevision) ? { deletedPaths: source.files.filter(file => file.baseRevision).map(file => file.path) } : {}), ...(committedDiff ? { committedDiff: true } : {}),
+    ...(pr && customMatchers && source.files.length < new Set(ctx.scope).size ? { partialPr: true } : {}),
   });
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
   if (localScanner || customMatchers) {
@@ -127,9 +136,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
       const changedPaths = new Set(ctx.scope);
       if (!pinnedDiff || paths.some(path => !changedPaths.has(path))) return;
     }
-    const source = await pinSelection(paths);
+    const source = await captureSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(source.head, source.base, paths), context, policies, known, pinnedPrepass,
+    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(source, paths), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass,
       ...(localScanner && prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, context, policies, known, pinnedPrepass });
@@ -138,9 +147,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const requested = new Set(ctx.scope);
   if (ctx.scopeFiles.some(path => !requested.has(path))) return;
   if (pinnedDiff) {
-    const source = await pinSelection(ctx.scopeFiles);
+    const source = await captureSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(head, source.base, ctx.scopeFiles), context, policies, known, pinnedPrepass });
+    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(source, ctx.scopeFiles), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass });
   }
   return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: { head, paths: ctx.scopeFiles }, context, policies, known, pinnedPrepass });
 }
@@ -155,6 +164,7 @@ export async function tryAttachedSourceReview(
     ...(enginePolicyDigest ? [ENGINE_BATCH_POLICY_CAPABILITY] : []),
     ...(engineReportPolicy ? [ENGINE_BATCH_REPORT_POLICY_CAPABILITY] : []),
     ...(selection?.partialPr ? [PARTIAL_PR_CAPABILITY] : []),
+    ...(selection?.deletedPaths ? [PINNED_PR_DELETIONS_CAPABILITY] : []),
     ...(attachedBatchMember ? [ATTACHED_BATCH_MEMBER_CAPABILITY] : []),
     ...(attachedBatchId ? [ATTACHED_BATCH_BUDGET_CAPABILITY] : []),
     ...(remoteBatch && selection?.base ? [REMOTE_BATCH_DIFF_CAPABILITY] : []),
@@ -250,8 +260,8 @@ export async function tryAttachedSourceReview(
   }
   const operatorInterrupted = isInterrupted();
   const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
-    && (state.base === undefined ? !(selection.committedDiff || selection.partialPr) : state.base === selection.base)
-    && (state.pathsDigest === undefined ? !(selection.committedDiff || selection.partialPr) : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
+    && (state.base === undefined ? !(selection.committedDiff || selection.partialPr || selection.deletedPaths) : state.base === selection.base)
+    && (state.pathsDigest === undefined ? !(selection.committedDiff || selection.partialPr || selection.deletedPaths) : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
   const reportId = matchesSelection && state?.state === "complete" ? state.reportId : undefined;
   const report = reportId ? await ctx.deps.loadReport(client, reportId, AbortSignal.timeout(5_000)).catch(error => {
     if (error instanceof ConsoleRequestError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
