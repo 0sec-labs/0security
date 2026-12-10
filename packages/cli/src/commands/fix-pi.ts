@@ -8,7 +8,7 @@ import type { FixDeps, FindingToFix } from "./fix.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 import { MAX_PINNED_SOURCE_BYTES } from "../scan-pinned-source.js";
-import { fitsVerifiedPiContext, supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
+import { fitsVerifiedPiContext, isUnbilledAuthenticationRejection, supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
 import { isDeploymentConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
@@ -380,6 +380,9 @@ export async function inferPiFix(
       .catch(() => undefined);
     const stopped = Boolean(reply?.timedOut || signal.aborted);
     if (!reply) return { ...(stopped ? interrupted() : refused("The Pi proposal stopped without a provider result.")), ...priorUsage, costUnknown: true };
+    if (isUnbilledAuthenticationRejection(reply, signal) && sameConnection()) {
+      return { ...refused("The Pi proposal was rejected by the provider because authentication failed."), ...measured };
+    }
     const usage = reply.usage;
     if (!sameConnection() || !usage
         || !Number.isSafeInteger(usage.inputTokens) || usage.inputTokens <= 0 || usage.inputTokens > inputCeiling

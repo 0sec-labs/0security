@@ -226,7 +226,23 @@ it.each(["Secret", "ConfigMap"])("excludes unsupported Kubernetes %s before disp
   expect(readFileSync(join(input.folder, "manifest.yml"), "utf8")).toBe(source);
 });
 
-it.each(["complete", "second cap", "unknown usage"] as const)(
+it.each([true, false])("distinguishes a confirmed authentication refusal from unknown spend (confirmed %s)", async confirmed => {
+  const input = await fixture();
+  const { factory, executeNative } = runtime();
+  executeNative.mockResolvedValueOnce({
+    stopReason: "error", content: [], error: "401 authentication failed",
+    ...(confirmed ? { authenticationRejected: true } : {}),
+    usage: undefined, timedOut: false,
+  } as never);
+  const result = await proposePiFix(input, factory);
+  expect(result).toMatchObject(confirmed
+    ? { failed: true, costUsd: 0, tokens: 0, error: expect.stringContaining("authentication failed") }
+    : { failed: true, costUnknown: true });
+  expect(executeNative).toHaveBeenCalledOnce();
+  expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+});
+
+it.each(["complete", "second cap", "unknown usage", "authentication refusal"] as const)(
   "settles both known proposal receipts and applies only complete JSON after a capped reply (%s)", async mode => {
     const input = await fixture();
     const { factory, executeNative } = runtime(proposal, { inputTokens: 200, outputTokens: 40 }, false, 256);
@@ -238,6 +254,9 @@ it.each(["complete", "second cap", "unknown usage"] as const)(
     executeNative.mockResolvedValueOnce(checkpoint);
     if (mode === "second cap") executeNative.mockResolvedValueOnce(checkpoint);
     if (mode === "unknown usage") executeNative.mockRejectedValueOnce(new Error("receipt lost"));
+    if (mode === "authentication refusal") executeNative.mockResolvedValueOnce({
+      stopReason: "error", content: [], authenticationRejected: true, error: "401 authentication failed",
+    } as never);
     const result = await proposePiFix(input, factory);
     expect(executeNative).toHaveBeenCalledTimes(2);
     expect(executeNative).toHaveBeenLastCalledWith(expect.stringContaining("earlier response was capped"),

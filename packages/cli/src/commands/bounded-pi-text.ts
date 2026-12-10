@@ -1,4 +1,4 @@
-import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
+import { createNativeApiRuntime, normalizeModelForProvider, type NativeRuntimeResult } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
@@ -24,6 +24,11 @@ export interface BoundedPiTextOutcome {
 }
 
 // The subscription Responses endpoints reject max_output_tokens.
+export function isUnbilledAuthenticationRejection(result: NativeRuntimeResult | undefined, signal: AbortSignal): boolean {
+  return result?.authenticationRejected === true && result.stopReason === "error" && !result.usage
+    && !result.timedOut && !result.cancelled && !signal.aborted;
+}
+
 const uncappedSubscription = (provider: string | undefined) => provider === "chatgpt-codex" || provider === "chatgpt-plan";
 
 /** Only these tested wire combinations are eligible for metered bounded requests. */
@@ -133,8 +138,7 @@ export async function runBoundedPiText(input: {
     .catch(error => { rejected = error; return undefined; });
   const timedOut = response?.timedOut === true || timeout.aborted;
   const usage = response?.usage;
-  if (response?.authenticationRejected && response.stopReason === "error" && !usage && !timedOut
-      && !response.cancelled && !signal.aborted && selectionMatches()) {
+  if (isUnbilledAuthenticationRejection(response, signal) && !timedOut && selectionMatches()) {
     return { costUsd: 0, tokens: 0, failure: classifyFailure(undefined, "provider_auth"),
       error: `${input.label} was rejected by the provider because authentication failed.` };
   }
