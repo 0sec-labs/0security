@@ -155,6 +155,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const cancelled = signal.aborted;
     const files = prepared.source.files.map(file => file.path);
     const unopened = cancelled ? files : files.filter(path => !result.reviewed.includes(path));
+    const omitted = prepared.partialPr ? prepared.prDiff?.omittedPaths ?? [] : [];
     const covered = !cancelled && !result.error && cost > 0 && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
     const customLeads = prepared.prepass?.leads.filter(lead => lead.custom).map(lead =>
       ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
@@ -180,8 +181,8 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
         ...(prepared.repositoryContext ? { repositoryContext: prepared.repositoryContext } : {}),
         ...(prepared.context?.length ? { contextFiles: prepared.context.map(file => file.name) } : {}),
         ...(prepared.prepass ? { prepass: { tools: prepared.prepass.tools, leads: prepared.prepass.leads.length } } : {}) },
-      fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened,
-        unopenedCount: unopened.length, rounds: { allowed: limit, used: targeted ? 1 : coverage?.rounds ?? 0 } },
+      fileCoverage: { inScope: files.length + omitted.length, opened: files.length - unopened.length, unopened: [...unopened, ...omitted],
+        unopenedCount: unopened.length + omitted.length, rounds: { allowed: limit, used: targeted ? 1 : coverage?.rounds ?? 0 } },
     }, { ...emptyStoredReport(startedAt), findings });
     const db = new osecDB(dbPath);
     try {

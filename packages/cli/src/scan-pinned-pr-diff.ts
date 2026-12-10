@@ -11,6 +11,7 @@ export type AddedLineRange = readonly [start: number, end: number];
 export interface PinnedPrDiff {
   head: string;
   base: string;
+  omittedPaths?: readonly string[];
   files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[]; baseLines?: readonly AddedLineRange[] }[];
 }
 
@@ -112,7 +113,9 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource, option
       files.push({ path: file.path, patch, addedLines,
         ...(!addedLines.length && deletionAnchors.size ? { deletionAnchors: [...deletionAnchors].sort((a, b) => a - b) } : {}) });
     }
-    return { base, head, files };
+    const selected = new Set(files.map(file => file.path));
+    const omittedPaths = [...changed].filter(path => !selected.has(path));
+    return { base, head, files, ...(omittedPaths.length ? { omittedPaths } : {}) };
   } catch {
     return undefined;
   }

@@ -138,11 +138,16 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     if (!source || !source.base || !includeDeletions) return source;
     return includeDeletedPrFiles(ctx.resolved.folder, source.base, source, allowUnrelatedChanges);
   };
-  const selectionForDiff = (source: PinnedScanSource, paths: readonly string[]): SourceSelection => ({
-    head: source.head, base: source.base, paths: source.files.length > paths.length ? source.files.map(file => file.path) : paths,
-    ...(source.files.some(file => file.baseRevision) ? { deletedPaths: source.files.filter(file => file.baseRevision).map(file => file.path) } : {}), ...(committedDiff ? { committedDiff: true } : {}),
-    ...(pr && customMatchers && source.files.length < new Set(ctx.scope).size ? { partialPr: true } : {}),
-  });
+  const selectionForDiff = async (source: PinnedScanSource, paths: readonly string[]): Promise<SourceSelection> => {
+    const partial = pr && ((customMatchers && source.files.length < new Set(ctx.scope).size)
+      || (ctx.options.allowPartial && Boolean((await pinPrDiff(ctx.resolved.folder, source, { allowSubset: true }))?.omittedPaths?.length)));
+    return {
+      head: source.head, base: source.base, paths: source.files.length > paths.length ? source.files.map(file => file.path) : paths,
+      ...(source.files.some(file => file.baseRevision) ? { deletedPaths: source.files.filter(file => file.baseRevision).map(file => file.path) } : {}),
+      ...(committedDiff ? { committedDiff: true } : {}),
+      ...(partial ? { partialPr: true } : {}),
+    };
+  };
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
   if (localScanner || customMatchers) {
     if (localScanner && !prepass && ctx.options.prepass !== "off") return;
@@ -153,7 +158,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     }
     const source = await captureSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(source, paths), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass,
+    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: await selectionForDiff(source, paths), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass,
       ...(localScanner && prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, context, policies, known, pinnedPrepass });
@@ -164,7 +169,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (pinnedDiff) {
     const source = await captureSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: selectionForDiff(source, ctx.scopeFiles), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass });
+    return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: await selectionForDiff(source, ctx.scopeFiles), context, policies, known: ctx.known && knownIn(ctx.known, new Set(source.files.map(file => file.path))), pinnedPrepass });
   }
   return tryAttachedSourceReview(client, id, ctx, budget, { centralPolicyDigest: ctx.options.centralPolicyDigest, attachedPolicyEnvelope: ctx.options.attachedPolicyEnvelope, retryOnce, coverageFollowups, hotspotFollowUp, selection: { head, paths: ctx.scopeFiles }, context, policies, known, pinnedPrepass });
 }

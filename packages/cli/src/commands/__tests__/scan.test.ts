@@ -849,11 +849,12 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { head, base, files: paths.length, reviewed: paths.length } });
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "ineligible local relay", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher partial PR", "custom matcher older engine PR", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "ineligible local relay", "blocked", "metered incomplete", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "custom matchers", "custom matcher diff", "custom matcher partial diff", "custom matcher partial PR", "opted-in partial PR", "custom matcher older engine PR", "custom matcher inconsistent diff", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head: originalHead, commit, dbPath } = committed();
-      const partialPr = mode === "custom matcher partial PR" || mode === "custom matcher older engine PR";
+      const optedPartial = mode === "opted-in partial PR";
+      const partialPr = mode === "custom matcher partial PR" || mode === "custom matcher older engine PR" || optedPartial;
       const partial = mode === "custom matcher partial diff" || partialPr;
       if (partial) writeFileSync(join(dir, "notes.unreviewed"), "Release notes.\n");
       const head = partial ? commit() : originalHead;
@@ -888,7 +889,7 @@ describe("bounded committed-source scan", () => {
           severity: "low", category: "broken-access-control", path: "app.js", startLine: 1, fingerprint: "fixture", cwe: [] }], total: 1,
       });
       Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1")
-        || (mode === "custom matcher partial PR" && id === "source-review-partial-pr-v1") || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
+        || ((mode === "custom matcher partial PR" || optedPartial) && id === "source-review-partial-pr-v1") || (committedDiff && id === "source-review-committed-diff-v1") || (localPrepass && id === "source-review-pinned-prepass-v1")
         || (customScanner && id === "source-review-scanner-leads-v1") || (workerRetry && id === "source-review-retry-v1") || (mode === "known SARIF" && id === "source-review-known-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
@@ -906,9 +907,9 @@ describe("bounded committed-source scan", () => {
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
       f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", model: "engine-resolved-model", head: returnedHead, ...(partialPr ? { partialPr: true } : {}), ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
-        fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
+        fileCoverage: { inScope: optedPartial ? 2 : 1, opened: 1, unopened: optedPartial ? ["notes.unreviewed"] : [], unopenedCount: optedPartial ? 1 : 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), ...(mode === "ineligible local relay" ? { localModel: true } : {}), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      await runScan(dir, options({ allowPartial: optedPartial, ...(mode === "local console" ? {} : { computer: "attached" }), ...(mode === "ineligible local relay" ? { localModel: true } : {}), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       if (scope) {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({
           sourceReview: { runner: "pi", head },
@@ -925,10 +926,10 @@ describe("bounded committed-source scan", () => {
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible" || mode === "older engine known SARIF" || mode === "custom matcher inconsistent diff" || mode === "custom matcher older engine PR");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(mode === "ineligible local relay");
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (mode === "custom matcher partial PR" || workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || (committedDiff && mode !== "custom matcher inconsistent diff") || mode === "local console" || mode === "custom scanner" || mode === "custom matchers" || mode === "known SARIF") {
+      if (mode === "custom matcher partial PR" || optedPartial || workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || (committedDiff && mode !== "custom matcher inconsistent diff") || mode === "local console" || mode === "custom scanner" || mode === "custom matchers" || mode === "known SARIF") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
-        expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, model: "engine-resolved-model", costUsd: 0.02, tokens: 15,
-          sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}), ...(partialPr ? { partialPr: true } : {}) }, fileCoverage: { opened: 1 } });
+        expect(JSON.parse(String(f.out[0]))).toMatchObject({ ...(optedPartial ? { status: "partial" } : {}), threadId: reportId, model: "engine-resolved-model", costUsd: 0.02, tokens: 15,
+          sourceReview: { runner: "pi", head, ...(pr || committedDiff ? { base } : {}), ...(partialPr ? { partialPr: true } : {}) }, fileCoverage: { opened: 1, ...(optedPartial ? { unopened: ["notes.unreviewed"] } : {}) } });
       } else if (incomplete) {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({
           status: "failed", costUsd: 0.02, tokens: 15,
