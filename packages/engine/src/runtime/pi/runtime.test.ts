@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
 import type { NativeMessage, NativeToolDef } from "../types.js";
 import { createRuntime, createNativeApiRuntime, runtimeFromPrivateWorkerBinding } from "../index.js";
+import { anyCatalogueModel } from "../../shared/pricing-fixtures.js";
 import { PiAiRuntime } from "./runtime.js";
 import { resolvePiRoute } from "./route.js";
 
@@ -145,8 +146,10 @@ describe("PiAiRuntime over the real Anthropic wire with a mocked fetch", () => {
         ["message_stop", { type: "message_stop" }],
       ]);
     });
+    // Priced from the catalogue (lastRequestCostUsd below), so take a model it carries rather than a literal id.
+    const model = await anyCatalogueModel("anthropic");
     const runtime = new PiAiRuntime(
-      { type: "api", timeout: 5_000, provider: "anthropic", apiKey: "sk-ant-test-0123456789", model: "claude-sonnet-4-5", env: { ANTHROPIC_API_KEY: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } },
+      { type: "api", timeout: 5_000, provider: "anthropic", apiKey: "sk-ant-test-0123456789", model, env: { ANTHROPIC_API_KEY: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } },
       { requestOptions: { fetch: fetchMock as unknown as typeof fetch } },
     );
     expect(await runtime.isAvailable()).toBe(true);
