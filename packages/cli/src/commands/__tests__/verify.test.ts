@@ -37,6 +37,17 @@ it("pins same-named findings to separate saved subdirectories within one run", a
   }
 });
 
+it("requires negotiated source inference before creating an attached verification session", async () => {
+  const request = vi.fn();
+  const result = await verifyOnAttachedPi({
+    client: { request, dispose: vi.fn(), supportsCapability: async () => false },
+    folder: "/workspace", budget: 0.1, timeoutMs: 5000,
+    findings: [{ id: "uncited", title: "Retention", description: "Check the configured value.", category: "privacy" }],
+  });
+  expect(result).toMatchObject({ costUsd: 0, tokens: 0, error: expect.stringContaining("--source-file") });
+  expect(request).not.toHaveBeenCalled();
+});
+
 const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>
   ({ id, title, category, description, path, startLine });
 

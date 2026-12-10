@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { VerifyPromptFinding } from "@0/engine/shared";
 import { attachedPolicyEnvelopeFor, ATTACHED_POLICY_MATCH_CAPABILITY } from "../remote-batch-plan.js";
 import type { ConsoleClient } from "../console-client.js";
-import { REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
+import { REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY, REMOTE_PI_INFER_SOURCE_CAPABILITY, REMOTE_PI_VERIFICATION_SESSION, remotePiVerificationInput, remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest, type RemoteVerificationPolicy } from "../remote-pi-verification.js";
 import type { PiVerificationOutcome } from "./verify-pi.js";
 
 const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSION }) });
@@ -60,7 +60,8 @@ export async function verifyOnAttachedPi(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const timedOut = () => !input.signal?.aborted && (timeout.aborted || Date.now() >= deadline);
   const stopped = () => timedOut() ? { timedOut: true as const, error: "Verification reached its deadline." } : { error: "Verification cancelled." };
-  const payload = remotePiVerificationInput.safeParse({ findings, policies: input.policies, centralPolicyDigest: input.centralPolicyDigest, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
+  const inferSource = findings.length === 1 && findings[0]?.path === undefined;
+  const payload = remotePiVerificationInput.safeParse({ findings, ...(inferSource ? { inferSource: true } : {}), policies: input.policies, centralPolicyDigest: input.centralPolicyDigest, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
   if (!payload.success) return { tokens: 0, costUsd: 0, error: "Engine verification requires bounded findings with cited source paths." };
   let sessionId: string | undefined;
   let route: string | undefined;
@@ -77,6 +78,9 @@ export async function verifyOnAttachedPi(input: {
     return { costUsd, tokens, costUnknown, id: sessionId, ...stopped() };
   };
   try {
+    if (inferSource && !await client.supportsCapability?.(REMOTE_PI_INFER_SOURCE_CAPABILITY)) {
+      return { costUsd: 0, tokens: 0, error: "The selected engine cannot infer a committed source file. Pass --source-file." };
+    }
     if (input.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
       return { costUsd: 0, tokens: 0, error: "The selected engine cannot confirm the CLI's signed central policy." };
     }

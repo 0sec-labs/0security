@@ -7,6 +7,7 @@ export const REMOTE_PI_VERIFICATION_SESSION = z.string().regex(/^[A-Za-z0-9_-]{1
 
 export const REMOTE_PI_VERIFICATION_CAPABILITY = "source-review-verify-advisory-v1";
 export const REMOTE_PI_DIRECTORY_VERIFICATION_CAPABILITY = "source-review-verify-directory-v1";
+export const REMOTE_PI_INFER_SOURCE_CAPABILITY = "source-review-verify-sole-source-v1";
 export const REMOTE_PI_POLICY_VERIFICATION_CAPABILITY = "source-review-verify-policy-v1";
 
 const line = z.number().int().positive();
@@ -16,7 +17,7 @@ const claim = z.object({
   title: z.string().max(1024),
   description: z.string().max(12000),
   category: z.string().max(256),
-  path,
+  path: path.optional(),
   startLine: line.optional(),
   endLine: line.optional(),
   impact: z.string().max(4096).optional(),
@@ -49,7 +50,11 @@ export const remotePiVerificationInput = z.object({
   attachedPolicyEnvelope: attachedPolicyEnvelopeSchema.optional(),
   timeoutMs: z.number().int().positive().max(25_000),
   allowDirectorySnapshot: z.literal(true).optional(),
-}).strict().refine(({ findings, policies }) => !policies || (
+  inferSource: z.literal(true).optional(),
+}).strict().refine(({ findings, inferSource, policies }) => inferSource
+  ? !policies && findings.length === 1 && findings[0]?.path === undefined && findings[0]?.startLine === undefined && findings[0]?.endLine === undefined
+  : findings.every(finding => finding.path !== undefined), "Verification needs cited files or one uncited finding eligible for source selection."
+).refine(({ findings, policies }) => !policies || (
   policies.length === findings.length && new Set(policies.map(entry => entry.finding)).size === policies.length
     && findings.every(finding => finding.category === "policy-violation" && policies.some(entry => entry.finding === finding.id))
 ), "Policy evidence must match the selected findings.");

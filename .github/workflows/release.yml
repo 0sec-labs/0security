@@ -55,6 +55,8 @@ on:
       - "packages/cli/src/commands/imported-source-citation.ts"
       - "packages/cli/src/commands/recorded-pi-source.ts"
       - "packages/cli/src/commands/verify.ts"
+      - "packages/cli/src/commands/verify-remote-pi.ts"
+      - "packages/cli/src/remote-pi-verification.ts"
       - "packages/engine/src/storage/finding-helpers.ts"
       - "packages/cli/src/web/console-source-verification.ts"
       - "packages/cli/src/commands/scan-remote-source.ts"
