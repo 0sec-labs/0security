@@ -98,6 +98,14 @@ describe("bounded source receipt", () => {
     expect(result).toMatchObject({ reviewed: ["app.js"], findings: [{ reviewAnnotation: { path: "app.js", startLine: 2 } }] });
   });
 
+  it("rechecks captured infrastructure YAML before calling the provider", async () => {
+    const run = vi.fn();
+    const source = { ...input.source, files: [{ path: "deployment.yaml",
+      content: "apiVersion: v1\nkind: Secret\nmetadata: { name: fixture }\n" }] };
+    expect(await runPiSourceScan({ ...input, source }, run)).toBeUndefined();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("places prior scanner findings in bounded advisory data", async () => {
     const inference = vi.fn(async (_request: { prompt: string; system: string }) => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [] }) }));
     await runPiSourceScan({ ...input, known: [{ tool: "fixture", ruleId: "retention", category: "other",
@@ -274,7 +282,7 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
     "systemd socket": {
@@ -292,6 +300,13 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       footer: "jobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo check\n",
       review: { title: "Workflow token has broad write access", description: "The job only reads repository data.",
         fixExplanation: "Limit the workflow token to contents read." },
+    },
+    "Kubernetes deployment": {
+      path: "deployment.yml", header: "apiVersion: v1",
+      before: "spec: { hostNetwork: false }", after: "spec: { hostNetwork: true }",
+      footer: "kind: Pod\nmetadata: { name: fixture }\n",
+      review: { title: "Pod uses host networking", description: "The pod configuration needs a separate network namespace.",
+        fixExplanation: "Disable host networking for the pod." },
     },
     "Maven repository": {
       path: "pom.xml", header: "<project><repositories><repository><id>internal</id>",

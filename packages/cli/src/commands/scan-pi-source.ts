@@ -1,4 +1,5 @@
 import { ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS } from "../scan-review.js";
+import { isGitHubWorkflowPath, isIaCYamlPath, isReviewableIaCYaml } from "@0/engine";
 import type { RiskyFunction } from "@0/engine/shared";
 import { setTimeout as wait } from "node:timers/promises";
 import { retryAfterMs } from "../scan-batches.js";
@@ -37,6 +38,7 @@ export async function runPiSourceScan(input: {
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
   const { source, prDiff, coverageFollowup, hotspots, leads, context, known, policies, beforeDispatch, ...limits } = input;
   if (!prDiff && source.files.some(file => file.baseRevision)) return undefined;
+  if (source.files.some(file => isIaCYamlPath(file.path) && !isGitHubWorkflowPath(file.path) && !isReviewableIaCYaml(file.content))) return undefined;
   const diffByPath = new Map(prDiff?.files.map(file => [file.path, file]));
   const hasDeletionAnchors = prDiff?.files.some(file => file.deletionAnchors?.length);
   const hasBaseFiles = prDiff?.files.some(file => file.baseLines?.length);

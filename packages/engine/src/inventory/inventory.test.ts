@@ -229,6 +229,17 @@ describe("a change cannot hide its own files from review", () => {
     expect(summary.skipped.changedNotReviewed).toBeUndefined();
   });
 
+  it("includes recognized infrastructure YAML and reports other changed YAML as unsupported", () => {
+    const root = tree({
+      "deployment.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: fixture }\n",
+      "bucket.yml": "AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\n",
+      "secret.yaml": "apiVersion: v1\nkind: Secret\nmetadata: { name: fixture }\n",
+    });
+    const { units, summary } = buildInventory(root, { only: new Set(["deployment.yaml", "bucket.yml", "secret.yaml"]) });
+    expect(units.flatMap(unit => unit.files ?? []).sort()).toEqual(["bucket.yml", "deployment.yaml"]);
+    expect(summary.skipped.changedNotReviewed).toEqual(["secret.yaml: changed but not reviewed: unsupported type"]);
+  });
+
   it("includes changed GitHub Actions workflows by their repository-relative path", () => {
     const path = ".github/workflows/ci.yml";
     const root = tree({ [path]: "on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n", "other/ci.yml": "on: push\n" });
