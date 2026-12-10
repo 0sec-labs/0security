@@ -9,7 +9,7 @@ import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
 import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
-import { canReviewDeletedPrPaths } from "../scan-pinned-pr-diff.js";
+import { canReviewDeletedPrPaths, reviewableDeletedPrPaths } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
@@ -49,19 +49,21 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (diff && requestDiff?.includeDeletions && (removed?.head !== diff.head || removed.base !== diff.base)) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
-  const deletedPaths = removed?.paths ?? [];
-  if (removed && !await canReviewDeletedPrPaths(workspacePath, removed.base, deletedPaths)) {
+  const partial = parsed.data.allowPartialPr;
+  const deletedPaths = removed && partial
+    ? await reviewableDeletedPrPaths(workspacePath, removed.base, removed.paths) : removed?.paths ?? [];
+  if (removed && !partial && !await canReviewDeletedPrPaths(workspacePath, removed.base, deletedPaths)) {
     if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
     throw new ConsoleGatewayError("The engine could not review every deleted path in the selected scope.", 403);
   }
   const deleted = new Set(deletedPaths);
   const files = diff?.paths.filter(path => !deleted.has(path)) ?? parsed.data.files;
   const reviewable = new Set(reviewScopeFiles(workspacePath, files));
-  if (files?.some(file => !reviewable.has(file))) {
+  if (!partial && files?.some(file => !reviewable.has(file))) {
     if (parsed.data.allowStandalonePartialPr) return { mode: "single" as const };
     throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);
   }
-  const inventory = buildInventory(workspacePath, files ? { only: new Set(files) } : undefined);
+  const inventory = buildInventory(workspacePath, files ? { only: partial ? reviewable : new Set(files) } : undefined);
   if (deleted.size) addDeletedReviewUnits(inventory, deletedPaths);
   const batchSize = parsed.data.batchSize;
   const selected = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
@@ -87,7 +89,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (!sameRevision || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
-  if (parsed.data.mode === "auto" && fits(inventory.units) && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
+  if ((partial && !selected.size) || (parsed.data.mode === "auto" && fits(inventory.units) && !shouldBatch(inventory, batchSize))) return { mode: "single" as const };
   if (standalonePolicy) {
     throw new ConsoleGatewayError("The selection requires batching, and the engine's central policy requires a standalone review budget.", 403);
   }
@@ -104,7 +106,8 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
     return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path) && !deleted.has(path));
   })) throw new ConsoleGatewayError("The engine could not create a complete bounded plan for these source files.", 409);
-  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(deleted.size ? { deletedPaths } : {}), ...(enginePolicy ? { enginePolicyDigest: enginePolicy.digest, ...(parsed.data.acceptEngineReportPolicy ? { engineReportPolicy: enginePolicy.report } : {}) } : {}), ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
+  const omittedPaths = partial ? diff?.paths.filter(path => !selected.has(path)) : undefined;
+  const plan = remoteBatchPlan.safeParse({ ...(omittedPaths?.length ? { omittedPaths } : {}), mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(deleted.size ? { deletedPaths } : {}), ...(enginePolicy ? { enginePolicyDigest: enginePolicy.digest, ...(parsed.data.acceptEngineReportPolicy ? { engineReportPolicy: enginePolicy.report } : {}) } : {}), ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
 }

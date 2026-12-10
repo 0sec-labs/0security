@@ -994,14 +994,20 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["single", "mixed", "infrastructure"])("plans and preflights engine-owned deleted source (%s)", async mode => {
+  it.each(["single", "mixed", "infrastructure", "partial"])("plans and preflights engine-owned deleted source (%s)", async mode => {
     const { managed, fetch, workspacePath, git } = fixture();
-    const mixed = mode === "mixed";
+    const partial = mode === "partial";
+    const mixed = mode === "mixed" || partial;
     const path = mode === "infrastructure" ? "deployment.yaml" : "review.ts";
     if (mode === "infrastructure") {
       writeFileSync(join(workspacePath, path), "apiVersion: v1\nkind: Pod\nmetadata: { name: fixture }\n");
       git("add", path);
       git("commit", "-m", "add deployment");
+    }
+    if (partial) {
+      writeFileSync(join(workspacePath, "old.yaml"), "displayName: Fixture\n");
+      git("add", "old.yaml");
+      git("commit", "-m", "add metadata");
     }
     const base = git("rev-parse", "HEAD");
     git("rm", path);
@@ -1009,14 +1015,21 @@ describe("durable server-owned bounded source review", () => {
       writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
       git("add", "added.ts");
     }
+    if (partial) {
+      git("rm", "old.yaml");
+      writeFileSync(join(workspacePath, "new.yaml"), "displayName: Fixture\n");
+      git("add", "new.yaml");
+    }
     git("commit", "-m", "retire source");
     const head = git("rev-parse", "HEAD");
     const options = { sourceReviewWorkspace: workspacePath };
     const request = { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } };
     await expect(planConsoleSourceBatches(managed, request, options)).rejects.toMatchObject({ statusCode: 403 });
-    const selection = { ...request, diff: { ...request.diff, includeDeletions: true } };
+    const withDeletions = { ...request, diff: { ...request.diff, includeDeletions: true } };
+    if (partial) await expect(planConsoleSourceBatches(managed, withDeletions, options)).rejects.toMatchObject({ statusCode: 403 });
+    const selection = { ...withDeletions, ...(partial ? { allowPartialPr: true } : {}) };
     const plan = await planConsoleSourceBatches(managed, selection, options);
-    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: [path] });
+    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: [path], ...(partial ? { omittedPaths: ["new.yaml", "old.yaml"] } : {}) });
     if (plan.mode !== "batched") throw new Error("Missing batch plan");
     expect(plan.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
       .toEqual(mixed ? ["added.ts", path] : [path]);

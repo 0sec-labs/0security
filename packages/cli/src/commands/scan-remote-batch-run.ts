@@ -10,7 +10,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_PR_DELETIONS_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { attachedPolicyEnvelopeFor, ATTACHED_BATCH_BUDGET_CAPABILITY, ENGINE_BATCH_POLICY_CAPABILITY, ENGINE_BATCH_REPORT_POLICY_CAPABILITY, ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_PR_DELETIONS_CAPABILITY, REMOTE_BATCH_PARTIAL_PR_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -43,9 +43,11 @@ export async function runRemoteWorkspaceBatches(input: {
   const route = `/api/console/sessions/${sessionId}`;
   const sharedBatchBudget = await client.supportsCapability?.(ATTACHED_BATCH_BUDGET_CAPABILITY);
   const includeDeletions = diff?.pr && await client.supportsCapability?.(REMOTE_BATCH_PR_DELETIONS_CAPABILITY);
+  const allowPartialPr = diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_BATCH_PARTIAL_PR_CAPABILITY);
   const selection = {
     version: 1, batchSize, mode: forced ? "on" : "auto",
-    ...(!forced && diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_PARTIAL_PR_CAPABILITY) ? { allowStandalonePartialPr: true } : {}),
+    ...(allowPartialPr ? { allowPartialPr: true } : {}),
+    ...(!allowPartialPr && !forced && diff?.pr && options.allowPartial && await client.supportsCapability?.(REMOTE_PARTIAL_PR_CAPABILITY) ? { allowStandalonePartialPr: true } : {}),
     ...(sharedBatchBudget ? { sharedBatchBudget: true } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_POLICY_CAPABILITY) ? { bindEnginePolicy: true } : {}), ...(paths ? { files: paths } : {}),
     ...(await client.supportsCapability?.(ENGINE_BATCH_REPORT_POLICY_CAPABILITY) ? { acceptEngineReportPolicy: true } : {}),
@@ -93,6 +95,9 @@ export async function runRemoteWorkspaceBatches(input: {
   if (plan.deletedPaths && (!includeDeletions || plan.deletedPaths.some(path => !plannedFiles.has(path)))) {
     throw new UsageError("The engine returned base-side paths outside the negotiated batch plan.");
   }
+  if (plan.omittedPaths && (!allowPartialPr || plan.omittedPaths.some(path => plannedFiles.has(path)))) {
+    throw new UsageError("The engine returned omissions outside the negotiated partial PR plan.");
+  }
   if (paths && (paths.length !== plannedFiles.size || paths.some(path => !plannedFiles.has(path)))) {
     throw new UsageError("The engine batch plan does not match the supplied file list.");
   }
@@ -126,6 +131,7 @@ export async function runRemoteWorkspaceBatches(input: {
       options.provider ?? null, options.model ?? null, options.prepass !== "off",
       ...(paths ? [[...paths].sort()] : []),
       ...(diff ? [diff.pr] : []),
+      ...(plan.omittedPaths ? [{ omittedPaths: [...plan.omittedPaths].sort() }] : []),
       ...(plan.deletedPaths ? [{ deletedPaths: [...plan.deletedPaths].sort() }] : []),
       ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
       ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : []),
@@ -186,7 +192,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
-      remoteOnly: true, deletedPaths: plan.deletedPaths, engineRulesDigest: plan.engineRulesDigest, enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: plan.engineReportPolicy, pinnedBatch: true, resolved, options: reportOptions, deps: { ...deps, scopeHint: undefined },
+      remoteOnly: true, omittedPrPaths: plan.omittedPaths, deletedPaths: plan.deletedPaths, engineRulesDigest: plan.engineRulesDigest, enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: plan.engineReportPolicy, pinnedBatch: true, resolved, options: reportOptions, deps: { ...deps, scopeHint: undefined },
       ...(known ? { known: known.items } : {}),
       extras: { ...input.reportPolicy, ...(labelScope ? { scopeSarifSuppress: false } : {}), ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}) },
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
