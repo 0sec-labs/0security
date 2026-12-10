@@ -117,6 +117,9 @@ export async function verifyOnAttachedPi(input: {
       ...(signal.aborted || timedOut() ? stopped() : { error: dispatched && sessionId ? `Engine verification receipt unavailable for session ${sessionId}.`
         : error instanceof Error ? error.message : String(error) }) };
   } finally {
-    if (route) await client.request("POST", `${route}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
+    if (route && sessionId) {
+      try { await client.request("POST", `${route}/delete`, {}, AbortSignal.timeout(2000)); }
+      catch { await client.releaseLocalModel?.(sessionId).catch(() => undefined); }
+    }
   }
 }

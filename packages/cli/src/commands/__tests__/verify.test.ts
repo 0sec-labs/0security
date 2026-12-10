@@ -130,6 +130,24 @@ describe("bounded Pi verification", () => {
     } finally { clock.mockRestore(); }
   });
 
+  it("releases the local model relay when deleting an attached verification session fails", async () => {
+    const releaseLocalModel = vi.fn(async () => {});
+    const dispose = vi.fn();
+    const request = vi.fn(async (_method: string, path: string) => {
+      if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+      if (path.endsWith("/source-review/verify")) return { verification: { costUsd: 0.01, tokens: 4 } };
+      if (path.endsWith("/delete")) throw new Error("Engine connection lost");
+      return {};
+    });
+    const result = await verifyOnAttachedPi({
+      client: { request, dispose, releaseLocalModel }, folder: "/engine/source", findings: [receiptClaim(cand("a"))],
+      budget: 0.1, timeoutMs: 5000,
+    });
+    expect(result).toMatchObject({ costUsd: 0.01, tokens: 4, id: "fixture" });
+    expect(releaseLocalModel).toHaveBeenCalledExactlyOnceWith("fixture");
+    expect(dispose).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])("records an advisory verdict from engine-only source (directory=%s)", async directory => {
     const h = harness([cand("a")], () => undefined);
     h.deps.exists = () => false;
