@@ -818,7 +818,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         if (child.tokens === undefined) tokensKnown = false;
         else totalTokens += child.tokens;
       };
-      const run = () => ({ timeout: options.timeout, budget: String(gate.allowance(variantCap)), ...(options.model ? { model: options.model } : {}) });
+      const run = () => ({ timeout: options.timeout, budget: String(gate.allowance(variantCap)), signal: options.signal, ...(options.model ? { model: options.model } : {}) });
       const result = (details: NonNullable<FixOutcome["variants"]>): FixOutcome => {
         const { costUsd: _cost, tokens: _tokens, ...rest } = done;
         return { ...rest, ...(tokensKnown ? { tokens: totalTokens } : {}), ...(gate.known ? { costUsd: gate.spent } : {}), variants: details };

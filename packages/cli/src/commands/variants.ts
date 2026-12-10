@@ -104,7 +104,7 @@ export interface VariantDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "
   settle?(parent: VariantParent): Promise<{ settled: number; merged: boolean }>;
 }
 
-export interface VariantRunOptions { model?: string; timeout: string; budget: string }
+export interface VariantRunOptions { model?: string; timeout: string; budget: string; signal?: AbortSignal }
 
 export interface HuntResult {
   threadId?: string; costUsd?: number; tokens?: number; created: string[]; skipped: number; /** What the code-computed checklist held and how the thread disposed of it. */ checklist?: ChecklistReport; rootCause?: RootCause; rootCauseSource?: "stored" | "derived"; error?: string;
@@ -122,16 +122,24 @@ export interface RescanResult { threadId?: string; costUsd?: number; tokens?: nu
 interface PromptThread { id: string; reply?: string; error?: string; costUsd?: number; tokens?: number; failed: boolean }
 
 async function runPromptThread(client: ConsoleClient, deps: Pick<ScanDeps, "sleep" | "err">, folder: string, title: string, prompt: string, options: VariantRunOptions): Promise<PromptThread> {
+  options.signal?.throwIfAborted();
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: title.slice(0, 120), costCeilingUsd: Number(options.budget) })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+  if (options.signal?.aborted) {
+    await client.request("POST", `${path}/delete`, {}).catch(() => undefined);
+    return { id, costUsd: 0, tokens: 0, failed: true, error: "the thread was cancelled" };
+  }
   await client.request("POST", `${path}/messages`, { text: prompt });
-  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000);
+  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" && Number.isFinite(done.usage.inputTokens + done.usage.outputTokens) && done.usage.inputTokens >= 0 && done.usage.outputTokens >= 0 ? done.usage.inputTokens + done.usage.outputTokens : undefined;
-  return { id, ...(tokens !== undefined ? { tokens } : {}), ...(done.reply ? { reply: done.reply } : {}), ...(done.error || timedOut ? { error: done.error ?? "the thread timed out" } : {}), ...(costUsd !== undefined ? { costUsd } : {}), failed: done.failed || timedOut };
+  const cancelled = interrupted || options.signal?.aborted;
+  const failed = done.failed || timedOut || cancelled === true;
+  const error = cancelled ? "the thread was cancelled" : done.error ?? (timedOut ? "the thread timed out" : undefined);
+  return { id, ...(tokens !== undefined ? { tokens } : {}), ...(!failed && done.reply ? { reply: done.reply } : {}), ...(error ? { error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), failed };
 }
 
 const overlaps = (a: { path?: string; startLine?: number; endLine?: number }, b: { path?: string; startLine?: number; endLine?: number }): boolean =>
@@ -159,6 +167,7 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
       // The whole hunt stays inside one allowance: a fifth of it for this thread, the rest is split over the batches below.
       const derive = await runPromptThread(client, deps, folder, `Root cause: ${parent.title}`, variantRootCausePrompt(seed), { ...options, budget: String(Number(options.budget) * DERIVE_SHARE) });
       add(derive);
+      if (options.signal?.aborted) return failure(derive.error ?? "the thread was cancelled");
       seedCause = parseRootCauseReply(derive.reply);
       if (seedCause) deps.store.saveRootCause(parent, seedCause);
     }

@@ -267,12 +267,15 @@ describe("rescan of variants after a fix", () => {
     });
   });
 
-  it("leaves a variant as it was when the thread does not answer for it", async () => {
+  it.each(["no answer", "failed with a partial answer"])("preserves variant state on %s", async mode => {
     const model = modelClient();
     await runVerify([parentId], verifyOptions(), verifyDeps(model));
     const silent = { ...model, client: { request: async (method: string, path: string, body?: unknown) => {
       const result = await model.client.request(method, path, body as never) as { snapshot?: { messages: unknown[] } };
-      return method === "GET" ? { snapshot: { ...result.snapshot, messages: [{ role: "assistant", content: [{ type: "text", text: "Could not tell." }] }] } } : result;
+      if (method !== "GET") return result;
+      return mode === "no answer"
+        ? { snapshot: { ...result.snapshot, messages: [{ role: "assistant", content: [{ type: "text", text: "Could not tell." }] }] } }
+        : { snapshot: { ...result.snapshot, lastOutcome: { error: "Provider interrupted the response." } } };
     } } };
     const report = await runVariants(parentId, variantsOptions({ rescan: true }), variantDeps(silent as never));
     expect(report.rescan!.items.every(i => i.state === "unchecked")).toBe(true);
