@@ -2,13 +2,22 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runBashWithWallclock } from "./exec-helpers.js";
+import { defaultBashFile, runBashWithWallclock } from "./exec-helpers.js";
 
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const pids: number[] = [];
 afterEach(() => { for (const pid of pids.splice(0)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } });
 
-describe("bash background processes", () => {
+it("selects absolute Git Bash paths and skips the Windows System32 launcher", () => {
+  const gitBash = String.raw`C:\Program Files\Git\bin\bash.exe`;
+  const customBash = String.raw`D:\Tools\Git\bin\bash.exe`;
+  const env = { ProgramFiles: String.raw`C:\Program Files`, PATH: String.raw`relative;C:\Windows\System32\;D:\Tools\Git\bin` };
+  expect(defaultBashFile("win32", env, path => path === gitBash || path === customBash)).toBe(gitBash);
+  expect(defaultBashFile("win32", env, path => path === customBash)).toBe(customBash);
+  expect(() => defaultBashFile("win32", env, path => /relative|System32/i.test(path))).toThrow("Git Bash is unavailable");
+});
+
+describe.skipIf(process.platform === "win32")("bash background processes", () => {
   it("returns at once for a nohup, redirected process that then survives the call and can be killed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "0-bg-"));
     const log = join(dir, "x.log");

@@ -1,6 +1,8 @@
 // Subprocess execution helpers: bash wallclock ceiling, install hints and edit-card metadata.
 // Extracted verbatim from ../tools.ts; the public API is re-exported there.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { win32 } from "node:path";
 import type { ToolResultMeta } from "../types.js";
 import { BASH_TIMEOUT_MS, resolveLimit } from "../../shared/limits.js";
 import { trackExecutionResourceSpawn } from "../../shared/execution-resource-registry.js";
@@ -51,6 +53,21 @@ const redactOutcome = (o: BashOutcome, secrets: readonly string[] | undefined): 
   return o.kind === "exit" ? { ...o, combined: redactSecrets(o.combined, secrets) } : o.kind === "timeout" ? { ...o, partial: redactSecrets(o.partial, secrets) } : { ...o, message: redactSecrets(o.message, secrets) };
 };
 
+/** Resolve Git Bash from an absolute operator installation or PATH entry. */
+export function defaultBashFile(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string {
+  if (platform !== "win32") return "/bin/bash";
+  const localAbsolute = (value: string) => /^[A-Za-z]:[\\/]/.test(value);
+  const roots = [env["ProgramFiles"], env["ProgramW6432"], env["ProgramFiles(x86)"]]
+    .filter((value): value is string => Boolean(value && localAbsolute(value)));
+  const fromGit = roots.flatMap(root => [win32.join(root, "Git", "bin", "bash.exe"), win32.join(root, "Git", "usr", "bin", "bash.exe")]);
+  const fromPath = (env["PATH"] ?? env["Path"] ?? "").split(win32.delimiter).map(dir => win32.normalize(dir))
+    .filter(dir => localAbsolute(dir) && !/[\\/]system32[\\/]?$/i.test(dir))
+    .map(dir => win32.join(dir, "bash.exe"));
+  const bash = [...fromGit, ...fromPath].find(exists);
+  if (!bash) throw new Error("Git Bash is unavailable. Install Git for Windows or add its absolute bin folder to PATH.");
+  return bash;
+}
+
 /**
  * Run a shell command with a hard wallclock ceiling. The child is its own
  * process group leader (`detached: true`); on timeout we signal the entire
@@ -69,11 +86,12 @@ export async function runBashWithWallclock(
   return new Promise((resolvePromise) => {
     let child;
     try {
-      child = trackExecutionResourceSpawn(() => spawn(opts.spawn?.file ?? "/bin/bash", opts.spawn ? [...opts.spawn.args] : ["-c", command], {
+      child = trackExecutionResourceSpawn(() => spawn(opts.spawn?.file ?? defaultBashFile(), opts.spawn ? [...opts.spawn.args] : ["-c", command], {
         env: opts.env,
         cwd: opts.cwd,
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
+        windowsHide: true,
       }), true);
     } catch (err) {
       resolvePromise({
@@ -112,6 +130,20 @@ export async function runBashWithWallclock(
     const killGroup = (signal: NodeJS.Signals) => {
       const pid = child.pid;
       if (typeof pid !== "number") return;
+      // Windows has no process groups to signal: taskkill /T ends the shell and every descendant.
+      if (process.platform === "win32") {
+        const root = process.env.SYSTEMROOT;
+        if (root && /^[A-Za-z]:[\\/]/.test(root)) {
+          try {
+            const killed = spawnSync(win32.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], {
+              stdio: "ignore", windowsHide: true, timeout: 5_000,
+            });
+            if (killed.status === 0) return;
+          } catch { /* Fall through to the direct child handle. */ }
+        }
+        try { child.kill(signal); } catch { /* already gone */ }
+        return;
+      }
       // Negative pid targets the process group (because we spawned detached).
       try {
         process.kill(-pid, signal);
