@@ -360,7 +360,7 @@ export async function tryPiSourceReview(input: {
       ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
     } : undefined;
     if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
-    const summary = !dispatched && result.error ? result.error : prDiff && !result.error && !stopped
+    const summary = !dispatched && result.error ? result.error : prDiff && complete && !result.timedOut && !result.budgetExhausted
       ? `${findings.length === 0 ? "No security findings" : "Security review complete"} ${partialPr ? "in the selected PR files for" : "for"} head ${source.head} against base ${source.base}.`
       : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? `files in the ${snapshotDigest ? "directory" : "worktree"} snapshot` : "committed source files"}.`;
     const outcome: ScanOutcome = {

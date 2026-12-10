@@ -335,7 +335,7 @@ export function isPartial(outcome: ScanOutcome): boolean {
     || outcome.emptyPrSelection === true
     || (outcome.sourceReview?.partialPr === true && (outcome.sourceReview.files === 0 || outcome.allowPartial === true))
     || (outcome.coverage !== undefined && !outcome.coverage.complete)
-    || (outcome.sourceReview?.runner === "pi" && (outcome.passes?.failed ?? 0) > 0);
+    || (outcome.sourceReview?.runner === "pi" && (outcome.sourceReview.reviewed < outcome.sourceReview.files || (outcome.passes?.failed ?? 0) > 0));
 }
 
 /** The `status` of the JSON report. With --allow-partial every early stop is "partial"; the reason stays in `coverage` and the summary. */
