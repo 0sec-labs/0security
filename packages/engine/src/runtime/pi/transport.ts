@@ -45,7 +45,7 @@ export function relayRoute(provider: ApiProvider, wire: WireApi, model: string, 
   return {
     zeroProvider: provider, piProvider: api === "anthropic-messages" ? "anthropic" : api === "google-generative-ai" ? "google" : "openai-compat",
     api, baseUrl: api === "anthropic-messages" ? rawBaseUrl.replace(/\/v1\/?$/, "").replace(/\/$/, "") : rawBaseUrl, apiKey: "", model,
-    label: providerLabel.call({ provider }), rawBaseUrl, connWireApi: wire,
+    label: providerLabel(provider), rawBaseUrl, connWireApi: wire,
     auth: { kind: "grant", transport, ...(proxy ? { proxy: { url: proxy.url, model: proxy.model } } : {}) },
   };
 }

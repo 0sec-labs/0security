@@ -149,15 +149,15 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   }
   if (provider === "kimi" || provider === "z-ai") {
     // Anthropic-compatible; the base may or may not carry /v1 (the Kimi default does). The JSON adapter sends to the legacy URL.
-    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "qwen") {
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "opencode") {
     // The wire follows the model family (as legacy recomputes it on every model change), not the detected connection.
     const wire = opencodeWireApiForModel(model);
-    const label = providerLabel.call({ provider });
+    const label = providerLabel(provider);
     if (wire === "anthropic_messages") return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label };
     if (wire === "google_generate_content") return { zeroProvider: provider, piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
     return { zeroProvider: provider, piProvider: "openai-compat", api: wire === "responses" ? "openai-responses" : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
@@ -165,16 +165,16 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   if (provider === "chatgpt-codex") {
     // Fixed backend endpoint; the SDK base only has to be well-formed because the wire adapter sends to CODEX_API_ENDPOINT.
     if (!conn.auth || conn.auth.kind !== "codex") throw new PiRouteError("ChatGPT Codex requires a captured OAuth credential");
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: CODEX_API_ENDPOINT.replace(/\/responses$/, ""), apiKey: "", model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: CODEX_API_ENDPOINT.replace(/\/responses$/, ""), apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "chatgpt-plan") {
     if (!conn.auth || conn.auth.kind !== "plan") throw new PiRouteError("ChatGPT plan requires a verified connection");
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "azure") {
     // Same per-model upgrade PiAiRuntime applies: this deployment rejects function tools + reasoning on /chat/completions.
     const api: PiApi = conn.wireApi === "responses" || (conn.wireApi === "chat_completions" && model.toLowerCase() === "gpt-5.6-sol") ? "openai-responses" : "openai-completions";
-    return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "anthropic") {
     return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: LABELS.anthropic! };

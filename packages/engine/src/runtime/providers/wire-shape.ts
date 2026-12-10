@@ -1,6 +1,5 @@
 import { VERSION } from "../../shared/index.js";
 import { features } from "../../config/features.js";
-import { type NativeMessage, type NativeContentBlock } from "../types.js";
 import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
 
 /** Plain-data input for the wire-shaping helpers: the fields they read, never the runtime. */
@@ -186,76 +185,4 @@ export function anthropicThinkingField(source: WireSource): Record<string, unkno
 
   if (budget <= 0) return {};
   return { thinking: { type: "enabled", budget_tokens: budget } };
-}
-
-/** Convert the unified transcript into Gemini generateContent contents. */
-export function googleContents(source: WireSource, messages: NativeMessage[]): Array<Record<string, unknown>> {
-  const toolNames = new Map<string, string>();
-  const upstreamCallIds = new Map<string, string>();
-  const contents: Array<Record<string, unknown>> = [];
-
-  for (const message of messages) {
-    const parts: Array<Record<string, unknown>> = [];
-    const rawParts =
-      message.role === "assistant" &&
-      message.providerRaw?.provider === source.provider &&
-      message.providerRaw.model === source.model &&
-      message.providerRaw.wireApi === source.wireApi &&
-      Array.isArray(message.providerRaw.output)
-        ? message.providerRaw.output as Array<Record<string, unknown>>
-        : undefined;
-
-    if (rawParts) {
-      const toolUses = message.content.filter(
-        (block): block is Extract<NativeContentBlock, { type: "tool_use" }> =>
-          block.type === "tool_use",
-      );
-      let toolUseIndex = 0;
-      for (const part of rawParts) {
-        const call =
-          part.functionCall && typeof part.functionCall === "object"
-            ? part.functionCall as Record<string, unknown>
-            : undefined;
-        const toolUse = call ? toolUses[toolUseIndex++] : undefined;
-        const name = typeof call?.name === "string" ? call.name : toolUse?.name;
-        if (toolUse && name) {
-          toolNames.set(toolUse.id, name);
-          if (typeof call?.id === "string") upstreamCallIds.set(toolUse.id, call.id);
-        }
-        parts.push(part);
-      }
-    } else {
-      for (const block of message.content) {
-        if (block.type === "text") {
-          parts.push({ text: block.text });
-        } else if (block.type === "image") {
-          parts.push({ inlineData: { mimeType: block.mediaType, data: block.data } });
-        } else if (block.type === "tool_use") {
-          toolNames.set(block.id, block.name);
-          upstreamCallIds.set(block.id, block.id);
-          parts.push({ functionCall: { id: block.id, name: block.name, args: block.input } });
-        } else if (block.type === "tool_result") {
-          const name = toolNames.get(block.tool_use_id);
-          if (!name) {
-            throw new Error(`Google tool result ${block.tool_use_id} has no matching tool call`);
-          }
-          const upstreamId = upstreamCallIds.get(block.tool_use_id);
-          parts.push({
-            functionResponse: {
-              ...(upstreamId ? { id: upstreamId } : {}),
-              name,
-              response: {
-                name,
-                content: block.is_error ? `Error: ${block.content}` : block.content,
-              },
-            },
-          });
-        }
-      }
-    }
-    if (parts.length > 0) {
-      contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
-    }
-  }
-  return contents;
 }

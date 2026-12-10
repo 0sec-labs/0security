@@ -65,7 +65,7 @@ import { AUTH_ROUTE_PROVIDERS, providerAuthHeaders, planAuthRoute, usesAzureEntr
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
 import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
-import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../providers/diagnostics.js";
+import { getProviderConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
@@ -250,7 +250,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     // A relay holds no credential of its own; the host injects it, so there is nothing to validate locally.
     if (this.route && this.relay) return { valid: true, provider: this.route.zeroProvider as ApiProvider, providerLabel: this.route.label };
     if (this.route && AUTH_ROUTE_PROVIDERS.includes(this.route.zeroProvider)) {
-      // Azure's configuration checks and the OAuth routes' keyless validity are the legacy rules, verbatim.
+      // OAuth routes and Azure Entra can be configured without a provider API key.
       const provider = this.route.zeroProvider as ApiProvider;
       if (usesAzureEntra(this.route, this.env)) {
         try {
@@ -260,9 +260,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
             fatalError: error instanceof Error ? error.message : String(error) };
         }
       }
-      return legacyConfigurationDiagnostics.call({
+      return getProviderConfigurationDiagnostics({
         apiKey: this.route.apiKey || (this.route.auth ? "oauth" : ""), provider, providerLabel: this.route.label,
-        noKeyError, env: this.env, azureConfig: parseCodexAzureConfig(this.env), config: this.config,
+        env: this.env, azureConfig: parseCodexAzureConfig(this.env), config: this.config,
       });
     }
     if (this.fixedModel || (this.route && this.route.apiKey.length > 0)) {

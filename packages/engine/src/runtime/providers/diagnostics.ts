@@ -1,22 +1,20 @@
-import { diag } from "../../diagnostics/channel.js";
-import { type NativeRuntimeResult, type RuntimeConfig } from "../types.js";
+import { type RuntimeConfig } from "../types.js";
 import { type ApiProvider, type parseCodexAzureConfig } from "./provider-config.js";
 import { type ApiRuntimeDiagnostics } from "./provider-detect.js";
 
 /** Plain-data input for the diagnostics helpers: the fields they read, never the runtime. */
-export interface DiagnosticsView {
+interface ProviderDiagnosticsInput {
   apiKey: string;
   provider: ApiProvider;
   providerLabel: string;
-  noKeyError: () => string;
   env: Readonly<NodeJS.ProcessEnv>;
   azureConfig: ReturnType<typeof parseCodexAzureConfig>;
   config: RuntimeConfig;
 }
 
 /** Friendly provider name for error messages. */
-export function providerLabel(this: { provider: ApiProvider }): string {
-  switch (this.provider) {
+export function providerLabel(provider: ApiProvider): string {
+  switch (provider) {
     case "openrouter": return "OpenRouter";
     case "anthropic": return "Anthropic";
     case "openai": return "OpenAI";
@@ -55,65 +53,38 @@ export function noKeyError(): string {
   );
 }
 
-/**
- * Per-turn prompt-cache accounting line, so a run can be shown to actually
- * be hitting cache rather than assumed to be. Off unless
- * `ZERO_DEBUG_PROMPT_CACHE` is set — this fires once per agent turn, and an
- * unconditional line would interleave with the TUI on every scan.
- *
- * The same numbers reach the cloud without this flag: `cachedInputTokens`
- * flows into `ScanCostLedger` and the `scan_completed` cost breakdown, which
- * is the durable, queryable proof. This is the local fast path.
- */
-export function logCacheUsage(this: DiagnosticsView, usage: NativeRuntimeResult["usage"]): void {
-  if (!usage || !process.env["ZERO_DEBUG_PROMPT_CACHE"]) return;
-  const read = usage.cachedInputTokens ?? 0;
-  const write = usage.cacheWriteTokens ?? 0;
-  const hitRate = usage.inputTokens > 0
-    ? Math.round((read / usage.inputTokens) * 100)
-    : 0;
-  diag.info("prompt_cache_usage", `prompt-cache ${this.providerLabel}`, {
-    provider: this.providerLabel,
-    read,
-    write,
-    uncached: usage.inputTokens - read - write,
-    total_in: usage.inputTokens,
-    hit_pct: hitRate,
-  });
-}
-
-export function getConfigurationDiagnostics(this: DiagnosticsView): ApiRuntimeDiagnostics {
+export function getProviderConfigurationDiagnostics(input: ProviderDiagnosticsInput): ApiRuntimeDiagnostics {
   // chatgpt-codex's "key" is an OAuth refresh token in env, not
   // a Platform API key field — skip the missing-key guard for it
   // and let the refresh attempt surface real errors at request time.
-  if (!this.apiKey && this.provider !== "chatgpt-codex" && this.provider !== "chatgpt-plan") {
+  if (!input.apiKey && input.provider !== "chatgpt-codex" && input.provider !== "chatgpt-plan") {
     return {
       valid: false,
-      provider: this.provider,
-      providerLabel: this.providerLabel,
+      provider: input.provider,
+      providerLabel: input.providerLabel,
       reason: "missing_key",
-      fatalError: this.noKeyError(),
+      fatalError: noKeyError(),
     };
   }
 
-  if (this.provider !== "azure") {
+  if (input.provider !== "azure") {
     return {
       valid: true,
-      provider: this.provider,
-      providerLabel: this.providerLabel,
+      provider: input.provider,
+      providerLabel: input.providerLabel,
     };
   }
 
   const hasConfiguredBaseUrl = !!(
-    this.env.AZURE_OPENAI_BASE_URL ||
-    this.env.OPENAI_BASE_URL ||
-    this.azureConfig.baseUrl
+    input.env.AZURE_OPENAI_BASE_URL ||
+    input.env.OPENAI_BASE_URL ||
+    input.azureConfig.baseUrl
   );
   const hasConfiguredModel = !!(
-    this.config.model ||
-    this.env["ZERO_MODEL"] ||
-    this.env.AZURE_OPENAI_MODEL ||
-    this.azureConfig.model
+    input.config.model ||
+    input.env["ZERO_MODEL"] ||
+    input.env.AZURE_OPENAI_MODEL ||
+    input.azureConfig.model
   );
 
   const missing: string[] = [];
@@ -127,8 +98,8 @@ export function getConfigurationDiagnostics(this: DiagnosticsView): ApiRuntimeDi
   if (missing.length > 0) {
     return {
       valid: false,
-      provider: this.provider,
-      providerLabel: this.providerLabel,
+      provider: input.provider,
+      providerLabel: input.providerLabel,
       reason: "invalid_config",
       fatalError:
         "Azure OpenAI runtime is selected, but the configuration is incomplete.\n" +
@@ -139,7 +110,7 @@ export function getConfigurationDiagnostics(this: DiagnosticsView): ApiRuntimeDi
 
   return {
     valid: true,
-    provider: this.provider,
-    providerLabel: this.providerLabel,
+    provider: input.provider,
+    providerLabel: input.providerLabel,
   };
 }

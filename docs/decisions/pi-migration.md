@@ -956,3 +956,5 @@ The Linux ARM64 release executable built at `ecb99b72a` with Bun 1.3.14 and requ
 Provider URL, header, and thinking helpers now take explicit route data. The Pi adapters no longer create a compatibility object to supply a legacy client receiver. All 781 Pi and Entra tests and the engine build passed after the cleanup.
 
 Before that cleanup, current packaged macOS and Linux ARM64 binaries completed two live GPT-6 Luna PR passes over authenticated TLS using the engine's checkout and provider credential. The client recovered the same report after shutdown with zero new usage. The Linux executable then restarted offline without provider credentials and returned both completed receipts with the same pinned revisions and exact usage. Unauthenticated reads returned 401. The two receipts sum to 1,789 tokens and $0.0004177, matching the client report.
+
+The retired HTTP client's uncalled Gemini transcript serializer and prompt-cache logger are removed. Route labels and provider diagnostics now take explicit inputs. Pi still owns Gemini transcript rendering and provider usage accounting. All 781 Pi and Entra tests and the engine build passed.
