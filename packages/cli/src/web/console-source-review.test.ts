@@ -559,8 +559,9 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["canonical", "cancelled", "custom host", "unqualified model", "Azure Entra"] as const)("admits bounded Chat Completions only for the qualified route (%s)", async mode => {
-    const entra = mode === "Azure Entra";
+  it.each(["canonical", "cancelled", "custom host", "unqualified model", "Azure Entra", "Azure Entra without terminal marker"] as const)("admits bounded Chat Completions only for the qualified route (%s)", async mode => {
+    const entra = mode.startsWith("Azure Entra");
+    const terminated = mode !== "Azure Entra without terminal marker";
     const azureBase = "https://fixture.cognitiveservices.azure.com/openai/v1";
     const model = entra ? "DeepSeek-V4-Pro" : mode === "unqualified model" ? "gpt-4o" : "gpt-4o-mini";
     const runtime = createNativeApiRuntime({ type: "api", provider: entra ? "azure" : "openai", model, timeout: 5000,
@@ -594,13 +595,18 @@ describe("server-owned bounded source review preflight", () => {
       { ...header, choices: [], usage: { prompt_tokens: 31, completion_tokens: 18, total_tokens: 49 } },
     ];
     if (entra) fetch.mockResolvedValueOnce(Response.json({ access_token: "fixture-entra-token", expires_in: 3600 }));
-    fetch.mockResolvedValueOnce(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", {
+    fetch.mockResolvedValueOnce(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + (terminated ? "data: [DONE]\n\n" : ""), {
       headers: { "content-type": "text/event-stream" },
     }));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
     await managed.turn;
     const receipt = consoleSourceReviewStatus(host, managed, { version: 1 });
-    expect(receipt).toMatchObject({ state: "complete", opened: 1, usage: { inputTokens: 31, outputTokens: 18 } });
+    if (terminated) {
+      expect(receipt).toMatchObject({ state: "complete", opened: 1, usage: { inputTokens: 31, outputTokens: 18 } });
+    } else {
+      expect(receipt).toMatchObject({ state: "unresolved" });
+      expect(receipt).not.toHaveProperty("usage");
+    }
     expect(await startConsoleSourceReview(host, managed, request)).toEqual(receipt);
     expect(fetch).toHaveBeenCalledTimes(entra ? 2 : 1);
     const [url, init] = fetch.mock.calls.at(-1)!;
