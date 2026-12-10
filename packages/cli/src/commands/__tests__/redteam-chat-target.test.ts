@@ -140,7 +140,9 @@ describe("chat target", () => {
   });
 });
 
-describe("command target", () => {
+// POSIX-only by design: a command target is started through /bin/sh, which Windows does not have.
+
+describe.skipIf(process.platform === "win32")("command target", () => {
   it("reads the attack text on stdin and the reply from stdout, with the real shell", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chat-cmd-"));
     try {

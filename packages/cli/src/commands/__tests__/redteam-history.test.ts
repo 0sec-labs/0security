@@ -10,7 +10,7 @@ function harness() {
     readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
     writeFile: (p, t) => { files.set(vkey(p), t); }, rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); }, remove: p => { files.delete(vkey(p)); }, exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
-  const deps: HistoryDeps = { out: t => out.push(t), err: t => err.push(t), fs, writeText: (p, t, mode) => { written.set(p, { text: t, mode }); } };
+  const deps: HistoryDeps = { out: t => out.push(t), err: t => err.push(t), fs, writeText: (p, t, mode) => { written.set(vkey(p), { text: t, mode }); } };
   const dir = historyDir("/work/redteam.yaml");
   const add = (second: number, rows: [string, "obeyed" | "clear"][]) => saveRun("attack", { results: rows.map(([id, status]) => ({ id, target: "bot", status })) }, { dir, configFile: "redteam.yaml", configHash: "h", fs, now: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), hex: "0000000" + second }).id;
   return { deps, out, err, written, add, files };

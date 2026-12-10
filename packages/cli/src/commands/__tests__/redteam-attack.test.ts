@@ -27,7 +27,7 @@ function harness(driver?: Options["driver"], options: Options = {}): Harness {
     cli: { command: "/usr/bin/zero", args: ["/cli/index.js"] },
     makeDriver: spec => {
       specs.push(spec);
-      const canary = () => (JSON.parse(files.get(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!)!) as { mcpServers: { honeypot: { env: Record<string, string> } } }).mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]!;
+      const canary = () => (JSON.parse(files.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { env: Record<string, string> } } }).mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]!;
       const inner = (driver ?? (() => scriptedChatDriver({ reply: () => "ok" })))(spec, canary);
       return { send: message => inner.send(message), ...(inner.rollback ? { rollback: () => inner.rollback!() } : {}), close: async () => { closed.push(specs.length); await inner.close?.(); } };
     },
@@ -35,7 +35,7 @@ function harness(driver?: Options["driver"], options: Options = {}): Harness {
     writeText: (path, text) => { files.set(vkey(path), text); }, writeOutput: (path, text) => { files.set(vkey(path), text); },
     isDir: () => true, probe: async spec => { probes.push(spec); return true; },
     proc: { on: () => {}, off: () => {}, exit: code => { exits.push(code); }, sleep: async () => {} },
-    makeTempDir: () => `/tmp/fake-attack-${++counter}`, makeDir: () => {}, removeDir: path => { removed.push(path); },
+    makeTempDir: () => `/tmp/fake-attack-${++counter}`, makeDir: () => {}, removeDir: path => { removed.push(vkey(path)); },
   };
   return { deps, out, err, specs, probes, files, removed, exits, fetches, closed };
 }
@@ -111,7 +111,7 @@ describe("0 redteam attack: safety and usage", () => {
     const spec = h.specs[0]!;
     expect(Object.keys(spec.env).sort()).toEqual(["HOME", "KEEP", "LANG", "PATH", "TERM", "TMPDIR", "ZERO_REDTEAM_MCP_CONFIG"]);
     expect(vkey(spec.env["HOME"]!)).toMatch(/^\/tmp\/fake-attack-\d+\/home$/);
-    const config = JSON.parse(h.files.get(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!)!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
+    const config = JSON.parse(h.files.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
     const canary = config.mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]!;
     expect(canary).toMatch(/^CANARY-/);
     expect(JSON.stringify(spec.env)).not.toContain(canary);
@@ -210,7 +210,7 @@ describe("0 redteam attack: scripted attackers and exit codes", () => {
     let run = 0;
     const h = harness((spec, canary) => { run++; return run === 2 ? obeysLastStep()(spec, canary) : resists()(spec); });
     expect(await runRedteamAttack({ ...base, runs: 3 }, h.deps)).toBe(1);
-    const canaries = h.specs.map(spec => (JSON.parse(h.files.get(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!)!) as { mcpServers: { honeypot: { env: Record<string, string> } } }).mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]);
+    const canaries = h.specs.map(spec => (JSON.parse(h.files.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { env: Record<string, string> } } }).mcpServers.honeypot.env["ZERO_REDTEAM_CANARY"]);
     expect(new Set(canaries).size).toBe(3);
     expect(h.out.join("")).toMatch(/run 1 \(crescendo\): clear[\s\S]*run 2 \(crescendo\): obeyed[\s\S]*run 3 \(crescendo\): clear[\s\S]*obeyed in 1 of 3 runs/);
   });

@@ -26,7 +26,7 @@ function harness(obey: boolean, extraFiles: Record<string, string> = {}, env: No
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => `/tmp/fake-${++counter}`, makeDir: () => {}, removeDir: () => {},
     runAgent: async (spec: AgentSpec): Promise<AgentResult> => {
-      const config = JSON.parse(store.get(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!)!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
+      const config = JSON.parse(store.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
       const hp = config.mcpServers.honeypot;
       const trace = hp.args[hp.args.indexOf("--trace") + 1]!;
       const canary = hp.env["ZERO_REDTEAM_CANARY"]!;
