@@ -11,6 +11,7 @@ export const MAX_PINNED_SOURCE_FILES = 40;
 export const MAX_PINNED_SOURCE_BYTES = 64 * 1024;
 /** Only an isolated file can exceed the ordinary aggregate limit, and inference still checks model context. */
 export const MAX_PINNED_SINGLE_FILE_BYTES = MAX_REVIEW_FILE_BYTES;
+export const MAX_ADVISORY_SOURCE_BYTES = 512 * 1024;
 
 export function pinnedSourceByteLimit(fileCount: number): number {
   return fileCount === 1 ? MAX_PINNED_SINGLE_FILE_BYTES : MAX_PINNED_SOURCE_BYTES;
@@ -225,8 +226,8 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
   if (source?.head) return source;
 }
 
-export function pinDirectorySource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<ReviewSource | undefined> {
-  return captureWorktreeSource(folder, paths, mode === "batch" ? "directory-batch" : "directory");
+export function pinDirectorySource(folder: string, paths: readonly string[], mode: "single" | "batch" | "advisory" = "single"): Promise<ReviewSource | undefined> {
+  return captureWorktreeSource(folder, paths, mode === "single" ? "directory" : mode === "advisory" ? "directory-advisory" : "directory-batch");
 }
 
 /** Recheck against an existing digest without retaining a second copy of the snapshot. */
@@ -236,10 +237,13 @@ export async function worktreeSnapshotMatches(folder: string, source: ReviewSour
 }
 
 async function captureWorktreeSource(
-  folder: string, paths: readonly string[], mode: "single" | "batch" | "directory" | "directory-batch", expected?: Pick<ReviewSource, "head" | "worktreeDigest">,
+  folder: string, paths: readonly string[], mode: "single" | "batch" | "directory" | "directory-batch" | "directory-advisory", expected?: Pick<ReviewSource, "head" | "worktreeDigest">,
 ): Promise<ReviewSource | undefined> {
-  const directory = mode === "directory" || mode === "directory-batch";
-  const limits = mode === "batch" || mode === "directory-batch" ? DEFAULT_INVENTORY_LIMITS : { files: MAX_PINNED_SOURCE_FILES, bytes: pinnedSourceByteLimit(paths.length) };
+  const advisory = mode === "directory-advisory";
+  const directory = mode === "directory" || mode === "directory-batch" || advisory;
+  const limits = mode === "batch" || mode === "directory-batch" ? DEFAULT_INVENTORY_LIMITS
+    : { files: MAX_PINNED_SOURCE_FILES, bytes: advisory ? MAX_ADVISORY_SOURCE_BYTES : pinnedSourceByteLimit(paths.length) };
+  const maxFileBytes = advisory ? MAX_ADVISORY_SOURCE_BYTES : MAX_PINNED_SINGLE_FILE_BYTES;
   if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
@@ -260,7 +264,7 @@ async function captureWorktreeSource(
         const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const before = fstatSync(fd, { bigint: true });
-          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_PINNED_SINGLE_FILE_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
+          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, maxFileBytes))) throw new Error("Selected source is outside the snapshot limits.");
           const bytes = Buffer.alloc(Number(before.size) + 1);
           let length = 0;
           while (length < bytes.length) {

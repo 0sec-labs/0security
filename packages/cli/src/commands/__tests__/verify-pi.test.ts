@@ -226,20 +226,21 @@ it.each([
   }
 });
 
-it("drops a directory verdict when its source changes during inference", async () => {
+it.each([false, true])("drops a directory verdict when its source changes during inference (excerpt %s)", async excerpt => {
   const folder = mkdtempSync(join(tmpdir(), "verify-directory-"));
   const path = join(folder, "settings.ts");
   try {
-    writeFileSync(path, "export const retentionDays = 20;\n");
+    const padding = excerpt ? "// start of source\n" + "// fixture padding outside the retained verification excerpt\n".repeat(3999) : "";
+    writeFileSync(path, padding + "export const retentionDays = 20;\n");
     const executeNative = vi.fn(async () => {
-      writeFileSync(path, "export const retentionDays = 30;\n");
+      writeFileSync(path, excerpt ? padding.replace("start of source", "unrelated edit") + "export const retentionDays = 20;\n" : "export const retentionDays = 30;\n");
       return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
     });
     const runtime = () => ({ resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini", resolvedProvider: () => "openai",
       connectionIdentity: () => "test", outputTokenLimit: 2048, isAvailable: async () => true, executeNative });
     modelEnabled.mockReturnValue(true);
     const result = await verifyOnPi({ folder, allowDirectorySnapshot: true, model: "gpt-4o-mini", budget: 0.1,
-      timeoutMs: 10_000, findings: [{ id: "one", path, title: "Retention", description: "Check policy", category: "privacy", startLine: 1 }],
+      timeoutMs: 10_000, findings: [{ id: "one", path, title: "Retention", description: "Check policy", category: "privacy", startLine: excerpt ? 4001 : 1 }],
     }, runtime as never);
     expect(executeNative).toHaveBeenCalledOnce();
     expect(result).toMatchObject({ error: expect.stringContaining("current pinned source"), tokens: 110 });
@@ -249,11 +250,11 @@ it("drops a directory verdict when its source changes during inference", async (
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source", "sole deployment configuration"])(
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "directory excerpt", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source", "sole deployment configuration"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
-  const excerpt = kind === "excerpt";
+  const excerpt = kind === "excerpt" || kind === "directory excerpt";
   const apache = kind === "apache" || kind === "sole deployment configuration";
-  const directory = kind === "directory";
+  const directory = kind === "directory" || kind === "directory excerpt";
   const subdirectory = kind === "subdirectory";
   const historicalSarif = kind === "historical SARIF";
   const githubCitation = kind === "GitHub code scanning citation";
@@ -271,7 +272,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
     const path = excerpt ? "déploy config.ts" : apache ? "httpd.conf" : "settings.ts";
     const line = excerpt ? 4001 : 1;
     const citation = excerpt ? "`" + path + ":" + line + "`" : path + ":1";
-    const padding = excerpt ? "// OMITTED_FIXTURE_PADDING\n" + "// fixture padding\n".repeat(3999) : "";
+    const padding = excerpt ? "// OMITTED_FIXTURE_PADDING\n" + (directory ? "// fixture padding outside the retained verification excerpt\n" : "// fixture padding\n").repeat(3999) : "";
     const setting = apache ? "Options -Indexes" : "export const retentionDays = 20;";
     writeFileSync(join(repo, path), padding + setting + "\n");
     if (!directory) {

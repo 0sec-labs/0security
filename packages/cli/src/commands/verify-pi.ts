@@ -5,7 +5,7 @@ import { createNativeApiRuntime, isGitHubWorkflowPath, isIaCYamlPath, isReviewab
 import { blockJson, verifyPrompt, type VerifyPromptFinding } from "@0/engine/shared";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
 import { readWorkbenchCommittedText, workbenchSourceRevision } from "../workbench-pinned-source.js";
-import { pinDirectorySource } from "../scan-pinned-source.js";
+import { MAX_ADVISORY_SOURCE_BYTES, pinDirectorySource } from "../scan-pinned-source.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
 import { isDeploymentConfig, isJavaBuildFile, isPiReviewSourceFile } from "./review-source-paths.js";
 
@@ -14,7 +14,6 @@ const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const SOURCE_LIMIT = 64_000;
 const MAX_APPLY_SOURCE_BYTES = 200 * 1024;
 const MAX_APPLY_FILES = 40;
-const ADVISORY_BLOB_LIMIT = 512 * 1024;
 const EXCERPT_PADDING = 12;
 type SourceRange = readonly [start: number, end: number];
 export const PI_VERIFICATION_OUTPUT_LIMIT = 2048;
@@ -41,7 +40,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const env = workspaceGitEnv();
   const gitArgs = (args: string[]) => ["--no-optional-locks", "-C", folder, "-c", "core.fsmonitor=false", ...args];
   const git = (args: string[]) => exec("git", gitArgs(args), {
-    env, signal, maxBuffer: (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT) + 1, encoding: "buffer",
+    env, signal, maxBuffer: (apply ? MAX_APPLY_SOURCE_BYTES : MAX_ADVISORY_SOURCE_BYTES) + 1, encoding: "buffer",
   }).then(result => result.stdout);
   const headBefore = async () => (await git(["rev-parse", "--verify", "HEAD^{commit}"])).toString("ascii").trim();
   // A worktree refresh can run a configured external clean or process filter.
@@ -85,7 +84,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     const [, oid, size, path] = match;
     const bytes = Number(size);
     total += bytes;
-    if (!COMMIT.test(oid!) || (!fullTree && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? MAX_APPLY_SOURCE_BYTES : ADVISORY_BLOB_LIMIT)) return undefined;
+    if (!COMMIT.test(oid!) || (!fullTree && !authorized.has(path!)) || blobs.has(path!) || !Number.isSafeInteger(bytes) || total > (apply ? MAX_APPLY_SOURCE_BYTES : MAX_ADVISORY_SOURCE_BYTES)) return undefined;
     blobs.set(path!, { oid: oid!, bytes });
     if (discoverSource && blobs.size > 1) return undefined;
   }
@@ -168,12 +167,12 @@ async function createDirectoryVerificationSnapshot(
   };
   if (!await isPlainDirectory()) return;
   const paths = [...new Set(claims.map(claim => claim.path!))];
-  const captured = await pinDirectorySource(folder, paths);
+  const captured = await pinDirectorySource(folder, paths, "advisory");
   if (!captured?.worktreeDigest || signal.aborted) return;
   const evidence = encodeVerificationSource(new Map(captured.files.map(file => [file.path, file.content])), claims, false);
   if (!evidence) return;
   return { ...evidence, sourceDigest: captured.worktreeDigest, applyCurrent: undefined, async isCurrent() {
-    return await isPlainDirectory() && (await pinDirectorySource(folder, paths))?.worktreeDigest === captured.worktreeDigest;
+    return await isPlainDirectory() && (await pinDirectorySource(folder, paths, "advisory"))?.worktreeDigest === captured.worktreeDigest;
   } };
 }
 
@@ -182,7 +181,7 @@ function createWorkbenchVerificationSnapshot(
 ): VerificationSnapshot | undefined {
   if (signal.aborted) return;
   const paths = [...new Set(claims.map(claim => claim.path!))];
-  const read = () => readWorkbenchCommittedText(folder, revision, paths, ADVISORY_BLOB_LIMIT);
+  const read = () => readWorkbenchCommittedText(folder, revision, paths, MAX_ADVISORY_SOURCE_BYTES);
   try {
     const files = read();
     const evidence = encodeVerificationSource(files, claims, false);
