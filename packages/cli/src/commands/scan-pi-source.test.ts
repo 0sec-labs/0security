@@ -542,6 +542,16 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "u
         status: "partial", costUsd: 0, spentUsd: original.costUsd, tokens: 0, findings: [],
         sourceReview: original.sourceReview, fileCoverage: original.fileCoverage,
       });
+      const sarif = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!,
+        ["scan", repo, "--resume", original.threadId, "--format", "sarif", "--db-path", dbPath],
+        { cwd: repo, timeout: 30_000, env: { ...providerEnv, OPENAI_API_KEY: "" } })
+        .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
+      expect(sarif.code, sarif.stderr).toBe(3);
+      expect(JSON.parse(sarif.stdout).runs[0]).toMatchObject({
+        results: [],
+        properties: { status: "partial", sourceReview: original.sourceReview, fileCoverage: original.fileCoverage,
+          warnings: expect.arrayContaining(["Pi attested to reviewing 0 of 1 selected source files."]) },
+      });
       expect(requests).toHaveLength(1);
       return;
     }
