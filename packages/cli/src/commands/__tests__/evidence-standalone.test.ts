@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ import { buildEvidence, type EvidenceDeps, type EvidenceInput } from "../finding
 // Conformance: scripts/verify-evidence.mjs has no imports from this repo, so it must be held to the same answers as
 // the verifier inside the CLI. All keys are generated in memory and written to a throwaway folder.
 const standalone = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../scripts/verify-evidence.mjs");
+const vectorDir = resolve(dirname(standalone), "../spec/evidence-v1");
 const dirs: string[] = [];
 afterEach(() => { dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })); });
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "0-evstandalone-")); dirs.push(dir); return dir; };
@@ -81,5 +82,29 @@ describe("standalone evidence verifier", () => {
     const run = (...args: string[]) => { try { execFileSync(process.execPath, [standalone, ...args], { encoding: "utf8", stdio: "pipe" }); return 0; } catch (error) { return (error as { status: number }).status; } };
     expect(run(s.folder, "--pub", keyPath)).toBe(2);
     expect(run(s.folder)).toBe(2);
+  });
+});
+
+// The published test vectors (spec/evidence-v1, described in docs evidence-format.md): both verifiers must give the
+// documented exit code and problem kinds, and the same full result as each other, for every vector.
+interface Vector { name: string; bundle: string; pubkey: string; expect: { exit: number; ok: boolean; problemKinds: string[] } }
+const vectors = JSON.parse(readFileSync(join(vectorDir, "vectors.json"), "utf8")).cases as Vector[];
+
+describe("evidence format v1 test vectors", () => {
+  it("lists the vectors the spec names", () => {
+    expect(vectors.map(v => v.name)).toEqual(expect.arrayContaining(["valid", "wrong-key", "modified-file", "missing-file", "added-file", "no-signature", "bad-signature", "tampered-payload", "malformed-envelope", "unsafe-subject-name", "unsupported-version"]));
+  });
+  for (const v of vectors) {
+    it(`${v.name}: both verifiers give exit ${v.expect.exit}`, () => {
+      const folder = join(vectorDir, v.bundle); const pubPath = join(vectorDir, v.pubkey);
+      const alone = runStandalone(folder, pubPath);
+      expect(alone.code).toBe(v.expect.exit);
+      expect(alone.result.ok).toBe(v.expect.ok);
+      expect(alone.result.problems.map((p: { kind: string }) => p.kind)).toEqual(v.expect.problemKinds);
+      expect(alone.result).toEqual(verifyEvidenceFolder(folder, readFileSync(pubPath, "utf8")));
+    });
+  }
+  it("is reproducible: the generator output matches the committed files", () => {
+    expect(() => execFileSync(process.execPath, [join(vectorDir, "generate.mjs"), "--check"], { stdio: "pipe" })).not.toThrow();
   });
 });
