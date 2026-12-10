@@ -1672,6 +1672,29 @@ describe("durable server-owned bounded source review", () => {
     expect(String(fetch.mock.lastCall?.[1]?.body)).not.toContain("review.ts");
   });
 
+  it("keeps an unsupported deletion in attached standalone and batch coverage", async () => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "asset.unknown"), "fixture\n");
+    git("add", "asset.unknown");
+    git("commit", "-m", "add unsupported asset");
+    const base = git("rev-parse", "HEAD");
+    git("rm", "asset.unknown");
+    git("commit", "-m", "remove unsupported asset");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const diff = { ref: base, pr: true, includeDeletions: true };
+    const fileCoverage = { inScope: 1, opened: 0, unopened: ["asset.unknown"], unopenedCount: 1 };
+
+    await expect(planConsoleSourceBatches(managed, {
+      version: 1, mode: "auto", batchSize: 10, diff, allowPartialPr: true, reportEmptyPr: true,
+    }, host.options)).resolves.toMatchObject({ mode: "empty", head, base, fileCoverage });
+    await expect(startConsoleSourceReview(host, managed, {
+      version: 1, remoteWorkspace: true, remoteDiff: { ...diff, allowPartial: true },
+    })).resolves.toMatchObject({ state: "empty", head, base, partialPr: true, fileCoverage });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("reports zero coverage when all committed PR changes are deletions", async () => {
     const { managed, head: base, fetch, workspacePath, git } = fixture();
     git("rm", "review.ts");

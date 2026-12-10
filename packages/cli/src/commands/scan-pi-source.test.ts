@@ -282,13 +282,13 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports an unsupported deleted file without credentials", async () => {
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports an unsupported deleted file without credentials through the packaged CLI", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-unsupported-deletion-"));
   try {
     const repo = join(root, "repo");
     const home = join(root, "home");
     await Promise.all([mkdir(repo), mkdir(home)]);
-    const env = { HOME: home, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+    const env = { HOME: home, USERPROFILE: home, SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
       DO_NOT_TRACK: "1", ZERO_SKIP_UPDATE_CHECK: "1" };
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c",
       "user.email=fixture@example.invalid", ...args], { cwd: repo, env });
