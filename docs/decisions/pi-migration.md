@@ -998,3 +998,5 @@ The same JavaScript bundle passed all 57 selected packaged CLI scan, verificatio
 The eight macOS workbench asset and pinned-source tests passed on a separate rerun without source changes. In the original smoke sequence, the advisory verification fixture with more than 2,000 files exceeded its 120-second limit. The fixture completed in 79.3 seconds on rerun.
 
 On `eb3b723bd`, all 93 local GitHub Action contract tests and 21 focused CLI tests passed. The CLI tests covered PR suggestion eligibility and duplicate suppression, CI report provenance, and host worker cancellation and resource cleanup. This run used local fixtures. A live hosted Action run and qualification of the remaining tool-driven PR routes are still open.
+
+On `479d05a06`, 191 selected native-loop and console turn tests passed. Coverage included Pi scheduling for defensive rounds, cancellation before host dispatch, mailbox permissions, tool-call ID validation, and restoring persisted tool results and provider checkpoints.
