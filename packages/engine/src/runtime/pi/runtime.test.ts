@@ -161,16 +161,26 @@ describe("PiAiRuntime over the real Anthropic wire with a mocked fetch", () => {
     expect(runtime.resolvedProvider()).toBe("anthropic");
   });
 
-  it.each([["https://api.deepseek.com", 401, true], ["https://fixture.example/v1", 401, false],
-    ["https://api.deepseek.com", 503, false]] as const)("classifies a bounded DeepSeek authentication rejection (%s %s)", async (baseUrl, status, rejected) => {
-    const fetchMock = vi.fn(async () => Response.json({ error: { type: "authentication_error", message: "invalid credential" } }, { status }));
+  it.each([
+    ["deepseek", "deepseek-v4-flash", { DEEPSEEK_BASE_URL: "https://api.deepseek.com" }, 401, true],
+    ["deepseek", "deepseek-v4-flash", { DEEPSEEK_BASE_URL: "https://fixture.example/v1" }, 401, false],
+    ["deepseek", "deepseek-v4-flash", {}, 503, false],
+    ["openai", "gpt-6-luna", { OPENAI_WIRE_API: "responses" }, 401, true],
+    ["openai", "gpt-6-luna", { OPENAI_WIRE_API: "chat_completions" }, 401, true],
+    ["openai", "gpt-6-luna", { OPENAI_BASE_URL: "https://fixture.example/v1" }, 401, false],
+    ["openai", "gpt-6-luna", {}, 503, false],
+    ["anthropic", "claude-sonnet-4-5", {}, 401, true],
+    ["anthropic", "claude-sonnet-4-5", { ANTHROPIC_BASE_URL: "https://fixture.example" }, 401, false],
+  ] as const)("classifies bounded %s authentication refusals (%s %j %s)", async (provider, model, env, status, rejected) => {
+    const fetchMock = vi.fn(async (_url: unknown) => Response.json({ error: { type: "authentication_error", message: "invalid credential" } }, { status }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, model: "deepseek-v4-flash", provider: "deepseek",
-        env: { DEEPSEEK_API_KEY: "fixture-key", DEEPSEEK_BASE_URL: baseUrl, ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
-          ZERO_MAX_COMPLETION_TOKENS: "128", ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
+      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, model, provider,
+        env: { DEEPSEEK_API_KEY: "fixture-key", OPENAI_API_KEY: "fixture-key", ANTHROPIC_API_KEY: "fixture-key",
+          ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "128",
+          ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ...env } });
       const result = await runtime.executeNative("", [userMsg("test")], []);
-      expect(result.authenticationRejected).toBe(rejected ? true : undefined);
+      expect(result.authenticationRejected, String(fetchMock.mock.calls[0]?.[0])).toBe(rejected ? true : undefined);
       expect(result.usage).toBeUndefined();
       expect(result.error).toContain(rejected ? "401" : "outcome may be unknown");
       expect(fetchMock).toHaveBeenCalledOnce();

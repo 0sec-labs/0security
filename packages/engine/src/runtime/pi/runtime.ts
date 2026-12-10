@@ -875,6 +875,13 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning, boundedWire) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
+      const provider = this.route?.zeroProvider;
+      const directKeyRoute = !this.route?.auth && !this.fixedModel && !rawFetch && !keyPlan && !this.relay && cyber === undefined;
+      const directAuthenticationProvider = directKeyRoute && (
+        (provider === "deepseek" && model.api === "openai-completions") ||
+        (provider === "openai" && (model.api === "openai-responses" || model.api === "openai-completions")) ||
+        (provider === "anthropic" && model.api === "anthropic-messages")
+      ) ? provider : undefined;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
         ...(bedrockChain ? (bedrockToken ? { apiKey: bedrockToken } : {}) : { apiKey }),
@@ -890,8 +897,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
           ...(wireFetch ? { baseFetch: wireFetch } : {}),
           ...(keyPlan?.transformsBody ? { admissionAfterTransform: true } : {}),
           ...(this.relay && !this.relay.proxy ? { remoteTransport: true } : {}),
-          ...(this.route?.zeroProvider === "deepseek" && !this.fixedModel && model.api === "openai-completions" && !rawFetch && !keyPlan && !this.relay && cyber === undefined
-            ? { directDeepSeekAuth: true } : {}),
+          directAuthenticationProvider,
         }),
         // pi owns Anthropic cache_control breakpoint placement; "short" is its 5-minute tier (our 1.25x write rate).
         ...(model.provider === "anthropic" ? { cacheRetention: features.promptCache ? "short" as const : "none" as const } : {}),
