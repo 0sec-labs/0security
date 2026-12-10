@@ -1,5 +1,5 @@
 import type { AccessProgramMetadata, RuntimeConfig } from "../types.js";
-import type { ApiProvider, WireApi, parseCodexAzureConfig } from "./provider-config.js";
+import type { ApiProvider, WireApi } from "./provider-config.js";
 import type { ChatGptCodexAuthState } from "./codex-auth.js";
 import type { ApiProviderConnection, FallbackEntry } from "./fallback.js";
 
@@ -15,7 +15,6 @@ export interface PrivateWorkerRuntimeBinding {
   /** Configured wire before applying model-specific routing. Older bindings contain only the effective wire. */
   connectionWireApi?: string;
   reasoningEffort?: string;
-  azureConfig: ReturnType<typeof parseCodexAzureConfig>;
   serverCompactionTokens?: number;
   codexAuthState?: Omit<ChatGptCodexAuthState, "inflightRefresh">;
   fallbackChain: Array<FallbackEntry & { credentials?: ApiProviderConnection }>;

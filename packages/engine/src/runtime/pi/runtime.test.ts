@@ -322,12 +322,14 @@ describe("route resolution and registry opt-in", () => {
     const rt = createNativeApiRuntime({ type: "api", timeout: 5_000, provider: "openrouter", apiKey: "sk-or-binding-0123456789", model: "z-ai/glm-5.3-flash", env });
     const binding = JSON.parse(JSON.stringify(rt.exportPrivateWorkerBinding()));
     expect(binding.runtimeKind).toBe("pi-ai");
+    expect(binding).not.toHaveProperty("azureConfig");
     for (const runtimeKind of ["pi-ai", "legacy", undefined] as const) {
-      const stored = { ...binding, runtimeKind };
+      const stored = runtimeKind === "pi-ai" ? binding : { ...binding, runtimeKind, azureConfig: { baseUrl: "https://obsolete.example" } };
       if (runtimeKind === undefined) delete stored.runtimeKind;
       const worker = runtimeFromPrivateWorkerBinding(stored);
       expect(worker.connectionIdentity()).toBe(rt.connectionIdentity());
       expect(worker.resolvedModel()).toBe("z-ai/glm-5.3-flash");
+      expect(worker.exportPrivateWorkerBinding()).not.toHaveProperty("azureConfig");
     }
     expect(() => runtimeFromPrivateWorkerBinding({ ...binding, runtimeKind: "other" })).toThrow(/Invalid host worker runtime binding/);
   });
