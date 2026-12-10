@@ -53,9 +53,7 @@ export interface PiRoute {
   configuredEffort?: string;
 }
 
-const LABELS: Record<string, string> = {
-  anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter", google: "Google", "openai-compat": "OpenAI-compatible",
-};
+const OPENAI_COMPAT_LABEL = "OpenAI-compatible";
 
 export class PiRouteError extends Error {
   override readonly name = "PiRouteError";
@@ -141,11 +139,11 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   if (provider === "google") {
     // Gemini API-key surface only.
     if (!conn.apiKey) throw new PiRouteError("Google (pi-ai) requires an API key");
-    return { zeroProvider: "google", piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.google! };
+    return { zeroProvider: "google", piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: "Google" };
   }
   if (provider === "bedrock") {
     // Credentials come from the AWS SDK chain (or a bearer token in apiKey); the SDK dials the regional endpoint itself.
-    return { zeroProvider: provider, piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: "Amazon Bedrock" };
+    return { zeroProvider: provider, piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "kimi" || provider === "z-ai") {
     // Anthropic-compatible; the base may or may not carry /v1 (the Kimi default does). The JSON adapter sends to the legacy URL.
@@ -176,14 +174,14 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
     return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "anthropic") {
-    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: LABELS.anthropic! };
+    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "openrouter" && conn.wireApi === "responses") {
     // OPENROUTER_WIRE_API=responses: OpenRouter's Responses endpoint, spoken by the generic OpenAI-compatible provider.
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openrouter! };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "openrouter") {
-    return { zeroProvider: provider, piProvider: "openrouter", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openrouter! };
+    return { zeroProvider: provider, piProvider: "openrouter", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
   if (provider === "openai") {
@@ -192,12 +190,12 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
     // A non-canonical base URL (proxy, Ollama, vLLM, LM Studio) is an
     // OpenAI-compatible endpoint, not OpenAI: use the generic provider.
     return canonical
-      ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openai! }
+      ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) }
       : { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model,
-        label: canonicalBase ? LABELS.openai! : LABELS["openai-compat"]! };
+        label: canonicalBase ? providerLabel(provider) : OPENAI_COMPAT_LABEL };
   }
   // deepseek / together / gmi / others with a key speak chat-completions; xai honours an operator-selected Responses wire.
-  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
+  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: OPENAI_COMPAT_LABEL };
 }
 
 /** Responses is required for function tools plus reasoning on these models. */
