@@ -1805,6 +1805,10 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
   const request: { head: string; payloadDigest: string; finding: typeof finding; includeFile: string[]; timeoutMs: number; policy?: typeof policy; centralPolicyDigest?: string } = { head, payloadDigest, finding, includeFile: [], timeoutMs, ...(policy ? { policy } : {}) };
   const signal = new AbortController().signal;
   await expect(proposeConsoleSourceFix(managed, request, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
+  await expect(proposeConsoleSourceFix(managed, request, { ...settings, sourceReviewCostCapUsd: 0.001 }, signal))
+    .resolves.toMatchObject({ failed: true, tokens: 0, costUsd: 0, error: "The requested remediation budget exceeds the engine's $0.001 review limit." });
+  expect(() => readConsoleSourceFix(settings.dbPath, managed.id)).toThrow(/No pinned remediation has been accepted/);
+  expect(fetch).not.toHaveBeenCalled();
   const reply = () => reviewResponse(JSON.stringify({
     startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
   }));

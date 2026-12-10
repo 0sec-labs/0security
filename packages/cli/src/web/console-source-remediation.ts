@@ -35,7 +35,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   const identity = runtime?.connectionIdentity();
   const reasoning = runtime?.reasoningConfiguration()?.effort;
   const relayId = managed.modelRelayId;
-  if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
+  if (!workspacePath || !runtime || !identity || !costCeilingUsd) {
     throw new ConsoleGatewayError("Pinned remediation requires an authorized workspace and model budget.", 403);
   }
   assertRemoteReviewPolicy(workspacePath, options);
@@ -50,6 +50,11 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
     || !["review", "audit", "report"].includes(managed.role) || (managed.requiresModelRelay && !relayId)
     || managed.usage.inputTokens || managed.usage.outputTokens || session?.messages.length !== 0 || managed.sourceReviewAbort) {
     throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
+  }
+  const engineCap = options.sourceReviewCostCapUsd;
+  if (engineCap !== undefined && costCeilingUsd > engineCap) {
+    return { failed: true, timedOut: false, budgetExhausted: false, tokens: 0, costUsd: 0,
+      error: `The requested remediation budget exceeds the engine's $${engineCap} review limit.` };
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options);
   const { budget, timeoutMs: capMs, fixPolicy } = await applyEngineSourcePolicy({
