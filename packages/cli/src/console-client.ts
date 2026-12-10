@@ -93,7 +93,13 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     const input = body as { runtime?: { providerId?: string } };
     const result = await sessions.create(backendId, { ...input, runtime: { ...input.runtime, providerId: input.runtime?.providerId ?? "openai" } }, undefined, additionalModel);
     if (signal.aborted) {
-      await sessions.release(backendId, result.session.id);
+      const id = result.session.id;
+      await Promise.allSettled([
+        sessions.release(backendId, id),
+        registry.request(backendId, `/api/console/sessions/${encodeURIComponent(id)}/delete`, {
+          method: "POST", body: {}, signal: AbortSignal.timeout(2000),
+        }).then(response => response.body?.cancel()),
+      ]);
       signal.throwIfAborted();
     }
     return result;
