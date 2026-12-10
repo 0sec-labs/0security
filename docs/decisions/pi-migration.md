@@ -996,3 +996,5 @@ On `7a9ef7b29`, the workspace release build and the bundled JavaScript CLI passe
 The same JavaScript bundle passed all 57 selected packaged CLI scan, verification, and remediation cases. The runner also passed ten attached Azure source-review and route-admission cases with simulated provider replies and five Darwin runtime tests. The documentation pin, enterprise boundary, and egress inventory checks passed.
 
 The eight macOS workbench asset and pinned-source tests passed on a separate rerun without source changes. In the original smoke sequence, the advisory verification fixture with more than 2,000 files exceeded its 120-second limit. The fixture completed in 79.3 seconds on rerun.
+
+On `eb3b723bd`, all 93 local GitHub Action contract tests and 21 focused CLI tests passed. The CLI tests covered PR suggestion eligibility and duplicate suppression, CI report provenance, and host worker cancellation and resource cleanup. This run used local fixtures. A live hosted Action run and qualification of the remaining tool-driven PR routes are still open.
