@@ -27,40 +27,31 @@ export async function waitForThread(client: ConsoleClient, deps: { sleep(ms: num
   // A scan's thread can be long: ask for the end of it only (windowed), which holds the status, usage and last reply.
   const poll = windowed ? `${path}?window=${POLL_WINDOW}&workers=summary` : path;
   let snapshot: Json = {};
-  let timedOut = false;
   let failedPolls = 0;
+  const readSnapshot = async () => asJson(asJson(await client.request("GET", poll)).snapshot);
   for (;;) {
-    if (interrupted?.()) {
-      // The operator stopped the scan: cancel the thread and keep what it stored so far.
+    const stopped = interrupted?.() === true;
+    if (stopped || Date.now() >= deadline) {
       await client.request("POST", `${path}/cancel`, {}).catch(() => undefined);
-      await deps.sleep(1000);
-      snapshot = await client.request("GET", poll).then(value => asJson(asJson(value).snapshot), () => snapshot);
-      return { snapshot, timedOut: false, interrupted: true };
+      await deps.sleep(stopped ? 1000 : 2000);
+      snapshot = await readSnapshot().catch(() => snapshot);
+      return stopped ? { snapshot, timedOut: false, interrupted: true } : { snapshot, timedOut: true };
     }
     await deps.sleep(1000);
     try {
-      snapshot = asJson(asJson(await client.request("GET", poll)).snapshot);
+      snapshot = await readSnapshot();
       failedPolls = 0;
     } catch (error) {
-      // A console busy with several scans, or a provider timing out, can miss a status request while the thread keeps working.
-      // Give up only after a run of failures, and say where the thread is.
+      // A missed status request does not extend the inference deadline.
+      if (Date.now() >= deadline || interrupted?.()) continue;
       if (++failedPolls > MAX_FAILED_POLLS) {
         throw new Error(`Lost contact with the console while scanning: ${error instanceof Error ? error.message : String(error)}. The scan may still be running as thread ${id}; its findings are kept (\`0security findings export --scan ${id}\`).`);
       }
-      await deps.sleep(Math.min(5000, 1000 * failedPolls));
+      await deps.sleep(Math.min(5000, 1000 * failedPolls, deadline - Date.now()));
       continue;
     }
     const session = asJson(snapshot.session);
     const finished = ["failed", "closed", "waiting"].includes(String(session.status)) || (session.status === "ready" && (lastAssistantText(snapshot) !== undefined || snapshot.lastOutcome != null));
-    if (finished) break;
-    if (Date.now() > deadline) {
-      // Stop the thread and report what it stored so far; a scan that ran out of time still has findings.
-      timedOut = true;
-      await client.request("POST", `${path}/cancel`, {}).catch(() => undefined);
-      await deps.sleep(2000);
-      snapshot = await client.request("GET", poll).then(value => asJson(asJson(value).snapshot), () => snapshot);
-      break;
-    }
+    if (finished) return { snapshot, timedOut: false };
   }
-  return { snapshot, timedOut };
 }
