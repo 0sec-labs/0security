@@ -1341,6 +1341,21 @@ describe("runNativeAgentLoop — transient retry interruption", () => {
     expect(ledger.tokenUsage().inputTokens).toBe(100);
   });
 
+  it.each(["review", "report", "audit"] as const)("does not replay a terminal provider error for the Pi %s worker", async role => {
+    const ledger = new ScanCostLedger();
+    const executeNative = vi.fn<NativeRuntime["executeNative"]>()
+      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 1 })
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "Duplicate dispatch." }], stopReason: "end_turn", durationMs: 1 });
+    const state = await runNativeAgentLoop({
+      config: { role, systemPrompt: "test", tools: [], maxTurns: 3, target: ".", scanId: randomUUID(),
+        requirePricedUsage: true, costLedger: ledger },
+      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+    });
+    expect(executeNative).toHaveBeenCalledOnce();
+    expect(state.errorExit).toMatchObject({ error: "Azure OpenAI API request timed out", source: "provider" });
+    expect(ledger.hasUnpricedUsage()).toBe(true);
+  });
+
   it("marks the ledger unpriced when a cost-bounded run ends on a usage-less non-transient error", async () => {
     const ledger = new ScanCostLedger();
     const executeNative = vi.fn<NativeRuntime["executeNative"]>()

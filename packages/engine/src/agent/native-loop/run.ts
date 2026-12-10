@@ -656,11 +656,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
           continue;
         }
       }
-      // Transient provider overload / rate-limit / 5xx → back off and retry the
-      // SAME turn rather than killing the run. Doesn't consume a turn (the LLM
-      // call failed before any tool ran), capped by MAX_TRANSIENT_RETRIES.
-      const transient = isTransientLlmError(errorMsg);
-      if (transient && transientRetries < MAX_TRANSIENT_RETRIES) {
+      // The Pi provider transport owns retry admission for defensive workers.
+      // Preserve discovery's existing retry behavior while it uses the host loop.
+      if (!defensiveReview && isTransientLlmError(errorMsg) && transientRetries < MAX_TRANSIENT_RETRIES) {
         transientRetries++;
         const backoffMs = Math.min(20_000, 500 * 2 ** transientRetries);
         process.stderr.write(`[0] transient LLM error (retry ${transientRetries}/${MAX_TRANSIENT_RETRIES}, backoff ${backoffMs}): ${errorMsg.slice(0, 120)}\n`);
