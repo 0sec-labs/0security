@@ -108,7 +108,9 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   return { head, repositoryPrefix: gitPrefix.replace(/\r?\n$/, ""), ...evidence, applyCurrent, isCurrent };
 }
 
-function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: readonly VerifyPromptFinding[], apply: boolean) {
+function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: readonly VerifyPromptFinding[], apply: boolean, padding = EXCERPT_PADDING): {
+  lines: Map<string, number>; excerpts: Map<string, SourceRange[]>; encoded: string;
+} | undefined {
   const lines = new Map<string, number>();
   const source = [];
   const excerpts = new Map<string, SourceRange[]>();
@@ -130,7 +132,7 @@ function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: re
       const end = claim.endLine ?? start;
       if (start === undefined || end === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)
           || start < 1 || end < start || end > file.length) return undefined;
-      ranges.push([Math.max(1, start - EXCERPT_PADDING), Math.min(file.length, end + EXCERPT_PADDING)]);
+      ranges.push([Math.max(1, start - padding), Math.min(file.length, end + padding)]);
     }
     const visible = new Set<number>();
     for (const [start, end] of ranges) {
@@ -140,7 +142,10 @@ function encodeVerificationSource(files: ReadonlyMap<string, string>, claims: re
     source.push({ path, source: [...visible].sort((a, b) => a - b).map(line => `${line}: ${file[line - 1]}`).join("\n") });
   }
   const encoded = blockJson(source);
-  if (Buffer.byteLength(encoded) > (apply ? MAX_APPLY_SOURCE_BYTES : SOURCE_LIMIT)) return undefined;
+  if (Buffer.byteLength(encoded) > (apply ? MAX_APPLY_SOURCE_BYTES : SOURCE_LIMIT)) {
+    // The original citations still determine admissible evidence when nearby lines do not fit.
+    return !apply && padding > 0 && excerpts.size ? encodeVerificationSource(files, claims, false, 0) : undefined;
+  }
   return { lines, excerpts, encoded };
 }
 type VerificationSnapshot = Omit<NonNullable<Awaited<ReturnType<typeof createSourceSnapshot>>>, "head" | "repositoryPrefix"> & {

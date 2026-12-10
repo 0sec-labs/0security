@@ -250,6 +250,35 @@ it.each([false, true])("drops a directory verdict when its source changes during
   }
 });
 
+it.each([false, true])("fits bounded directory evidence beside an oversized line (oversized citation %s)", async oversizedCitation => {
+  const folder = mkdtempSync(join(tmpdir(), "verify-tight-excerpt-"));
+  const path = join(folder, "retention.ts");
+  try {
+    writeFileSync(path, "export const retentionDays = 14;\n// OUTSIDE_EXCERPT_" + "x".repeat(80_000) + "\n");
+    const executeNative = vi.fn(async () => ({
+      content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 },
+    }));
+    const runtime = () => ({ resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini", resolvedProvider: () => "openai",
+      connectionIdentity: () => "test", outputTokenLimit: 2048, isAvailable: async () => true, executeNative });
+    modelEnabled.mockReturnValue(true);
+    const result = await verifyOnPi({ folder, allowDirectorySnapshot: true, model: "gpt-4o-mini", budget: 0.1,
+      timeoutMs: 10_000, findings: [{ id: "one", path, title: "Retention", description: "Check policy", category: "privacy",
+        startLine: 1, endLine: oversizedCitation ? 2 : 1 }],
+    }, runtime as never);
+    if (oversizedCitation) {
+      expect(result).toBeUndefined();
+      expect(executeNative).not.toHaveBeenCalled();
+    } else {
+      expect(result?.evidence).toMatchObject({ excerpts: new Map([["retention.ts", [[1, 1]]]]) });
+      const prompt = JSON.stringify(executeNative.mock.calls);
+      expect(prompt).toContain("1: export const retentionDays = 14;");
+      expect(prompt).not.toContain("OUTSIDE_EXCERPT_");
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory", "directory excerpt", "subdirectory", "historical SARIF", "GitHub code scanning citation", "explicit source file", "sole committed source", "sole deployment configuration"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt" || kind === "directory excerpt";
