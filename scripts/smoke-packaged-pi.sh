@@ -9,7 +9,8 @@ export ZERO_FIX_REHEARSAL_CLI="$binary"
 export ZERO_VERIFY_RELEASE_CLI="$binary"
 
 cases='through the (release|packaged) CLI'
-if [[ "$(node -p 'process.platform')" == win32 ]]; then
+platform="$(node -p 'process.platform')"
+if [[ "$platform" == win32 ]]; then
   cases='(portable patch|bulk Pi patch|attached bulk Pi patch|Pi subdirectory snapshot collision|systemd service|systemd socket) verification|through the packaged CLI'
 fi
 
@@ -18,3 +19,8 @@ pnpm --filter @0/cli exec vitest run \
   src/commands/__tests__/fix-pi.test.ts \
   src/commands/__tests__/verify-pi.test.ts \
   -t "$cases"
+
+if [[ "$platform" == darwin && "$(node -p 'process.arch')" == arm64 ]]; then
+  pnpm --filter @0/engine exec vitest run src/runtime/smolvm-darwin.test.ts
+  pnpm --filter @0/cli exec vitest run src/workbench-assets.test.ts src/workbench-pinned-source.test.ts
+fi
