@@ -17,8 +17,8 @@ import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { fitsPinnedInferenceSource, isGitSubdirectory, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
+import { includeDeletedPrFiles, isReviewableDeletedPrPath, pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { fitsPinnedInferenceSource, isGitSubdirectory, MAX_PINNED_SINGLE_FILE_BYTES, pinnedCommitFileSizes, pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type ReviewSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
@@ -66,7 +66,20 @@ async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope:
   if (!options.diff || !scope) return;
   const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review", allowUnrelatedChanges });
   const selected = new Set(scope);
-  if (diff && selected.size === diff.paths.length && diff.paths.every(path => selected.has(path))) return diff;
+  const changed = new Set(diff?.paths);
+  if (!diff || scope.some(path => !changed.has(path))) return;
+  const deletedPaths = diff.paths.filter(path => !selected.has(path));
+  if (!deletedPaths.length) return { ...diff, deletedPaths };
+  if (options.skill !== "pr-diff-review" || options.engineUrl || options.computer || options.matchers || options.repoMatchers
+    || options.batches === "off" || deletedPaths.some(path => !isReviewableDeletedPrPath(path))) return;
+  const removed = await resolvePinnedSourceDiff(folder, diff.base, { onlyDeletions: true, allowUnrelatedChanges });
+  const removedPaths = new Set(removed?.paths);
+  if (removed?.head !== diff.head || removed.base !== diff.base || deletedPaths.some(path => !removedPaths.has(path))) return;
+  const sizes = await Promise.all([
+    pinnedCommitFileSizes(folder, diff.head, selected), pinnedCommitFileSizes(folder, diff.base, new Set(deletedPaths)),
+  ]).then(parts => new Map(parts.flatMap(part => [...part]))).catch(() => undefined);
+  if (sizes?.size !== diff.paths.length || [...sizes.values()].some(size => size > MAX_PINNED_SINGLE_FILE_BYTES)) return;
+  return { ...diff, deletedPaths, sizes };
 }
 
 export async function selectPinnedBatchSource(
@@ -132,12 +145,24 @@ export interface PinnedBatchRun {
   usage: { inputTokens?: number; outputTokens?: number; costUsd?: number };
 }
 
+async function pinLocalBatchSource(
+  folder: string, files: string[], head: string | undefined, base: string | undefined,
+  protectedPaths?: readonly string[], deletedPaths?: readonly string[],
+) {
+  const options = { allowUnrelatedChanges: Boolean(protectedPaths), protectedPaths };
+  if (!deletedPaths?.length || !head || !base) return pinScanSource(folder, files, base, options);
+  const deleted = new Set(deletedPaths);
+  const headFiles = files.filter(path => !deleted.has(path));
+  const source = headFiles.length ? await pinScanSource(folder, headFiles, base, options) : { head, base, files: [] };
+  return source && includeDeletedPrFiles(folder, base, source, options.allowUnrelatedChanges, files.filter(path => deleted.has(path)));
+}
+
 /** The worker reserves only after runtime/pricing preflight, immediately before inference. */
 export async function runPinnedSourceBatch(input: {
   setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
-  steering?: Steering; prePass?: PrePassLeads; known?: readonly KnownItem[]; worktreeSource?: ReviewSource; committedDiffScope?: readonly string[];
+  steering?: Steering; prePass?: PrePassLeads; known?: readonly KnownItem[]; worktreeSource?: ReviewSource; committedDiffScope?: readonly string[]; deletedPaths?: readonly string[];
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
@@ -146,9 +171,7 @@ export async function runPinnedSourceBatch(input: {
     ? { ...input.worktreeSource, files: input.worktreeSource.files.filter(file => files.includes(file.path)) }
     : input.remoteOnly && setup.scan.gitHead
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
-    : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase, {
-      allowUnrelatedChanges: Boolean(input.committedDiffScope), protectedPaths: input.committedDiffScope,
-    }) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
+    : await pinLocalBatchSource(setup.scan.folder, files, setup.scan.gitHead, setup.scan.gitBase, input.committedDiffScope, input.deletedPaths) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
   if (!source || source.files.length !== files.length || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
   const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";
   const prDiff = localPr && source.head ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
@@ -309,7 +332,7 @@ export function pinnedBatchRunner(
         try {
           pinned = await runPinnedSourceBatch({
             setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, known: ctx.known, worktreeSource: ctx.worktreeSource,
-            committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly ? ctx.scope : undefined, model: modelField(ctx.options).model,
+            committedDiffScope: setup.scan.gitBase && !ctx.remoteOnly ? ctx.scope : undefined, deletedPaths: ctx.deletedPaths, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx, setup.scan.id) } : ctx.deps,

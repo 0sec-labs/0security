@@ -1322,6 +1322,45 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", files: 2, reviewed: 2 } });
   });
 
+  it.each([false, true])("settles local PR batches with base-side files and resumes without another request (mixed %s)", async mixed => {
+    const { dir, dbPath, commit, head: base } = committed();
+    rmSync(join(dir, "app.js"));
+    if (mixed) writeFileSync(join(dir, "new.js"), "export const current = true;\n");
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => mixed ? ["new.js"] : [];
+    f.deps.gitHead = async () => head;
+    const run = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, prDiff, beforeDispatch }) => {
+      expect(source).toMatchObject({ base, head });
+      expect(beforeDispatch?.(0.015)).toBe(true);
+      for (const file of source.files) {
+        const patch = prDiff?.files.find(entry => entry.path === file.path);
+        if (file.path === "app.js") {
+          expect(file.baseRevision).toBe(base);
+          expect(patch).toMatchObject({ addedLines: [], baseLines: [[1, 1]] });
+        } else {
+          expect(file.baseRevision).toBeUndefined();
+          expect(patch).toMatchObject({ addedLines: [[1, 1]] });
+        }
+      }
+      return { findings: [], reviewed: source.files.map(file => file.path), costUsd: 0.01, tokens: 50 };
+    });
+    f.deps.runPiSourceScan = run;
+    const config = { dbPath, diff: base, skill: "pr-diff-review", batches: "on", batchSize: "1", prepass: "off" };
+    const count = mixed ? 2 : 1;
+    await runScan(dir, options(config), f.deps);
+    expect(run).toHaveBeenCalledTimes(count);
+    expect(f.client.request).not.toHaveBeenCalled();
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", coverage: { complete: true, pinnedDiff: { head, base }, opened: count, inScope: count } });
+
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(run).toHaveBeenCalledTimes(count);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ coverage: { complete: true, pinnedDiff: { head, base }, opened: count, inScope: count } });
+  });
+
   it.each([true, false])("follows up within a pinned local batch and retains coverage (metered=%s)", async metered => {
     const { dir, head, dbPath } = committed(2);
     const f = fakes(finishedSnapshot());

@@ -14,14 +14,21 @@ export interface PinnedPrDiff {
   files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[]; deletionAnchors?: readonly number[]; baseLines?: readonly AddedLineRange[] }[];
 }
 
-export async function includeDeletedPrFiles(folder: string, ref: string, source: PinnedScanSource, allowUnrelatedChanges = false): Promise<PinnedScanSource> {
-  // The default inventory excludes hidden, generated and dependency folders. A removed
-  // path cannot use head-side inventory, so admit only ordinary source paths.
+export function isReviewableDeletedPrPath(path: string): boolean {
+  // A removed path cannot use head-side inventory. Apply source and directory exclusions here.
+  return isInventorySourceFile(basename(path)) && !/[\\\x00-\x1f\x7f]/.test(path)
+    && path.split("/").every(part => part && !part.startsWith(".") && !/^(?:node_modules|vendor|dist|build|coverage)$/i.test(part));
+}
+
+export async function includeDeletedPrFiles(
+  folder: string, ref: string, source: PinnedScanSource, allowUnrelatedChanges = false, selection?: readonly string[],
+): Promise<PinnedScanSource> {
   const revision = await resolvePinnedSourceDiff(folder, ref, { onlyDeletions: true, allowUnrelatedChanges });
-  if (!revision || revision.head !== source.head || revision.base !== source.base || !revision.paths.length) return source;
-  const paths = revision.paths;
-  if (source.files.length + paths.length > MAX_PINNED_SOURCE_FILES || paths.some(path => !isInventorySourceFile(basename(path)) || /[\\\x00-\x1f\x7f]/.test(path)
-    || path.split("/").some(part => !part || part.startsWith(".") || /^(?:node_modules|vendor|dist|build|coverage)$/i.test(part)))) return source;
+  if (!revision || revision.head !== source.head || revision.base !== source.base) return source;
+  const paths = selection ?? revision.paths;
+  const removedPaths = new Set(revision.paths);
+  if (!paths.length || source.files.length + paths.length > MAX_PINNED_SOURCE_FILES
+    || paths.some(path => !removedPaths.has(path) || !isReviewableDeletedPrPath(path))) return source;
   try {
     const removed = await readPinnedCommitText(folder, revision.base, paths, MAX_PINNED_SOURCE_BYTES);
     if (removed.size !== paths.length) return source;
