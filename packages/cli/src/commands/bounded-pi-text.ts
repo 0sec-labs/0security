@@ -4,7 +4,7 @@ import { classifyFailure, type ScanFailure } from "../scan-failure.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { PROVIDERS } from "../state/provider-status.js";
 import { resolveContextLimit } from "../state/context-window.js";
-import { isQualifiedAzureChatRoute } from "../web/canonical-responses-route.js";
+import { isQualifiedAzureChatRoute, isQualifiedAzureEntraChatRoute } from "../web/canonical-responses-route.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
@@ -44,7 +44,7 @@ export function supportsBoundedPiOutputCap(
     if (runtime?.hasBoundedProviderTransport?.() && runtime.resolvedModel?.()?.toLowerCase() === "deepseek-v4-pro") return true;
     try {
       const binding = runtime?.exportPrivateWorkerBinding();
-      return !!binding && binding.wireApi === wire && isQualifiedAzureChatRoute(binding);
+      return !!binding && binding.wireApi === wire && (isQualifiedAzureChatRoute(binding) || isQualifiedAzureEntraChatRoute(binding));
     } catch { return false; }
   }
   return !uncappedSubscription(provider)

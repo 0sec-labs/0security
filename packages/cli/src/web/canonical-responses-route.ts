@@ -19,6 +19,14 @@ export function isQualifiedAzureChatRoute(route: {
     && !!route.apiKey && route.apiKey !== "entra-id" && route.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() !== "entra";
 }
 
+/** Direct Entra streaming support is qualified on the Cognitive Services endpoint. */
+export function isQualifiedAzureEntraChatRoute(route: Parameters<typeof isQualifiedAzureChatRoute>[0]): boolean {
+  return route.provider === "azure" && route.wireApi === "chat_completions"
+    && route.model.toLowerCase() === "deepseek-v4-pro" && isCanonicalAzureV1(route.baseUrl)
+    && new URL(route.baseUrl).hostname.endsWith(".cognitiveservices.azure.com")
+    && (route.apiKey === "entra-id" || route.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() === "entra");
+}
+
 /** The direct OpenAI Chat Completions model qualified for bounded source inference. */
 export function isQualifiedOpenAiChatRoute(route: {
   provider: string; wireApi: string | undefined; baseUrl: string; model: string; apiKey: string;

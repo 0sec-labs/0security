@@ -170,7 +170,8 @@ it.each([
   ["qualified deployment", "DeepSeek-V4-Pro", "https://fixture.services.ai.azure.com/openai/v1", {}, true],
   ["different deployment", "other-model", "https://fixture.services.ai.azure.com/openai/v1", {}, false],
   ["custom host", "DeepSeek-V4-Pro", "https://fixture.example/openai/v1", {}, false],
-  ["Entra", "DeepSeek-V4-Pro", "https://fixture.services.ai.azure.com/openai/v1", { AZURE_OPENAI_AUTH: "entra" }, false],
+  ["Entra on an unqualified endpoint", "DeepSeek-V4-Pro", "https://fixture.services.ai.azure.com/openai/v1", { AZURE_OPENAI_AUTH: "entra" }, false],
+  ["Entra on Cognitive Services", "DeepSeek-V4-Pro", "https://fixture.cognitiveservices.azure.com/openai/v1", { AZURE_OPENAI_AUTH: "entra" }, true],
 ] as const)("requires a qualified Azure Chat Completions connection (%s)", async (_case, model, baseUrl, env, accepted) => {
   const executeNative = vi.fn(async () => ({ stopReason: "end_turn", content: [{ type: "text", text: "Reviewed." }],
     usage: { inputTokens: 40, outputTokens: 12 } }));
