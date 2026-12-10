@@ -94,7 +94,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
-  sourceHead?: string; sourceScope?: FindingModelVerification["sourceScope"]; policyDigest?: string;
+  sourceHead?: string; sourceDigest?: string; sourceScope?: FindingModelVerification["sourceScope"]; policyDigest?: string;
   verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
@@ -174,7 +174,7 @@ export const defaultVerifyDeps: VerifyDeps = {
   open: defaultScanDeps.open, err: defaultScanDeps.err, sleep: defaultScanDeps.sleep, startConsole: defaultScanDeps.startConsole,
   out: text => process.stdout.write(`${text}\n`),
   loadCandidates: readCandidates,
-  piVerify: input => consoleExecutionProfile() === "local" ? verifyOnPi(input) : Promise.resolve(undefined),
+  piVerify: input => consoleExecutionProfile() === "local" ? verifyOnPi({ ...input, allowDirectorySnapshot: true }) : Promise.resolve(undefined),
   save(candidate, record) {
     const db = new osecDB(candidate.dbPath);
     try { db.setFindingModelVerification(candidate.id, record); } finally { db.close(); }
@@ -531,7 +531,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
     const policyDigest = got && thread.evidence ? policies.get(c.id)?.policyDigest : undefined;
-    const source = thread.evidence ? { sourceHead: thread.evidence.head, ...(policyDigest ? { policyDigest } : {}),
+    const source = thread.evidence ? { ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),
       sourceScope: thread.evidence.applyCurrent ? "repository-source" as const
         : thread.evidence.excerpts?.size ? "finding-excerpts" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {

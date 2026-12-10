@@ -348,6 +348,8 @@ export interface FindingModelVerification {
   threadId?: string;
   /** Exact Git revision used for a bounded source verdict, when available. */
   sourceHead?: string;
+  /** SHA-256 of the selected files for an advisory directory snapshot. */
+  sourceDigest?: string;
   sourceScope?: "finding-files" | "finding-excerpts" | "repository-source";
   /** Digest of the explicitly matched operator policy used for this verdict. */
   policyDigest?: string;
@@ -363,13 +365,18 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  const { confidence, claimMatchesCode, sourceHead, sourceScope, policyDigest, ...rest } = parsed;
+  const { confidence, claimMatchesCode, sourceHead, sourceDigest, sourceScope, policyDigest, ...rest } = parsed;
   const okConfidence = confidenceSchema.safeParse(confidence);
   const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
+  const source = typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
+    && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source")
+    ? { sourceHead, sourceScope }
+    : sourceHead === undefined && typeof sourceDigest === "string" && /^[a-f0-9]{64}$/.test(sourceDigest)
+      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts") ? { sourceDigest, sourceScope } : undefined;
   return {
     ...rest,
-    ...(typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
-      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source") ? { sourceHead, sourceScope, ...(typeof policyDigest === "string" && /^[a-f0-9]{64}$/.test(policyDigest) ? { policyDigest } : {}) } : {}),
+    ...source,
+    ...(source && typeof policyDigest === "string" && /^[a-f0-9]{64}$/.test(policyDigest) ? { policyDigest } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
   } as unknown as FindingModelVerification;

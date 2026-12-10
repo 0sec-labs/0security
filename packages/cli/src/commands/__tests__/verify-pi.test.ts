@@ -175,26 +175,54 @@ it.each([
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache"])(
+it("drops a directory verdict when its source changes during inference", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "verify-directory-"));
+  const path = join(folder, "settings.ts");
+  try {
+    writeFileSync(path, "export const retentionDays = 20;\n");
+    const executeNative = vi.fn(async () => {
+      writeFileSync(path, "export const retentionDays = 30;\n");
+      return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
+    });
+    const runtime = () => ({ resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini", resolvedProvider: () => "openai",
+      connectionIdentity: () => "test", outputTokenLimit: 2048, isAvailable: async () => true, executeNative });
+    modelEnabled.mockReturnValue(true);
+    const result = await verifyOnPi({ folder, allowDirectorySnapshot: true, model: "gpt-4o-mini", budget: 0.1,
+      timeoutMs: 10_000, findings: [{ id: "one", path, title: "Retention", description: "Check policy", category: "privacy", startLine: 1 }],
+    }, runtime as never);
+    expect(executeNative).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ error: expect.stringContaining("current pinned source"), tokens: 110 });
+    expect(result?.evidence).toBeUndefined();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt", "apache", "directory"])(
   "persists a source-pinned verdict through the packaged CLI (%s)", async kind => {
   const excerpt = kind === "excerpt";
   const apache = kind === "apache";
+  const directory = kind === "directory";
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const repo = join(root, "repo");
   mkdirSync(repo);
   try {
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test",
       "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
-    git("init", "-q");
+    if (!directory) git("init", "-q");
     const path = excerpt ? "déploy config.ts" : apache ? "httpd.conf" : "settings.ts";
     const line = excerpt ? 4001 : 1;
     const citation = excerpt ? "`" + path + ":" + line + "`" : path + ":1";
     const padding = excerpt ? "// OMITTED_FIXTURE_PADDING\n" + "// fixture padding\n".repeat(3999) : "";
     const setting = apache ? "Options -Indexes" : "export const retentionDays = 20;";
     writeFileSync(join(repo, path), padding + setting + "\n");
-    git("add", path);
-    git("commit", "-qm", "Settings");
-    const sourceHead = git("rev-parse", "HEAD");
+    if (!directory) {
+      git("add", path);
+      git("commit", "-qm", "Settings");
+    }
+    const sourceIdentity = directory
+      ? { sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/) }
+      : { sourceHead: git("rev-parse", "HEAD") };
     const dbPath = join(root, "findings.sqlite");
     const { osecDB, parseFindingModelVerification } = await import("@0/engine/storage");
     const db = new osecDB(dbPath);
@@ -241,7 +269,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
       const port = (server.address() as { port: number }).port;
       const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
-        "--no-variants", "--model", model, "--format", "json",
+        "--no-variants", "--model", model, "--format", "json", ...(directory ? ["--apply"] : []),
       ];
       const childOptions = {
         cwd: repo, timeout: 30_000,
@@ -249,8 +277,12 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
       };
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
-      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
-      expect(requests).toHaveLength(1);
+      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : "finding-files" }] });
+      if (directory) {
+      expect(JSON.parse(stdout).applied).toBe(0);
+      expect(JSON.parse(stdout).items[0]).not.toHaveProperty("sourceHead");
+    }
+    expect(requests).toHaveLength(1);
       expect(requests[0]).toContain(`${line}: ${setting}`);
       expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
@@ -272,7 +304,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
         const row = stored.prepare("SELECT modelVerification FROM findings WHERE id = ?").get("fixture-finding");
         const verification = typeof row?.modelVerification === "string"
           ? parseFindingModelVerification(row.modelVerification) : undefined;
-        expect(verification).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
+        expect(verification).toMatchObject({ verdict: "false-positive", ...sourceIdentity, sourceScope: excerpt ? "finding-excerpts" : "finding-files" });
       } finally { stored.close(); }
     } finally {
       server.closeAllConnections();

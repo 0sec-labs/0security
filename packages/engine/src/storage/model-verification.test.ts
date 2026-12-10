@@ -45,6 +45,14 @@ describe("finding model verification", () => {
       .not.toHaveProperty("sourceScope");
   });
 
+  it("retains an advisory directory digest without granting repository-source scope", () => {
+    const sourceDigest = "d".repeat(64);
+    expect(parseFindingModelVerification({ ...record, sourceDigest, sourceScope: "finding-files" }))
+      .toMatchObject({ sourceDigest, sourceScope: "finding-files" });
+    expect(parseFindingModelVerification({ ...record, sourceDigest, sourceScope: "repository-source" }))
+      .not.toHaveProperty("sourceScope");
+  });
+
   it("parses a verdict with and without confidence and claimMatchesCode, and drops invalid values", () => {
     const old = parseFindingModelVerification(JSON.stringify(record));
     expect(old).toMatchObject({ verdict: "false-positive" });
