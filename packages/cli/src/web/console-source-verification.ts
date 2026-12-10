@@ -90,12 +90,13 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
       allowDirectorySnapshot: request.data.allowDirectorySnapshot, inferSource: request.data.inferSource, findings: request.data.findings, policies: request.data.policies, budget, timeoutMs: remaining,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
+    if (!current() || cancellation.signal.aborted) {
+      const usage = result ? { costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown } : { costUsd: 0, tokens: 0 };
+      return finish({ ...usage, error: "Pinned verification was interrupted or the session changed." });
+    }
     if (!result) return finish(Date.now() >= deadline
       ? { costUsd: 0, tokens: 0, timedOut: true, error: "The verification deadline expired during source preparation." }
       : { costUsd: 0, tokens: 0, error: request.data.inferSource ? "The engine could not pin a sole committed source file. Pass --source-file." : "The engine could not pin all cited source files." });
-    if (!current() || cancellation.signal.aborted) {
-      return finish({ costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown, error: "Pinned verification was interrupted or the session changed." });
-    }
     const { reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown, evidence } = result;
     return finish({ reply, error, costUsd, tokens, model, budgetExhausted, timedOut, costUnknown,
       ...(evidence ? { evidence: { head: evidence.head, sourceDigest: evidence.sourceDigest, ...(request.data.includeRepositoryPrefix && evidence.head ? { repositoryPrefix: evidence.repositoryPrefix } : {}), lines: [...evidence.lines], excerpts: evidence.excerpts && [...evidence.excerpts] } } : {}) });

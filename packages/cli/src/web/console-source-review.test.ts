@@ -13,6 +13,7 @@ import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
+import * as pinnedVerification from "../commands/verify-pi.js";
 import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
 import { RemoteProviderRelayBroker } from "./remote-provider-relay.js";
 import { ConsoleGateway } from "./console-gateway.js";
@@ -340,6 +341,25 @@ describe("server-owned bounded source review preflight", () => {
     await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({ tokens: 17, evidence: { head } });
     expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toMatchObject({ centralPolicyDigest: applied.centralPolicyDigest });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("retains zero usage when attached verification is cancelled before source capture completes", async () => {
+    const { managed, workspacePath, fetch } = fixture();
+    const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };
+    const controller = new AbortController();
+    const verify = vi.spyOn(pinnedVerification, "verifyOnPi").mockImplementationOnce(async () => {
+      controller.abort();
+      return undefined;
+    });
+    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
+      category: "privacy", path: "review.ts", startLine: 1 }] };
+    try {
+      const result = await verifyConsoleSource(managed, input, settings, controller.signal);
+      expect(result).toMatchObject({ tokens: 0, costUsd: 0, error: expect.stringContaining("interrupted") });
+      expect(readConsoleSourceVerification(settings.dbPath, managed.id))
+        .toMatchObject({ state: "complete", verification: result });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally { verify.mockRestore(); }
   });
 
   it.each([
