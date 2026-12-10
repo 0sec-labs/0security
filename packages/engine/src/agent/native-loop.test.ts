@@ -1030,6 +1030,41 @@ describe("context overflow recovery", () => {
     ))).toBe(true);
   });
 
+  it.each(["recovered", "rejected again", "unmetered"] as const)("bounds defensive context recovery (%s)", async mode => {
+    const usage = { inputTokens: 100, outputTokens: 5 };
+    const rejection = { content: [], stopReason: "error" as const, error: "maximum context length exceeded", durationMs: 1 };
+    const executeNative = vi.fn<NativeRuntime["executeNative"]>();
+    for (let i = 0; i < 7; i++) {
+      executeNative.mockResolvedValueOnce({ content: [
+        { type: "text", text: "Review evidence from prior turns. ".repeat(40) },
+        { type: "tool_use", id: `read-${i}`, name: "unoffered_lookup", input: {} },
+      ], stopReason: "tool_use", durationMs: 1, usage });
+    }
+    executeNative.mockResolvedValueOnce({ ...rejection, ...(mode === "unmetered" ? {} : { usage }) });
+    if (mode !== "unmetered") {
+      executeNative.mockResolvedValueOnce({ content: [{ type: "text", text: "Review the retention policy using the pinned checkout. The earlier file references remain the basis for verification." }],
+        stopReason: "end_turn", durationMs: 1, usage });
+      executeNative.mockResolvedValueOnce(mode === "recovered" ? { content: [{ type: "text", text: "Review finished." }],
+        stopReason: "end_turn", durationMs: 1, usage } : { ...rejection, usage });
+    }
+    const ledger = new ScanCostLedger();
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Check the retention policy.", target: ".", scanId: randomUUID(),
+        maxTurns: 12, tools: [], requirePricedUsage: true, costLedger: ledger },
+      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+    });
+    expect(executeNative).toHaveBeenCalledTimes(mode === "unmetered" ? 8 : 10);
+    if (mode !== "unmetered") {
+      expect(executeNative.mock.calls[8]?.[2]).toEqual([]);
+      expect(JSON.stringify(executeNative.mock.calls[8]?.[1])).toContain("Summarize this defensive code review.");
+      expect(executeNative.mock.calls[9]![1].length).toBeLessThan(executeNative.mock.calls[7]![1].length);
+      expect(ledger.tokenUsage().inputTokens).toBe(1000);
+    }
+    if (mode === "recovered") expect(state.summary).toBe("Review finished.");
+    else expect(state.errorExit?.error).toContain(mode === "unmetered" ? "maximum context length" : "context_full");
+    expect(ledger.hasUnpricedUsage()).toBe(mode === "unmetered");
+  });
+
   it("stops after two shrinking recoveries when input is still rejected", async () => {
     const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
     let calls = 0;
