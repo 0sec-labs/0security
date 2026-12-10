@@ -457,20 +457,28 @@ describe("local native ChatGPT operator boundary", () => {
 
 describe("private host worker runtime bootstrap", () => {
   it("captures the live account and settings despite ambient replacement and hydrates without auth discovery", async () => {
-    const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
-    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, env: { OPENAI_API_KEY: "fixture-account-a", OPENAI_BASE_URL: "https://provider-a.invalid/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", NODE_OPTIONS: "fixture-do-not-forward", UNRELATED_SECRET: "fixture-private" } });
+    const { applyWebConsoleRuntimeBootstrap, captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, env: { OPENAI_API_KEY: "fixture-account-a", OPENAI_BASE_URL: "https://provider-a.invalid/v1", OPENAI_WIRE_API: "chat_completions", ZERO_MAX_COMPLETION_TOKENS: "128", NODE_OPTIONS: "fixture-do-not-forward", UNRELATED_SECRET: "fixture-private" } });
     runtime.setReasoningEffort("high");
     const identityA = runtime.connectionIdentity();
     vi.stubEnv("OPENAI_API_KEY", "fixture-account-b");
     vi.stubEnv("OPENAI_BASE_URL", "https://provider-b.invalid/v1");
+    vi.stubEnv("ZERO_MAX_COMPLETION_TOKENS", "2048");
     const bootstrap = captureWebConsoleRuntimeBootstrap(runtime);
-    expect(bootstrap.binding.identity).toBe(identityA);
+    expect(bootstrap.binding).toMatchObject({ identity: identityA, wireApi: "responses", connectionWireApi: "chat_completions" });
     expect(bootstrap.binding.env).not.toHaveProperty("NODE_OPTIONS");
     expect(bootstrap.binding.env).not.toHaveProperty("UNRELATED_SECRET");
     const restored = createWebConsoleRuntimeFromBootstrap(JSON.parse(JSON.stringify(bootstrap)));
     expect(restored.info).toMatchObject({ connectionIdentity: identityA, providerId: "openai", model: "gpt-6.1-sol", singleModel: true, agentModels: { review: "gpt-6.1-sol" }, reasoning: { effort: "high" } });
     expect(JSON.stringify(restored.info)).not.toContain("fixture-account-a");
     expect(JSON.stringify(restored.info)).not.toContain("provider-a.invalid");
+    expect(restored.runtime.outputTokenLimit).toBe(128);
+    const checkpoint = captureWebConsoleRuntimeBootstrap(restored.runtime);
+    delete checkpoint.binding.connectionWireApi;
+    delete checkpoint.binding.env.ZERO_MAX_COMPLETION_TOKENS;
+    applyWebConsoleRuntimeBootstrap(runtime, checkpoint);
+    expect(runtime.outputTokenLimit).toBe(128);
+    expect(captureWebConsoleRuntimeBootstrap(runtime).binding.connectionWireApi).toBe("chat_completions");
     bootstrap.binding.apiKey = "fixture-mutated";
     expect(restored.runtime.connectionIdentity()).toBe(identityA);
   });

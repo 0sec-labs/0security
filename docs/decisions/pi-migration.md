@@ -970,3 +970,5 @@ Ordinary Pi worker checkpoint updates preserve the configured connection wire fr
 Private Pi worker bindings now carry the configured completion token cap. Same-connection child runtimes use the parent's captured environment, including after worker restore. The regression verifies the cap survives restore and fork, and a checkpoint with no cap does not inherit a newly set process value. The engine build and all 784 Pi and Entra tests passed.
 
 During ordinary worker checkpoint adoption, Pi keeps the host output ceiling when an older checkpoint lacks the setting and rejects an explicit change. The selection replacement path still accepts a new ceiling. The engine build and all 784 Pi and Entra tests passed.
+
+The console bootstrap regression now serializes and restores a runtime whose configured wire differs from its effective wire and whose token cap conflicts with the process environment. It also adopts an older checkpoint through the CLI operator service with both fields absent. The original host wire and cap survive the complete console handoff. All 59 operator-service and host-console-session tests passed.
