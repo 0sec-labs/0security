@@ -465,6 +465,16 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("rejects an unusable attached Responses cap before creating a review runtime", () => {
+    const { managed, fetch } = fixture();
+    const runtime = managed.runtime!;
+    for (const cap of [0, 15, 16.5, Number.NaN]) {
+      expect(() => boundedConsoleSourceRuntime(runtime, undefined, cap)).toThrow();
+    }
+    expect(boundedConsoleSourceRuntime(runtime, undefined, 16).outputTokenLimit).toBe(16);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("admits the qualified Azure Chat deployment and refuses a model switch outside that qualification", async () => {
     const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: "DeepSeek-V4-Pro", timeout: 1000,
       env: { AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_BASE_URL: "https://fixture.services.ai.azure.com/openai/v1",

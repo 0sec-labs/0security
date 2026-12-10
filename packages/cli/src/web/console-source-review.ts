@@ -203,11 +203,12 @@ function isQualifiedSourceReviewRoute(binding: SourceReviewBinding): boolean {
 export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>, model?: string, outputCap = 4096) {
   const identity = runtime.connectionIdentity();
   const reasoningEffort = runtime.reasoningConfiguration()?.effort;
+  const cap = Math.min(runtime.outputTokenLimit ?? 0, outputCap);
+  if (!Number.isSafeInteger(cap) || cap < 16) throw notReady();
   try {
     const binding = runtime.exportPrivateWorkerBinding();
     if (!isQualifiedSourceReviewRoute(binding) || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
-      || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
-    const cap = Math.min(runtime.outputTokenLimit ?? 0, outputCap);
+      || binding.fallbackChain.length > 0 || binding.identity !== identity) throw notReady();
     binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
       ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
       ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
@@ -218,6 +219,8 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
       delete binding.reasoningEffort;
     }
     const runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
+    const effectiveCap = runtimeForReview.outputTokenLimit ?? 0;
+    if (!Number.isSafeInteger(effectiveCap) || effectiveCap < 16 || effectiveCap > cap) throw notReady();
     if (switchModel ? runtimeForReview.resolvedModel() !== model || !isQualifiedSourceReviewRoute(runtimeForReview.exportPrivateWorkerBinding())
       : runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
     return runtimeForReview;
