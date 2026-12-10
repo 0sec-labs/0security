@@ -273,6 +273,10 @@ describe("server-owned bounded source review preflight", () => {
       expect(readConsoleSourceVerification(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
       return reviewResponse("A setting is present at review.ts:1.");
     });
+    await expect(verifyConsoleSource(managed, input, { ...settings, sourceReviewCostCapUsd: 0.001 }, signal))
+      .resolves.toEqual({ tokens: 0, costUsd: 0, error: "The requested verification budget exceeds the engine's $0.001 review limit." });
+    expect(() => readConsoleSourceVerification(settings.dbPath, managed.id)).toThrow(/No pinned verification has been accepted/);
+    expect(fetch).not.toHaveBeenCalled();
     await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({
       model: "gpt-6-luna", costUsd: expect.any(Number), tokens: 17, evidence: { head, lines: [["review.ts", 1]] },
     });
