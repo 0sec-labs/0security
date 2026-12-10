@@ -501,7 +501,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "bulk Pi patch", "attached bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "historical SARIF citation", "GitHub code scanning citation", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "bulk Pi patch", "attached bulk Pi patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "historical SARIF citation", "GitHub code scanning citation", "verified source reuse", "sole source", "sole source under explicit repo", "directory scan target", "directory-relative finding path", "Pi subdirectory snapshot collision", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "uncited Maven dependency", "NGINX configuration", "Apache configuration", "Caddy configuration", "systemd service", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -562,7 +562,8 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
   const historicalSarif = profile === "historical SARIF citation";
   const githubCitation = profile === "GitHub code scanning citation";
   const importedCitation = historicalSarif || githubCitation;
-  const unlocated = importedCitation || uncitedMaven || profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
+  const verifiedSourceReuse = profile === "verified source reuse";
+  const unlocated = verifiedSourceReuse || importedCitation || uncitedMaven || profile === "unlocated finding" || soleSource || fileScanTarget || directoryScanTarget;
   const capped = profile === "capped Responses";
   const prefix = multi ? "// outside primary source window\n" + "// filler line in the source\n".repeat(1499) : "";
   const findingLine = multi ? 1502 : edit.startLine;
@@ -612,6 +613,10 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       id: "fixture-second", templateId: "review", title: "Second workflow has broad permissions", description: "The workflow only reads repository content.",
       severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
       reviewAnnotation: { path: secondWorkflow, startLine: 2 }, evidence: { request: "second workflow", response: "Broad permissions." },
+    });
+    if (verifiedSourceReuse) db.setFindingModelVerification("fixture-finding", {
+      verdict: "uncertain", reasoning: "The selected source is pinned.", verifiedAt: new Date().toISOString(),
+      sourceHead, sourcePath: relativePath, sourceRepositoryPath: sourcePath, sourceScope: "finding-files",
     });
     db.completeScan("fixture-scan", snapshotCollision || uncitedMaven ? {
       source: "pi-committed-review", folder: snapshotCollision ? join(repo, dirname(sourcePath)) : repo,
@@ -728,7 +733,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       "--test", `ls /sys/class/net | grep -qv '^lo$' && ${checkPatch}`,
     ] : ["--test", `test "$(git rev-parse --show-toplevel)" = "$(pwd -P)" && ${checkPatch}${checkConfig}`];
     const execution = promisify(execFile)(nodeEntry ? process.execPath : cli, [...(nodeEntry ? [cli] : []), "findings", ...(bulk ? ["burndown", "--limit", attachedBulk ? "2" : "1"] : ["fix", "fixture-finding"]),
-      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk || importedCitation ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
+      "--repo", explicitRepoSource ? join(repo, dirname(sourcePath)) : repo, "--db-path", dbPath, ...(profile === "host" || absentFromCheckout || systemd || snapshotCollision || explicitRepoSource || uncitedMaven || bulk || importedCitation || verifiedSourceReuse ? [] : ["--provider", "openai"]), "--model", model, "--budget", "0.05", "--timeout", "15",
       ...(attachedBulk ? ["--engine-url", "http://127.0.0.1:" + port, "--engine-token-env", "ZERO_FIX_FIXTURE_ENGINE_TOKEN", "--engine-workspace", repo, "--reasoning", "low"] : []),
       ...verificationArgs, ...(absentFromCheckout ? ["--base", "main"] : []), ...(multi ? ["--include-file", configPath] : []),
       ...(profile === "unlocated finding" ? ["--source-file", sourcePath] : []), "--format", "json", "--no-pr",
@@ -807,6 +812,7 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     expect(body.max_tokens ?? body.max_completion_tokens ?? body.max_output_tokens).toBe(4096);
     expect(body.tools ?? []).toEqual([]);
     if (maven) expect(received[0]!.body).toContain("Do not override an external parent POM or BOM.");
+    if (verifiedSourceReuse) expect(stderr).toContain("using the file pinned by the saved verification");
     if (uncitedMaven) expect(stderr).toContain("using the sole committed Java build file in the fix scope");
     if (multi) expect(received[0]!.body).not.toContain("outside primary source window");
     expect(git("rev-parse", "HEAD")).toBe(checkoutHead);

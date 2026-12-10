@@ -61,6 +61,7 @@ export interface FindingToFix extends FixPromptFinding {
   scanRelativePath?: true;
   piSourceReview?: true;
   importCitation?: Pick<FindingToFix, "path" | "startLine">;
+  verifiedSource?: { path: string; head: string };
   fixExplanation?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
@@ -196,6 +197,7 @@ const defaults: FixDeps = {
       const sourceReview = recordedPiSourceReview(scan?.summary);
       const importCitation = annotation ? undefined : importedSourceCitation(scan?.summary, row.evidenceRequest, row.evidenceAnalysis);
       const scanTarget = sourceReview?.folder ?? scan?.target;
+      const verification = annotation ? undefined : db.getFindingModelVerification(String(row.id));
       return {
         id: String(row.id), title: String(row.title), severity: String(row.severity), category: String(row.category),
         tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""),
@@ -208,6 +210,9 @@ const defaults: FixDeps = {
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}), ...(annotation.fixExplanation ? { fixExplanation: annotation.fixExplanation } : {}) } : {}),
         ...(importCitation && supportsPiSourceFix(importCitation) ? { importCitation } : {}),
+        ...(verification?.sourceRepositoryPath && verification.sourceHead ? {
+          verifiedSource: { path: verification.sourceRepositoryPath, head: verification.sourceHead },
+        } : {}),
         ...(typeof row.evidenceResponse === "string" && row.evidenceResponse ? { snippet: row.evidenceResponse } : {}),
       };
     } finally { db.close(); }
@@ -604,6 +609,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       if (inferredSource) {
         finding = { ...finding, path: inferredSource.path };
         deps.err("resolved the finding path inside its recorded scan directory");
+      }
+    }
+    if (!finding.path && finding.verifiedSource && (requirePi || deps.proposePiFix)) {
+      const { path, head } = finding.verifiedSource;
+      if (supportsPiSourceFix({ path }) && (await deps.git(tree, ["rev-parse", "--verify", "HEAD"])).trim() === head) {
+        inferredSource = { path, head };
+        finding = { ...finding, path };
+        deps.err("using the file pinned by the saved verification");
       }
     }
     if (!finding.path && finding.startLine === undefined && finding.endLine === undefined && (requirePi || deps.proposePiFix)) {

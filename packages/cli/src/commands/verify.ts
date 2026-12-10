@@ -603,7 +603,9 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     }
     const policyDigest = got && thread.evidence ? policies.get(c.id)?.policyDigest : undefined;
     const sourcePath = c.path && thread.evidence?.lines.has(c.path) ? c.path : undefined;
-    const source = thread.evidence ? { ...(sourcePath ? { sourcePath } : {}), ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),
+    const sourceRepositoryPath = sourcePath && thread.evidence?.repositoryPrefix !== undefined
+      ? thread.evidence.repositoryPrefix + sourcePath : undefined;
+    const source = thread.evidence ? { ...(sourcePath ? { sourcePath } : {}), ...(sourceRepositoryPath ? { sourceRepositoryPath } : {}), ...(thread.evidence.head ? { sourceHead: thread.evidence.head } : {}), ...(thread.evidence.sourceDigest ? { sourceDigest: thread.evidence.sourceDigest } : {}), ...(policyDigest ? { policyDigest } : {}),
       sourceScope: thread.evidence.applyCurrent ? "repository-source" as const
         : thread.evidence.excerpts?.size ? "finding-excerpts" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {
