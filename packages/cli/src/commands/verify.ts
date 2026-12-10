@@ -323,6 +323,14 @@ export function groupFindings(findings: VerifyCandidate[], size: number): Verify
 
 interface ThreadOutcome extends PiVerificationOutcome { id?: string }
 
+function incompleteVerification(thread: ThreadOutcome): string | undefined {
+  if (thread.error) return threadErrorText(thread.error) ?? "Verification did not complete.";
+  if (thread.timedOut) return "Verification timed out.";
+  if (thread.budgetExhausted) return "Verification stopped at its budget.";
+  if (thread.costUnknown) return "Verification usage is incomplete.";
+  if (!thread.reply) return "the thread returned no answer";
+}
+
 function verificationClaims(group: VerifyCandidate[]): VerifyPromptFinding[] {
   return group.map(({ id, title, category, description, path, startLine, endLine, impact }) => ({
     id, title, category, description, path, startLine, endLine, impact,
@@ -364,7 +372,7 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
-  return { id, ...(interrupted && costUsd === undefined ? { costUnknown: true } : {}), ...(done.reply ? { reply: done.reply } : {}), ...(done.error ? { error: done.error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}), budgetExhausted: asJson(done.session).costCeilingExceeded === true, timedOut };
+  return { id, ...(interrupted && costUsd === undefined ? { costUnknown: true } : {}), ...(done.reply ? { reply: done.reply } : {}), ...(done.failed ? { error: done.error ?? "Verification did not complete." } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}), budgetExhausted: asJson(done.session).costCeilingExceeded === true, timedOut };
 }
 
 const MAX_LIVE_FILE_BYTES = 256 * 1024;
@@ -611,10 +619,11 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       reserved -= allowance; charge(thread, allowance);
       if (options.signal?.aborted) failure = "Verification cancelled.";
       let failed = false;
-      if (failure || !thread.reply) {
+      const incomplete = failure ?? incompleteVerification(thread);
+      if (incomplete) {
         // The thread itself did not run to an answer: nothing is stored, so the next run tries again.
         failed = true;
-        for (const c of group) items.set(c.id, { ...base(c), result: "failed", reason: failure ?? threadErrorText(thread.error) ?? "the thread returned no answer", ...(!failure && threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}), ...(thread.id ? { threadId: thread.id } : {}) });
+        for (const c of group) items.set(c.id, { ...base(c), result: "failed", reason: incomplete, ...(!failure && threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}), ...(thread.id ? { threadId: thread.id } : {}) });
       } else {
         const parsed = readVerdicts(thread, group);
         const escalate: VerifyCandidate[] = [];
@@ -652,9 +661,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
             catch (error) { fullFailure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
             reserved -= escalateAllowance; charge(fullThread, escalateAllowance);
             if (options.signal?.aborted) fullFailure = "Verification cancelled.";
-            if (fullFailure || !fullThread.reply) {
+            const fullIncomplete = fullFailure ?? incompleteVerification(fullThread);
+            if (fullIncomplete) {
               failed = true;
-              for (const c of escalate) items.set(c.id, { ...base(c), result: "failed", reason: fullFailure ?? threadErrorText(fullThread.error) ?? "the thread returned no answer", ...(!fullFailure && threadRefusal(fullThread.error) ? { refusal: threadRefusal(fullThread.error)! } : {}), ...(fullThread.id ? { threadId: fullThread.id } : {}) });
+              for (const c of escalate) items.set(c.id, { ...base(c), result: "failed", reason: fullIncomplete, ...(!fullFailure && threadRefusal(fullThread.error) ? { refusal: threadRefusal(fullThread.error)! } : {}), ...(fullThread.id ? { threadId: fullThread.id } : {}) });
             } else {
               const fullParsed = readVerdicts(fullThread, escalate);
               for (const c of escalate) {

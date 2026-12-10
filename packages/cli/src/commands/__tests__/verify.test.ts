@@ -520,6 +520,18 @@ describe("runVerify", () => {
     expect(report.items[0]!.verdict).toBe("uncertain");
   });
 
+  it.each(["console", "Pi timeout", "Pi budget"] as const)("discards valid-looking partial verdicts after %s failure", async mode => {
+    const reply = block({ finding: "a", verdict: "false-positive", reasoning: "The cited control blocks the claim.", control: "app.ts:1", confidence: "high", claimMatchesCode: true });
+    const h = harness([cand("a")], () => reply, { error: "Provider interrupted the response." });
+    if (mode !== "console") h.deps.piVerify = async () => ({
+      reply, tokens: 15, costUsd: 0.1, timedOut: mode === "Pi timeout", budgetExhausted: mode === "Pi budget",
+    });
+    const report = await runVerify([], options({ apply: true }), h.deps);
+    expect(report).toMatchObject({ failed: 1, applied: 0, costUsd: 0.1, tokens: 15 });
+    expect(h.saved.size).toBe(0);
+    expect(h.suppressed).toEqual([]);
+  });
+
   it("stores nothing when the thread gives no answer, so a rerun tries again", async () => {
     const h = harness([cand("a")], () => undefined);
     const report = await runVerify([], options(), h.deps);
