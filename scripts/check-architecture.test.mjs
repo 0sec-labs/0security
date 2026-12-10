@@ -112,11 +112,21 @@ test("engine directory cycles: new ones fail, baselined ones only warn", () => {
 
 test("LLM runtimes are constructed only by the factory (createNativeApiRuntime)", () => {
   const direct = "export const rt = new PiAiRuntime({ type: 'api', timeout: 1 });";
-  const bad = run({ "packages/engine/src/stages/x.ts": direct, "packages/cli/src/y.ts": "const r = new PiAiRuntime({});", "scripts/h.mjs": direct, "scripts/h2.mjs": "PiAiRuntime.fromPrivateWorkerBinding(x)" });
-  assert.equal(bad.errors.filter((e) => /constructs an LLM runtime directly/.test(e)).length, 4, bad.errors.join("\n"));
+  const directRoder = "export const rt = new RoderRuntime({ type: 'api', timeout: 1 });";
+  const bad = run({
+    "packages/engine/src/stages/x.ts": direct,
+    "packages/cli/src/y.ts": "const r = new PiAiRuntime({});",
+    "packages/engine/src/stages/r.ts": directRoder,
+    "scripts/h.mjs": direct,
+    "scripts/h2.mjs": "PiAiRuntime.fromPrivateWorkerBinding(x)",
+    "scripts/h3.mjs": "RoderRuntime.fromPrivateWorkerBinding(x)",
+  });
+  assert.equal(bad.errors.filter((e) => /constructs an LLM runtime directly/.test(e)).length, 6, bad.errors.join("\n"));
   const ok = run({
-    "packages/engine/src/runtime/api-runtime.ts": direct, // the factory itself
+    "packages/engine/src/runtime/api-runtime.ts": `${direct}\n${directRoder}`, // the factory itself
+    "packages/engine/src/runtime/roder/runtime.ts": directRoder, // forks inside RoderRuntime itself
     "packages/engine/src/runtime/pi/runtime.test.ts": direct, // unit tests may build implementations
+    "packages/engine/src/runtime/roder/runtime.test.ts": directRoder, // unit tests may build implementations
     "packages/engine/src/stages/x.ts": "const rt = createNativeApiRuntime({ type: 'api', timeout: 1 });",
   });
   assert.deepEqual(ok.errors.filter((e) => /constructs an LLM runtime directly/.test(e)), []);
