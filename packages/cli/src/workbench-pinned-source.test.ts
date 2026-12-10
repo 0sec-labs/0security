@@ -108,11 +108,40 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
     git("commit", "-qm", "remove source");
     const deletionHead = git("rev-parse", "HEAD");
     const deleted = await captureWorkbenchSource(folder, ["--skill", "pr-diff-review", "--diff", head]);
-    expect(deleted).toEqual({ head: deletionHead, diff: { ref: head, base: head, partialPr: true }, files: [] });
-    vi.mocked(readFolderFile).mockReturnValue(JSON.stringify(deleted));
-    expect(workbenchDiffPaths("/workspace", head)).toEqual([]);
-    expect(workbenchEmptyPrRevision("/workspace", head)).toEqual({ head: deletionHead, base: head, partialPr: true });
+    expect(deleted).toMatchObject({ head: deletionHead, diff: { ref: head, base: head },
+      files: [{ path: "app.ts", deletedSource: content }] });
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => {
+      if (path === "app.ts") throw new Error("Deleted source is absent from the guest checkout");
+      return JSON.stringify(deleted);
+    });
+    expect(workbenchDiffPaths("/workspace", head)).toEqual(["app.ts"]);
+    expect(workbenchSourceRevision("/workspace", head)?.deletedPaths).toEqual(["app.ts"]);
+    expect(workbenchEmptyPrRevision("/workspace", head)).toBeUndefined();
+    const deletionSource = readWorkbenchSource("/workspace", ["app.ts"], head);
+    expect(deletionSource).toEqual({ head: deletionHead, base: head, files: [{ path: "app.ts", content, baseRevision: head }] });
+    expect(readWorkbenchPrDiff("/workspace", deletionSource!, head)).toMatchObject({
+      head: deletionHead, base: head, files: [{ path: "app.ts", addedLines: [], baseLines: [[1, 2]] }],
+    });
+    expect(() => readWorkbenchCommittedText("/workspace", { head: deletionHead, base: head }, ["app.ts"], 1024, head))
+      .toThrow(/could not verify/);
     expect(workbenchEmptyPrRevision("/workspace", base)).toBeUndefined();
+
+    vi.mocked(readFolderFile).mockReturnValue(JSON.stringify({
+      ...deleted, files: deleted!.files.map(file => ({ ...file, deletedSource: content.replace("true", "null") })),
+    }));
+    expect(readWorkbenchSource("/workspace", ["app.ts"], head)).toBeUndefined();
+
+    writeFileSync(join(folder, "archive.ts"), content);
+    git("add", "archive.ts");
+    git("commit", "-qm", "add archive");
+    const mixed = await captureWorkbenchSource(folder, ["--skill", "pr-diff-review", "--diff", head]);
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "archive.ts" ? content : JSON.stringify(mixed));
+    const mixedSource = readWorkbenchSource("/workspace", ["app.ts", "archive.ts"], head);
+    expect(mixedSource?.files).toEqual([{ path: "app.ts", content, baseRevision: head }, { path: "archive.ts", content }]);
+    expect(readWorkbenchPrDiff("/workspace", mixedSource!, head)?.files).toMatchObject([
+      { path: "app.ts", addedLines: [], baseLines: [[1, 2]] },
+      { path: "archive.ts", addedLines: [[1, 2]] },
+    ]);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { planBatchedScan } from "../../scan-batched.js";
 import { runScan, type ScanDeps } from "../scan.js";
 
 const dirs: string[] = [];
@@ -61,6 +62,27 @@ const opts = (dbPath: string, extra: Record<string, unknown> = {}) => ({ budget:
 const report = (h: Harness) => JSON.parse(h.out.join(""));
 
 describe("batched scan", () => {
+  it("plans a deleted manifest file once alongside surviving files", async () => {
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const folder = temp();
+    const paths = ["retired.ts", "current.ts"];
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    writeFileSync(join(folder, "current.ts"), "export const current = true;\n");
+    const dbPath = join(temp(), "db.sqlite");
+    const setup = await planBatchedScan({
+      folder, label: folder, mode: "on", batchSize: 1, budgetUsd: 1, passes: 1, singleThread: false,
+      pinnedSource: true, pinnedBase: base, pinnedManifestPaths: paths,
+      pinnedManifestSizes: new Map(paths.map(path => [path, 30])), pinnedDeletedPaths: ["retired.ts"], scope: paths,
+      dbPath, openLedger: db => new CoverageLedger(db), gitHead: async () => head, err: () => {},
+    });
+    try {
+      expect(setup?.scan).toMatchObject({ gitHead: head, gitBase: base, executionMode: "pinned-source" });
+      expect(setup?.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
+        .toEqual(["current.ts", "retired.ts"]);
+    } finally { setup?.ledger.close(); }
+  });
+
   it("stays one thread for a small folder, with no coverage claim", async () => {
     const dir = app(3);
     const h = harness(join(temp(), "db.sqlite"));

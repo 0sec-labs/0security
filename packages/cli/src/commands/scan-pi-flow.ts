@@ -10,7 +10,7 @@ import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
-import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision } from "../workbench-pinned-source.js";
+import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { includeDeletedPrFiles, pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinDirectorySource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
@@ -90,8 +90,10 @@ export async function tryPiSourceReview(input: {
     return withDeleted.files.length ? withDeleted : undefined;
   };
   const committed = input.eligible && !liveWorktreePrepass ? await pinCommitted(files) : undefined;
+  const manifestDeletions = input.workbenchEligible && prReview && !options.matchers && !options.repoMatchers
+    ? workbenchSourceRevision(resolved.folder, options.diff)?.deletedPaths : undefined;
   const pinned = committed
-    ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
+    ?? (input.workbenchEligible && !liveWorktreePrepass ? readWorkbenchSource(resolved.folder, manifestDeletions?.length ? [...files, ...manifestDeletions] : files, options.diff) : undefined)
     ?? (!options.diff && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined)
     ?? (input.eligible && input.directoryEligible ? await pinDirectorySource(resolved.folder, files) : undefined);
   if (!pinned) return prReview ? { fallbackReason: "the selected source could not be pinned to the PR head" } : {};

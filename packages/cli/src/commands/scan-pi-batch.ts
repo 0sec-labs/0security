@@ -168,7 +168,7 @@ export async function runPinnedSourceBatch(input: {
   const coverageAllowed = input.remoteOnly || options.engineUrl || options.computer ? 0 : coverageRounds(options);
   const requireCompletePass = Boolean(input.steering?.policies.length);
   const hotspots = options.hotspotFollowUp && coverageAllowed > 0
-    ? source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
+    ? source.files.filter(file => !file.baseRevision).flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
   let coverageUsed = 0;
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;

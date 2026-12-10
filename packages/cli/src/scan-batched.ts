@@ -70,6 +70,7 @@ export interface PlanInput {
   pinnedBase?: string;
   pinnedManifestPaths?: readonly string[];
   pinnedManifestSizes?: ReadonlyMap<string, number>;
+  pinnedDeletedPaths?: readonly string[];
   worktreeSource?: ReviewSource;
   pinnedSettingsKey?: string;
   scope?: readonly string[];
@@ -180,13 +181,28 @@ export function isStandalonePiReviewKey(key?: string): boolean {
   return key === STANDALONE_PI_REVIEW_KEY || isDirectorySnapshotKey(key);
 }
 
+function addDeletedReviewUnits(inventory: Inventory, paths: readonly string[]): void {
+  for (const path of paths) {
+    const id = createHash("sha256").update(JSON.stringify(["base-side", path])).digest("hex").slice(0, 16);
+    const directory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+    inventory.units.push({ id, kind: "other", path: directory, files: [path] });
+  }
+  inventory.summary.sourceFiles += paths.length;
+  inventory.summary.otherUnits += paths.length;
+  inventory.summary.byKind.other = inventory.summary.otherUnits;
+}
+
 /** The plan for a batched scan, or undefined when the scan runs as one thread as before. Throws UsageError on a bad resume. */
 export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | undefined> {
   const ownersOf = ownersOfFile(input.codeowners);
   const resuming = input.resume !== undefined;
   if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
-  const discovered = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
+  const deletedPaths = input.pinnedSource ? input.pinnedDeletedPaths ?? [] : [];
+  const deleted = new Set(deletedPaths);
+  const headScope = deleted.size ? input.scope?.filter(path => !deleted.has(path)) : input.scope;
+  const discovered = buildInventory(input.folder, inventoryOptions(headScope, input.matchers));
+  if (deleted.size) addDeletedReviewUnits(discovered, deletedPaths);
   if (input.pinnedSource && input.pinnedManifestPaths) {
     const planned = new Set(discovered.units.flatMap(unit => unit.files ?? [unit.path]));
     const expected = input.scope ?? input.pinnedManifestPaths;
