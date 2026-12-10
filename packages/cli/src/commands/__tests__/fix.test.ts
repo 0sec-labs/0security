@@ -59,6 +59,17 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it("records the commit for a completed console fix", async () => {
+    const { deps } = harness();
+    const git = deps.git;
+    const head = "b".repeat(40);
+    deps.git = async (cwd, args) => args.join(" ") === "rev-parse --verify HEAD" ? head : git(cwd, args);
+    const record = vi.fn();
+    deps.record = record;
+    const outcome = await runFix(finding.id, options({ pr: false }), deps);
+    expect(outcome).toMatchObject({ committed: true, commit: head, tokens: 15, costUsd: 0.12 });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ outcome: expect.objectContaining({ commit: head }) }));
+  });
   it("requires explicit source selection for an uncited Pi finding with no unique file", async () => {
     const { deps, calls, requests } = harness();
     deps.loadFinding = () => ({ ...finding, path: undefined, startLine: undefined, piSourceReview: true });

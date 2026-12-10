@@ -801,7 +801,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       verifiedParent = parent;
     }
     committedBranch = true;
-    const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified, ...(verifiedCommit ? { commit: verifiedCommit } : {}) };
+    const reportedCommit = verifiedCommit ?? (await deps.git(tree, ["rev-parse", "--verify", "HEAD"]).catch(() => "")).trim();
+    const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified,
+      ...(FIX_OBJECT_ID.test(reportedCommit) ? { commit: reportedCommit } : {}) };
     // The fix is the other trigger for a variant hunt: the tree now holds the fix, so a site that still has the bug stands out.
     const followUp = async (done: FixOutcome): Promise<FixOutcome> => {
       if (proposal || !deps.variants || options.variants === false || !finding.dbPath || !finding.scanId || finding.variantOf) return done;
