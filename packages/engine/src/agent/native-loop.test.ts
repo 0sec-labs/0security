@@ -2041,7 +2041,10 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
   }
 });
 
-it("stops a defensive worker before a repeated provider tool ID reaches history or dispatch", async () => {
+it.each([
+  { id: "retention-call", error: "reused a tool call ID" },
+  { id: " \t ", error: "empty or duplicate tool call ID" },
+])("stops a defensive worker before an invalid provider tool ID reaches history or dispatch ($error)", async ({ id, error }) => {
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-repeat-id-")));
   writeFileSync(join(folder, "retention.ts"),
@@ -2055,9 +2058,11 @@ it("stops a defensive worker before a repeated provider tool ID reaches history 
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the retention setting.", target: folder, workspaceRoot: folder,
         scanId: "pi-repeat-id", maxTurns: 3, tools: [codeIndexToolDefinitions.callers_of!] },
-      runtime: createMockRuntime([lookup, lookup]), db: null,
+      runtime: createMockRuntime([lookup, {
+        ...lookup, content: [{ type: "tool_use", id, name: "callers_of", input: { symbol: "getRetention" } }],
+      }]), db: null,
     });
-    expect(state.summary).toContain("reused a tool call ID");
+    expect(state.summary).toContain(error);
     expect(state.errorExit).toMatchObject({ source: "provider", turn: 2 });
     expect(state.totalUsage).toMatchObject({ inputTokens: 20, outputTokens: 10 });
     expect(dispatch).toHaveBeenCalledOnce();

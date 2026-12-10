@@ -15,7 +15,7 @@ export function trackPiHostCallIds(history: readonly NativeMessage[]) {
   return (blocks: readonly NativeContentBlock[]): "invalid" | "reused" | undefined => {
     const calls = blocks.filter((block): block is NativeCall => block.type === "tool_use");
     const ids = new Set(calls.map(call => call.id));
-    if (ids.size !== calls.length || calls.some(call => typeof call.id !== "string" || !call.id)) return "invalid";
+    if (ids.size !== calls.length || calls.some(call => typeof call.id !== "string" || !call.id.trim())) return "invalid";
     for (const id of ids) if (seen.has(id)) return "reused";
     for (const id of ids) seen.add(id);
   };
