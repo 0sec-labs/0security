@@ -1680,7 +1680,7 @@ describe("approved workspace shell directory", () => {
     try {
       const executor = new ToolExecutor({ target: "", scanId: "workspace-cwd", findings: [], attackResults: [], targetInfo: {}, approvals: "auto" }, null);
       executor.configureWorkspace(directory);
-      const result = await executor.execute({ name: "bash", arguments: { command: process.platform === "win32" ? "pwd -W | tr / '\\\\'" : "pwd" } });
+      const result = await executor.execute({ name: "bash", arguments: { command: process.platform === "win32" ? "cygpath -w \"$PWD\"" : "pwd" } });
       expect(result.success).toBe(true);
       expect(String(result.output).trim()).toMatch(new RegExp(`^${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\[exit 0, \\d+\\.\\ds\\]$`));
       expect(process.cwd()).toBe(previous);

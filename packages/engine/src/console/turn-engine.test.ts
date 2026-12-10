@@ -1541,7 +1541,7 @@ describe("operator-approved workspace configuration", () => {
     const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
     const approveTool = vi.fn(async () => true);
     const runtime = new ScriptedRuntime([
-      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: process.platform === "win32" ? "pwd -W | tr / '\\\\'" : "pwd" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "workspace-pwd", name: "bash", input: { command: process.platform === "win32" ? "cygpath -w \"$PWD\"" : "pwd" } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("Done"),
     ]);
     const session = createConsoleSession({ runtime, role: "discovery", autonomyMode: "standard", refineObjective: false, approveTool });

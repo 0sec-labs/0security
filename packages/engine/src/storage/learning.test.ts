@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LearningStore, learningArtifactDigest, learningProjectId } from "./learning.js";
 const stores: LearningStore[] = [];
@@ -72,7 +72,8 @@ describe("tenant-local durable learning", () => {
     const canonical = realpathSync.native(dir);
     expect(learningProjectId(`source:${dir}`)).toBe(learningProjectId(canonical));
     expect(learningProjectId(`source:${relative(process.cwd(), dir)}`)).toBe(learningProjectId(canonical));
-    expect(learningProjectId(`./${relative(process.cwd(), dir)}`)).toBe(learningProjectId(canonical));
+    // On Windows the temp folder can be on another drive than the cwd, and then there is no relative path to it.
+    if (!isAbsolute(relative(process.cwd(), dir))) expect(learningProjectId(`./${relative(process.cwd(), dir)}`)).toBe(learningProjectId(canonical));
     symlinkSync(dir, join(dir, "alias"));
     expect(learningProjectId(`source:${join(dir, "alias")}`)).toBe(learningProjectId(canonical));
     expect(learningProjectId("https://example.test/repo")).not.toBe(learningProjectId("source:./https/example.test/repo"));
