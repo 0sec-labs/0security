@@ -592,21 +592,20 @@ function reviewResponse(text: string): Response {
 }
 
 describe("durable server-owned bounded source review", () => {
-  it("reports an authentication failure without releasing the unsettled review", async () => {
+  it("settles a canonical authentication refusal at zero spend", async () => {
     const { managed, request, fetch } = fixture();
     const host = jobHost();
     fetch.mockResolvedValueOnce(Response.json({ error: { message: "Synthetic invalid API key" } }, { status: 401 }));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
     await managed.turn;
     const status = consoleSourceReviewStatus(host, managed, { version: 1 });
-    expect(status).toMatchObject({ state: "unresolved", authenticationRejected: true });
-    expect(status).not.toHaveProperty("usage");
-    expect(status).not.toHaveProperty("error");
+    expect(status).toMatchObject({ state: "complete", opened: 0, usage: { costUsd: 0 },
+      error: expect.stringContaining("authentication failed") });
     const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
     expect(restarted.savedSourceReviewStatus(managed.id)).toEqual(status);
     const ledger = new CoverageLedger(host.options.dbPath);
     try {
-      expect(ledger.activeLeases(attachedPinnedSourceScanId(managed.id))).toHaveLength(1);
+      expect(ledger.activeLeases(attachedPinnedSourceScanId(managed.id))).toHaveLength(0);
     } finally { ledger.close(); }
     expect(await startConsoleSourceReview(host, managed, request)).toEqual(status);
     expect(fetch).toHaveBeenCalledOnce();
