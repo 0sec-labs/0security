@@ -231,6 +231,10 @@ export default defineConfig({
             { label: "Triage findings from any scanner", slug: "triage-any-scanner" },
             { label: "Evidence for the Cyber Resilience Act", slug: "cra-evidence" },
             { label: "Evidence bundle format", slug: "evidence-format" },
+            { label: "Findings events", slug: "findings-events" },
+            { label: "Fix findings on Bitbucket", slug: "bitbucket-fixes" },
+            { label: "Java fix verification", slug: "java-verification" },
+            { label: "Linux microVM profile", slug: "linux-microvm" },
           ],
         },
         {
@@ -253,6 +257,7 @@ export default defineConfig({
             { label: "CLI reference", slug: "commands" },
             { label: "Configuration", slug: "configuration" },
             { label: "Changelog", slug: "changelog" },
+            { label: "Third-party notices", slug: "third-party-notices" },
           ],
         },
       ],
