@@ -559,14 +559,17 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["canonical", "cancelled", "custom host", "unqualified model"] as const)("admits bounded OpenAI Chat Completions only for the qualified route (%s)", async mode => {
-    const model = mode === "unqualified model" ? "gpt-4o" : "gpt-4o-mini";
-    const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model, timeout: 5000,
-      env: { OPENAI_API_KEY: "fixture-openai-key", OPENAI_BASE_URL: mode === "custom host" ? "https://fixture.example/v1" : "https://api.openai.com/v1",
+  it.each(["canonical", "cancelled", "custom host", "unqualified model", "Azure Entra"] as const)("admits bounded Chat Completions only for the qualified route (%s)", async mode => {
+    const entra = mode === "Azure Entra";
+    const azureBase = "https://fixture.cognitiveservices.azure.com/openai/v1";
+    const model = entra ? "DeepSeek-V4-Pro" : mode === "unqualified model" ? "gpt-4o" : "gpt-4o-mini";
+    const runtime = createNativeApiRuntime({ type: "api", provider: entra ? "azure" : "openai", model, timeout: 5000,
+      env: entra ? { AZURE_OPENAI_BASE_URL: azureBase, AZURE_OPENAI_AUTH: "entra",
+        AZURE_OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } : { OPENAI_API_KEY: "fixture-openai-key", OPENAI_BASE_URL: mode === "custom host" ? "https://fixture.example/v1" : "https://api.openai.com/v1",
         OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } });
     const { managed, request, fetch } = fixture({ runtime });
     const result = preflightConsoleSourceReview(managed, request);
-    const qualified = mode === "canonical" || mode === "cancelled";
+    const qualified = entra || mode === "canonical" || mode === "cancelled";
     if (qualified) await expect(result).resolves.toMatchObject({ model, maximumCostUsd: expect.any(Number) });
     else await expect(result).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).not.toHaveBeenCalled();
@@ -590,6 +593,7 @@ describe("server-owned bounded source review preflight", () => {
       { ...header, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
       { ...header, choices: [], usage: { prompt_tokens: 31, completion_tokens: 18, total_tokens: 49 } },
     ];
+    if (entra) fetch.mockResolvedValueOnce(Response.json({ access_token: "fixture-entra-token", expires_in: 3600 }));
     fetch.mockResolvedValueOnce(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", {
       headers: { "content-type": "text/event-stream" },
     }));
@@ -598,11 +602,17 @@ describe("server-owned bounded source review preflight", () => {
     const receipt = consoleSourceReviewStatus(host, managed, { version: 1 });
     expect(receipt).toMatchObject({ state: "complete", opened: 1, usage: { inputTokens: 31, outputTokens: 18 } });
     expect(await startConsoleSourceReview(host, managed, request)).toEqual(receipt);
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://api.openai.com/v1/chat/completions");
-    const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
-    expect(body).toMatchObject({ max_completion_tokens: 4096, stream_options: { include_usage: true } });
-    expect(body).not.toHaveProperty("max_tokens");
+    expect(fetch).toHaveBeenCalledTimes(entra ? 2 : 1);
+    const [url, init] = fetch.mock.calls.at(-1)!;
+    expect(String(url)).toBe(`${entra ? azureBase : "https://api.openai.com/v1"}/chat/completions`);
+    if (entra) {
+      expect(String(fetch.mock.calls[0]?.[0])).toContain("169.254.169.254");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-entra-token");
+      expect(new Headers(init?.headers).has("api-key")).toBe(false);
+    }
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ [entra ? "max_tokens" : "max_completion_tokens"]: 4096, stream_options: { include_usage: true } });
+    expect(body).not.toHaveProperty(entra ? "max_completion_tokens" : "max_tokens");
   });
 
   it("rejects caller overrides, Git drift, unsafe paths, an incompatible route, or insufficient budget", async () => {
