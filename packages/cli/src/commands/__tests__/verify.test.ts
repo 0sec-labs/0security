@@ -6,6 +6,7 @@ import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVeri
 import { remotePiVerificationResult, verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
 import { recoverAttachedVerification, verifyOnAttachedPi } from "../verify-remote-pi.js";
 import { verificationJudgment } from "../../finding-verification.js";
+import * as engine from "@0/engine";
 import type { FindingModelVerification } from "@0/engine/storage";
 
 const cand = (id: string, extra: Partial<VerifyCandidate> = {}): VerifyCandidate => ({
@@ -63,6 +64,21 @@ it("keeps unresolved committed Pi findings on bounded verification", async () =>
   const result = await runVerify(["a"], options(), h.deps);
   expect(result).toMatchObject({ failed: 1, costUsd: 0, items: [{ reason: expect.stringContaining("--source-file") }] });
   expect(h.deps.open).not.toHaveBeenCalled();
+});
+
+it("requires pinned Pi evidence for uncited findings in the admitted workbench", async () => {
+  const admission = vi.spyOn(engine, "isAdmittedSmolvmWorkbench").mockReturnValue(true);
+  try {
+    const h = harness([cand("a", { path: undefined, startLine: undefined })], () => undefined);
+    h.deps.piVerify = vi.fn(async () => undefined);
+    h.deps.open = vi.fn();
+    const result = await runVerify(["a"], options(), h.deps);
+    expect(result).toMatchObject({ failed: 1, costUsd: 0, items: [{ reason: expect.stringContaining("--source-file") }] });
+    expect(h.deps.piVerify).toHaveBeenCalledOnce();
+    expect(h.deps.open).not.toHaveBeenCalled();
+  } finally {
+    admission.mockRestore();
+  }
 });
 
 const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>

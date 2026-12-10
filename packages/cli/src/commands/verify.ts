@@ -24,7 +24,7 @@ import { configureThreadWorkspace, waitForThread } from "./scan-wait.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
 import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
-import type { ResolveHost } from "@0/engine";
+import { isAdmittedSmolvmWorkbench, type ResolveHost } from "@0/engine";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { asJson, finishedThread } from "./thread-output.js";
@@ -548,7 +548,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     return connected.client;
   };
   const localPi = !preset && !attached ? deps.piVerify : undefined;
-  const requirePi = !preset && Boolean(options.provider || options.reasoning || options.policy || options.sourceFile);
+  const workbenchPi = !preset && !attached && isAdmittedSmolvmWorkbench();
+  const requirePi = !preset && Boolean(workbenchPi || options.provider || options.reasoning || options.policy || options.sourceFile);
   if (!options.dryRun && !options.signal?.aborted && !localPi && !requirePi && !attached
       && groups.some(group => group.every(candidate => !candidate.piSourceReview && !candidate.sourceFolder))) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
@@ -572,7 +573,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     });
     if (pi) return pi;
     if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
-    if (options.sourceFile || group.some(candidate => candidate.piSourceReview || candidate.sourceFolder)) {
+    if (workbenchPi || options.sourceFile || group.some(candidate => candidate.piSourceReview || candidate.sourceFolder)) {
       return { tokens: 0, costUsd: 0, error: "The selected source could not be pinned for bounded Pi verification. Check --folder or use --source-file for an uncited finding." };
     }
     if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
