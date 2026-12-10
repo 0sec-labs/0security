@@ -703,6 +703,24 @@ describe("chatgpt-plan (SIWC)", () => {
   });
 });
 
+it("passes Azure DeepSeek SSE and usage through the qualified Chat Completions route", async () => {
+  const route = routes[1]!;
+  const baseUrl = "https://res.cognitiveservices.azure.com/openai/v1";
+  const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "DeepSeek-V4-Pro" };
+  installFetch([() => sse([
+    { ...chunk, choices: [{ index: 0, delta: { content: "streamed" }, finish_reason: null }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    { ...chunk, choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } },
+    "[DONE]",
+  ])]);
+  const runtime = new PiAiRuntime(route.config({ model: "DeepSeek-V4-Pro" }, { AZURE_OPENAI_BASE_URL: baseUrl }));
+  const result = await runtime.executeNative("", [user("fixture")], []);
+  expect(result).toMatchObject({ content: [{ type: "text", text: "streamed" }], usage: { inputTokens: 12, outputTokens: 5 } });
+  expect(inference()).toHaveLength(1);
+  expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true } } });
+  expect(inference()[0]?.headers.get("api-key")).toBe("az-key");
+});
+
 describe("plan catalog and cancellation", () => {
   const plan = routes[5]!;
 

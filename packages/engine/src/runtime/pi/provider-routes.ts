@@ -7,7 +7,7 @@
  *    SSE. Pi renders the transcript (`input`); `onPayload` rebuilds the request around it into the exact legacy body,
  *    and the wire fetch sends it to the legacy URL with the legacy headers, resolved per request so an OAuth or Entra
  *    token is refreshed at send time.
- *  - Azure chat completions is the legacy non-streaming JSON exchange (json-wire.ts) with the same header hook.
+ *  - Azure Chat Completions uses the JSON adapter with the same header hook. The qualified DeepSeek deployment streams SSE.
  *
  * Credential failures (refresh, Entra identity, plan permission) are recorded through `onFailure` before they are
  * thrown, so the runtime reports them verbatim instead of as a transport error.
@@ -181,10 +181,15 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
   const source = legacySource(route, ctx.explicitEffort);
   const resolve = async (signal?: AbortSignal): Promise<Record<string, string>> => legacyAuthHeaders(route, ctx.env, ctx.entraTokens, signal);
   if (route.api === "openai-completions") {
-    // Azure chat completions: the legacy non-streaming JSON exchange.
+    // The API-key DeepSeek deployment on Azure Cognitive Services has live SSE and usage coverage.
+    const endpoint = new URL(route.baseUrl);
+    const streamChat = route.zeroProvider === "azure" && /^DeepSeek-V4-Pro$/i.test(route.model)
+      && endpoint.protocol === "https:" && endpoint.hostname.endsWith(".cognitiveservices.azure.com")
+      && !usesAzureEntra(route, ctx.env);
     return {
       baseFetch: createChatJsonFetch({
-        source, fetchImpl: ctx.baseFetch, beforeDispatch: ctx.admit, ...(ctx.explicitEffort ? { reasoningEffort: ctx.explicitEffort } : {}),
+        source, fetchImpl: ctx.baseFetch, beforeDispatch: ctx.admit,
+        streamChat, ...(ctx.explicitEffort ? { reasoningEffort: ctx.explicitEffort } : {}),
         resolveHeaders: async (_wire, signal) => {
           try { return await resolve(signal); }
           catch (error) {

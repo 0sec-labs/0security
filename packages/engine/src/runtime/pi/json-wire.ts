@@ -40,6 +40,7 @@ export interface MessagesWireOptions extends JsonWireOptions {
 
 export interface ChatWireOptions extends JsonWireOptions {
   reasoningEffort?: string;
+  streamChat?: boolean;
 }
 
 function sse(frames: Array<[string | undefined, unknown]>, status: number): Response {
@@ -64,7 +65,7 @@ async function dispatch(options: JsonWireOptions, init: RequestInit, body: Recor
   return options.fetchImpl(url.href, request);
 }
 
-function wrap(options: JsonWireOptions, build: (pi: Record<string, unknown>) => Record<string, unknown>, bridge: (json: Record<string, unknown>, status: number) => Response): typeof fetch {
+function wrap(options: JsonWireOptions, build: (pi: Record<string, unknown>) => Record<string, unknown>, bridge: (json: Record<string, unknown>, status: number) => Response, streamChat = false): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (method !== "POST") return options.fetchImpl(input, init);
@@ -72,7 +73,7 @@ function wrap(options: JsonWireOptions, build: (pi: Record<string, unknown>) => 
     const pi = record(JSON.parse(init.body));
     if (!pi) throw new Error("Invalid JSON wire request");
     const response = await dispatch(options, init, build(pi));
-    if (!response.ok) return response;
+    if (!response.ok || (streamChat && response.headers.get("content-type")?.split(";", 1)[0] === "text/event-stream")) return response;
     const json = record(await response.json());
     if (!json) throw new Error("Provider returned an invalid JSON reply");
     return bridge(json, response.status);
@@ -186,10 +187,11 @@ export function createChatJsonFetch(options: ChatWireOptions): typeof fetch {
     }) : [];
     return {
       model, [maxTokensParamKeyFor(model)]: cap, messages,
+      ...(options.streamChat ? { stream: true, stream_options: { include_usage: true } } : {}),
       ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
       ...(tools.length ? { tools } : {}),
     };
-  }, (json, status) => chatJsonToSse(json, model, status));
+  }, (json, status) => chatJsonToSse(json, model, status), options.streamChat);
 }
 
 // ── Google generateContent (OpenCode Zen Gemini) ──────────────────────────
