@@ -994,3 +994,5 @@ Pi now checks the Azure deployment at route creation, alongside the endpoint. A 
 On `7a9ef7b29`, the workspace release build and the bundled JavaScript CLI passed seven loopback provider checks covering Bedrock, Anthropic Messages, OpenAI Chat Completions and Responses, Azure Chat Completions and Responses, and Gemini. All 130 provider and Azure identity fixture tests passed. Architecture, CLI documentation, workflow triggers, and release notes checks also passed.
 
 The same JavaScript bundle passed all 57 selected packaged CLI scan, verification, and remediation cases. The runner also passed ten attached Azure source-review and route-admission cases with simulated provider replies and five Darwin runtime tests. The documentation pin, enterprise boundary, and egress inventory checks passed.
+
+The eight macOS workbench asset and pinned-source tests passed on a separate rerun without source changes. In the original smoke sequence, the advisory verification fixture with more than 2,000 files exceeded its 120-second limit. The fixture completed in 79.3 seconds on rerun.
