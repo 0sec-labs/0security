@@ -51,6 +51,21 @@ describe("isolated child runtimes", () => {
     expect(results.map(result => result.content)).toEqual([[{ type: "text", text: "azure accepted" }], [{ type: "text", text: "openai accepted" }]]);
   });
 
+  it("keeps the captured output limit in a restored worker and its child", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", ZERO_MAX_COMPLETION_TOKENS: "128" } });
+    const binding = parent.exportPrivateWorkerBinding();
+    vi.stubEnv("ZERO_MAX_COMPLETION_TOKENS", "1024");
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(restored.outputTokenLimit).toBe(128);
+    expect((await restored.forkForSubagent(1000)).outputTokenLimit).toBe(128);
+
+    delete binding.env.ZERO_MAX_COMPLETION_TOKENS;
+    const older = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect((await older.forkForSubagent(1000)).outputTokenLimit).toBe(older.outputTokenLimit);
+    expect(older.outputTokenLimit).not.toBe(1024);
+  });
+
   it("keeps the configured wire when a host adopts an older checkpoint", async () => {
     const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
       env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });

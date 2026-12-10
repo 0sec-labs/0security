@@ -450,7 +450,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const entraSource = usesAzureEntra(route, this.env)
       ? ENTRA_WORKER_ENV : undefined;
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
-      entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|TOGETHER|GMI|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
+      entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|TOGETHER|GMI|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|MAX_COMPLETION_TOKENS$|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
     return structuredClone({
@@ -632,9 +632,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         { sealedEnv: true, ...(this.models ? { models: this.models } : {}), requestOptions: this.requestOptions },
       );
     }
+    const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
     const child = new PiAiRuntime(
-      { ...this.config, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), model },
+      { ...this.config, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), model, env },
       {
+        sealedEnv: true,
         ...(this.models ? { models: this.models } : {}),
         requestOptions: this.requestOptions,
         ...(this.fixedModel ? { model: this.fixedModel.id === model ? this.fixedModel : { ...this.fixedModel, id: model, name: model } } : {}),
