@@ -59,20 +59,26 @@ export class LocalProviderSessions {
   async configure(backendId: string, sessionId: string, runtime: unknown, ownerId = "local"): Promise<{ session: DesktopConsoleSession }> {
     this.assertBackend(backendId);
     if (!resourceId.safeParse(sessionId).success) throw new LocalProviderSessionError("Invalid conversation ID.");
-    const managed = this.sessions.get(this.key(backendId, sessionId));
+    const key = this.key(backendId, sessionId);
+    const managed = this.sessions.get(key);
     if (!managed) return this.reconnect(backendId, sessionId, runtime, ownerId);
     if (managed.owner !== ownerId) throw new LocalProviderSessionError("This local model connection does not belong to the current workspace.", 404);
     const parsed = runtimeSchema.safeParse(runtime);
     if (!parsed.success) throw new LocalProviderSessionError("Invalid local model selection.");
     if (managed.configuring) throw new LocalProviderSessionError("Wait for the current model change.", 409);
+    const assertCurrent = () => {
+      this.signal().throwIfAborted();
+      if (this.sessions.get(key) !== managed) throw new LocalProviderSessionError("The local model connection was closed during configuration.", 409);
+    };
     managed.configuring = true;
     let replacement: Relay | undefined;
     try {
       const selection = { ...managed.selection, ...parsed.data };
       replacement = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection, signal: this.signal() });
+      assertCurrent();
       const session = await this.request(backendId, `/api/console/sessions/${encodeURIComponent(sessionId)}/configuration`, "PATCH", { runtime: { ...selection, providerId: replacement.info.providerId, model: replacement.info.model }, modelSource: { kind: "local", grantId: replacement.grant.id } });
       if (session.id !== sessionId) throw new LocalProviderSessionError("The host returned a different conversation.", 409);
-      this.signal().throwIfAborted();
+      assertCurrent();
       replacement.start(sessionId);
       const previous = managed.relay; managed.relay = replacement; managed.selection = selection; replacement = undefined;
       await previous.close();

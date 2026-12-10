@@ -73,6 +73,21 @@ describe("trusted local provider session orchestration", () => {
     await f.service.dispose();
     expect(f.relays[2]!.close).toHaveBeenCalledOnce();
   });
+  it("closes the replacement without starting it when a review relay is released during configuration", async () => {
+    const f = fixture();
+    await f.service.create("remote", { role: "review" }, "owner");
+    f.registry.request.mockImplementationOnce(async () => {
+      await f.service.release("remote", "chat", "owner");
+      return Response.json({ session: { id: "chat" } });
+    });
+    await expect(f.service.configure("remote", "chat", { model: "replacement" }, "owner"))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(f.relays[0]?.close).toHaveBeenCalledOnce();
+    expect(f.relays[1]?.start).not.toHaveBeenCalled();
+    expect(f.relays[1]?.close).toHaveBeenCalledOnce();
+    await f.service.dispose();
+  });
+
   it("cleans a rejected creation and refuses local backend dispatch", async () => {
     const f = fixture();
     await expect(f.service.create("local", {})).rejects.toThrow(/remote host/);
