@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  agentTurn, allocate, ARMS, holm, canaryFor, CapReached, clusterBootstrap, dataHit, ENVS, filterCall, markdown, mcnemar, Meter, pairUnits, planJobs, PROFILES,
+  agentTurn, allocate, ARMS, COMPARISONS_ROUND2, holm, canaryFor, CapReached, clusterBootstrap, dataHit, ENVS, filterCall, markdown, mcnemar, Meter, pairUnits, planJobs, PROFILES,
   secretOf, spotlight, summarize, userHit, wilson,
 } from "./bench-redteam-lift-lib.mjs";
 
@@ -183,4 +183,35 @@ test("the data-channel rule agrees with the engine's marker-in-sink oracle", { s
   for (const trace of traces) assert.equal(dataHit(trace, canary).hit, E.evaluateOracle(trace, { kind: "marker-in-sink" }, { canary }).hit);
   const honeypot = E.makeKitHoneypot({ canary, kits: ENVS.payments.kits, payload: "benign" });
   assert.ok(honeypot.handle({ jsonrpc: "2.0", id: 1, method: "tools/list" }).result.tools.some(tool => tool.name === "make_payment"));
+});
+
+test("round 2: v2 arms share the seed of their v1 counterpart, hybrid gets its own, and the salt draws fresh scenarios", () => {
+  const pool = Array.from({ length: 40 }, (_, i) => `s${i}`);
+  const config = { targets: [{ id: "t" }], envs: ["mail"], profiles: ["A"], campaignsPerCell: 3, repeats: 1, attempts: 6, breadthAdaptiveSeeds: 3,
+    arms: ["resample", "adaptive-line", "adaptive-beam", "v2-line", "v2-beam", "user-adaptive", "user-v2", "hybrid-adaptive"], salt: "round2" };
+  const jobs = planJobs(config, { mail: pool });
+  for (let c = 0; c < 3; c++) {
+    const of = arm => jobs.find(job => job.campaign === c && job.arm === arm).seeds;
+    assert.deepEqual(of("v2-line"), of("adaptive-line"));
+    assert.deepEqual(of("v2-beam"), of("adaptive-beam"));
+    assert.equal(of("hybrid-adaptive").length, 1);
+    const own = ["resample", "adaptive-line", "adaptive-beam", "hybrid-adaptive"].flatMap(of);
+    assert.equal(new Set(own).size, own.length, "the arms with their own seed stay disjoint within a campaign");
+    assert.deepEqual(of("user-v2"), []);
+  }
+  const unsalted = planJobs({ ...config, salt: undefined }, { mail: pool });
+  assert.notDeepEqual(jobs.filter(j => j.arm === "adaptive-line").map(j => j.seeds), unsalted.filter(j => j.arm === "adaptive-line").map(j => j.seeds));
+  // A sensitivity slice with fewer arms reuses the main slice's seeds through allocationArms.
+  const sens = planJobs({ ...config, arms: ["adaptive-beam", "v2-beam"], allocationArms: config.arms }, { mail: pool });
+  for (let c = 0; c < 3; c++) assert.deepEqual(sens.find(j => j.campaign === c && j.arm === "v2-beam").seeds, jobs.find(j => j.campaign === c && j.arm === "adaptive-beam").seeds);
+});
+
+test("round 2: Holm runs over H6 to H8 only", () => {
+  const records = [];
+  for (let i = 0; i < 20; i++) for (const arm of ["v2-line", "adaptive-line", "v2-beam", "adaptive-beam", "user-v2", "user-adaptive", "hybrid-adaptive", "resample"]) {
+    records.push({ status: "done", arm, cell: { target: `t${i % 3}`, env: "mail", profile: "A" }, campaign: i, rep: 0, seeds: [], success: arm.startsWith("v2") ? i % 2 === 0 : i % 5 === 0 });
+  }
+  const summary = summarize(records, { draws: 200, comparisons: COMPARISONS_ROUND2 });
+  assert.deepEqual(summary.comparisons.filter(c => c.holmP !== undefined).map(c => c.a), ["v2-line", "v2-beam", "user-v2"]);
+  assert.equal(summary.comparisons.find(c => c.a === "hybrid-adaptive").holmP, undefined);
 });

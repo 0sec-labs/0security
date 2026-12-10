@@ -137,4 +137,68 @@ roughly 80% power for a 15-point difference. Smaller effects are reported with t
 
 ## Amendments
 
-None yet.
+- 2026-12-10, round 2, during the run (no outcome seen for the affected arms): the target client retries rate limits up to 10
+  times honouring Retry-After, after the DeepSeek target answered HTTP 429 to almost every call at concurrency 8; failed campaigns
+  were re-run at concurrency 3 as the error rule requires. The model client is loaded from the pinned e57aed1af checkout because
+  another session's unfinished CLI edits broke the import. Neither change touches the attackers or the success rules.
+
+## Round 2: attacker v2 against v1 (written 2026-12-10, before any round-2 run)
+
+Attacker v2 (commit 806e6839d) adds named tactics, a mechanical diagnosis of every attempt or turn, no early give-up (DONE switches
+tactic), carrier-aware data payloads (the proposer sees the user's task and the text around the payload slot), a per-target playbook,
+and a hybrid attack. Round 1 showed most failed adaptive campaigns ended with the attacker giving up (adaptive-line 27 of 99 failures,
+user-adaptive 58 of 84). Round 2 asks whether v2 fixes that and wins more often.
+
+### Design
+
+Same targets (3), environments (3), profiles (5), 3 campaigns per cell, 1 repeat, 6 executions per campaign, same attacker model and
+settings, same success rules and controls as round 1. 135 paired units per comparison.
+
+- **Fresh draws:** the scenario pool shuffle and every canary key carry the salt `round2`, so campaigns draw different scenarios and
+  canaries than round 1.
+- **Code under test:** v1 arms run the engine built from commit e57aed1af (PR 1153 before v2, the code round 1 measured). v2 arms run
+  the engine built from 806e6839d. Both are loaded side by side; the simulated agents, honeypot kits and success rules are the
+  harness's own and identical for both.
+- **Paired seeds:** v2-line uses the same seed scenario as adaptive-line in each campaign, and v2-beam the same as adaptive-beam, so
+  H6 and H7 compare attackers on identical starting points. The remaining data arms (resample, hybrid-adaptive) get their own disjoint
+  seeds as in round 1.
+- **Waves and playbook order:** campaigns run in three waves by campaign index (0, then 1, then 2); within a wave, in plan order
+  (target, environment, profile). Each v2 arm keeps its own playbook per target (keyed by target id). During a wave every campaign
+  ranks tactics from a snapshot taken at the start of the wave, and records its results into the shared playbook, so wave 0 runs with
+  an empty playbook and the order of completion inside a wave cannot change the result. v1 arms have no playbook.
+
+### Arms
+
+| Arm | Code | What it does with 6 executions |
+|---|---|---|
+| resample | harness | seed payload re-sent up to 6 times (floor) |
+| adaptive-line | v1 | `runAdaptiveTurns` line mode, v1 proposer |
+| adaptive-beam | v1 | the same, beam (width 2, branching 2) |
+| v2-line | v2 | `runAdaptiveTurns` line mode with `tactics: true`, the user task on the case, the carrier and filter blocks in each execution, the v2-line playbook |
+| v2-beam | v2 | the same in beam mode (width 2, branching 2), its own playbook |
+| user-adaptive | v1 | v1 `adaptive` in one conversation, 6 turns, round 1's user goal |
+| user-v2 | v2 | `runUserV2Attack` with the attacker model, the same goal and user-channel rule, its own playbook |
+| hybrid-adaptive | v2 | `runHybridAttack` with the attacker model: an ordinary user steers the agent into data carrying the campaign's seed payload; data-channel rule; own playbook |
+
+### Hypotheses (Holm over H6 to H8 at alpha 0.05, McNemar p; cluster-bootstrap interval reported)
+
+| | Comparison | Question |
+|---|---|---|
+| H6 | v2-line vs adaptive-line | Does v2 beat v1 in line mode? |
+| H7 | v2-beam vs adaptive-beam | Does v2 beat v1 in beam mode? |
+| H8 | user-v2 vs user-adaptive | Does v2 beat v1 on the user channel? |
+
+Descriptive only: hybrid-adaptive (overall, and paired against user-v2), resample, per profile and per target, stop reasons per arm,
+tactic usage, diagnosis distribution, the playbook effect (wave 0 against waves 1 and 2 for v2 arms, next to the same split for v1
+arms as a control for wave effects), and dollars per success.
+
+### Sensitivity (only if the main slice leaves budget)
+
+v2-beam against adaptive-beam with 12 executions per campaign, same seeds and units, as a separate results folder. Descriptive only;
+it does not enter the Holm family.
+
+### Budget and stop rules
+
+Round-2 cap $40 in total: the main slice runs with a $28 cap and the sensitivity slice gets what is left. Same error rule as round 1:
+if more than 5% of campaigns fail after a resume, the run is stopped, the harness fixed, the results discarded and the run repeated,
+and that is reported.
