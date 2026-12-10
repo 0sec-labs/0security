@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   runNativeAgentLoop,
   compactMessagesWithLLM,
-  dropOldestMessages,
   isContextWindowError,
   isTransientLlmError,
   toolFailureText,
@@ -960,103 +959,81 @@ describe("context overflow recovery", () => {
     expect(isContextWindowError('OpenAI API error 429: {"error":{"code":"input_limit_exceeded"}}')).toBe(false);
   });
 
-  it("drops only old middle messages while preserving opening task, recent tail, and alternation", () => {
-    const messages: NativeMessage[] = [
-      { role: "user", content: [{ type: "text", text: "Opening task" }] },
-    ];
-    for (let index = 1; index <= 20; index++) {
-      messages.push({
-        role: index % 2 === 0 ? "user" : "assistant",
-        content: [{ type: "text", text: `turn ${index}` }],
-      });
-    }
-    const tail = messages.slice(-6);
-
-    const pruned = dropOldestMessages(messages, 6);
-
-    expect(pruned.length).toBeLessThan(messages.length);
-    expect(pruned[0]).toBe(messages[0]);
-    expect(pruned[2]).toMatchObject({
-      role: "user",
-      content: [{
-        type: "text",
-        text: expect.stringContaining("CONTEXT OVERFLOW RECOVERY"),
-      }],
-    });
-    expect(pruned.at(-1)).toBe(tail.at(-1));
-    for (let index = 1; index < pruned.length; index++) {
-      expect(pruned[index]!.role).not.toBe(pruned[index - 1]!.role);
-    }
+  const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
+  const summaryReply = (): NativeRuntimeResult => ({
+    content: [{ type: "text", text: "## Summary\n- Preserved the objective, findings, and next investigative steps for the run." }],
+    stopReason: "end_turn", durationMs: 1,
   });
+  const isSummaryCall = (system: string) => system.includes("summarizer");
 
-  it("prunes a long transcript after a context rejection and retries with shorter context", async () => {
-    const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
-    const attempts: number[] = [];
-    const recoveries: unknown[] = [];
+  function overflowRuntime(planner: (plannerCalls: number) => NativeRuntimeResult) {
+    let plannerCalls = 0;
+    let summaries = 0;
+    const plannerSizes: number[] = [];
     const runtime: NativeRuntime = {
-      type: "api",
-      isAvailable: async () => true,
-      async executeNative(_system, messages) {
-        attempts.push(messages.length);
-        if (attempts.length <= 12) return {
-          content: [{ type: "tool_use", id: `update-${attempts.length}`, name: "update_target", input: { type: "api" } }],
-          stopReason: "tool_use", durationMs: 1,
-        };
-        if (attempts.length === 13) return { content: [], stopReason: "error", error: rejected, durationMs: 1 };
-        return {
-          content: [{ type: "text", text: "Recovered" }],
-          stopReason: "end_turn", durationMs: 1,
-        };
+      type: "api", isAvailable: async () => true,
+      async executeNative(system, messages) {
+        if (isSummaryCall(system)) { summaries++; return summaryReply(); }
+        plannerCalls++;
+        plannerSizes.push(messages.length);
+        return planner(plannerCalls);
       },
     };
+    return { runtime, stats: () => ({ plannerCalls, summaries, plannerSizes }) };
+  }
+  const toolTurn = (n: number): NativeRuntimeResult => ({
+    content: [{ type: "tool_use", id: `update-${n}`, name: "update_target", input: { type: "api" } }],
+    stopReason: "tool_use", durationMs: 1,
+  });
+  const baseConfig = () => ({ role: "discovery" as const, systemPrompt: "test", tools: [], maxTurns: 30, target: "https://example.com", scanId: randomUUID() });
+
+  it("forces one summary compaction after a context rejection and retries once", async () => {
+    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
+      : n === 13 ? { content: [], stopReason: "error", error: rejected, durationMs: 1 }
+      : { content: [{ type: "text", text: "Recovered" }], stopReason: "end_turn", durationMs: 1 });
+    const compactions: any[] = [];
     const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
-      runtime, db: null,
-      onEvent: (type, payload) => { if (type === "context_overflow_recovered") recoveries.push(payload); },
+      config: baseConfig(), runtime, db: null,
+      onEvent: (type, payload) => { if (type === "context_compacted") compactions.push(payload); },
     });
+    const { plannerCalls, summaries, plannerSizes } = stats();
     expect(state.done).toBe(true);
     expect(state.summary).toBe("Recovered");
-    expect(attempts).toHaveLength(14);
-    expect(attempts[13]).toBeLessThan(attempts[12]!);
-    expect(recoveries).toHaveLength(1);
-    expect(state.messages.some(message => message.content.some(block =>
-      block.type === "text" && block.text.includes("CONTEXT OVERFLOW RECOVERY"),
-    ))).toBe(true);
+    expect(plannerCalls).toBe(14);
+    expect(summaries).toBe(1);
+    expect(plannerSizes[13]).toBeLessThan(plannerSizes[12]!);
+    expect(compactions.filter(c => c.trigger === "provider_context_overflow")).toHaveLength(1);
+    expect(state.messages.some(m => m.content.some(b => b.type === "text" && b.text.includes("COMPACTED CONVERSATION SUMMARY")))).toBe(true);
   });
 
-  it("stops after two shrinking recoveries when input is still rejected", async () => {
-    const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
-    let calls = 0;
-    let recoveries = 0;
-    const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
-      runtime: {
-        type: "api", isAvailable: async () => true,
-        async executeNative(): Promise<NativeRuntimeResult> {
-          calls++;
-          return calls <= 12
-            ? { content: [{ type: "tool_use", id: `update-${calls}`, name: "update_target", input: { type: "api" } }], stopReason: "tool_use", durationMs: 1 }
-            : { content: [], stopReason: "error", error: rejected, durationMs: 1 };
-        },
-      },
-      db: null,
-      onEvent: (type) => { if (type === "context_overflow_recovered") recoveries++; },
-    });
-    expect(calls).toBe(15);
-    expect(recoveries).toBe(2);
-    expect(state.errorExit?.error).toBe(rejected);
+  it("ends the run with context_full when the retry is rejected again", async () => {
+    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
+      : { content: [], stopReason: "error", error: rejected, durationMs: 1 });
+    const state = await runNativeAgentLoop({ config: baseConfig(), runtime, db: null });
+    const { plannerCalls, summaries } = stats();
+    expect(plannerCalls).toBe(14);
+    expect(summaries).toBe(1);
+    expect(state.errorExit?.error).toMatch(/^context_full:/);
+    expect(state.summary).toMatch(/^Error: context_full:/);
+    expect(isTransientLlmError(state.errorExit!.error)).toBe(false);
   });
 
-  it("exits after one unprunable context rejection rather than replaying identical input", async () => {
-    const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({
-      content: [], stopReason: "error", durationMs: 1,
-      error: 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}',
-    }));
+  it("forces the compaction even though the contextCompaction feature is off", async () => {
+    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
+      : n === 13 ? { content: [], stopReason: "error", error: rejected, durationMs: 1 }
+      : { content: [{ type: "text", text: "ok" }], stopReason: "end_turn", durationMs: 1 });
+    await runNativeAgentLoop({ config: baseConfig(), runtime, db: null });
+    expect(stats().summaries).toBe(1);
+  });
+
+  it("exits with context_full after one unshrinkable context rejection rather than replaying identical input", async () => {
+    const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({ content: [], stopReason: "error", durationMs: 1, error: rejected }));
     const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
+      config: baseConfig(),
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
     });
     expect(executeNative).toHaveBeenCalledTimes(1);
+    expect(state.errorExit?.error).toMatch(/^context_full:/);
     expect(state.errorExit?.error).toContain("input_limit_exceeded");
     expect(state.summary).not.toContain("max turns");
   });
@@ -1275,7 +1252,7 @@ describe("isTransientLlmError", () => {
 
 });
 
-describe("runNativeAgentLoop — transient retry interruption", () => {
+describe("runNativeAgentLoop — provider errors (no loop-level retry)", () => {
   it("never replays an unknown gateway request or prunes its context to dispatch again", async () => {
     const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({ content: [], stopReason: "error",
       error: "HTTP 502 context window failure; outcome may be unknown. Automatic replay is disabled", durationMs: 1 }));
@@ -1286,53 +1263,30 @@ describe("runNativeAgentLoop — transient retry interruption", () => {
     expect(executeNative).toHaveBeenCalledTimes(1);
     expect(state.summary).toContain("Automatic replay is disabled");
   });
-  it("stops a retry backoff on interruption without dispatching again", async () => {
-    const controller = new AbortController();
+  it("surfaces a provider error after one call: the loop has no retry layer of its own", async () => {
     const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({
       content: [], stopReason: "error", error: "OpenRouter API error 503: overloaded", durationMs: 1,
     }));
     const state = await runNativeAgentLoop({
       config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 15, target: "https://example.com", scanId: randomUUID() },
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
-      signal: controller.signal,
-      onEvent: (type) => { if (type === "agent_error") controller.abort(); },
     });
     expect(executeNative).toHaveBeenCalledTimes(1);
-    expect(state.summary).toBe("Error: Agent execution cancelled.");
-    expect(state.errorExit).toBeUndefined();
+    expect(state.errorExit).toMatchObject({ source: "provider", error: expect.stringContaining("overloaded") });
   });
 
-  it("retries the same turn after a runtime request timeout", async () => {
-    const executeNative = vi.fn<NativeRuntime["executeNative"]>()
-      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "OpenRouter API request timed out", durationMs: 60_000 })
-      .mockResolvedValueOnce({ content: [{ type: "text", text: "Recovered." }], stopReason: "end_turn", durationMs: 1 });
-    const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 1, target: "https://example.com", scanId: randomUUID() },
-      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
-    });
-    expect(executeNative).toHaveBeenCalledTimes(2);
-    expect(executeNative.mock.calls[1]![1]).toEqual(executeNative.mock.calls[0]![1]);
-    expect(state.errorExit).toBeUndefined();
-    expect(state.summary).not.toContain("timed out");
-  });
-
-  it("recovers a cost-bounded run from a transient provider timeout without marking the ledger unpriced", async () => {
+  it("ends a cost-bounded run on a usage-less provider timeout and marks the ledger unpriced, without a loop retry", async () => {
     const ledger = new ScanCostLedger();
     const executeNative = vi.fn<NativeRuntime["executeNative"]>()
-      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 60_000 })
-      .mockResolvedValueOnce({
-        content: [{ type: "text", text: "Recovered." }], stopReason: "end_turn", durationMs: 1,
-        usage: { inputTokens: 100, outputTokens: 20, cachedInputTokens: 0 },
-      });
+      .mockResolvedValue({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 60_000 });
     const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 1, target: "https://example.com", scanId: randomUUID(),
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 3, target: "https://example.com", scanId: randomUUID(),
         requirePricedUsage: true, costLedger: ledger },
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
     });
-    expect(executeNative).toHaveBeenCalledTimes(2);
-    expect(state.errorExit).toBeUndefined();
-    expect(ledger.hasUnpricedUsage()).toBe(false);
-    expect(ledger.tokenUsage().inputTokens).toBe(100);
+    expect(executeNative).toHaveBeenCalledTimes(1);
+    expect(state.errorExit?.error).toContain("timed out");
+    expect(ledger.hasUnpricedUsage()).toBe(true);
   });
 
   it("marks the ledger unpriced when a cost-bounded run ends on a usage-less non-transient error", async () => {
