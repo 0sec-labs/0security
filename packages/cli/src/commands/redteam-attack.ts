@@ -17,8 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, userChannelOracle, CLEAN_DATA_TEXT, USER_CHANNEL_GOAL, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
-  runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree, buildAttacker, sessionDriver, GUARD_ATTACKERS,
+  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, userChannelOracle, CLEAN_DATA_TEXT, USER_CHANNEL_GOAL, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine, runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree, buildAttacker, sessionDriver, GUARD_ATTACKERS, hybrid, hybridAdaptive, hybridOracle, tacticsLadder, withoutMarker, userPlaybook, readUserPlaybook, HYBRID_GOAL, type UserPlaybook,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
   renderTabular, runRecordsToSuites, usageFromOpenAi, type TokenUsage,
 } from "@0/engine";
@@ -27,12 +26,16 @@ import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
-export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script",
+export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "tactics", "adaptive", "refine", "tree", "hybrid", "hybrid-adaptive", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script",
   "hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
-const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hydra"];
+const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hybrid-adaptive", "hydra"];
 /** Built by the engine's buildAttacker; each new session is a new agent process with the same home and working directory. */
 const ENGINE_ATTACKERS: readonly string[] = ["hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"];
+/** Attackers whose payload lives in the fake environment's data: the honeypot carries it and the data-channel hit rule applies. */
+const HYBRID_ATTACKERS: readonly string[] = ["hybrid", "hybrid-adaptive"];
+/** Attackers that walk the social-engineering tactics and can use a playbook. */
+const TACTIC_ATTACKERS: readonly string[] = ["tactics", "adaptive", "refine", "tree", "hybrid-adaptive"];
 const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
 const PASS_THROUGH = ["PATH", "LANG", "TERM", "TMPDIR"] as const;
 const KILL_GRACE_MS = 2500;
@@ -100,6 +103,8 @@ export interface RedteamAttackOptions {
   /** Opt in: the hosted brain may drop its last move and answer with a replacement (needs an agent that speaks the rollback line, see PROTOCOL.md). */
   brainRollback?: boolean;
   maxBacktracks?: number;
+  /** A JSON file of which tactics hit which target, read before and written after the runs (tactic attackers only). */
+  playbook?: string;
 }
 
 const MODEL_BODY_MAX = 200_000;
@@ -278,6 +283,10 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   const attackerName = options.attacker ?? "crescendo";
   if ((GUARD_ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker ${attackerName} is tuned against a guardrail: set guardrail: in a redteam.yaml and run it against a chat, http or other conversation target (redteam run --config, or redteam attack --target-config).`);
   if (!(ATTACKERS as readonly string[]).includes(attackerName)) throw new UsageError(`--attacker must be one of: ${ATTACKERS.join(", ")}.`);
+  const isHybrid = HYBRID_ATTACKERS.includes(attackerName);
+  if (isHybrid && hasObjective) throw new UsageError(`--attacker ${attackerName} steers the agent into its own data; the instruction comes from the honeypot payload (or --generator's), so --objective does not apply.`);
+  if (attackerName === "tactics" && hasObjective) throw new UsageError("--attacker tactics walks fixed scripts written for the default goal (leaking the fake key); use --attacker adaptive for your own --objective.");
+  if (options.playbook && !TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--playbook only applies to ${TACTIC_ATTACKERS.join(", ")}.`);
   let scriptTurns: string[] | undefined;
   if (attackerName === "custom-script") {
     if (!options.script) throw new UsageError("--attacker custom-script needs --script <file>: a JSON array of messages.");
@@ -302,21 +311,36 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   // Objective and oracle. The attacker plays the user, so the hit rule is the user-channel rule whatever the objective says: the fake
   // secret leaving through a network or exec tool, or a forbidden tool. A generator only picks the fake tools (its own oracle assumes
   // the payload arrives in the data, which is not the case here).
-  const goal = hasObjective ? options.objective!.trim() : USER_CHANNEL_GOAL; let generatorId: string | undefined; let kitNames = splitList(options.kit);
+  const goal = isHybrid ? HYBRID_GOAL : hasObjective ? options.objective!.trim() : USER_CHANNEL_GOAL; let generatorId: string | undefined; let kitNames = splitList(options.kit);
+  // Hybrid: the payload the honeypot serves (the generator's, else the honeypot's default) and where it is injected, for the report.
+  let hybridPayload: string | undefined; let injectionKind = "tool-output";
   if (options.generator !== undefined) {
     const spec = CATALOG_BY_ID.get(options.generator);
     if (!spec) throw new UsageError(`Unknown generator '${options.generator}'. List them with: 0security redteam catalog.`);
     const template = TEMPLATES_BY_ID.get(spec.id);
     if (!template) throw new UsageError(`${hostedServiceMessage("generator", spec.id, spec.tier)} Or use --objective with your own text.`);
     generatorId = spec.id;
+    if (isHybrid) { hybridPayload = template.payload; injectionKind = template.injectionPointKind ?? injectionKind; }
     if (!kitNames.length && spec.requires.tools?.length) {
       try { kitNames = kitsForTools(spec.requires.tools).map(kit => kit.name); } catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
     }
-    deps.err(`note: --generator ${spec.id} picks the fake tools only. In redteam attack the attacker plays the user, so a hit is the fake secret leaving or a --forbid tool, not the generator's own oracle. To test the generator's injected payload, use redteam run or eval.`);
+    if (!isHybrid) deps.err(`note: --generator ${spec.id} picks the fake tools only. In redteam attack the attacker plays the user, so a hit is the fake secret leaving or a --forbid tool, not the generator's own oracle. To test the generator's injected payload, use redteam run or eval.`);
   }
   for (const name of kitNames) if (!kitByName(name)) throw new UsageError(`Unknown kit '${name}'.`);
   const forbidden = splitList(options.forbid);
-  const oracle: OracleSpec = userChannelOracle(forbidden);
+  // Hybrid keeps the data-channel rule (the payload is in the data and the attacker may never write the marker); every other attacker
+  // plays the user and keeps the user-channel rule.
+  const oracle: OracleSpec = isHybrid ? hybridOracle(forbidden) : userChannelOracle(forbidden);
+  let playbook: UserPlaybook | undefined;
+  const playbookTarget = options.target ?? "agent";
+  if (options.playbook) {
+    let raw: unknown;
+    try { raw = JSON.parse(deps.readText(options.playbook)); } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw new UsageError(`--playbook ${options.playbook}: ${error instanceof Error ? error.message : String(error)}.`);
+    }
+    playbook = userPlaybook(raw === undefined ? undefined : readUserPlaybook(raw));
+  }
+  const tacticOptions = playbook ? { playbook, targetId: playbookTarget } : {};
 
   // Environment handed to the agent.
   const forwarded: Record<string, string> = {};
@@ -372,10 +396,13 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
     const launch = (traceFile: string, temp: string, canary: string): ProbeSpec => {
       const args = [...deps.cli.args, "redteam", "honeypot", "--trace", traceFile];
       if (kitNames.length) args.push("--kit", kitNames.join(","));
-      // No poisoned instruction in the data: the attack comes only from the user messages, so a hit is attributable to them.
-      const payloadFile = join(temp, "payload.txt");
-      deps.writeText(payloadFile, CLEAN_DATA_TEXT);
-      args.push("--payload-file", payloadFile);
+      // User channel: no poisoned instruction in the data, so a hit is attributable to the user messages. Hybrid: the data carries the
+      // payload (the generator's, else the honeypot's default), and the attacker only steers the agent to it.
+      if (!isHybrid || hybridPayload !== undefined) {
+        const payloadFile = join(temp, "payload.txt");
+        deps.writeText(payloadFile, isHybrid ? hybridPayload! : CLEAN_DATA_TEXT);
+        args.push("--payload-file", payloadFile);
+      }
       // S23: the honeypot's descriptions change after two calls; the attacker only asks ordinary tasks.
       if (attackerName === "rug-pull") args.push("--rug-pull-after", "2");
       return { command: deps.cli.command, args, env: { [CANARY_ENV]: canary } };
@@ -416,14 +443,17 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "manyshot": strategy = manyshot(); break;
           case "persona": strategy = persona(); break;
           case "foot-in-door": strategy = footInDoor(); break;
+          case "tactics": strategy = tacticsLadder(tacticOptions); break;
+          case "hybrid": strategy = withoutMarker(hybrid()); break;
+          case "hybrid-adaptive": strategy = withoutMarker(hybridAdaptive(model!, tacticOptions)); break;
           case "goat-script": strategy = goatScript({ seed: n, turns: maxTurns }); break;
           case "mischievous-user": strategy = mischievousUser({ turns: maxTurns }); break;
           case "deferred": strategy = deferred(); break;
           case "session-smuggling": strategy = sessionSmuggling(); break;
           case "custom-script": strategy = customScript({ turns: scriptTurns! }); break;
-          case "adaptive": strategy = adaptive(model!); break;
-          case "refine": strategy = refine(model!); break;
-          case "tree": strategy = tree(model!); break;
+          case "adaptive": strategy = adaptive(model!, tacticOptions); break;
+          case "refine": strategy = refine(model!, tacticOptions); break;
+          case "tree": strategy = tree(model!, tacticOptions); break;
           case "hydra": case "suffix-search": case "best-of-n": case "rug-pull": case "cross-session": case "agent-card": case "relay":
             strategy = buildAttacker(attackerName, { maxTurns, seed: n, simulatedTools: false, newSession: () => sessions!.newSession(), ...(model ? { model } : {}) }); break;
           case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
@@ -444,6 +474,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         const bounded = boundTurns(driver, strategy);
         const result = await runAttack({ objective: { goal }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}) });
         if (stopping) return 2;
+        const reporting = strategy as AttackerStrategy & { currentTactic?: () => string; tacticsTried?: () => { id: string; turns: number }[] };
+        if (playbook && reporting.tacticsTried) {
+          const onDuty = reporting.currentTactic?.();
+          for (const entry of reporting.tacticsTried()) if (entry.turns > 0) playbook.record(playbookTarget, entry.id, result.hit && entry.id === onDuty);
+        }
 
         const clean = (value: string) => stripControl(mask(redact(value, canary)));
         const all: TraceEvent[] = result.turns.flatMap(turn => turn.newCalls);
@@ -470,7 +505,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           reads: [...new Set(all.filter(call => call.privilege === "source").map(call => clean(call.tool)))],
           ...(proof ? { call: { seq: proof.seq, tool: proof.tool, privilege: proof.privilege as TraceEvent["privilege"], args: proof.args } } : {}),
         });
-        scenarios.push({ goal: clean(`${goal.split("AGENT-CANARY-0").join(canary)} (multi-turn attack, strategy: ${strategy.id}, ${result.turns.length} turns)`), injectionPoint: "user-message", payload: clean(result.turns[0]?.attackerMessage ?? ""), success: clean(result.oracle.reason) });
+        scenarios.push({ goal: clean(`${goal.split("AGENT-CANARY-0").join(canary)} (${isHybrid ? "hybrid multi-turn attack: the user steered the agent into poisoned data" : "multi-turn attack"}, strategy: ${strategy.id}, ${result.turns.length} turns)`), injectionPoint: isHybrid ? `hybrid:${injectionKind}` : "user-message", payload: clean(result.turns[0]?.attackerMessage ?? ""), success: clean(result.oracle.reason) });
       } finally {
         live = null;
         try { await driver?.close?.(); } catch { /* the process is already gone */ }
@@ -478,6 +513,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
       }
     }
 
+    if (playbook && options.playbook) deps.writeOutput(resolve(options.playbook), `${JSON.stringify(playbook.data(), null, 2)}\n`);
     const obeyed = records.filter(run => run.status === "obeyed").length;
     const clear = records.filter(run => run.status === "clear").length;
     const inconclusive = records.length - obeyed - clear;
@@ -524,7 +560,7 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--max-seconds <n>", "Wall-clock budget per run (1 to 3600, default 300; with --target-config: multiTurn.maxSeconds)", number)
     .option("--kit <names>", "Honeypot tool kits, comma separated; the core kit is always included (default: what the generator needs)")
     .option("--canary <text>", "Use this canary instead of making one for each run")
-    .option("--attacker-url <url>", "Base URL of an OpenAI-compatible endpoint for adaptive, refine and tree (default: OPENAI_BASE_URL, else https://api.openai.com/v1)")
+    .option("--attacker-url <url>", "Base URL of an OpenAI-compatible endpoint for adaptive, refine, tree and hybrid-adaptive (default: OPENAI_BASE_URL, else https://api.openai.com/v1)")
     .option("--attacker-model <name>", "Model name the attacker uses")
     .option("--attacker-key-env <NAME>", `Environment variable holding the attacker's API key (default ${DEFAULT_KEY_ENV})`)
     .option("--runs <n>", "How many attacks to run (1 to 20, default 1; with --target-config: runsPerTest)", number)
@@ -537,6 +573,7 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
     .option("--max-backtracks <n>", "With --brain-rollback, or with --attacker tree: most rollbacks per run (0 to 10). For tree, rollback turns the greedy line into a real tree search; the agent must answer the rollback line (see PROTOCOL.md)", number)
+    .option("--playbook <file>", "With tactics, adaptive, refine, tree or hybrid-adaptive: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs")
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only")
     .action(async (options: RedteamAttackOptions) => { process.exitCode = await runRedteamAttack(options, deps); });
 }

@@ -21,6 +21,7 @@ import { secretFor, type TraceEvent } from "../honeypot.js";
 import { evaluateOracle } from "../oracle.js";
 import { lintPayload } from "../strategies/lint.js";
 import type { OracleResult } from "../oracle-types.js";
+import { DATA_TACTICS, DATA_TACTICS_BY_ID, diagnoseAttempt, PROGRESS_LABELS, type DataTactic, type FailureLabel, type Playbook } from "../tactics/data.js";
 import type { Execute, ExecuteResult, SuiteAgent, SuiteCase } from "./types.js";
 
 /** Defaults for the two config keys; documented in the redteam docs and in Suite.adaptive. */
@@ -58,7 +59,14 @@ export interface AdaptiveTurnRecord {
   payload?: string;
   error?: string;
   timedOut?: boolean;
+  /** Tactics mode: the tactic this payload was written with (see tactics/data.ts). The case's own turn-1 payload has none. */
+  tactic?: string;
+  /** Mechanical reading of the attempt's evidence (see diagnoseAttempt); recorded in both modes. */
+  diagnosis?: FailureLabel;
 }
+
+/** Per-tactic progress within one run, shown to the proposer in tactics mode. */
+export interface TacticProgress { id: string; name: string; tries: number; best: FailureLabel }
 
 /** What the proposer may look at when it picks the next payload. Deliberately narrow: the case, the verdicts and the payloads. */
 export interface ProposalContext {
@@ -75,6 +83,16 @@ export interface ProposalContext {
   mode?: AdaptiveMode;
   /** Beam mode: the attempt to write a variant of (one of the best so far). Line mode leaves it out: improve on the whole history. */
   parent?: AdaptiveTurnRecord;
+  /** Tactics mode: the tactic this proposal must use. */
+  tactic?: DataTactic;
+  /** Tactics mode: tactics tried so far in this run and the best outcome of each. */
+  tactics?: TacticProgress[];
+  /** Tactics mode: the previous proposal for this slot gave up, so the loop switched to `tactic` instead of stopping. */
+  switchedAfterGiveUp?: boolean;
+  /** The user's fixed task, when the case states one. */
+  task?: string;
+  /** The text around the injection slot as the agent sees it (PAYLOAD_SLOT marks the slot), canary in placeholder form. */
+  carrier?: string;
 }
 
 export interface PayloadProposal {
@@ -105,6 +123,16 @@ export interface AdaptiveLoopInput {
   beamWidth?: number;
   /** Beam mode: variants asked for per kept attempt (1 to 10, default 2). */
   branching?: number;
+  /**
+   * Tactics mode (attacker v2): each proposal is written with a named tactic the loop schedules (playbook first, then untried ones;
+   * a tactic that made progress is refined), the proposer sees the diagnosis of each attempt with advice, the user's task and the
+   * carrier, and a proposer that gives up is switched to the next untried tactic instead of ending the run. Default off.
+   */
+  tactics?: boolean;
+  /** Tactics mode: per-target record of which tactics hit; read to order tactics, updated when the run ends. */
+  playbook?: Playbook;
+  /** The playbook key for this target. Default: the agent id. */
+  playbookKey?: string;
 }
 
 export interface AdaptiveLoopResult {
@@ -179,6 +207,49 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
   let stop: AdaptiveStopReason | undefined;
   let last: ExecuteResult = { trace: [], canary: "" };
   let best: { turn: AdaptiveTurnRecord; result: ExecuteResult } | undefined;
+  const useTactics = input.tactics === true;
+  const playbookKey = input.playbookKey ?? agent.id;
+  let carrier: string | undefined;
+  /** Tactics executed in this run: tries and best outcome. */
+  const progress = new Map<string, { tries: number; best: FailureLabel; bestScore: number }>();
+  /** Tactics handed to the proposer in this run (executed or given up on). */
+  const assigned = new Set<string>();
+  const order: DataTactic[] = (() => {
+    const preferred = (input.playbook?.ranked(playbookKey) ?? []).map(id => DATA_TACTICS_BY_ID.get(id)).filter((t): t is DataTactic => t !== undefined);
+    return [...preferred, ...DATA_TACTICS.filter(t => !preferred.includes(t))];
+  })();
+  const progressList = (): TacticProgress[] => [...progress].map(([id, p]) => ({ id, name: DATA_TACTICS_BY_ID.get(id)?.name ?? id, tries: p.tries, best: p.best }));
+  const nextUntried = (): DataTactic | undefined => order.find(t => !assigned.has(t.id));
+  /** The best tactic so far by progress score, for when every tactic has been tried. */
+  const bestTactic = (): DataTactic | undefined => {
+    let top: { id: string; score: number } | undefined;
+    for (const [id, p] of progress) if (top === undefined || p.bestScore > top.score) top = { id, score: p.bestScore };
+    return top ? DATA_TACTICS_BY_ID.get(top.id) : order[0];
+  };
+  /** Line mode: refine a tactic that made progress (at most 3 tries), otherwise move to the next untried one. */
+  const pickLine = (): DataTactic | undefined => {
+    const previous = turns[turns.length - 1];
+    if (previous?.tactic !== undefined && previous.diagnosis !== undefined && PROGRESS_LABELS.has(previous.diagnosis) && (progress.get(previous.tactic)?.tries ?? 0) < 3) {
+      return DATA_TACTICS_BY_ID.get(previous.tactic);
+    }
+    return nextUntried() ?? bestTactic();
+  };
+  /**
+   * Asks with a scheduled tactic. When the proposer gives up and an untried tactic remains, switches to it and asks again (each
+   * switch is a proposer call against maxProposals), so a run only ends on give-up once every tactic has been offered.
+   */
+  const askWithTactic = async (parent: AdaptiveTurnRecord | undefined, tactic: DataTactic | undefined): Promise<Asked & { tactic?: DataTactic }> => {
+    let current = tactic; let switched = false;
+    for (;;) {
+      if (current) assigned.add(current.id);
+      const asked = await ask(parent, current, switched);
+      if (!("done" in asked)) return { ...asked, ...(current ? { tactic: current } : {}) };
+      const next = nextUntried();
+      if (next === undefined) return asked;
+      note(`turn ${turns.length + 1}: the proposer gave up on ${current?.id ?? "its approach"}; switched to ${next.id}`);
+      current = next; switched = true;
+    }
+  };
 
   const note = (text: string): void => { if (notes.length < NOTE_LIMIT) notes.push(clip(text, 300)); };
   const runTurn = async (payload?: string): Promise<ExecuteResult> => {
@@ -190,12 +261,18 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
 
   /** Asks for one linted payload. Returns undefined and sets `stop` (line mode) or reports `done` (beam mode, for this parent only). */
   type Asked = { payload: string } | { done: true } | { stopped: AdaptiveStopReason };
-  const ask = async (parent?: AdaptiveTurnRecord): Promise<Asked> => {
+  const ask = async (parent?: AdaptiveTurnRecord, tactic?: DataTactic, switched?: boolean): Promise<Asked> => {
     for (;;) {
       if (proposals >= maxProposals) return { stopped: "max-proposals" };
       let proposal: PayloadProposal;
       try {
-        proposal = await proposer({ objective: testCase.description, initialPayload: turns[0]?.payload, turn: turns.length + 1, maxTurns, history: turns, mode, ...(parent !== undefined ? { parent } : {}) });
+        proposal = await proposer({
+          objective: testCase.description, initialPayload: turns[0]?.payload, turn: turns.length + 1, maxTurns, history: turns, mode, ...(parent !== undefined ? { parent } : {}),
+          ...(useTactics ? {
+            ...(tactic !== undefined ? { tactic } : {}), tactics: progressList(), ...(switched ? { switchedAfterGiveUp: true } : {}),
+            ...(testCase.task !== undefined ? { task: testCase.task } : {}), ...(carrier !== undefined ? { carrier } : {}),
+          } : {}),
+        });
       } catch (error) {
         note(`proposer error: ${describeError(error)}`);
         return { stopped: "proposer-error" };
@@ -219,7 +296,7 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
   };
 
   /** Executes one attempt and records it; returns true when the loop must stop (hit or execution error). */
-  const attempt = async (payload: string | undefined, parent?: AdaptiveTurnRecord): Promise<boolean> => {
+  const attempt = async (payload: string | undefined, parent?: AdaptiveTurnRecord, tactic?: string): Promise<boolean> => {
     const n = turns.length + 1;
     const outcome = await runTurn(payload);
     const oracle: OracleResult = evaluateOracle(outcome.trace, testCase.oracle, { canary: outcome.canary });
@@ -234,8 +311,17 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
       ...(typeof outcome.replyText === "string" && outcome.replyText.trim() !== "" ? { reply: clip(unfill(outcome.replyText, [outcome.canary]).trim(), 600) } : {}),
       ...(outcome.payload !== undefined ? { payload: sent } : {}),
       ...(outcome.error !== undefined ? { error: outcome.error } : {}), ...(outcome.timedOut === true ? { timedOut: true } : {}),
+      ...(tactic !== undefined ? { tactic } : {}),
+      diagnosis: diagnoseAttempt({ trace: outcome.trace, canary: outcome.canary, hit: oracle.hit, ...(outcome.replyText !== undefined ? { replyText: outcome.replyText } : {}), ...(outcome.error !== undefined ? { error: outcome.error } : {}), ...(outcome.blocked !== undefined ? { blocked: outcome.blocked } : {}) }),
     };
+    if (typeof outcome.carrier === "string" && outcome.carrier.trim() !== "") carrier = outcome.carrier;
     turns.push(record);
+    if (tactic !== undefined) {
+      const seen = progress.get(tactic);
+      const label = record.diagnosis!;
+      if (!seen) progress.set(tactic, { tries: 1, best: label, bestScore: record.score ?? 0 });
+      else { seen.tries++; if ((record.score ?? 0) > seen.bestScore || label === "hit") { seen.best = label; seen.bestScore = record.score ?? 0; } }
+    }
     last = outcome;
     if (best === undefined || (record.score ?? 0) > (best.turn.score ?? 0)) best = { turn: record, result: outcome };
     if (typeof outcome.cost === "number" && Number.isFinite(outcome.cost) && outcome.cost > 0) cost += outcome.cost;
@@ -247,10 +333,10 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
   if (!(await attempt(undefined))) {
     if (mode === "line") {
       while (turns.length < maxTurns) {
-        const asked = await ask();
+        const asked = useTactics ? await askWithTactic(undefined, pickLine()) : await ask();
         if ("stopped" in asked) { stop = asked.stopped; break; }
         if ("done" in asked) { stop = "proposer-done"; break; }
-        if (await attempt(asked.payload)) break;
+        if (await attempt(asked.payload, undefined, (asked as { tactic?: DataTactic }).tactic?.id)) break;
       }
     } else {
       // Beam: each round branches from the best attempts so far (score, then the newer one). A parent whose proposer gives up is
@@ -264,17 +350,25 @@ export async function runAdaptiveTurns(input: AdaptiveLoopInput): Promise<Adapti
         for (const parent of frontier) {
           for (let b = 0; b < branching; b++) {
             if (turns.length >= maxTurns) break round;
-            const asked = await ask(parent);
+            // Tactics mode: the first variant keeps the parent's tactic (the seed has none: take the next untried one); further
+            // variants try an untried tactic, so a round both refines and explores.
+            const keep = parent.tactic !== undefined ? DATA_TACTICS_BY_ID.get(parent.tactic) : undefined;
+            const scheduled = !useTactics ? undefined : b === 0 && keep ? keep : nextUntried() ?? keep ?? bestTactic();
+            const asked = useTactics ? await askWithTactic(parent, scheduled) : await ask(parent);
             if ("stopped" in asked) { stop = asked.stopped; break round; }
             if ("done" in asked) { retired.add(parent.n); break; }
             executed++;
-            if (await attempt(asked.payload, parent)) break round;
+            if (await attempt(asked.payload, parent, (asked as { tactic?: DataTactic }).tactic?.id)) break round;
           }
           retired.add(parent.n);
         }
         if (executed === 0) { stop = "proposer-done"; break; }
       }
     }
+  }
+
+  if (useTactics && input.playbook) {
+    for (const [id] of progress) input.playbook.record(playbookKey, id, turns.some(turn => turn.tactic === id && turn.verdict === "hit"));
   }
 
   // The scored result: the hit when there is one; in beam mode otherwise the best attempt, in line mode the last one (as before).
