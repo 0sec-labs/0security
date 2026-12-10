@@ -17,6 +17,7 @@ export interface GrantedProviderTransport {
   readonly wireApi?: import("./providers/provider-config.js").WireApi;
   /** Host-owned output ceiling for a bounded, receipt-accounted transport. */
   readonly boundedOutputTokens?: number;
+  readonly azureChatSse?: true;
   request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
 }
 export type CyberAccessProgram = "standard" | "daybreak_blue" | "daybreak_red";

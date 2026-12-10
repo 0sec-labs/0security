@@ -73,20 +73,25 @@ describe("remote execution / local provider relay", () => {
     await expect(runtime.forkForSubagent(1000, { model: "not-granted" })).rejects.toThrow();
     expect(() => runtime.reconfigure({ provider: "anthropic" })).toThrow(/grant/);
   });
-  it("settles bounded Azure Chat JSON through the credential-owning broker", async () => {
+  it.each([false, true])("settles bounded Azure Chat through the credential-owning broker (SSE: %s)", async streamed => {
     const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" });
     brokers.push(broker);
     const model = "DeepSeek-V4-Pro";
     const approval = { epoch: "epoch-1", provider: "azure", wireApi: "chat_completions", model, models: [model] } as const;
     expect(() => broker.create({ ...approval, models: [model, "other"] })).toThrow(/one qualified model/);
-    const grant = broker.create(approval);
-    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({
+    const grant = broker.create({ ...approval, ...(streamed ? { azureChatSse: true } : {}) });
+    const fetchImpl = vi.fn<typeof fetch>(async () => streamed ? new Response([
+      { id: "chat-1", model, choices: [{ index: 0, delta: { content: "Retention summary" }, finish_reason: null }] },
+      { id: "chat-1", model, choices: [{ index: 0, delta: {}, finish_reason: "length" }] },
+      { id: "chat-1", model, choices: [], usage: { prompt_tokens: 19, completion_tokens: 24 } },
+    ].map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } }) : Response.json({
       id: "chat-1", model, choices: [{ index: 0, message: { role: "assistant", content: "Retention summary" }, finish_reason: "length" }],
       usage: { prompt_tokens: 19, completion_tokens: 24 },
     }));
+    const baseUrl = streamed ? "https://fixture.cognitiveservices.azure.com/openai/v1" : "https://fixture.openai.azure.com/openai/v1";
     const host = createWorkbenchProviderBroker({
-      provider: "azure", models: [model], wireApi: "chat_completions", azureChatJson: true,
-      baseUrl: "https://fixture.openai.azure.com/openai/v1", resolveCredentials: async () => ({ accessToken: "fixture-key" }), fetchImpl,
+      provider: "azure", models: [model], wireApi: "chat_completions", azureChatJson: true, azureChatSse: streamed,
+      baseUrl, resolveCredentials: async () => ({ accessToken: "fixture-key" }), fetchImpl,
     });
     try {
       const sessionId = "azure-review";
@@ -96,14 +101,16 @@ describe("remote execution / local provider relay", () => {
       let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
       await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
       expect(JSON.parse(request!.body)).toMatchObject({ model, max_tokens: 24, messages: expect.any(Array) });
+      const streamFields = streamed ? { stream: true, stream_options: { include_usage: true } } : {};
+      expect(JSON.parse(request!.body).stream).toBe(streamed ? true : undefined);
       expect(request!.body).not.toContain("fixture-key");
       expect(() => broker.request(grant.id, sessionId, { provider: "azure", model,
-        body: JSON.stringify({ model, messages: [], max_tokens: 25 }) }, undefined, 24)).toThrow(/bounded output allowance/);
+        body: JSON.stringify({ model, messages: [], max_tokens: 25, ...streamFields }) }, undefined, 24)).toThrow(/bounded output allowance/);
       expect(() => broker.request(grant.id, sessionId, { provider: "azure", model,
-        body: JSON.stringify({ model, messages: [], max_tokens: 24, max_completion_tokens: 240 }) }, undefined, 24)).toThrow(/bounded output allowance/);
+        body: JSON.stringify({ model, messages: [], max_tokens: 24, max_completion_tokens: 240, ...streamFields }) }, undefined, 24)).toThrow(/bounded output allowance/);
       const response = await host.request({ provider: "azure", model, body: request!.body });
-      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("https://fixture.openai.azure.com/openai/v1/chat/completions",
-        expect.objectContaining({ headers: expect.objectContaining({ "api-key": "fixture-key", Accept: "application/json" }) }));
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(`${baseUrl}/chat/completions`,
+        expect.objectContaining({ headers: expect.objectContaining({ "api-key": "fixture-key", Accept: streamed ? "text/event-stream" : "application/json" }) }));
       broker.events(grant.id, request!.requestId, { epoch: "epoch-1", sessionId, events: [
         { kind: "headers", status: response.status, contentType: response.headers.get("content-type") },
         { kind: "chunk", data: Buffer.from(await response.arrayBuffer()).toString("base64") },

@@ -81,7 +81,8 @@ export function planJsonWire(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan
     };
   }
   if (route.api === "openai-completions") {
-    return { baseFetch: createChatJsonFetch({ ...common, ...(effort ? { reasoningEffort: effort } : {}) }), transformsBody: true, retainsReasoning: true, options: { cacheRetention: "none" } };
+    const streamChat = provider === "azure" && route.auth?.kind === "grant" && route.auth.transport.azureChatSse === true;
+    return { baseFetch: createChatJsonFetch({ ...common, streamChat, ...(effort ? { reasoningEffort: effort } : {}) }), transformsBody: true, retainsReasoning: true, requireChatDone: streamChat, options: { cacheRetention: "none" } };
   }
   if (route.api === "google-generative-ai") {
     return { baseFetch: createGoogleJsonFetch({ ...common, maxTokens: ctx.maxTokens }), transformsBody: true, retainsReasoning: true, options: {} };

@@ -71,6 +71,7 @@ export interface WorkbenchProviderBrokerOptions {
   wireApi?: WireApi;
   /** Allow the qualified Azure JSON wire used by the Pi Chat Completions adapter. */
   azureChatJson?: boolean;
+  azureChatSse?: boolean;
   limits?: Partial<WorkbenchProviderLimits>;
   signal?: AbortSignal;
   /**
@@ -352,7 +353,7 @@ function assertCeilings(body: Record<string, unknown>): void {
   }
 }
 
-function validateBody(body: Record<string, unknown>, request: WorkbenchProviderRequest, wire: BrokerWire, azureChatJson: boolean): void {
+function validateBody(body: Record<string, unknown>, request: WorkbenchProviderRequest, wire: BrokerWire, azureChatJson: boolean, azureChatSse: boolean): void {
   const keys = wire === "responses" ? RESPONSES_BODY_KEYS
     : wire === "anthropic_messages" ? ANTHROPIC_BODY_KEYS
     : CHAT_COMPLETIONS_BODY_KEYS;
@@ -382,7 +383,10 @@ function validateBody(body: Record<string, unknown>, request: WorkbenchProviderR
     return;
   }
   if (azureChatJson) {
-    if (body.stream !== undefined || body.max_completion_tokens !== undefined || !Array.isArray(body.messages)
+    const validStream = body.stream === true && azureChatSse && record(body.stream_options)
+      && Object.keys(body.stream_options).length === 1 && body.stream_options.include_usage === true;
+    if ((!validStream && (body.stream !== undefined || body.stream_options !== undefined))
+      || body.max_completion_tokens !== undefined || !Array.isArray(body.messages)
       || !Number.isSafeInteger(body.max_tokens) || Number(body.max_tokens) < 1) {
       throw new Error("Provider broker requires bounded Azure Chat Completions JSON");
     }
@@ -401,7 +405,7 @@ function validateBody(body: Record<string, unknown>, request: WorkbenchProviderR
   }
 }
 
-function validateRequest(request: WorkbenchProviderRequest, grant: WorkbenchProviderGrant, wire: BrokerWire, azureChatJson: boolean): void {
+function validateRequest(request: WorkbenchProviderRequest, grant: WorkbenchProviderGrant, wire: BrokerWire, azureChatJson: boolean, azureChatSse: boolean): boolean {
   if (!record(request) || Object.keys(request).some(key => !["provider", "model", "body"].includes(key)) ||
     request.provider !== grant.provider || !grant.models.includes(request.model) || typeof request.body !== "string") {
     throw new Error("Provider or model is not granted to this workbench");
@@ -410,7 +414,8 @@ function validateRequest(request: WorkbenchProviderRequest, grant: WorkbenchProv
   let body: unknown;
   try { body = JSON.parse(request.body); } catch { throw new Error("Invalid provider request JSON"); }
   if (!record(body)) throw new Error("Invalid provider request JSON");
-  validateBody(body, request, wire, azureChatJson);
+  validateBody(body, request, wire, azureChatJson, azureChatSse);
+  return body.stream === true;
 }
 
 async function abortable<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -509,7 +514,11 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
   }
   // Validate the upstream URL once at grant time so a bad host config fails closed.
   const allowLocal = options.allowLocalUpstream === true;
-  resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
+  const upstream = resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
+  const azureChatSse = options.azureChatSse === true;
+  if (azureChatSse && (!azureChatJson || upstream.protocol !== "https:" || !upstream.hostname.endsWith(".cognitiveservices.azure.com"))) {
+    throw new Error("Azure Chat Completions SSE requires the qualified Cognitive Services deployment");
+  }
   const resolveHost = options.resolveHost ?? (options.fetchImpl ? undefined
     : async (hostname: string) => (await dnsLookup(hostname, { all: true })).map(entry => entry.address));
   const grant: WorkbenchProviderGrant = Object.freeze({ protocol: 1, provider: options.provider,
@@ -525,7 +534,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
     async request(request, callerSignal) {
       if (closed || lifetime.signal.aborted) throw new Error("Provider broker is closed");
       callerSignal?.throwIfAborted();
-      validateRequest(request, grant, wire, azureChatJson);
+      const streaming = validateRequest(request, grant, wire, azureChatJson, azureChatSse);
       if (requests >= grant.limits.maxRequests || totalBytes >= grant.limits.maxTotalResponseBytes) throw new Error("Provider broker session budget exhausted");
       if (active.size >= grant.limits.maxConcurrent) throw new Error("Provider broker concurrency limit reached");
       const controller = new AbortController();
@@ -548,7 +557,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         signal.throwIfAborted();
         const upstream = await abortable(() => (options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {
           method: "POST", redirect: "error", signal, body: request.body,
-          headers: { ...buildUpstreamHeaders(options.provider, credentials, request.model, wire), ...(azureChatJson ? { Accept: "application/json" } : {}) },
+          headers: { ...buildUpstreamHeaders(options.provider, credentials, request.model, wire), ...(azureChatJson && !streaming ? { Accept: "application/json" } : {}) },
         }), signal);
         if (!upstream.body) { release(); return new Response(null, { status: upstream.status, headers: { [WORKBENCH_REQUEST_ID_HEADER]: requestId } }); }
         const reader = upstream.body.getReader(), decoder = new TextDecoder(), encoder = new TextEncoder();

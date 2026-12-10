@@ -8,14 +8,14 @@ class ProviderRelayError extends Error { constructor(message: string, readonly s
 const GRANT_IDLE_MS = 30 * 60_000;
 const REDELIVER_UNACKNOWLEDGED_MS = 5000;
 const modelId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
-const grantInput = z.object({ epoch: z.string().min(1).max(256), provider: z.enum(["chatgpt-codex", "openai", "azure", "anthropic"]), wireApi: z.enum(["chat_completions", "anthropic_messages"]).optional(), models: z.array(modelId).min(1).max(16), model: modelId }).strict();
+const grantInput = z.object({ epoch: z.string().min(1).max(256), provider: z.enum(["chatgpt-codex", "openai", "azure", "anthropic"]), wireApi: z.enum(["chat_completions", "anthropic_messages"]).optional(), azureChatSse: z.literal(true).optional(), models: z.array(modelId).min(1).max(16), model: modelId }).strict();
 const eventsInput = z.object({ epoch: z.string(), sessionId: z.string().min(1).max(256), events: z.array(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("headers"), status: z.number().int().min(200).max(599).refine(status => ![204,205,304].includes(status)), contentType: z.string().max(128).regex(/^(text\/event-stream|application\/json)(?:;[^\r\n]*)?$/i).transform(value => value.split(";")[0]!.toLowerCase()) }).strict(),
   z.object({ kind: z.literal("chunk"), data: z.string().max(65536).regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict(),
   z.object({ kind: z.literal("end") }).strict(), z.object({ kind: z.literal("error") }).strict(),
 ])).min(1).max(16) }).strict();
 export type RelayProvider = z.infer<typeof grantInput>["provider"];
-interface ProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: "chat_completions" | "anthropic_messages"; models: string[]; model: string; expiresAt: string }
+interface ProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: "chat_completions" | "anthropic_messages"; azureChatSse?: true; models: string[]; model: string; expiresAt: string }
 interface Pending {
   requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string;
   startedAt: number; delivered: boolean; deliveredAt?: number; received: number; buffered: number; ended: boolean;
@@ -38,6 +38,9 @@ export class RemoteProviderRelayBroker {
     if ((value.provider === "anthropic") !== (value.wireApi === "anthropic_messages")) {
       throw new ProviderRelayError("Anthropic relay requires Messages.");
     }
+    if (value.azureChatSse && (value.provider !== "azure" || value.wireApi !== "chat_completions")) {
+      throw new ProviderRelayError("Azure SSE requires an Azure Chat Completions grant.");
+    }
     if (value.wireApi === "chat_completions") {
       const qualified = (value.provider === "azure" && value.model.toLowerCase() === "deepseek-v4-pro")
         || (value.provider === "openai" && value.model === "gpt-4o-mini");
@@ -45,7 +48,7 @@ export class RemoteProviderRelayBroker {
     }
     for (const [id,state] of this.#grants) if (Date.parse(state.grant.expiresAt) <= Date.now()) this.close(id);
     if (this.#grants.size >= 32) throw new ProviderRelayError("Provider relay grant limit reached.", 429);
-    const grant: ProviderRelayGrant = { id: randomUUID(), epoch: this.epoch, provider: value.provider, models: value.models, model: value.model, ...(value.wireApi ? { wireApi: value.wireApi } : {}), expiresAt: new Date(Date.now() + GRANT_IDLE_MS).toISOString() };
+    const grant: ProviderRelayGrant = { id: randomUUID(), epoch: this.epoch, provider: value.provider, models: value.models, model: value.model, ...(value.wireApi ? { wireApi: value.wireApi } : {}), ...(value.azureChatSse ? { azureChatSse: true as const } : {}), expiresAt: new Date(Date.now() + GRANT_IDLE_MS).toISOString() };
     this.#grants.set(grant.id, { grant, requests: new Map(), cancelled: [] }); return structuredClone(grant);
   }
   #get(id: string): GrantState {
@@ -61,7 +64,7 @@ export class RemoteProviderRelayBroker {
   }
   transport(id: string, sessionId: string) {
     const grant = this.bind(id, sessionId);
-    return { provider: grant.provider, models: grant.models, wireApi: grant.wireApi ?? ("responses" as const), identity: `relay:${grant.epoch}:${grant.id}`, request: (envelope: { provider: string; model: string; body: string }, signal?: AbortSignal) => this.request(id, sessionId, envelope, signal) };
+    return { provider: grant.provider, models: grant.models, wireApi: grant.wireApi ?? ("responses" as const), azureChatSse: grant.azureChatSse, identity: `relay:${grant.epoch}:${grant.id}`, request: (envelope: { provider: string; model: string; body: string }, signal?: AbortSignal) => this.request(id, sessionId, envelope, signal) };
   }
   runtime(id: string, sessionId: string, selection: ConsoleRuntimeSelection = {}): ConsoleRuntime {
     const grant = this.bind(id, sessionId);
@@ -102,9 +105,10 @@ export class RemoteProviderRelayBroker {
     if (Buffer.byteLength(envelope.body) > 4 * 1024 * 1024) throw new ProviderRelayError("Local model request exceeds 4 MiB.", 413);
     const body = JSON.parse(envelope.body) as Record<string, unknown>;
     const chat = state.grant.wireApi === "chat_completions";
-    const streamedChat = chat && state.grant.provider === "openai";
+    const openAiChat = chat && state.grant.provider === "openai";
+    const streamedChat = openAiChat || state.grant.azureChatSse === true;
     const messages = state.grant.wireApi === "anthropic_messages";
-    const capField = streamedChat ? "max_completion_tokens" : chat || messages ? "max_tokens" : "max_output_tokens";
+    const capField = openAiChat ? "max_completion_tokens" : chat || messages ? "max_tokens" : "max_output_tokens";
     if (messages) {
       if (!body || body.model !== envelope.model || body.stream !== true || body.store !== undefined || body.background !== undefined
         || !Array.isArray(body.messages) || !Number.isSafeInteger(body.max_tokens) || Number(body.max_tokens) < 1) {

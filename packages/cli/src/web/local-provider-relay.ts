@@ -7,6 +7,7 @@ import type { WorkbenchProviderTransport } from "../workbench-console-session.js
 export interface LocalRelayProvider {
   info: ConsoleRuntimeSnapshot;
   wireApi?: "chat_completions" | "anthropic_messages";
+  azureChatSse?: true;
   grant: WorkbenchProviderGrant;
   transport: WorkbenchProviderTransport;
 }
@@ -58,15 +59,17 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
     throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Chat Completions deployment.");
   }
   const wireApi = wire === "responses" ? undefined : wire;
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson: provider === "azure" && wireApi === "chat_completions", signal });
-  return { info, ...(wireApi ? { wireApi } : {}), grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
+  const azureChatJson = provider === "azure" && wireApi === "chat_completions";
+  const azureChatSse = azureChatJson && new URL(route.baseUrl).hostname.endsWith(".cognitiveservices.azure.com");
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson, azureChatSse, signal });
+  return { info, ...(wireApi ? { wireApi } : {}), ...(azureChatSse ? { azureChatSse: true as const } : {}), grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
 
 export interface RelayRegistry {
-  handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string } }>;
+  handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string; capabilities?: readonly string[] } }>;
   request(id: string, path: string, options: { method: string; body?: unknown; signal: AbortSignal }): Promise<Response>;
 }
-interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: LocalRelayProvider["wireApi"]; models: string[]; model: string; expiresAt: string }
+interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: LocalRelayProvider["wireApi"]; azureChatSse?: true; models: string[]; model: string; expiresAt: string }
 interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string }
 export interface LocalProviderRelayStatus {
   phase: "registered" | "polling" | "reconnecting" | "requesting" | "streaming" | "failed" | "closed";
@@ -206,12 +209,13 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
   const epoch = peer.handshake?.serverInstanceId;
   if (peer.backend.status !== "connected" || !id(epoch)) throw new Error("Provider relay requires a connected, identified host.");
   const local = await (options.createProvider ?? createLocalRelayProvider)(options.selection ?? {}, signal, options.additionalModel);
+  const azureChatSse = local.azureChatSse && peer.handshake?.capabilities?.includes("provider-relay-azure-chat-sse-v1") ? true : undefined;
   const base = "/api/console/provider-relays";
   let grant: LocalProviderRelayGrant;
   try {
-    const response = await json(await options.registry.request(options.backendId, base, { method: "POST", body: { epoch, provider: local.grant.provider, ...(local.wireApi ? { wireApi: local.wireApi } : {}), models: local.grant.models, model: local.info.model }, signal }));
+    const response = await json(await options.registry.request(options.backendId, base, { method: "POST", body: { epoch, provider: local.grant.provider, ...(local.wireApi ? { wireApi: local.wireApi } : {}), ...(azureChatSse ? { azureChatSse } : {}), models: local.grant.models, model: local.info.model }, signal }));
     const candidate = object(response.grant);
-    if (!id(candidate.id) || candidate.epoch !== epoch || candidate.provider !== local.grant.provider || candidate.wireApi !== local.wireApi || !Array.isArray(candidate.models) || candidate.models.length !== local.grant.models.length || new Set(candidate.models).size !== candidate.models.length || candidate.models.some(model => typeof model !== "string" || !local.grant.models.includes(model)) || candidate.model !== local.info.model || typeof candidate.expiresAt !== "string" || !Number.isFinite(Date.parse(candidate.expiresAt))) throw new Error("Remote provider relay grant does not match the local approval.");
+    if (!id(candidate.id) || candidate.epoch !== epoch || candidate.provider !== local.grant.provider || candidate.wireApi !== local.wireApi || candidate.azureChatSse !== azureChatSse || !Array.isArray(candidate.models) || candidate.models.length !== local.grant.models.length || new Set(candidate.models).size !== candidate.models.length || candidate.models.some(model => typeof model !== "string" || !local.grant.models.includes(model)) || candidate.model !== local.info.model || typeof candidate.expiresAt !== "string" || !Number.isFinite(Date.parse(candidate.expiresAt))) throw new Error("Remote provider relay grant does not match the local approval.");
     grant = candidate as unknown as LocalProviderRelayGrant;
   } catch (error) { await local.transport.close?.(); throw error; }
   const diagnostic: LocalProviderRelayStatus = { phase: "registered", lastPollAt: null, seenRequests: 0, activeRequests: 0, bytesForwarded: 0 };

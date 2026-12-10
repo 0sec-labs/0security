@@ -25,6 +25,27 @@ function fixture() {
 }
 
 describe("local inference relay", () => {
+  it.each([false, true])("negotiates Azure SSE only when the engine advertises it (supported: %s)", async supported => {
+    const f = fixture();
+    f.provider.grant.provider = "azure";
+    f.provider.wireApi = "chat_completions";
+    f.provider.azureChatSse = true;
+    f.options.registry.handshake = vi.fn(async () => ({
+      backend: { status: "connected" },
+      handshake: { serverInstanceId: "epoch-1", capabilities: supported ? ["provider-relay-azure-chat-sse-v1"] : [] },
+    }));
+    const original = f.registry.request.getMockImplementation()!;
+    f.registry.request.mockImplementation((backend, path, options) => path === "/api/console/provider-relays"
+      ? Promise.resolve(Response.json({ grant: { ...f.grant, provider: "azure", wireApi: "chat_completions",
+        ...(supported ? { azureChatSse: true } : {}) } }))
+      : original(backend, path, options));
+    const relay = await createLocalProviderRelay(f.options);
+    try {
+      const body = f.registry.request.mock.calls[0]?.[2].body as Record<string, unknown>;
+      expect(body.azureChatSse).toBe(supported ? true : undefined);
+    } finally { await relay.close(); }
+  });
+
   it.each(["timeout", "host-503"])("recovers a transient %s poll failure without revoking the grant or account", async failure => {
     const f = fixture(); const original = f.registry.request.getMockImplementation()!;
     let rejected = false;
