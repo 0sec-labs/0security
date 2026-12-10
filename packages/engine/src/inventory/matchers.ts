@@ -14,13 +14,14 @@ export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   "groovy", "gradle", "gvy", "gy", "gsh",
 ]);
 
-export function isSystemdUnitFileName(name: string): boolean {
-  return /^[A-Za-z0-9_@.-]+\.(?:service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$/.test(name);
+export function isDeploymentConfigFileName(name: string): boolean {
+  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile)$/.test(name)
+    || /^[A-Za-z0-9_@.-]+\.(?:service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$/.test(name);
 }
 
 /** Jenkins pipelines are conventionally extensionless (`Jenkinsfile`, `Jenkinsfile.release`) but are Groovy. */
 export function isSourceFileName(name: string): boolean {
-  return SOURCE_EXTENSIONS.has(extname(name).slice(1).toLowerCase()) || name === "Jenkinsfile" || name.startsWith("Jenkinsfile.") || isSystemdUnitFileName(name);
+  return SOURCE_EXTENSIONS.has(extname(name).slice(1).toLowerCase()) || name === "Jenkinsfile" || name.startsWith("Jenkinsfile.") || isDeploymentConfigFileName(name);
 }
 
 let cachedBuiltin: CompiledMatchers | undefined;

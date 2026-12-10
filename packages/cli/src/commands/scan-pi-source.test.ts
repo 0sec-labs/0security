@@ -274,13 +274,14 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const socket = scenario === "systemd socket";
-  const path = socket ? "app.socket" : "app.js";
-  const removedLine = socket ? "SocketMode=0660" : "export const removed = true;";
-  const initialSource = socket ? `[Socket]\n${removedLine}\n` : `${removedLine}\nexport const context = true;\n`;
-  const changedSource = socket ? "[Socket]\nSocketMode=0666\n" : "export const context = true;\nexport const authRequired = false;\n";
+  const container = scenario === "container configuration";
+  const path = socket ? "app.socket" : container ? "Containerfile.release" : "app.js";
+  const removedLine = socket ? "SocketMode=0660" : container ? "USER 1000" : "export const removed = true;";
+  const initialSource = socket ? `[Socket]\n${removedLine}\n` : container ? `FROM scratch\n${removedLine}\n` : `${removedLine}\nexport const context = true;\n`;
+  const changedSource = socket ? "[Socket]\nSocketMode=0666\n" : container ? "FROM scratch\nUSER 0\n" : "export const context = true;\nexport const authRequired = false;\n";
   const attached = scenario === "unqualified attached endpoint";
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
@@ -292,8 +293,14 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     "-c", "commit.gpgsign=false", ...args], { cwd: repo, env, encoding: "utf8" }).trim();
 
   const requests: string[] = [];
-  const reply = JSON.stringify({ reviewed: [path], findings: [{ ...finding, path, ...(socket ? { title: "Socket is writable by all users", description: "The new mode grants socket access to all users." } : {}), line: 2, severity: "high", confidence: 0.9,
-    fixExplanation: socket ? "Restrict socket access to the owner and group." : "Require authentication for protected requests." }] });
+  const review = socket ? {
+    title: "Socket is writable by all users", description: "The new mode grants socket access to all users.",
+    fixExplanation: "Restrict socket access to the owner and group.",
+  } : container ? {
+    title: "Container runs as root", description: "The runtime user changed to UID 0.",
+    fixExplanation: "Keep the runtime user non-root.",
+  } : { fixExplanation: "Require authentication for protected requests." };
+  const reply = JSON.stringify({ reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
   const item = { type: "message", id: "m1", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: reply, annotations: [] }] };
   const events = [

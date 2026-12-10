@@ -208,7 +208,14 @@ describe("a change cannot hide its own files from review", () => {
     expect(buildInventory(root).summary.skipped.changedNotReviewed).toBeUndefined();
   });
 
-  it.each([["a .yml file", ".github/workflows/ci.yml"], ["a Dockerfile", "Dockerfile"], ["a .map file", "dist/app.js.map"]])("lists a changed %s as not reviewed instead of skipping it silently", (_label, path) => {
+  it.each(["Dockerfile", "Containerfile.release", "nginx.conf", "httpd.conf", "apache2.conf", "Caddyfile"])("includes a changed %s in the review inventory", path => {
+    const root = tree({ [path]: "# Deployment configuration\n", "a.js": route });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it.each([["a .yml file", ".github/workflows/ci.yml"], ["a .map file", "dist/app.js.map"]])("lists a changed %s as not reviewed instead of skipping it silently", (_label, path) => {
     const root = tree({ [path]: "x: 1\n", "a.js": route });
     const { units, summary } = buildInventory(root, { only: new Set([path]) });
     expect(units).toEqual([]);
