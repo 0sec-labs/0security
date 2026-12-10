@@ -52,8 +52,18 @@ export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
 }
 
 export function azureEntraSource(env: Readonly<NodeJS.ProcessEnv>): AzureEntraSource {
-  if (env.AZURE_FEDERATED_TOKEN_FILE && env.AZURE_CLIENT_ID && env.AZURE_TENANT_ID) return "workload-identity";
-  if (env.IDENTITY_ENDPOINT && env.IDENTITY_HEADER) return "managed-identity-endpoint";
+  if (env.AZURE_FEDERATED_TOKEN_FILE?.trim()) {
+    if (!env.AZURE_CLIENT_ID?.trim() || !env.AZURE_TENANT_ID?.trim()) {
+      throw new Error("Entra ID workload identity needs AZURE_FEDERATED_TOKEN_FILE, AZURE_CLIENT_ID and AZURE_TENANT_ID.");
+    }
+    return "workload-identity";
+  }
+  if (env.IDENTITY_ENDPOINT?.trim() || env.IDENTITY_HEADER?.trim()) {
+    if (!env.IDENTITY_ENDPOINT?.trim() || !env.IDENTITY_HEADER?.trim()) {
+      throw new Error("Entra ID managed identity needs both IDENTITY_ENDPOINT and IDENTITY_HEADER.");
+    }
+    return "managed-identity-endpoint";
+  }
   return "instance-metadata";
 }
 

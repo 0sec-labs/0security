@@ -29,6 +29,18 @@ describe("azure entra token provider", () => {
     expect(azureEntraSource({})).toBe("instance-metadata");
   });
 
+  it.each([
+    [{ AZURE_FEDERATED_TOKEN_FILE: assertionFile, AZURE_CLIENT_ID: "client-1" }, /workload identity/],
+    [{ AZURE_FEDERATED_TOKEN_FILE: assertionFile, AZURE_TENANT_ID: "tenant-1",
+      IDENTITY_ENDPOINT: "http://127.0.0.1:42356/token", IDENTITY_HEADER: "fixture" }, /workload identity/],
+    [{ IDENTITY_ENDPOINT: "http://127.0.0.1:42356/token" }, /managed identity/],
+    [{ IDENTITY_HEADER: "fixture" }, /managed identity/],
+  ] as const)("rejects partial explicit identity settings without contacting another identity source", async (env, error) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(createAzureEntraTokenProvider({ env, fetchImpl }).getToken()).rejects.toThrow(error);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("exchanges the federated assertion for a token (workload identity)", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json(ENTRA_BODY));
     const token = await createAzureEntraTokenProvider({ env: wiEnv, fetchImpl }).getToken();
@@ -171,6 +183,16 @@ describe("azure openai with entra id through the runtime", () => {
     const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env: { ...env, AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1" } });
     const result = await rt.executeNative("sys", [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }], []);
     expect(result.error).toMatch(/only to an Azure OpenAI endpoint/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports incomplete workload identity before requesting credentials or inference", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy",
+      env: { ...env, AZURE_TENANT_ID: "" } });
+    const result = await rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], []);
+    expect(result.error).toMatch(/workload identity needs/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

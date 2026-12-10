@@ -41,6 +41,7 @@ on:
       - "packages/engine/src/runtime/cli-native.ts"
       - "packages/engine/src/runtime/native-api.ts"
       - "packages/engine/src/runtime/providers/codex-auth.ts"
+      - "packages/engine/src/runtime/providers/azure-entra*.ts"
       - "packages/engine/src/runtime/codex-models.ts"
       - "packages/engine/src/agent/native-loop/**"
       - "packages/engine/src/agent/egress-lease*.ts"
