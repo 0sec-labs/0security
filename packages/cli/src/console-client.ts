@@ -88,6 +88,7 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   const localModels = options.localModel && remoteRegistry
     ? new (await import("./web/local-provider-sessions.js")).LocalProviderSessions({ registry: remoteRegistry, signal: abort.signal })
     : undefined;
+  const creatingRelays = new Set<Promise<unknown>>();
   const createRelayedSession = async (sessions: NonNullable<typeof localModels>, body: unknown, signal: AbortSignal, additionalModel?: string) => {
     signal.throwIfAborted();
     const input = body as { runtime?: { providerId?: string } };
@@ -104,12 +105,17 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     }
     return result;
   };
+  const startRelayedSession = (sessions: NonNullable<typeof localModels>, body: unknown, signal: AbortSignal, additionalModel?: string) => {
+    const pending = createRelayedSession(sessions, body, signal, additionalModel);
+    creatingRelays.add(pending);
+    return pending.finally(() => { creatingRelays.delete(pending); });
+  };
   return {
     async request(method, path, body, signal) {
       const requestSignal = signal ? AbortSignal.any([abort.signal, signal]) : abort.signal;
       requestSignal.throwIfAborted();
       if (localModels && method === "POST" && path === "/api/console/sessions") {
-        return createRelayedSession(localModels, body, requestSignal);
+        return startRelayedSession(localModels, body, requestSignal);
       }
       const value = await readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: requestSignal, timeoutMs: 30_000 }));
       const sessionAction = localModels && method === "POST"
@@ -137,11 +143,13 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     },
     ...(localModels ? {
       releaseLocalModel: (sessionId: string) => localModels.release(backendId, sessionId),
-      createTriageSession: (body: unknown, model: string) => createRelayedSession(localModels, body, abort.signal, model),
+      createTriageSession: (body: unknown, model: string) => startRelayedSession(localModels, body, abort.signal, model),
     } : {}),
     dispose() {
       abort.abort();
-      if (localModels) return localModels.dispose().finally(() => registry.dispose());
+      if (localModels) {
+        return Promise.allSettled([localModels.dispose(), ...creatingRelays]).then(() => registry.dispose());
+      }
       registry.dispose();
     },
   };

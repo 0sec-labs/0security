@@ -34,3 +34,23 @@ it("cleans up a relayed session created after its caller cancels", async () => {
     await client.dispose();
   }
 });
+
+it("keeps the backend connection alive until a late review session is deleted during shutdown", async () => {
+  mocks.dispose.mockClear();
+  let finishCreation!: (value: unknown) => void;
+  mocks.create.mockImplementationOnce(() => new Promise(resolve => { finishCreation = resolve; }));
+  mocks.request.mockImplementationOnce(async () => {
+    expect(mocks.dispose).not.toHaveBeenCalled();
+    return new Response(null, { status: 204 });
+  });
+  const client = await openConsole({ engineUrl: "http://127.0.0.1:1234", engineTokenEnv: "FIXTURE_TOKEN", localModel: true });
+  const pending = client.request("POST", "/api/console/sessions", { role: "review" });
+  const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  const disposing = client.dispose();
+  finishCreation({ session: { id: "shutdown-session" } });
+  await rejected;
+  await disposing;
+  expect(mocks.request).toHaveBeenLastCalledWith("attached-engine", "/api/console/sessions/shutdown-session/delete",
+    expect.objectContaining({ method: "POST" }));
+  expect(mocks.dispose).toHaveBeenCalledOnce();
+});
