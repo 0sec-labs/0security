@@ -43,19 +43,9 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-  - package-ecosystem: maven
-    directories: ["/"]
-    exclude-paths:
-      # The SBOM/reachability engine and the Java verifier keep intentionally
-      # vulnerable test fixtures (snakeyaml, log4j2, commons-text) planted at
-      # known versions; they are detection bait, never shipped and never copied
-      # into real projects. Dependabot must not flag or bump them — the fixtures
-      # test detection of the vulnerable versions. See the ai-security benchmark
-      # fixture rules in docs/design/benchmark-ai-security.md.
-      - "packages/engine/src/sbom/fixtures/"
-      - "packages/cli/src/commands/__fixtures__/java-verifier/"
-    schedule:
-      interval: weekly
+  # No maven entry on purpose: every pom.xml in this repository is an intentionally vulnerable test fixture
+  # (snakeyaml, log4j2, commons-text planted at known versions; see docs/design/benchmark-ai-security.md).
+  # There is no root pom.xml, so the ecosystem only failed each run with "/pom.xml not found".
   - package-ecosystem: docker
     directory: /deploy/docker
     schedule:
