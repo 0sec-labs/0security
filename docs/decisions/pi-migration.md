@@ -978,3 +978,5 @@ Ordinary Pi worker checkpoints preserve the host's request admission and retry-s
 A restored Pi worker now remains isolated from process environment values when reconnecting or reconfiguring. A reconnect with missing credentials fails without changing the active connection. An explicitly supplied replacement credential is used for subsequent requests. The engine build and all 787 Pi and Entra tests passed.
 
 Sealed Pi workers no longer discover Codex credentials from the worker's default home after restore or during an explicit provider switch. A supplied Codex auth file path remains supported alongside captured credentials. The regression verified that a local synthetic auth file could not change the worker's connection unless explicitly selected. All 788 Pi and Entra tests and the engine build passed.
+
+The packaged macOS private worker smoke now requires a 128-token output cap on all six loopback provider requests, including turns after checkpoint restoration. The freshly compiled `b629891dc` executable passed that check along with private bootstrap, confirmed process exit, writable storage, and restored scoped reads and edits.

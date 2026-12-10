@@ -40,6 +40,7 @@ function responsesStream(id: string, output: Array<Record<string, any>>, usage: 
   events.push({ type: "response.completed", response: { id, status: "completed", output, usage } });
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
 }
+const outputCap = 128;
 let requests = 0;
 let scopedRound = 0;
 const readCommand = "cat -- retention.ts";
@@ -51,7 +52,8 @@ writeFileSync(join(workspace, "archive.ts"), evidence + "\n");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
   assert.equal(new URL(request.url).pathname, "/v1/responses");
   assert.equal(request.headers.get("authorization"), "Bearer synthetic-loopback-only");
-  const body = await request.json() as { model?: string; input?: unknown; tools?: Array<{ name: string }> };
+  const body = await request.json() as { model?: string; max_output_tokens?: number; input?: unknown; tools?: Array<{ name: string }> };
+  assert.equal(body.max_output_tokens, outputCap);
   assert.equal(body.model, "gpt-native-fixture"); requests++; assert(requests <= 8, "Unexpected unbounded synthetic provider traffic");
   if (scopedRound > 0) {
     assert.deepEqual(body.tools?.map(tool => tool.name).sort(), ["bash", "list_conversations", "read_conversation", "str_replace"]);
@@ -79,7 +81,7 @@ const sessions: HostConsoleSession[] = [];
 const failures: unknown[] = [];
 try {
   const selected = createNativeApiRuntime({ type: "api", timeout: 5000, provider: "openai", model: "gpt-native-fixture", env: {
-    OPENAI_API_KEY: "synthetic-loopback-only", OPENAI_BASE_URL: `http://127.0.0.1:${server.port}/v1`, OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "",
+    OPENAI_API_KEY: "synthetic-loopback-only", OPENAI_BASE_URL: `http://127.0.0.1:${server.port}/v1`, OPENAI_WIRE_API: "responses", ZERO_MAX_COMPLETION_TOKENS: String(outputCap), ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_LLM_FALLBACK: "",
   } });
   const create = (scanId: string, config: Partial<Parameters<typeof createHostConsoleSession>[0]["config"]> = {}) => {
     const session = createHostConsoleSession({
