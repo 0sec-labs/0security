@@ -332,7 +332,7 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
 export function isPartial(outcome: ScanOutcome): boolean {
   return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true
     || outcome.emptyPrSelection === true
-    || (outcome.sourceReview?.partialPr === true && outcome.sourceReview.files === 0)
+    || (outcome.sourceReview?.partialPr === true && (outcome.sourceReview.files === 0 || outcome.allowPartial === true))
     || (outcome.coverage !== undefined && !outcome.coverage.complete)
     || (outcome.sourceReview?.runner === "pi" && (outcome.passes?.failed ?? 0) > 0);
 }

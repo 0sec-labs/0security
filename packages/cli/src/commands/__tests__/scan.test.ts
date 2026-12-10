@@ -349,6 +349,38 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
+  it("reviews the pinned subset of a PR when partial coverage is allowed", async () => {
+    const { dir, dbPath, commit } = committed();
+    const excluded = "settings.yaml";
+    writeFileSync(join(dir, excluded), "retentionDays: 14\n");
+    const base = commit();
+    writeFileSync(join(dir, excluded), "retentionDays: 30\n");
+    writeFileSync(join(dir, "app.js"), "export const authRequired = true;\n");
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js", excluded];
+    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+      expect(source).toMatchObject({ head, base, files: [{ path: "app.js" }] });
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+    });
+    const args = options({ dbPath, diff: base, skill: "pr-diff-review", prepass: "off", batches: "off", allowPartial: true });
+    await runScan(dir, args, f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      status: "partial", costUsd: 0.01, sourceReview: { head, base, files: 1, reviewed: 1, partialPr: true },
+      fileCoverage: { inScope: 2, opened: 1, unopened: [excluded], unopenedCount: 1 },
+    });
+    expect(process.exitCode ?? 0).toBe(0);
+    await runScan(dir, { ...args, batches: "auto", resume: "latest" }, f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({
+      status: "partial", costUsd: 0, fileCoverage: { inScope: 2, opened: 1, unopened: [excluded] },
+    });
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledOnce();
+  });
+
   it.each(["deletion only", "mixed", "recreated manifest", "allow partial"])("pins deleted manifests beside unrelated worktree edits (%s)", async mode => {
     const { dir, dbPath, commit } = committed();
     const path = "policy.yml";

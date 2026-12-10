@@ -101,10 +101,25 @@ export async function tryPiSourceReview(input: {
   const source = pinned;
   const snapshotDigest = source.head === undefined ? source.worktreeDigest : undefined;
   const sourceIdentity = snapshotDigest ? { snapshotDigest } : { gitHead: source.head };
-  const partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
+  let partialPr = Boolean(prReview && committed && (options.matchers || options.repoMatchers)
     && scope && source.files.length < scope.length);
-  const prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
+  let prDiff = prReview && source.head ? await pinPrDiff(resolved.folder, source, { allowSubset: partialPr })
     ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
+  let omittedPrPaths: string[] = [];
+  if (options.allowPartial && prReview && committed && options.diff && (!prDiff || partialPr)) {
+    const diff = await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges });
+    if (diff && diff.head === source.head && diff.base === source.base) {
+      const selected = new Set(source.files.map(file => file.path));
+      const omitted = diff.paths.filter(path => !selected.has(path));
+      if (omitted.length) {
+        prDiff ??= await pinPrDiff(resolved.folder, committed, { allowSubset: true });
+        if (prDiff) {
+          partialPr = true;
+          omittedPrPaths = omitted;
+        }
+      }
+    }
+  }
   if (prReview && !prDiff) return { fallbackReason: "the selected diff could not be pinned to supported head lines" };
   const rules = options.rules?.length ? rulePackDigests(options.rules) : undefined;
   if (options.rules?.length && !rules) return {};
@@ -290,7 +305,7 @@ export async function tryPiSourceReview(input: {
     const reviewed = stopped ? [] : result.reviewed;
     const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
     const completedAt = deps.now().toISOString();
-    const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
+    const unopened = [...source.files.map(file => file.path).filter(path => !reviewed.includes(path)), ...omittedPrPaths];
     const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", ...(result.model ? { model: result.model } : {}), ...(source.head ? { head: source.head } : {}), ...(partialPr ? { partialPr: true } : {}), ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0, ...((allowUnrelatedChanges || source.worktreeDigest) && repoPrepass ? { input: "worktree" as const } : {}) } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
     const cost = result.costUnknown ? undefined : result.costUsd;
     const measured = (!dispatched && cost === 0 && result.tokens === 0)
@@ -320,7 +335,7 @@ export async function tryPiSourceReview(input: {
       ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
       ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
       summary: retried ? `${summary} Retried once after a metered provider failure.` : summary,
-      fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
+      fileCoverage: { inScope: source.files.length + omittedPrPaths.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
     };
     const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
     const db = new osecDB(options.dbPath);
