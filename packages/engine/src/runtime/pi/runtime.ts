@@ -890,6 +890,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
           ...(wireFetch ? { baseFetch: wireFetch } : {}),
           ...(keyPlan?.transformsBody ? { admissionAfterTransform: true } : {}),
           ...(this.relay && !this.relay.proxy ? { remoteTransport: true } : {}),
+          ...(this.route?.zeroProvider === "deepseek" && !this.fixedModel && model.api === "openai-completions" && !rawFetch && !keyPlan && !this.relay && cyber === undefined
+            ? { directDeepSeekAuth: true } : {}),
         }),
         // pi owns Anthropic cache_control breakpoint placement; "short" is its 5-minute tier (our 1.25x write rate).
         ...(model.provider === "anthropic" ? { cacheRetention: features.promptCache ? "short" as const : "none" as const } : {}),
@@ -1012,7 +1014,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
         const text = redact(final.errorMessage ?? "unknown error");
         const status = state.httpStatus !== undefined && !text.includes(String(state.httpStatus)) ? `${state.httpStatus} ` : "";
-        return this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
+        const result = this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
+        return state.authenticationRejected && !timeout.signal.aborted && !signal?.aborted
+          ? { ...result, authenticationRejected: true } : result;
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
       if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage ? usage : undefined);

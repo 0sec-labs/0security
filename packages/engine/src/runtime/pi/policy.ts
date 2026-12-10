@@ -63,6 +63,7 @@ export interface PolicyState {
   failure?: Error;
   /** Status of a non-2xx response the policy layer already retried/handed back; the outer stream-retry must not repeat it. */
   httpStatus?: number;
+  authenticationRejected?: true;
 }
 
 export interface PolicyFetchOptions {
@@ -84,6 +85,7 @@ export interface PolicyFetchOptions {
   admissionAfterTransform?: boolean;
   /** The base fetch is a remote relay: its error is no proof the request was not dispatched, so a transport failure is never replayed. */
   remoteTransport?: boolean;
+  directDeepSeekAuth?: boolean;
 }
 
 export class FailoverRequested extends Error {
@@ -319,6 +321,12 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]: ${failure.message}`, { cause: error }));
       }
 
+      if (retrySafe && attempt === 0 && options.directDeepSeekAuth && res.status === 401
+        && /^https:\/\/api\.deepseek\.com\/(?:v1\/)?chat\/completions$/.test(url.href)) {
+        state.httpStatus = 401;
+        state.authenticationRejected = true;
+        return res;
+      }
       if (!res.ok && retrySafe && res.headers.get("x-0-retry-safe") !== "1") {
         await res.body?.cancel();
         return fail(new Error(`${label} gateway HTTP ${res.status}; request outcome may be unknown. Automatic replay is disabled`));

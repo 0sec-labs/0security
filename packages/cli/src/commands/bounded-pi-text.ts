@@ -133,6 +133,11 @@ export async function runBoundedPiText(input: {
     .catch(error => { rejected = error; return undefined; });
   const timedOut = response?.timedOut === true || timeout.aborted;
   const usage = response?.usage;
+  if (response?.authenticationRejected && response.stopReason === "error" && !usage && !timedOut
+      && !response.cancelled && !signal.aborted && selectionMatches()) {
+    return { costUsd: 0, tokens: 0, failure: classifyFailure(undefined, "provider_auth"),
+      error: `${input.label} was rejected by the provider because authentication failed.` };
+  }
   const cached = usage?.cachedInputTokens ?? 0;
   const written = usage?.cacheWriteTokens ?? 0;
   if (!usage || !selectionMatches() || ![usage.inputTokens, usage.outputTokens, cached, written].every(count => Number.isSafeInteger(count) && count >= 0)
