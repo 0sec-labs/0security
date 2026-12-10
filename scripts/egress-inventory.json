@@ -308,7 +308,7 @@
         "packages/cli/src/web/team-auth.ts"
       ],
       "when": "Team sign-in on a server the operator runs.",
-      "sent": "OIDC discovery and token exchange.",
+      "sent": "OIDC discovery (GET), the provider's public signing keys (JWKS GET) and the token exchange (POST of the one-time code, the PKCE verifier, the client ID and, when configured, the client secret). Redirects are refused.",
       "disable": "Do not configure OIDC."
     },
     {

@@ -66,7 +66,7 @@ You name the destination. For audit, red-team, eval and policy rows, plain `http
 
 | Entry | Destination | Trigger and payload |
 | --- | --- | --- |
-| `team-sign-in` | Your OIDC issuer | Discovery and token exchange. |
+| `team-sign-in` | Your OIDC issuer | Discovery, the public signing keys (JWKS) and the token exchange. |
 | `remote-engines` | Engine URLs you configured | Console API requests. |
 | `mcp-remote-server` | Remote MCP servers you added | MCP requests and tool arguments. |
 | `scan-and-probe-targets` | The git remote or URL you pass | `scan` with a git URL, `probe`, `findings verify --live` (GET, HEAD, OPTIONS; mutating methods only with `--allow-mutating <host>` on a preview or local origin in your targets file). A public host needs `--i-own-this <host>` (`--acknowledge-host` for verify). Metadata addresses are refused. See [Probe a live endpoint](/commands/#probe). |

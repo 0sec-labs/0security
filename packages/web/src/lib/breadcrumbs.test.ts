@@ -33,6 +33,8 @@ describe("resolveCrumbs", () => {
     ["/redteam", "", undefined, [{ label: "Red team" }]],
     ["/redteam/setup", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Setup" }]],
     ["/redteam/runs/20261201T100000Z-0000abcd", "", "Dec 1, 10:00 AM", [{ label: "Red team", to: "/redteam" }, { label: "Dec 1, 10:00 AM" }]],
+    ["/prompts", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Prompts" }]],
+    ["/prompts/support-reply", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: "support-reply" }]],
     ["/settings", "", undefined, [{ label: "Settings", to: "/settings" }, { label: "General" }]],
     ["/settings", "?section=appearance", undefined, [{ label: "Settings", to: "/settings" }, { label: "Appearance" }]],
     ["/settings", "?section=transcript", undefined, [{ label: "Settings", to: "/settings" }, { label: "Threads" }]],
