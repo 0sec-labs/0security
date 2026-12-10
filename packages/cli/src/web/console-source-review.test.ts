@@ -1328,6 +1328,45 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])("requires a full attached policy hotspot pass (partial=%s)", async partial => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "review.ts"), "export function compareDigests(a, b) { return timingSafeEqual(a, b); }\n");
+    writeFileSync(join(workspacePath, "retention.ts"), "export const retentionDays = 30;\n");
+    git("add", ".");
+    git("commit", "-m", "policy hotspot fixture");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    const files = ["retention.ts", "review.ts"];
+    const request = { version: 1, head, paths: files, coverageFollowups: 1, hotspotFollowUp: true, policies: [{
+      id: "retention", title: "Retention limit", source: "org", file: "retention.md", severity: "high",
+      appliesTo: ["*.ts"], rule: "The retention period must be at most 14 days.",
+    }] };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: files, findings: [],
+      policyVerdicts: [{ id: "retention", verdict: "pass", evidence: "Initial receipt." }],
+    }))).mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: partial ? ["review.ts"] : files, findings: [],
+      policyVerdicts: [{ id: "retention", verdict: "fail", evidence: "Retention is 30 days.", path: "retention.ts", line: 1,
+        fixExplanation: "Set retention to 14 days." }],
+    })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const followUp = String(fetch.mock.calls[1]?.[1]?.body);
+    for (const name of files) expect(followUp).toContain(name);
+    expect(followUp).toContain("Inspect the listed hotspot line ranges");
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(done).toMatchObject({ head, opened: partial ? 1 : 2, usage: { inputTokens: 24, outputTokens: 10 } });
+    if (done.state !== "complete") throw new Error("Missing metered policy review receipt");
+    const report = retainedScanSnapshot(done.reportId, host.options.dbPath);
+    expect(report.fileCoverage?.rounds).toEqual({ allowed: 1, used: 1 });
+    if (partial) {
+      expect(report.sourceReview?.policyVerdicts).toBeUndefined();
+      expect(report.findings).toEqual([]);
+    } else {
+      expect(report.sourceReview?.policyVerdicts).toMatchObject([{ id: "retention", verdict: "fail", path: "retention.ts" }]);
+      expect(report.findings).toHaveLength(1);
+    }
+  });
+
   it("persists validated remote policy verdicts with their original rule severity and fences changes", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();

@@ -106,7 +106,7 @@ export async function scanRemoteWorkspace(
     if (context.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi context support.");
     if (known && !await client.supportsCapability?.(SOURCE_KNOWN_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi second-opinion review support.");
     if (policies.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi policy review support.");
-    const coverageFollowups = await attachedCoverageFollowups(client, options);
+    const coverageFollowups = await attachedCoverageFollowups(client, options, policies.length > 0);
     if (coverageFollowups === undefined) throw new UsageError(options.hotspotFollowUp ? "The selected engine or review method does not support Pi hotspot follow-ups." : "The selected engine does not support Pi coverage follow-ups.");
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();

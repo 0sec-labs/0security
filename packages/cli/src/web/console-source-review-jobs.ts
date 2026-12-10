@@ -115,6 +115,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const now = Date.now();
     const deadline = Math.min(now + prepared.timeoutMs, prepared.requestDeadline ?? Infinity);
     const timeoutMs = Math.max(1, deadline - now);
+    const requireCompletePass = Boolean(prepared.policies?.length);
     const hotspots = prepared.hotspotFollowUp ? prepared.source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
     const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>, targeted = false) => runPiSourceScan({
       ...(paths && !targeted ? { coverageFollowup: true } : {}),
@@ -135,13 +136,13 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const initial = continued ?? first;
     const limit = prepared.coverageFollowups ?? 0;
     const coverage = initial?.coverageIncomplete && limit > 0 ? await continuePiSourceCoverage({
-      first: initial, source: prepared.source, budget, deadline, limit, signal, requireCompletePass: Boolean(prepared.policies?.length),
+      first: initial, source: prepared.source, budget, deadline, limit, signal, requireCompletePass,
       run: (paths, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, paths),
     }) : undefined;
     const coverageResult = coverage?.result ?? initial;
     const targeted = !coverage?.rounds && hotspots.length ? await followUpPiHotspots({
-      first: coverageResult, budget, deadline, signal,
-      run: (_first, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, new Set(hotspots.map(hotspot => hotspot.file)), true),
+      first: coverageResult, budget, deadline, signal, requireCompletePass,
+      run: (_first, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, new Set(requireCompletePass ? prepared.source.files.map(file => file.path) : hotspots.map(hotspot => hotspot.file)), true),
     }) : undefined;
     const result = targeted ?? coverageResult;
     const cost = result?.costUsd;

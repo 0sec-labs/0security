@@ -69,7 +69,7 @@ export async function tryPiSourceReview(input: {
   if (!deps.runPiSourceScan || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.resume || options.rescan || options.force || options.serveLedger
-    || (options.hotspotFollowUp && isPolicyReview) || (options.centralGuard && !options.centralPiAdmission) || (options.known?.length && policies) || (steering.policies.length && !policies)
+    || (options.centralGuard && !options.centralPiAdmission) || (options.known?.length && policies) || (steering.policies.length && !policies)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -255,8 +255,8 @@ export async function tryPiSourceReview(input: {
         coverageUsed = continued.rounds;
       }
       if (dispatched && coverageUsed === 0 && hotspots.length) {
-        const paths = new Set(hotspots.map(hotspot => hotspot.file));
-        const followUp = await followUpPiHotspots({ first: result, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+        const paths = policies?.length ? selectedPaths : new Set(hotspots.map(hotspot => hotspot.file));
+        const followUp = await followUpPiHotspots({ first: result, requireCompletePass: Boolean(policies?.length), budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
           deadline, signal: controller.signal, run: (first, remaining, beforeDispatch) => run(remaining, beforeDispatch,
             { model: first.model ?? model, provider: first.provider ?? options.provider }, paths, hotspots, true),
         });

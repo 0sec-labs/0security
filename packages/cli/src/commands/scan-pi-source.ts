@@ -152,7 +152,7 @@ export async function continuePiSourceCoverage(input: {
 
 /** Run one targeted follow-up within the reserved review budget. */
 export async function followUpPiHotspots(input: {
-  first: PiSourceScanResult | undefined; budget: number; deadline: number; signal?: AbortSignal;
+  first: PiSourceScanResult | undefined; budget: number; deadline: number; signal?: AbortSignal; requireCompletePass?: boolean;
   run: (first: PiSourceScanResult, remaining: number, beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
 }): Promise<PiSourceScanResult | undefined> {
   const { first, budget, deadline, signal, run } = input;
@@ -170,8 +170,11 @@ export async function followUpPiHotspots(input: {
   }).catch(() => undefined);
   if (!dispatched) return undefined;
   if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
-    return { ...first, costUnknown: true, tokens: undefined, inputTokens: undefined, outputTokens: undefined, timedOut: next?.timedOut, error: "Pi hotspot follow-up did not return a valid usage receipt." };
+    return { ...first, ...(input.requireCompletePass ? { findings: [], reviewed: [], policyVerdicts: undefined } : {}),
+      costUnknown: true, tokens: undefined, inputTokens: undefined, outputTokens: undefined, timedOut: next?.timedOut,
+      error: "Pi hotspot follow-up did not return a valid usage receipt." };
   }
+  if (input.requireCompletePass) return { ...next, ...combineUsage(first, next, cost + next.costUsd) };
   return { ...first, ...combineUsage(first, next, cost + next.costUsd), findings: [...first.findings, ...next.findings],
     ...(next.error ? { error: next.error } : {}), ...(next.timedOut ? { timedOut: true } : {}),
     ...(next.budgetExhausted ? { budgetExhausted: true } : {}) };

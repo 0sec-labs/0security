@@ -24,7 +24,7 @@ export function attachedBatchInference(ctx: PassContext, batchId?: string): type
     const { enginePolicyDigest, engineReportPolicy } = ctx;
     if (centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) return;
     const forwardedPolicy = await attachedPolicyEnvelopeFor(client, ctx.options.attachedPolicyEnvelope);
-    const coverageFollowups = await attachedCoverageFollowups(client, ctx.options);
+    const coverageFollowups = await attachedCoverageFollowups(client, ctx.options, Boolean(policies?.length));
     if (coverageFollowups === undefined || (known && !await client.supportsCapability?.(SOURCE_KNOWN_CAPABILITY))) return;
     const hotspotFollowUp = Boolean(ctx.options.hotspotFollowUp && coverageFollowups);
     const engineBatch = Boolean(ctx.remoteOnly || source.base);

@@ -20,6 +20,7 @@ const PARTIAL_PR_CAPABILITY = "source-review-partial-pr-v1";
 const COMMITTED_DIFF_CAPABILITY = "source-review-committed-diff-v1";
 export const SOURCE_REVIEW_DEADLINE_CAPABILITY = "source-review-deadline-v1";
 export const SOURCE_REVIEW_HOTSPOT_CAPABILITY = "source-review-hotspot-v1";
+export const SOURCE_POLICY_HOTSPOT_CAPABILITY = "source-review-policy-hotspot-v1";
 export const SOURCE_REVIEW_COVERAGE_CAPABILITY = "source-review-coverage-v1";
 export const SOURCE_REVIEW_RETRY_CAPABILITY = "source-review-retry-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[]; committedDiff?: true; partialPr?: true };
@@ -75,7 +76,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
   return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && (ctx.total === 1 || pinnedAttachedPr) && !batch && (!hasLeads || localScanner || (!options.repoIgnores && options.prepassTimeout === undefined))
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles || customMatchers) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
-    && !options.resume && !options.rescan && !(options.hotspotFollowUp && coverageRounds(options) > 0 && options.skill === "policy-check")
+    && !options.resume && !options.rescan
     && !options.force
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && (!localScanner || ctx.sourceHead)
@@ -83,16 +84,17 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
 }
 
 /** Zero omits the protocol field. Undefined means an explicit limit could not be honored. */
-export async function attachedCoverageFollowups(client: ConsoleClient, options: Pick<PassContext["options"], "coverageRounds" | "hotspotFollowUp" | "skill">): Promise<number | undefined> {
+export async function attachedCoverageFollowups(client: Pick<ConsoleClient, "supportsCapability">, options: Pick<PassContext["options"], "coverageRounds" | "hotspotFollowUp">, policyReview: boolean): Promise<number | undefined> {
   const limit = coverageRounds(options);
   if (limit === 0) return 0;
-  if (options.hotspotFollowUp && (options.skill === "policy-check" || !await client.supportsCapability?.(SOURCE_REVIEW_HOTSPOT_CAPABILITY))) return undefined;
+  if (options.hotspotFollowUp && !await client.supportsCapability?.(policyReview
+    ? SOURCE_POLICY_HOTSPOT_CAPABILITY : SOURCE_REVIEW_HOTSPOT_CAPABILITY)) return undefined;
   if (await client.supportsCapability?.(SOURCE_REVIEW_COVERAGE_CAPABILITY)) return limit;
   return options.coverageRounds === undefined ? 0 : undefined;
 }
 
 export async function startAttachedSourcePass(client: ConsoleClient, id: string, ctx: PassContext, budget: number, prepass?: PrePassLeads): Promise<PassResult | undefined> {
-  const coverageFollowups = await attachedCoverageFollowups(client, ctx.options);
+  const coverageFollowups = await attachedCoverageFollowups(client, ctx.options, ctx.steering.policies.length > 0);
   if (coverageFollowups === undefined) return;
   const hotspotFollowUp = Boolean(ctx.options.hotspotFollowUp && coverageFollowups);
   const retries = Number(ctx.options.retries ?? DEFAULT_RETRIES);

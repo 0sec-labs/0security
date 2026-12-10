@@ -1,7 +1,20 @@
 import { expect, it, vi } from "vitest";
 import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
+import { attachedCoverageFollowups } from "./scan-remote-source.js";
 import type { PassContext } from "./scan.js";
+
+it("negotiates full policy hotspot follow-ups independently of ordinary hotspots", async () => {
+  const capabilities = new Set(["source-review-hotspot-v1", "source-review-coverage-v1"]);
+  const client: Pick<ConsoleClient, "supportsCapability"> = {
+    supportsCapability: async capability => capabilities.has(capability),
+  };
+  const options = { coverageRounds: "1", hotspotFollowUp: true };
+  expect(await attachedCoverageFollowups(client, options, false)).toBe(1);
+  expect(await attachedCoverageFollowups(client, options, true)).toBeUndefined();
+  capabilities.add("source-review-policy-hotspot-v1");
+  expect(await attachedCoverageFollowups(client, options, true)).toBe(1);
+});
 
 it.each(["engine-only", "forwarded signed policy", "mirrored-source", "mirrored-pr", "mirrored-known", "cancelled at reservation", "lost inference cap", "preflight refused", "mismatched receipt model"] as const)(
   "respects the shared budget grant and dispatch boundary for %s", async mode => {

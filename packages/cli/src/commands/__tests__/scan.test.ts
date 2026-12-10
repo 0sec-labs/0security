@@ -394,6 +394,35 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each(["off", "on"])("runs a full policy hotspot follow-up through Pi (batches=%s)", async batches => {
+    const { dir, dbPath, commit } = committed();
+    writeFileSync(join(dir, "app.js"), "export function compareDigests(a, b) { return timingSafeEqual(a, b); }\n");
+    const head = commit();
+    const policy = join(folder(), "auth.md");
+    writeFileSync(policy, "---\nid: auth\nseverity: high\n---\nReview authentication for protected requests.\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    let attempts = 0;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ beforeDispatch, source, policies, hotspots }) => {
+      attempts++;
+      expect(source.files.map(file => file.path)).toEqual(["app.js"]);
+      expect(policies?.[0]?.id).toBe("auth");
+      if (attempts === 1) expect(hotspots).toBeUndefined();
+      else expect(hotspots).toEqual([expect.objectContaining({ file: "app.js", name: "compareDigests" })]);
+      expect(beforeDispatch?.(0.025)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01, policyVerdicts: [{
+        id: "auth", title: "Auth", source: "policy", verdict: "pass", evidence: `Pass ${attempts}`,
+      }] };
+    });
+
+    await runScan(dir, options({ dbPath, policy: [policy], prepass: "off", batches, budget: "0.1",
+      timeout: "60", coverageRounds: "1", hotspotFollowUp: true }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.02 });
+  });
+
   it.each(["off", "on"])("keeps pinned PR hotspot follow-up on Pi (batches=%s)", async batches => {
     const { dir, base, dbPath, commit } = committed();
     const content = "export function compareDigests(x, y) { return timingSafeEqual(x, y); }\n";

@@ -87,7 +87,7 @@ const requestSchema = z.object({
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
-  .refine(input => !input.hotspotFollowUp || (input.coverageFollowups && !input.policies), "Hotspot follow-up requires source review coverage rounds")
+  .refine(input => !input.hotspotFollowUp || input.coverageFollowups, "Hotspot follow-up requires source review coverage rounds")
   .refine(input => !input.known || !input.policies, "Prior findings are supported on source reviews, not policy checks")
   .refine(input => !input.policies || !((input.base && !input.remoteBatch && !input.committedDiff) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
