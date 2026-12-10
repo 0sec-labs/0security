@@ -955,7 +955,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         // A fallback entry was engaged inside the fetch layer: re-issue the whole request on the new route.
         if (state.failover && !call.operatorAborted() && !signal?.aborted) return "failover";
         const unknownOutcome = /automatic replay (?:is )?disabled|outcome.{0,30}unknown/i.test(state.failure?.message ?? final.errorMessage ?? "");
-        const retryable = final.stopReason === "error" && !state.failure && state.httpStatus === undefined && !unknownOutcome && !call.operatorAborted() && !signal?.aborted
+        const terminal = receiptObserver?.observed()?.terminal;
+        const retryable = !terminal && final.stopReason === "error" && !state.failure && state.httpStatus === undefined && !unknownOutcome && !call.operatorAborted() && !signal?.aborted
           && !timeout.signal.aborted && !emitted && (await isRetryable(final));
         if (!retryable) break;
         // Budget spent on a still-transient outcome: keep failing the turn, but say it retried (a persistent empty stream is not a blip).

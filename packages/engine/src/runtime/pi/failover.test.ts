@@ -156,6 +156,28 @@ describe("executeNative provider refusal (terminal, no failover)", () => {
     expect(result.error).toContain("Provider refusal");
   });
 
+  it.each([21, "invalid"])("keeps a terminal Responses failure after a transient-looking message (usage=%s)", async inputTokens => {
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "3");
+    fetchMock.mockImplementation(async () => new Response(sse([{
+      type: "response.failed",
+      response: { status: "failed", usage: { input_tokens: inputTokens, output_tokens: 4 },
+        error: { code: "server_error", type: "server_error", message: "Service unavailable: socket hang up" } },
+    }]), { headers: { "content-type": "text/event-stream" } }));
+    const onUsage = vi.fn();
+    const runtime = new PiAiRuntime({ type: "api", timeout: 4000, ...failoverConfig, model: "gpt-4o",
+      env: { ...failoverConfig.env, ZERO_LLM_STREAM_MAX_ATTEMPTS: "3" } });
+    const result = await runtime.executeNative("Summarize the synthetic review.", structuredClone(messages), [], { onUsage });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ stopReason: "error", error: expect.stringContaining("server_error") });
+    if (typeof inputTokens === "number") {
+      expect(result.usage).toEqual({ inputTokens, outputTokens: 4 });
+      expect(onUsage.mock.calls).toEqual([[result.usage]]);
+    } else {
+      expect(result.usage).toBeUndefined();
+      expect(onUsage).not.toHaveBeenCalled();
+    }
+  });
+
   it("does not fail over on a non-policy terminal failure", async () => {
     fetchMock.mockResolvedValueOnce(new Response(sse([
       {

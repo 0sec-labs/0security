@@ -14,6 +14,7 @@ import { observeSseEvents } from "./access-program.js";
 export interface UsageObservation {
   usage: NativeRuntimeResult["usage"];
   completedOutput?: unknown[];
+  terminal?: true;
 }
 
 /** Price a validated terminal receipt when the provider parser stopped before calculating usage cost. */
@@ -45,7 +46,7 @@ export function createUsageObserver(retainCompaction = false): { wrap: (base: ty
       const envelope = event.response;
       if ((event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
         const { usage, output } = envelope as { usage?: unknown; output?: unknown };
-        observed = { usage: readResponsesUsage(usage), ...(retainCompaction && event.type === "response.completed" && Array.isArray(output) ? { completedOutput: output } : {}) };
+        observed = { usage: readResponsesUsage(usage), terminal: true, ...(retainCompaction && event.type === "response.completed" && Array.isArray(output) ? { completedOutput: output } : {}) };
       } else if (Array.isArray(event.choices) && event.usage !== undefined && event.usage !== null) {
         observed = { usage: readChatUsage(event.usage) };
       }
