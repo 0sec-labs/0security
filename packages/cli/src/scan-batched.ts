@@ -181,12 +181,17 @@ export function isStandalonePiReviewKey(key?: string): boolean {
   return key === STANDALONE_PI_REVIEW_KEY || isDirectorySnapshotKey(key);
 }
 
-function addDeletedReviewUnits(inventory: Inventory, paths: readonly string[]): void {
+export function addDeletedReviewUnits(inventory: Inventory, paths: readonly string[]): void {
+  const directories = new Map(inventory.summary.directories.map(dir => [dir.path, dir]));
   for (const path of paths) {
     const id = createHash("sha256").update(JSON.stringify(["base-side", path])).digest("hex").slice(0, 16);
     const directory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
     inventory.units.push({ id, kind: "other", path: directory, files: [path] });
+    const topLevel = directory.split("/")[0]!;
+    const previous = directories.get(topLevel);
+    directories.set(topLevel, { path: topLevel, files: (previous?.files ?? 0) + 1, entryPoints: previous?.entryPoints ?? 0 });
   }
+  inventory.summary.directories = [...directories.values()].sort((a, b) => b.files - a.files || a.path.localeCompare(b.path)).slice(0, 20);
   inventory.summary.sourceFiles += paths.length;
   inventory.summary.otherUnits += paths.length;
   inventory.summary.byKind.other = inventory.summary.otherUnits;

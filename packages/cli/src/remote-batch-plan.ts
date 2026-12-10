@@ -22,12 +22,14 @@ export type EngineReportPolicy = z.infer<typeof engineReportPolicy>;
 export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
+export const REMOTE_BATCH_PR_DELETIONS_CAPABILITY = "source-review-remote-batch-pr-deletions-v1";
 export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
 export const REMOTE_BATCH_FILES_CAPABILITY = "source-review-remote-batch-files-v1";
 export const REMOTE_BATCH_CAPABILITY = "source-review-remote-batches-v1";
 export const attachedBatchId = z.string().regex(/^scan-[a-f0-9]{8}$/);
 const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
-export const remoteBatchDiff = z.object({ ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/), pr: z.boolean() }).strict();
+export const remoteBatchDiff = z.object({ ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/), pr: z.boolean(), includeDeletions: z.literal(true).optional() }).strict()
+  .refine(diff => !diff.includeDeletions || diff.pr);
 export const remoteBatchPlanInput = z.object({
   version: z.literal(1),
   mode: z.enum(["auto", "on"]),
@@ -63,6 +65,7 @@ export const remoteBatchPlan = z.discriminatedUnion("mode", [
     mode: z.literal("batched"), head: revision, base: revision.optional(), engineRulesDigest: engineRulesDigest.optional(),
     enginePolicyDigest: engineRulesDigest.optional(),
     engineReportPolicy: engineReportPolicy.optional(),
+    deletedPaths: z.array(z.string().min(1).max(256)).min(1).max(5000).refine(paths => new Set(paths).size === paths.length).optional(),
     summary: z.string().max(4096), batches: z.array(batch).min(1).max(500),
   }).strict(),
 ]);

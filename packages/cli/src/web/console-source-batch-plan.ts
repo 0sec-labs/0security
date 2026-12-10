@@ -7,8 +7,9 @@ import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
 import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
 import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
-import { committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
+import { addDeletedReviewUnits, committedBatchFits, fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
 import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { isReviewableDeletedPrPath } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
 import { directTriageModel } from "../scan-triage-stage.js";
@@ -43,15 +44,34 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   const head = diff?.head ?? await cleanPinnedHead(workspacePath);
   if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
   if (diff && !diff.paths.length) return { mode: "single" as const };
-  const files = diff?.paths ?? parsed.data.files;
+  const removed = diff && requestDiff?.includeDeletions
+    ? await resolvePinnedSourceDiff(workspacePath, diff.base, { onlyDeletions: true, allowUnrelatedChanges: true }) : undefined;
+  if (diff && requestDiff?.includeDeletions && (removed?.head !== diff.head || removed.base !== diff.base)) {
+    throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
+  }
+  const deletedPaths = removed?.paths ?? [];
+  if (deletedPaths.some(path => !isReviewableDeletedPrPath(path))) {
+    throw new ConsoleGatewayError("The engine could not review every deleted path in the selected scope.", 403);
+  }
+  const deleted = new Set(deletedPaths);
+  const files = diff?.paths.filter(path => !deleted.has(path)) ?? parsed.data.files;
   const reviewable = new Set(reviewScopeFiles(workspacePath, files));
   if (files?.some(file => !reviewable.has(file))) throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);
   const inventory = buildInventory(workspacePath, files ? { only: new Set(files) } : undefined);
+  if (deleted.size) addDeletedReviewUnits(inventory, deletedPaths);
   const batchSize = parsed.data.batchSize;
   const selected = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
   let sizes: ReadonlyMap<string, number>;
   try {
-    sizes = await pinnedCommitFileSizes(workspacePath, head, selected);
+    if (diff && deleted.size) {
+      const [headSizes, baseSizes] = await Promise.all([
+        pinnedCommitFileSizes(workspacePath, head, new Set([...selected].filter(path => !deleted.has(path)))),
+        pinnedCommitFileSizes(workspacePath, diff.base, deleted),
+      ]);
+      sizes = new Map([...headSizes, ...baseSizes]);
+    } else {
+      sizes = await pinnedCommitFileSizes(workspacePath, head, selected);
+    }
   } catch {
     throw new ConsoleGatewayError("The engine could not read the pinned batch source sizes.", 409);
   }
@@ -78,9 +98,9 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
 
   if (!batches.length || batches.some(batch => {
     const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
-    return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path));
+    return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path) && !deleted.has(path));
   })) throw new ConsoleGatewayError("The engine could not create a complete bounded plan for these source files.", 409);
-  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(enginePolicy ? { enginePolicyDigest: enginePolicy.digest, ...(parsed.data.acceptEngineReportPolicy ? { engineReportPolicy: enginePolicy.report } : {}) } : {}), ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
+  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(deleted.size ? { deletedPaths } : {}), ...(enginePolicy ? { enginePolicyDigest: enginePolicy.digest, ...(parsed.data.acceptEngineReportPolicy ? { engineReportPolicy: enginePolicy.report } : {}) } : {}), ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
 }
@@ -152,11 +172,16 @@ export async function scoreConsoleSourceBatches(
   const callSignal = AbortSignal.any(signal ? [signal, cancellation.signal, timeLimit] : [cancellation.signal, timeLimit]);
   managed.sourceReviewAbort = cancellation;
   try {
-    const readSource = (paths: readonly string[]) => {
+    const deleted = new Set(plan.deletedPaths);
+    const readSource = async (paths: readonly string[]) => {
       if (callSignal.aborted || !current() || realpathSync.native(workspacePath) !== workspacePath) {
         throw new Error("The engine workspace changed or triage was cancelled.");
       }
-      return readPinnedCommitText(workspacePath, head, paths, MAX_PINNED_TRIAGE_BYTES);
+      if (!base || !deleted.size) return readPinnedCommitText(workspacePath, head, paths, MAX_PINNED_TRIAGE_BYTES);
+      const surviving = await readPinnedCommitText(workspacePath, head, paths.filter(path => !deleted.has(path)), MAX_PINNED_TRIAGE_BYTES);
+      const remaining = MAX_PINNED_TRIAGE_BYTES - [...surviving.values()].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+      const removed = await readPinnedCommitText(workspacePath, base, paths.filter(path => deleted.has(path)), remaining);
+      return new Map([...surviving, ...removed]);
     };
     const leads: TriageLead[] = [];
     if (prepass) {

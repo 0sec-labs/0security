@@ -172,7 +172,7 @@ export async function runPinnedSourceBatch(input: {
   const source: ReviewSource | undefined = input.worktreeSource
     ? { ...input.worktreeSource, files: input.worktreeSource.files.filter(file => files.includes(file.path)) }
     : input.remoteOnly && setup.scan.gitHead
-    ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
+    ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "", ...(setup.scan.gitBase && input.deletedPaths?.includes(path) ? { baseRevision: setup.scan.gitBase } : {}) })) }
     : await pinLocalBatchSource(setup.scan.folder, files, setup.scan.gitHead, setup.scan.gitBase, input.committedDiffScope, input.deletedPaths) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
   if (!source || source.files.length !== files.length || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
   const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";

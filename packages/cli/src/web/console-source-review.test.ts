@@ -984,6 +984,36 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])("plans and preflights engine-owned deleted source (mixed %s)", async mixed => {
+    const { managed, fetch, workspacePath, git, head: base } = fixture();
+    git("rm", "review.ts");
+    if (mixed) {
+      writeFileSync(join(workspacePath, "added.ts"), "export const added = true;\n");
+      git("add", "added.ts");
+    }
+    git("commit", "-m", "retire source");
+    const head = git("rev-parse", "HEAD");
+    const options = { sourceReviewWorkspace: workspacePath };
+    const request = { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } };
+    await expect(planConsoleSourceBatches(managed, request, options)).rejects.toMatchObject({ statusCode: 403 });
+    const selection = { ...request, diff: { ...request.diff, includeDeletions: true } };
+    const plan = await planConsoleSourceBatches(managed, selection, options);
+    expect(plan).toMatchObject({ mode: "batched", head, base, deletedPaths: ["review.ts"] });
+    if (plan.mode !== "batched") throw new Error("Missing batch plan");
+    expect(plan.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
+      .toEqual(mixed ? ["added.ts", "review.ts"] : ["review.ts"]);
+    await expect(preflightConsoleSourceReview(managed, {
+      version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: ["review.ts"], deletedPaths: ["review.ts"],
+    }, options)).resolves.toMatchObject({ head, base, files: 1 });
+    expect(fetch).not.toHaveBeenCalled();
+    if (!mixed) {
+      fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":2}]'));
+      const triage = await scoreConsoleSourceBatches(managed, { selection, head, base, budgetUsd: 0.03, min: 0, skipHighRisk: false }, options);
+      expect(triage).toMatchObject({ ok: true, calls: 1, decisions: [{ score: 2, skipped: false }] });
+      expect(fetch.mock.calls[0]?.[1]?.body).toContain("retentionDays");
+    }
+  });
+
   it("requires an explicit engine workspace for remote-only source selection", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();
