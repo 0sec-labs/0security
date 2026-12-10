@@ -88,6 +88,15 @@ const cases = [
     secrets: [azureKey],
   })),
   {
+    name: "azure-missing-deployment", status: 401,
+    expectedRefusal: /AZURE_OPENAI_MODEL|Choose an Azure deployment model/i,
+    env: base => ({
+      ZERO_SELECTED_PROVIDER: "azure", AZURE_OPENAI_AUTH: "api-key",
+      AZURE_OPENAI_API_KEY: azureKey, AZURE_OPENAI_BASE_URL: `${base}/openai/v1`,
+    }),
+    secrets: [azureKey],
+  },
+  {
     name: "google", api: "google-generative-ai", path: /^\/v1beta\/models\/[^/]+:streamGenerateContent$/, status: 401,
     env: base => ({ ZERO_SELECTED_PROVIDER: "google", GEMINI_API_KEY: "placeholder-gemini-key", GOOGLE_GEMINI_BASE_URL: `${base}/v1beta`, ZERO_MODEL: "gemini-2.5-pro" }),
   },
@@ -145,17 +154,23 @@ for (const item of cases) {
   await new Promise(done => server.close(done));
   rmSync(root, { recursive: true, force: true });
 
-  const hit = requests.find(r => r.method === "POST" && item.path.test(r.path));
+  const hit = requests.find(r => r.method === "POST" && item.path?.test(r.path));
   if (/Cannot find module|ResolveMessage|ERR_MODULE_NOT_FOUND/.test(output)) {
     failures.push(`${item.name} (${item.api}): the artifact could not load the provider module\n${output}`);
+  } else if ((item.secrets ?? []).some(secret => output.includes(secret))) {
+    failures.push(`${item.name}: a placeholder credential was printed`);
+  } else if (item.expectedRefusal) {
+    if (exitCode !== 2 || requests.length !== 0 || !item.expectedRefusal.test(output)) {
+      failures.push(`${item.name}: expected a deployment error before dispatch (exit ${exitCode}, saw ${JSON.stringify(requests)})\n${output}`);
+    } else {
+      console.log(`route smoke ok: ${item.name} refused before dispatch`);
+    }
   } else if (!hit) {
     failures.push(`${item.name} (${item.api}): no ${item.path} request reached the stub (saw ${JSON.stringify(requests)})\n${output}`);
   } else if (hit.authMatches === false) {
     failures.push(`${item.name}: expected an api-key header and no bearer authorization`);
   } else if (item.reply && (exitCode !== 0 || !stdout.includes(azureReply))) {
     failures.push(`${item.name}: the packaged CLI did not print the synthetic reply (exit ${exitCode})\n${output}`);
-  } else if ((item.secrets ?? []).some(secret => output.includes(secret))) {
-    failures.push(`${item.name}: a placeholder credential was printed`);
   } else {
     console.log(`route smoke ok: ${item.name} (${item.api}) sent POST ${hit.path} to the stub`);
   }
