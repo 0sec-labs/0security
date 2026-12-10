@@ -986,3 +986,5 @@ Pi child runtime construction now uses the same captured environment for same-co
 Azure provider discovery and fallback now share endpoint resolution. Explicit Entra mode ignores generic OpenAI endpoint settings even when an older Azure API key remains in the environment. The regression verifies that explicit Azure selection rejects a missing Azure endpoint under those settings. API-key endpoint precedence is preserved. All 817 Pi, Entra, and provider wire tests and the engine build passed.
 
 Automatic Azure key discovery now requires a configured endpoint. It no longer supplies the public OpenAI URL when Azure configuration is incomplete. Pi rejects that route before inference and uses the shared diagnostics to report any missing deployment setting. The engine build and all 863 Pi and provider tests passed.
+
+Azure preflight checks now use the endpoint captured by Pi. A worker restored from a checkpoint can report valid Azure configuration after the Codex configuration file that supplied the original endpoint has been removed. The engine build and all 865 Pi and provider tests passed.

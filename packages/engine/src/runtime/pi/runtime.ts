@@ -68,7 +68,7 @@ import { assertAzureEntraEndpoint, createAzureEntraTokenProvider, type AzureEntr
 import { getProviderConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, type ApiProvider } from "../providers/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, retainResponsesCompaction, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
@@ -266,7 +266,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       }
       return getProviderConfigurationDiagnostics({
         apiKey: this.route.apiKey || (this.route.auth ? "oauth" : ""), provider, providerLabel: this.route.label,
-        env: this.env, azureConfig: parseCodexAzureConfig(this.env), config: this.config,
+        env: this.env, baseUrl: this.route.rawBaseUrl, config: this.config,
       });
     }
     if (this.fixedModel || (this.route && this.route.apiKey.length > 0)) {

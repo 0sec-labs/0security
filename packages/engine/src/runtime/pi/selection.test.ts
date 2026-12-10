@@ -3,7 +3,7 @@
  * diagnostics report, and that credentials and endpoints stay isolated per runtime. The provider is mocked at the HTTP
  * boundary; nothing here reaches the network.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -235,6 +235,26 @@ describe("provider selection (PiAiRuntime)", () => {
       await rt.executeNative("sys", [user("hi")], []);
       expect(posts()[0]!.headers.get("api-key")).toBe("azure-key-123");
       expect(posts()[0]!.headers.get("authorization")).toBeNull();
+    });
+
+    it("reports the captured Azure endpoint after restoring without Codex config", () => {
+      const configDir = join(fixtureHome, ".codex");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "config.toml");
+      writeFileSync(configPath, [
+        'model_provider = "azure"',
+        'model = "fixture-deployment"',
+        '[model_providers.azure]',
+        'base_url = "https://fixture.openai.azure.com/openai/v1"',
+      ].join("\n"));
+      process.env.AZURE_OPENAI_API_KEY = "fixture-azure-key";
+      const runtime = make();
+      expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+      const binding = runtime.exportPrivateWorkerBinding();
+      rmSync(configPath);
+      const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+      expect(restored.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
+      expect(restored.resolvedModel()).toBe("fixture-deployment");
     });
 
     it("reports Azure config as invalid when only the key is set", () => {

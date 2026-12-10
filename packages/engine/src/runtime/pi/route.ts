@@ -15,7 +15,7 @@
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { detectProvider } from "../providers/provider-detect.js";
-import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, parseCodexAzureConfig, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
 import { getProviderConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
@@ -114,7 +114,7 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
   if (provider === "azure" && !detected.baseUrl.trim()) {
     const diagnostics = getProviderConfigurationDiagnostics({
       apiKey: detected.apiKey, provider, providerLabel: providerLabel(provider),
-      env, azureConfig: parseCodexAzureConfig(env), config,
+      env, baseUrl: detected.baseUrl, config,
     });
     throw new PiRouteError(diagnostics.fatalError ?? "Azure OpenAI requires AZURE_OPENAI_BASE_URL.");
   }
