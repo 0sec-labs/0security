@@ -484,7 +484,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       // The captured OAuth state is carried as-is (no discovery); a worker refreshes it itself.
       ...(sealed.codexAuthState ? { auth: { kind: "codex" as const, state: { ...sealed.codexAuthState } } } : {}),
       ...(sealed.reasoningEffort ? { reasoningEffort: sealed.reasoningEffort } : {}),
-    }, sealed.model);
+    }, sealed.model, sealed.env);
     const runtime = new PiAiRuntime({ ...sealed.config, ...(sealed.serverCompactionTokens !== undefined ? { serverCompactionTokens: sealed.serverCompactionTokens } : {}), env: sealed.env }, { ...options, route, sealedEnv: true });
     runtime.#conversationId = sealed.opencodeConversationId.slice(4);
     runtime.fallbackChain = sealed.fallbackChain;
@@ -790,7 +790,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       try {
         // A ChatGPT Codex entry holds no key; its OAuth state is resolved from this runtime's environment.
         const credentials = entry.provider === "chatgpt-codex" ? { ...entry.credentials, auth: { kind: "codex" as const, state: resolveChatGptCodexAuthState(this.env) } } : entry.credentials;
-        route = buildPiRoute(entry.provider, credentials, normalizeModelForProvider(entry.provider, entry.model));
+        route = buildPiRoute(entry.provider, credentials, normalizeModelForProvider(entry.provider, entry.model), this.env);
       } catch {
         diag.warn("failover_provider_skipped", `ZERO_LLM_FALLBACK: skipping ${entry.provider} (not served by the pi-ai runtime)`, { provider: entry.provider, model: entry.model, cause: "unsupported-by-pi-ai" });
         continue;

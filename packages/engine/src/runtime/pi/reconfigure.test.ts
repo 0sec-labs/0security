@@ -53,6 +53,7 @@ it("preserves the live connection when an Azure Entra replacement endpoint is in
   const identity = runtime.connectionIdentity();
   const invalid = { ...azure, AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1" };
 
+  expect(() => PiAiRuntime.fromPrivateWorkerBinding({ ...runtime.exportPrivateWorkerBinding(), baseUrl: invalid.AZURE_OPENAI_BASE_URL })).toThrow(/Entra ID sign-in/);
   expect(() => runtime.refreshConnection(invalid)).toThrow(/Entra ID sign-in/);
   expect(() => runtime.reconfigure({ env: invalid })).toThrow(/Entra ID sign-in/);
   expect(runtime.connectionIdentity()).toBe(identity);

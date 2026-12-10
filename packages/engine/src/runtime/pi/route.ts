@@ -129,8 +129,18 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     ? requested ?? env.AZURE_OPENAI_MODEL ?? parseCodexAzureConfig(env).model ?? ""
     : normalizeModelForProvider(provider, requested ?? detected.defaultModel);
   const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
-  const route = buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
-  if (provider === "azure" && (azureEntraEnabled(env) || detected.apiKey === AZURE_ENTRA_PLACEHOLDER)) {
+  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model, env);
+}
+
+export interface PiConnection { apiKey: string; baseUrl: string; wireApi: string; auth?: PiRouteAuth; reasoningEffort?: string }
+
+/** Map a resolved provider connection to a pi route. Throws PiRouteError for providers pi-ai Phase 2 does not serve. */
+export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnection, model: string, env: Readonly<NodeJS.ProcessEnv> = {}): PiRoute {
+  const route: PiRoute = {
+    ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi,
+    ...(conn.auth ? { auth: conn.auth } : {}), ...(conn.reasoningEffort ? { configuredEffort: conn.reasoningEffort } : {}),
+  };
+  if (provider === "azure" && (azureEntraEnabled(env) || conn.apiKey === AZURE_ENTRA_PLACEHOLDER)) {
     try {
       assertAzureEntraEndpoint(route.rawBaseUrl);
     } catch (error) {
@@ -139,16 +149,6 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     }
   }
   return route;
-}
-
-export interface PiConnection { apiKey: string; baseUrl: string; wireApi: string; auth?: PiRouteAuth; reasoningEffort?: string }
-
-/** Map a resolved provider connection to a pi route. Throws PiRouteError for providers pi-ai Phase 2 does not serve. */
-export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnection, model: string): PiRoute {
-  return {
-    ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi,
-    ...(conn.auth ? { auth: conn.auth } : {}), ...(conn.reasoningEffort ? { configuredEffort: conn.reasoningEffort } : {}),
-  };
 }
 
 function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, model: string): Omit<PiRoute, "rawBaseUrl" | "connWireApi"> {

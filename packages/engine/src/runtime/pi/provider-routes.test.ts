@@ -579,6 +579,18 @@ describe("chatgpt-codex", () => {
     expect(inference()).toHaveLength(1);
   });
 
+  it("skips an invalid Azure Entra fallback without changing the active provider", async () => {
+    installFetch([() => json({ error: { type: "usage_limit_reached", message: "quota", resets_at: 1 } }, 429)]);
+    const runtime = new PiAiRuntime(route.config({}, {
+      ZERO_LLM_FALLBACK: "azure:dep-9", AZURE_OPENAI_AUTH: "entra",
+      AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1", AZURE_OPENAI_WIRE_API: "responses",
+    }));
+    const result = await runtime.executeNative("", [user("a")], []);
+    expect(result.error).toMatch(/usage_limit_reached: plan quota exhausted/);
+    expect(runtime.resolvedProvider()).toBe("chatgpt-codex");
+    expect(inference().map(call => call.url)).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
+  });
+
   it("fails over from azure to a codex entry using the captured OAuth credential", async () => {
     const limited: Reply = () => json({ error: { type: "usage_limit_reached", message: "quota", resets_at: 1 } }, 429);
     installFetch([limited, textReply("from codex")(route)]);
