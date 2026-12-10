@@ -64,6 +64,13 @@ describe("isolated child runtimes", () => {
     const older = PiAiRuntime.fromPrivateWorkerBinding(binding);
     expect((await older.forkForSubagent(1000)).outputTokenLimit).toBe(older.outputTokenLimit);
     expect(older.outputTokenLimit).not.toBe(1024);
+    parent.applyPrivateWorkerBinding(binding);
+    expect(parent.outputTokenLimit).toBe(128);
+    binding.env.ZERO_MAX_COMPLETION_TOKENS = "1024";
+    expect(() => parent.applyPrivateWorkerBinding(binding)).toThrow(/checkpoint does not match/);
+    expect(parent.outputTokenLimit).toBe(128);
+    parent.applyPrivateWorkerBinding(binding, { replaceSelection: true });
+    expect(parent.outputTokenLimit).toBe(1024);
   });
 
   it("keeps the configured wire when a host adopts an older checkpoint", async () => {

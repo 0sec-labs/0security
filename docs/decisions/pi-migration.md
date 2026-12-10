@@ -968,3 +968,5 @@ Pi worker bindings now retain the configured connection wire alongside the activ
 Ordinary Pi worker checkpoint updates preserve the configured connection wire from the host when an older checkpoint carries only the effective wire. An explicit configured-wire mismatch is rejected unless the caller is replacing the selection. This keeps model switches consistent after the host adopts a checkpoint. The engine build and all 783 Pi and Entra tests passed.
 
 Private Pi worker bindings now carry the configured completion token cap. Same-connection child runtimes use the parent's captured environment, including after worker restore. The regression verifies the cap survives restore and fork, and a checkpoint with no cap does not inherit a newly set process value. The engine build and all 784 Pi and Entra tests passed.
+
+During ordinary worker checkpoint adoption, Pi keeps the host output ceiling when an older checkpoint lacks the setting and rejects an explicit change. The selection replacement path still accepts a new ceiling. The engine build and all 784 Pi and Entra tests passed.
