@@ -94,6 +94,25 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
 
+it.each([12, "12"])("settles bounded Gemini JSON using validated provider counts (prompt tokens %j)", async promptTokenCount => {
+  const route = routes.find(item => item.kind === "google")!;
+  installFetch([() => json({
+    candidates: [{ content: { parts: [{ text: "checked" }] }, finishReason: "STOP" }],
+    usageMetadata: { promptTokenCount, toolUsePromptTokenCount: 3, candidatesTokenCount: 4, thoughtsTokenCount: 2, totalTokenCount: 21 },
+  })]);
+  const base = config(route);
+  const runtime = new PiAiRuntime({
+    ...base, env: { ...base.env, ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24" },
+  }, { requestOptions: { onPayload: payload => ({ ...(payload as object), config: { maxOutputTokens: 4096, candidateCount: 10 } }) } });
+  const result = await runtime.executeNative("Review the supplied settings.", [user("Check retention.")], []);
+  const posts = calls.filter(call => call.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.body).toMatchObject({ generationConfig: { maxOutputTokens: 24 } });
+  expect(result.stopReason).toBe("end_turn");
+  if (typeof promptTokenCount === "number") expect(result.usage).toMatchObject({ inputTokens: 15, outputTokens: 6 });
+  else expect(result.usage).toBeUndefined();
+});
+
 describe.each(routes)("$name", (route) => {
   it("is served by pi-ai (resolvePiRoute accepts it)", () => {
     const resolved = resolvePiRoute(config(route), { ...config(route).env } as NodeJS.ProcessEnv);
