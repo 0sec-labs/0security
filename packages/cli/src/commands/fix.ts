@@ -663,8 +663,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     }
     const status = (await deps.git(tree, ["status", "--porcelain", "--untracked-files=all"])).trim();
     const common = { ...outcomeBase, ...(options.signal?.aborted ? { cancelled: true as const } : {}), ...(thread.costUnknown ? { costUnknown: true as const } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
-    if (!status || proposal?.failed || options.signal?.aborted) {
-      deps.err(threadErrorText(thread.error) ?? "The thread made no change; no pull request was opened.");
+    if (!status || thread.failed || thread.timedOut || thread.budgetExhausted || options.signal?.aborted) {
+      deps.err(threadErrorText(thread.error) ?? (status ? "Remediation ended before completing the fix." : "The thread made no change; no pull request was opened."));
       const advisory = thread.failed || thread.timedOut || thread.budgetExhausted || !isJavaDependencyFinding(finding) ? undefined : javaAdvisoryNote(finding, direct.applied ? "" : (direct.reason ?? ""));
       const unchanged: FixOutcome = { ...common, changed: false, committed: false, checks: [], verified: false, ...(advisory ? { advisory } : {}), ...(proposal?.error ? { proposalError: proposal.error } : {}) };
       await remember(unchanged);

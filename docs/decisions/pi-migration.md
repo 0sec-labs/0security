@@ -542,3 +542,5 @@ Remediation resolves file citations from persisted Git subdirectory snapshots un
 Cited systemd service units now qualify for bounded Pi verification and remediation through the shared deployment configuration matcher. A packaged CLI regression committed a change enabling `NoNewPrivileges` in the cited unit. Verification also exercised a service instance filename through the pinned configuration snapshot.
 
 The Windows packaged release gate now selects the Pi subdirectory citation and systemd service remediation cases alongside the existing portable case. The new Windows selections use the CLI's patch verification without shell commands. Changes to the remediation implementation also trigger the main-branch release workflow. The updated gate passed all 33 selected cases on macOS ARM64. Native Windows execution remains open.
+
+The packaged systemd and subdirectory remediation cases now check default Pi selection with no provider or Pi override. The shared publication path discards changes when remediation fails, times out, or exhausts its budget, with recorded usage retained. Both remediation suites passed all 146 cases with the native macOS ARM64 CLI enabled.

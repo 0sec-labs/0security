@@ -59,6 +59,14 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it("discards a partial model edit when remediation fails and retains its usage", async () => {
+    const { deps, calls } = harness({ error: "Provider unavailable after editing." });
+    const outcome = await runFix(finding.id, options(), deps);
+    expect(outcome).toMatchObject({ committed: false, verified: false, checks: [], tokens: 15, costUsd: 0.12 });
+    expect(calls).not.toContainEqual(expect.stringMatching(/^git (commit|push) /));
+    expect(calls).not.toContainEqual(expect.stringMatching(/^gh pr create/));
+    expect(calls).toContainEqual(expect.stringMatching(/^git worktree remove /));
+  });
   it.each(["retry", "workbench retry", "other destination", "moved branch", "moved base"] as const)("pins the persisted exact Pi commit for publication (%s)", async mode => {
     const h = harness();
     const base = "a".repeat(40), commit = "b".repeat(40), other = "c".repeat(40);
