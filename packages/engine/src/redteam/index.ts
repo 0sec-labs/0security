@@ -29,3 +29,4 @@ export * from "./script-worker/index.js";
 export * from "./guardrail/index.js";
 export * from "./targets/index.js";
 export * from "./multimodal/index.js";
+export { RELAY_SOURCE, startHoneypotBroker, type HoneypotBroker, type HoneypotBrokerOptions } from "./honeypot-broker.js";

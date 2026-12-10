@@ -62,10 +62,10 @@ Set the request with `-H`/`--header 'Authorization: Bearer $KEY'` (a `$VAR` valu
 ## Run the test from one command
 
 ```bash
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --unsafe-no-isolation
+0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --allow-host api.openai.com
 ```
 
-Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive. Nothing isolates the agent; use a throwaway machine. See [redteam run](/commands/#redteam-run).
+Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive. The agent runs in the OS sandbox (macOS Seatbelt, Linux bubblewrap): no network except `--allow-host`, writes only to scratch, your home folder hidden, and the trace out of its reach. Where there is no sandbox the command refuses; `--isolation none` (or `--unsafe-no-isolation`) runs it with your access, in a throwaway VM or container. See [Agent isolation and what a pass means](/redteam-isolation/) and [redteam run](/commands/#redteam-run).
 
 ## Cover more ways an agent can be steered
 

@@ -11,3 +11,5 @@ export {
 export { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
 export { detectNodePermission, isNodeProgram, nodePermissionArgs, resetNodePermissionDetection, type NodePermissionSupport } from "./node-permission.js";
 export { applyEnvOps, parseEnvCall, resolveLaunch, splitEnvString, type EnvOp } from "./launcher.js";
+export { agentSandboxAvailable, planAgentSandbox, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan } from "./agent.js";
+export { parseProxyAllowlist, startConnectProxy, type ConnectProxy } from "./connect-proxy.js";

@@ -51,12 +51,15 @@ export function seatbeltProfile(policy: ResolvedSandbox): SeatbeltProfile {
     ...homeRules,
     `(allow file-read* ${SYSTEM_READ.map(p => `(subpath ${q(p)})`).join(" ")} ${SYSTEM_FILES.map(p => `(literal ${q(p)})`).join(" ")})`,
     `(allow file-read* (subpath (param "EXT_DIR")) (subpath (param "SCRATCH")) ${[...reads, ...writes].join(" ")})`,
+    // Seatbelt lets a rule for one operation (the file-read-metadata deny below the home folder) win over a file-read* rule, in
+    // any order, so the allowed paths need their own file-read-metadata rule or nothing below the home folder could be stat'ed.
+    `(allow file-read-metadata (subpath (param "EXT_DIR")) (subpath (param "SCRATCH")) ${[...reads, ...writes].join(" ")})`,
     `(allow file-write* (subpath (param "SCRATCH")) (literal "/dev/null") ${writes.join(" ")})`,
     '(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.system.notification_center") (global-name "com.apple.CoreServices.coreservicesd"))',
     '(allow process-exec (subpath (param "EXT_DIR")))',
   ];
   for (const shell of SHELL_VARIANTS) if (policy.execAllow.some(p => /(^|\/)(bash|sh|zsh)$/.test(p))) lines.push(`(allow process-exec (literal ${q(shell)})) (allow file-read* (literal ${q(shell)}))`);
-  if (execs.length) lines.push(`(allow process-exec ${execs.join(" ")})`, `(allow file-read* ${execs.join(" ")})`);
+  if (execs.length) lines.push(`(allow process-exec ${execs.join(" ")})`, `(allow file-read* ${execs.join(" ")})`, `(allow file-read-metadata ${execs.join(" ")})`);
   if (policy.process) lines.push(`(allow process-exec ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`, `(allow file-read* ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`);
   if (policy.network) lines.push('(allow network*)', '(allow mach-lookup (global-name "com.apple.dnssd.service") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.networkd") (global-name "com.apple.trustd") (global-name "com.apple.SecurityServer"))');
   return { profile: lines.join("\n") + "\n", params };
