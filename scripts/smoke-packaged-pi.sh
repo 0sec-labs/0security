@@ -11,6 +11,7 @@ export ZERO_VERIFY_RELEASE_CLI="$binary"
 cases='through the (release|packaged) CLI'
 platform="$(node -p 'process.platform')"
 if [[ "$platform" == win32 ]]; then
+  pnpm --filter @0/engine exec vitest run src/agent/tools/bash-background.test.ts
   cases='(portable patch|bulk Pi patch|attached bulk Pi patch|Pi subdirectory snapshot collision|systemd service|systemd socket) verification|through the packaged CLI'
 fi
 
