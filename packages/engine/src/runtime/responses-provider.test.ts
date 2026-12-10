@@ -239,12 +239,12 @@ describe("provider Responses selection", () => {
 
   it.each([
     { event: "response.failed", status: "failed", reported: false },
+    { event: "response.failed", status: "failed", reported: true },
     { event: "response.incomplete", status: "incomplete", reported: true },
   ])("promotes no tool from an OpenRouter $event terminal (usage reported: $reported)", async ({ event, status, reported }) => {
-    // Intentional difference from the removed client: a failed terminal's usage is not reported; an incomplete one's is.
     fetchMock.mockImplementation(async () => sseResponse([
       ...callEvents("unsafe_to_run", '{"path":"README.md"}'),
-      { type: event, response: { status, usage: { input_tokens: 7, output_tokens: 3 } } },
+      { type: event, response: { status, ...(reported ? { usage: { input_tokens: 7, output_tokens: 3 } } : {}) } },
     ]));
     const usage: Array<{ inputTokens: number; outputTokens: number }> = [];
     const runtime = new PiAiRuntime({ type: "api", timeout: 1000, ...openRouterResponses });

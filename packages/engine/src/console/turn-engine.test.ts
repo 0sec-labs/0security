@@ -4437,3 +4437,33 @@ it("rejects an advertised core skill when the host withdraws its scope before di
     expect(session.exportCheckpoint().sessionData.loadedSkills).not.toContain(skill);
   } finally { await session.cleanup(); }
 });
+
+it.skipIf(process.env.ZERO_TEST_LIVE_CODEX_PI !== "1")("continues a cancelled live ChatGPT Codex Pi review", async () => {
+  const runtime = createNativeApiRuntime({
+    type: "api", provider: "chatgpt-codex", model: "gpt-6-luna", timeout: 25_000,
+    env: { ...process.env, ZERO_LLM_FALLBACK: "" },
+  });
+  const session = createConsoleSession({
+    runtime, role: "review", refineObjective: false, skillDiscoveryOptions: { homeDir: null },
+    tools: [{ name: "load_skill", description: "List review skills.", parameters: {} }],
+    systemPrompt: "Call tools only if the operator explicitly asks. Otherwise answer plainly without tools.",
+  });
+  const controller = new AbortController();
+  try {
+    const first = await session.send("Call load_skill with empty arguments exactly once to list review skills.",
+      { onToolResult: () => controller.abort() }, { signal: controller.signal });
+    expect(first.stopReason, first.error).toBe("cancelled");
+    expect(first.toolCalls).toMatchObject([{ call: { name: "load_skill" }, result: { success: true } }]);
+    expect(first.usage.inputTokens).toBeGreaterThan(0);
+
+    const resumed = await session.send("Reply with the word RESUMED only. Use no tools.");
+    expect(resumed.stopReason, resumed.error).toBe("end_turn");
+    expect(resumed.assistantText).toMatch(/RESUMED/i);
+    expect(resumed.toolCalls).toHaveLength(0);
+    expect(resumed.usage.inputTokens).toBeGreaterThan(0);
+    expect(runtime.resolvedProvider?.()).toBe("chatgpt-codex");
+    process.stdout.write(JSON.stringify({ first: first.usage, resumed: resumed.usage }) + "\n");
+  } finally {
+    await session.cleanup();
+  }
+}, 60_000);
