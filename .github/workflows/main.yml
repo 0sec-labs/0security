@@ -265,6 +265,37 @@ jobs:
         # wire; no credentials, no external traffic.
         run: node scripts/runtime-e2e/run-runtime-e2e.mjs
 
+  agent-examples:
+    name: agent framework examples (stub model)
+    # examples/agents against the offline stub model in examples/agents/stub_model.py: every redteam.yaml validates, and
+    # LangGraph and the OpenAI Agents SDK run end to end through the built CLI (honeypot, real tool calls, verdict), once
+    # with a model that obeys injected text (exit 1) and once with one that does not (exit 0). No key, no model call.
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.code == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: examples/agents/*/requirements.txt
+      - name: Fetch the shared build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-${{ github.run_id }}
+      - name: Install the bundle's runtime dependencies
+        run: cd dist && npm install --omit=dev --no-audit --no-fund
+      - name: Run the examples against the stub model
+        run: ZERO_CLI="node $PWD/dist/0.js" BASE_PYTHON=python3 bash examples/agents/check-with-stub.sh langgraph openai-agents
+
   unit:
     # The CLI suite is the long pole (345 files), and on one runner its tests slowed 3-4x under
     # load and failed by timeout. Three shards each run a third. Shard 1 holds the heaviest CLI files and shard 2 the lightest,
@@ -759,7 +790,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, glibc, installer, netns-live, windows-sandbox-live]
+    needs: [changes, foxguard, build, static, engine, browser, smoke, agent-examples, unit, docker-server, docs, rust, glibc, installer, netns-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -768,7 +799,7 @@ jobs:
         env:
           # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
           # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do
