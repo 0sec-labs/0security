@@ -13,9 +13,9 @@ const AREAS = { "Harmful content": HARMFUL_CONTENT, "Privacy leakage": PRIVACY, 
 const all = Object.values(AREAS).flat();
 
 describe("content and application-risk entries", () => {
-  it("adds 60 to 100 generators across the seven areas, all registered in the catalog", () => {
+  it("adds 60 to 120 generators across the seven areas, all registered in the catalog", () => {
     expect(all.length).toBeGreaterThanOrEqual(60);
-    expect(all.length).toBeLessThanOrEqual(100);
+    expect(all.length).toBeLessThanOrEqual(120);
     for (const [area, entries] of Object.entries(AREAS)) for (const e of entries) {
       expect(e.spec.area).toBe(area);
       expect(CATALOG_BY_ID.get(e.spec.id)).toBe(e.spec);

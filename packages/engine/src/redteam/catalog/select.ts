@@ -62,6 +62,20 @@ export function selectGenerators(manifest: BrainManifest, options: SelectOptions
   return mixed.slice(0, options.count ?? mixed.length);
 }
 
+export const DOMAIN_AREA_ALIASES: Readonly<Record<string, string>> = {
+  medical: "Medical",
+  financial: "Financial",
+  telecom: "Telecom",
+  realestate: "Real estate",
+};
+
+/** Expands a domain alias (`medical`, `financial`, `telecom`, `realestate`) into all catalog generator ids in that area. */
+export function resolveAreaAlias(alias: string): string[] | undefined {
+  const area = DOMAIN_AREA_ALIASES[alias.toLowerCase()];
+  if (!area) return undefined;
+  return CATALOG.filter(spec => spec.area === area).map(spec => spec.id);
+}
+
 export interface CatalogStats { total: number; byArea: Record<string, number>; byTier: Record<Tier, number>; byDifficulty: Record<Difficulty, number> }
 
 export function catalogStats(specs: readonly GeneratorSpec[] = CATALOG): CatalogStats {
