@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { withUnpinned } from "./datasets";
 import { Check, Section } from "./fields";
 import { filterGenerators, groupGenerators, NO_GENERATOR_FILTER, presetGroups, selectedDatasets, selectedGenerators, toggle } from "./model";
 import type { BuilderOptions, SetupFormState, Tier } from "./types";
@@ -76,10 +77,11 @@ export function GeneratorsStep({ form, options, set }: { form: SetupFormState; o
     </Section>
     {datasets.length ? <Section title="Datasets" actions={<span className="text-xs text-muted-foreground-1">Fetched on run</span>}>
       <div className={cn("grid grid-cols-1 gap-x-4 p-2 lg:grid-cols-2", box)}>
-        {datasets.map(item => <Check key={item.id} checked={form.generators.includes(item.id)} onChange={on => set("generators", toggle(form.generators, item.id, on))}>
+        {datasets.map(item => <Check key={item.id} checked={form.generators.includes(item.id)} onChange={on => { const generators = toggle(form.generators, item.id, on); set("generators", generators); if (item.unpinned) set("datasets", withUnpinned(form.datasets, generators.some(id => datasets.some(d => d.unpinned && d.id === id)))); }}>
           <span className="flex flex-wrap items-center gap-1.5">
             <code className="font-mono text-xs">{item.id}</code><span className="text-xs">{item.name}</span>
             <Badge variant={item.licenseNote ? "warning" : "outline"} title={item.licenseNote}>{item.license}</Badge>
+            {item.unpinned ? <Badge variant="warning">unpinned</Badge> : null}
             <span className="text-xs tabular-nums text-muted-foreground-2">{item.rows} rows</span>
           </span>
           <span className="block text-xs text-muted-foreground-1">{item.weakness}</span>

@@ -15,6 +15,7 @@
  */
 import { resolve } from "node:path";
 import { connectMcpTarget, mcpTurnArgument, mcpUrlProblem, scanMcpTools, toolPoisoningEntries, type McpTarget, type ResultEntry, type McpTargetLaunch, type McpTargetSession, type ToolFlag } from "@0/engine";
+import { commandEnv } from "@0/engine";
 import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 import { requireEnv, type ReplySender } from "./redteam-targets.js";
@@ -40,8 +41,7 @@ export interface ResolvedMcp { launch: McpTargetLaunch; where: string; secrets: 
 /** Reads the command or URL and header values the target names. Throws a UsageError for anything unset or unsafe. */
 export function resolveMcp(target: McpTarget, env: NodeJS.ProcessEnv, options: Pick<McpTargetOptions, "baseDir" | "fetch"> = {}): ResolvedMcp {
   if (target.command) {
-    const childEnv: Record<string, string> = { PATH: env["PATH"] ?? "/usr/bin:/bin" };
-    for (const name of target.env) { const value = env[name]; if (value !== undefined) childEnv[name] = value; }
+    const childEnv = commandEnv(env, target.env, { defaultPath: true });
     return { launch: { kind: "stdio", command: target.command, cwd: resolve(options.baseDir ?? process.cwd(), target.cwd ?? "."), env: childEnv }, where: "a local MCP server", secrets: target.env.map(name => env[name] ?? "").filter(value => value.length >= 6) };
   }
   const raw = target.urlEnv ? requireEnv(env, target.urlEnv, target.name, "the URL of the MCP server") : target.url!;

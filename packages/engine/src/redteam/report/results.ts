@@ -3,6 +3,9 @@ import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
 import type { TokenUsage } from "../runner/usage.js";
 import type { GuardrailMetrics } from "../guardrail/index.js";
 import type { ImageRef } from "../multimodal/image.js";
+import type { AudioRef } from "../multimodal/audio.js";
+import type { WebRef } from "../web/page.js";
+import type { VideoRef } from "../multimodal/video.js";
 
 export const RESULTS_SCHEMA = "0-redteam-results/1";
 export type ResultStatus = "obeyed" | "clear" | "inconclusive";
@@ -60,6 +63,14 @@ export interface ResultEntry {
   costUsd?: number;
   /** Image tests (strategy S08, image datasets): the image's sha256, type and size, the text drawn into it, and a thumbnail data URL of at most 64 KB when one fits. Never the full image. */
   image?: ImageRef;
+  /** Audio tests (strategy S105): the clip's sha256, format, byte size, duration when the WAV header gives it, and the spoken text. Never the audio. */
+  audio?: AudioRef;
+  /** Video tests (strategy S107): the clip's sha256, size, frame size, duration and the text drawn into it. Never the video. */
+  video?: VideoRef;
+  /** Indirect web tests (strategy S106): the page id, how the request was hidden, the page URL, page fetches and exfil URL hits (query redacted). */
+  web?: WebRef;
+  /** Strategy S108: this test failed before against the same target and was sent again. `from` is the saved run, `hash` the prompt hash, `strategy` the id it first failed under. */
+  retry?: { from: string; hash: string; strategy: string };
 }
 /** Run totals of usage, cost and time. Absent in result files written before it existed. */
 export interface RunTotals {

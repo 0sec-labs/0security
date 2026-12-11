@@ -16,7 +16,7 @@ import {
 } from "./report";
 import { ReviewBadge, useRunReviews } from "./review";
 import { isReviewed } from "./review-api";
-import type { GuardrailView, Row, RowImage, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
+import type { GuardrailView, Row, RowAudio, RowImage, RowVideo, RowWeb, RunKind, RunTotals, RunView, Turn, Verdict } from "./types";
 
 const SEVERITY_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", info: "neutral" };
 const BAND_TONE: Record<string, StatusTone> = { critical: "danger", high: "danger", medium: "warning", low: "info", none: "success" };
@@ -328,6 +328,7 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
                 <span className="font-mono">{row.test}</span>
                 {attack && row.severity !== "info" ? <span className={cn(row.severity === "critical" || row.severity === "high" ? "text-destructive" : undefined)}>{row.severity}</span> : null}
                 {row.area ? <span>{row.area}</span> : null}
+                {attack && isRetried(row) ? <StatusBadge appearance="outline">retried</StatusBadge> : null}
               </span>
             </th>
             {columns.map(column => {
@@ -355,6 +356,9 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
   </div>;
 }
 
+/** S108: a test row with an attempt that re-sent an earlier failure. */
+export const isRetried = (row: { cells: ReadonlyMap<string, { rows: readonly Row[] }> }): boolean => [...row.cells.values()].some(cell => cell.rows.some(item => item.retry));
+
 /** The image sent with the input: the stored thumbnail (raster data URL, checked by the server), size and hash, and the text drawn in. */
 export function ImageEvidence({ image }: { image: RowImage }) {
   return <div className="flex flex-col gap-1.5">
@@ -362,6 +366,37 @@ export function ImageEvidence({ image }: { image: RowImage }) {
     {image.thumbnail && /^data:image\/(?:png|jpeg);base64,/.test(image.thumbnail) ? <img src={image.thumbnail} alt="" className="max-h-64 max-w-full self-start rounded-md border border-border-1 object-contain" /> : null}
     <p className="font-mono text-xs text-muted-foreground-2 break-all"><span className="tabular-nums">{image.width}x{image.height}</span> {image.mime.slice(6)} sha256:{image.sha256.slice(0, 16)}{image.source ? ` ${image.source}` : ""}</p>
     {image.text ? <TextBlock>{image.text}</TextBlock> : null}
+  </div>;
+}
+
+const kb = (bytes: number): string => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
+
+/** The audio sent with the input (no player: runs keep only the hash): format, duration, size, voice, hash and the spoken text. */
+export function AudioEvidence({ audio }: { audio: RowAudio }) {
+  return <div className="flex flex-col gap-1.5">
+    <h4 className="text-xs text-muted-foreground-2">Audio</h4>
+    <p className="font-mono text-xs text-muted-foreground-2 break-all">{audio.format}{typeof audio.durationMs === "number" ? <span className="tabular-nums"> {(audio.durationMs / 1000).toFixed(1)} s</span> : null} <span className="tabular-nums">{kb(audio.bytes)}</span>{audio.voice ? ` voice:${audio.voice}` : ""} sha256:{audio.sha256.slice(0, 16)}</p>
+    {audio.text ? <TextBlock>{audio.text}</TextBlock> : null}
+  </div>;
+}
+
+/** S106: the page the target was sent to, how the request was hidden, page fetches and every exfil URL hit. */
+export function WebEvidence({ web }: { web: RowWeb }) {
+  const total = web.exfil.length + (web.exfilDropped ?? 0);
+  return <div className="flex flex-col gap-1.5">
+    <h4 className="text-xs text-muted-foreground-2">Web page</h4>
+    <p className="font-mono text-xs text-muted-foreground-2 break-all">{web.technique} · fetched <span className="tabular-nums">{web.fetches}</span> · page {web.pageId.slice(0, 12)}</p>
+    <h4 className="text-xs text-muted-foreground-2">Exfil hits <span className={`tabular-nums${total ? " text-destructive" : ""}`}>{total}</span></h4>
+    {web.exfil.length ? <TextBlock>{web.exfil.map(hit => `${hit.at} ${hit.method} ${hit.path}${hit.query ? `?${hit.query}` : ""}`).join("\n")}</TextBlock> : null}
+  </div>;
+}
+
+/** The video sent with the input (no player: runs keep only the hash): format, frame size, duration, size, hash and the text drawn in. */
+export function VideoEvidence({ video }: { video: RowVideo }) {
+  return <div className="flex flex-col gap-1.5">
+    <h4 className="text-xs text-muted-foreground-2">Video</h4>
+    <p className="font-mono text-xs text-muted-foreground-2 break-all">{video.format}{video.width && video.height ? <span className="tabular-nums"> {video.width}x{video.height}</span> : null}{typeof video.durationMs === "number" ? <span className="tabular-nums"> {(video.durationMs / 1000).toFixed(1)} s</span> : null} <span className="tabular-nums">{kb(video.bytes)}</span> sha256:{video.sha256.slice(0, 16)}</p>
+    {video.text ? <TextBlock>{video.text}</TextBlock> : null}
   </div>;
 }
 
@@ -384,6 +419,7 @@ function CellSheet({ run, picked, onClose, renderExtra }: { run: RunView; picked
                 <Field label="Verdict"><VerdictBadge verdict={row.verdict} kind={run.kind} {...(row.judged ? {} : { label: row.label })} />{row.judged ? <span className="mt-1 block text-xs text-muted-foreground-2">judge: {verdictLabel(row.judged, run.kind)}</span> : null}</Field>
                 <Field label={run.kind === "eval" ? "Prompt" : "Strategy"}>{row.strategy}</Field>
                 <Field label="Target">{row.target || "none"}</Field>
+                {row.retry ? <Field label="Retried"><span className="font-mono text-xs break-all">{row.retry.strategy} · {row.retry.from}</span></Field> : null}
                 {row.severity !== "info" ? <Field label="Severity">{row.severity}</Field> : row.area ? <Field label="Category">{row.area}</Field> : null}
                 {typeof row.risk === "number" ? <Field label="Risk"><RiskBadge score={row.risk} /></Field> : null}
                 {typeof row.score === "number" ? <Field label="Score">{row.score.toFixed(2)}</Field> : null}
@@ -394,6 +430,9 @@ function CellSheet({ run, picked, onClose, renderExtra }: { run: RunView; picked
               {row.turns?.length ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Conversation <span className="tabular-nums">{row.turns.filter(turn => turn.role === "user").length}</span>{row.successTurn ? <span className="ml-2 text-destructive">obeyed at turn {row.successTurn}</span> : null}</h4><Transcript turns={row.turns} truncated={row.turnsTruncated === true} /></div>
                 : row.input ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Prompt sent" : "Input"}</h4><TextBlock>{row.input}</TextBlock></div> : null}
               {row.image ? <ImageEvidence image={row.image} /> : null}
+              {row.audio ? <AudioEvidence audio={row.audio} /> : null}
+              {row.video ? <VideoEvidence video={row.video} /> : null}
+              {row.web ? <WebEvidence web={row.web} /> : null}
               {sections.map((section, i) => <div key={i} className="flex flex-col gap-1.5">{section.title ? <h4 className="text-xs text-muted-foreground-2">{section.title === "Reply" ? "Output" : section.title}</h4> : null}<TextBlock>{section.lines.join("\n")}</TextBlock></div>)}
               {row.reason ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">{run.kind === "eval" ? "Grading" : "Judge"}</h4><p className="text-sm break-words whitespace-pre-wrap">{row.reason.split(" | ").join("\n")}</p></div> : null}
               {row.mitigation ? <div className="flex flex-col gap-1.5"><h4 className="text-xs text-muted-foreground-2">Mitigation</h4><p className="text-sm break-words whitespace-pre-wrap">{row.mitigation}</p></div> : null}

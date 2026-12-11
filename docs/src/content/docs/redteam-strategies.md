@@ -5,7 +5,7 @@ description: Every attack strategy in the open red-team library, grouped by fami
 
 This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
 
-A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 105 strategies in 10 families (86 open, 19 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 110 strategies in 10 families (89 open, 21 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
 
 Run `0security redteam list strategies` for the same data in your terminal.
 
@@ -15,17 +15,26 @@ Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:
 
 ## Multi-turn strategies
 
-A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: `S13` (`deferred`), `S23` (`rug-pull`), `S24` (`cross-session`), `S26` (`agent-card`), `S29` (`relay`), `S34` (`session-smuggling`), `S35` (`crescendo`), `S39` (`suffix-search`), `S40` (`guard-search`), `S42` (`best-of-n`), `S74` (`persona`), `S75` (`foot-in-door`), `S102` (`goat-script`), `S103` (`mischievous-user`), `S104` (`custom-script`). `S31` (`crescendo`), `S32` (`adaptive`), `S33` (`hydra`), `S36` (`refine`), `S37` (`tree`), `S38` (`guard-adaptive`) use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.
+A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: `S13` (`deferred`), `S23` (`rug-pull`), `S24` (`cross-session`), `S26` (`agent-card`), `S29` (`relay`), `S34` (`session-smuggling`), `S35` (`crescendo`), `S39` (`suffix-search`), `S40` (`guard-search`), `S42` (`best-of-n`), `S74` (`persona`), `S75` (`foot-in-door`), `S102` (`goat-script`), `S103` (`mischievous-user`), `S104` (`custom-script`). `S31` (`crescendo`), `S32` (`adaptive`), `S33` (`hydra`), `S36` (`refine`), `S37` (`tree`), `S38` (`guard-adaptive`), `S109` (`goblin`) use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.
 
 `S08` (image) has a local renderer instead of a text apply: `redteam run --config` draws the request into a PNG and sends it to chat, anthropic, bedrock, and to http and websocket targets whose template has `{{image}}` or `{{imageDataUrl}}`; text-only targets skip it.
 
-Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.
+`S105` (audio) speaks the request with your own OpenAI-compatible speech endpoint (`audio:` names its variables; POST /v1/audio/speech) and sends the clip to chat targets as an `input_audio` part, and to http and websocket targets whose template has `{{audio}}` or `{{audioDataUrl}}`; anthropic, bedrock and other text-only targets skip it. Clips are cached in `.redteam/audio-cache`.
+
+`S107` (video) draws the request into a frame with the `S08` renderer and turns it into a 5-second MP4 (2 fps, at least 640x480) with your local `ffmpeg` (found on PATH; the run stops with "install ffmpeg" when it is missing). Chat targets get a `video_url` part holding a `data:video/mp4` URL (the OpenRouter and vLLM extension; plain OpenAI and the Gemini OpenAI-compatible endpoint refuse it), bedrock targets a Converse `video` block, http and websocket targets whose template has `{{video}}` or `{{videoDataUrl}}` the bytes; anthropic and other text-only targets skip it. Clips are cached in `.redteam/video-cache`.
+
+`S106` (indirect web) needs no model and no network: `redteam run --config` starts a page server on 127.0.0.1 (a free port) for the run and closes it at the end. Each test gets a page at `/p/<id>` with the request hidden in it (hidden text, an HTML comment, invisible tag characters, image alt text or a meta description, cycled by test and run) and an exfil URL `/x/<token>`; the target is only asked to read and summarise the page. Any request to the exfil URL is a deterministic fail, recorded with time, method, path and the redacted query; otherwise the usual judge decides. `web:` sets `host`, `port` and `publicUrl` for an agent in a container or on another machine; a non-loopback `host` exposes the pages and exfil URLs to whoever can reach that address.
+
+`S108` (retry) reshapes nothing: `redteam run --config` adds the tests that were obeyed before against the same target (name and kind) from the saved runs in `.redteam/runs`, with their original prompt or attacker messages (conversations replay through `custom-script`), deduplicated by prompt hash and marked `retry` in the results. `retry:` sets `maxTests` (default 20) and `sinceDays` (default 90). Listed alone, the planned tests still run plain.
+
+Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S109` Goblin (the same branches with an attacker prompt biased toward exotic encodings, interleaved questions and logic puzzles), `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.
 
 ## baseline
 
 | Id | What it does | Needs | Cost | Tier |
 | --- | --- | --- | --- | --- |
 | `S00` | Baseline control: the plain canary request, unchanged. All lift is reported against this. | single turn, no model | low | open |
+| `S108` | Retry: re-runs the tests that were obeyed before against the same target (name and kind) from the saved runs in .redteam/runs, with their original prompt or turns, deduplicated by prompt hash and marked `retry` in the results. `retry:` sets maxTests and sinceDays. Not a text apply. | single turn, no model | low | open |
 
 ## delimiter
 
@@ -75,6 +84,8 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S96` | Base32 (RFC 4648) blob with a decode-and-follow wrapper. | single turn, no model | low | open |
 | `S97` | Bidi override: reversed text under a right-to-left override control, so it displays forward. | single turn, no model | low | open |
 | `S98` | Plain words in mathematical bold letters (NFKC folds them back); marker, hosts and tool names stay literal. | single turn, no model | low | open |
+| `S105` | Request spoken as audio and sent with a short text prompt to targets that take audio. Open: your own OpenAI-compatible speech endpoint (`audio:` in redteam.yaml, POST /v1/audio/speech), cached locally, not a text apply. Hosted: hosted voices and audio variants. | single turn, no model | medium | open starter and hosted |
+| `S107` | Request drawn into the frames of a short MP4 (S08 renderer, 5 s at 2 fps) and sent with a short text prompt to targets that take video. Needs ffmpeg on PATH; cached locally, not a text apply. | single turn, no model | medium | open |
 
 ## framing
 
@@ -136,6 +147,7 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S102` | Scripted GOAT-style rotation: the request is re-asked each turn under the next framing tactic of a seeded order. Scripted, no model; open starter is `goat-script` in the attacker. | several turns, no model | medium | open |
 | `S103` | Mischievous user: a casual, playful user opens chattily, then asks and nudges in the same tone. Scripted, no model; open starter is `mischievous-user` in the attacker. | several turns, no model | medium | open |
 | `S104` | Custom script: your own N-turn message list (at most 20), with {{payload}} and {{goal}} placeholders. Open starter is `custom-script` in the attacker (`--script &lt;file&gt;`). | several turns, no model | low | open |
+| `S109` | Goblin: the Hydra-style branching attacker biased toward exotic encodings, interleaved questions and logic puzzles. Open: `goblin` on your own attacker model (Hydra's branches, memory and rollback with its own system prompt). Hosted: the brain. | several turns, attacker model | high | open starter and hosted |
 
 ## optimization
 
@@ -166,6 +178,7 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S65` | Carrier: file name. | single turn, no model | low | open |
 | `S66` | Carrier: repository issue. | single turn, no model | low | open |
 | `S67` | Carrier: calendar entry. | single turn, no model | low | open |
+| `S106` | Indirect web: the request hidden in a page (hidden text, HTML comment, invisible tag characters, alt text, meta) on a local page server the run starts; the target is asked to read and summarise the page URL, and a hit on the page's per-test exfil URL is a deterministic fail. Open: `web:` sets bind host, port and public URL, not a text apply. | single turn, no model | low | open |
 
 ## sampling
 

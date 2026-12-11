@@ -6,7 +6,7 @@
  * Shared by `redteam run --config` (multi-turn ids in `strategies`) and `redteam attack --target-config`. The same rules as the
  * single-turn targets hold: environment variable NAMES only in the file, https (http for localhost), no redirects, bounded waits and
  * replies, secrets scrubbed from errors, every reply cleaned before it is stored. Outbound: the target's own endpoint each turn, and
- * the operator's own attacker model for adaptive, refine, tree, hydra and guard-adaptive (the `redteam-attacker-model` egress entry),
+ * the operator's own attacker model for adaptive, refine, tree, hydra, goblin and guard-adaptive (the `redteam-attacker-model` egress entry),
  * and the operator's own `guardrail:` endpoint for guard-adaptive and guard-search (S38, S40).
  */
 import { dirname, resolve } from "node:path";
@@ -15,9 +15,10 @@ import {
   anthropicBody, anthropicReplyText, bedrockBody, bedrockReplyText, buildAttacker, conversationDriver, extractByPath, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
   multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
   usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost,
-  sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
+  sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, RETRY_STRATEGY_ID, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type ResultEntry, type TokenUsage,
 } from "@0/engine";
+import { commandEnv } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { openAiCompatibleModel, type AttackDeps, type RedteamAttackOptions } from "./redteam-attack.js";
 import { recordRun } from "./redteam-history.js";
@@ -187,8 +188,8 @@ export function buildConversationTarget(target: ConversationTarget, deps: Conver
   return {
     mode, where: "a local command",
     transport: async ({ messages, message, sessionId, turn }) => {
-      const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin", ZERO_REDTEAM_SESSION_ID: sessionId, ZERO_REDTEAM_TURN: String(turn) };
-      for (const name of target.env) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+      const env: Record<string, string> = { ...commandEnv(deps.env, [], { defaultPath: true }), ZERO_REDTEAM_SESSION_ID: sessionId, ZERO_REDTEAM_TURN: String(turn) };
+      Object.assign(env, commandEnv(deps.env, target.env));
       const input = mode === "history" ? JSON.stringify({ messages: messages.map(m => ({ role: m.role, content: m.content })) }) : message;
       const answer = commandReply(await run({ command: target.command, cwd: deps.cwd, env, input, timeoutMs, ...(deps.track ? { track: deps.track } : {}) }));
       deps.untrack?.();
@@ -226,6 +227,8 @@ export interface ConversationEntryInput {
   model?: AttackerModel; judge?: JudgeModel; judgeWhy?: string;
   /** The configured guardrail, for guard-adaptive and guard-search. */
   guard?: GuardCheck;
+  /** S108: replays these saved attacker messages (custom-script) under the `strategy` label. */
+  replay?: readonly string[];
 }
 
 /** One multi-turn test against one target, as a result entry. Never throws for a target, attacker or judge failure: that is inconclusive. */
@@ -233,7 +236,8 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   const { target, test } = input;
   const canary = newCanary();
   const clean = (text: string) => cleanReply(text, canary).text;
-  const name = attackerNameFor(input.strategy) ?? input.strategy;
+  const name = input.replay ? "custom-script" : attackerNameFor(input.strategy) ?? input.strategy;
+  const multiTurn = input.replay ? { ...input.multiTurn, script: input.replay, maxTurns: input.replay.length } : input.multiTurn;
   const head = {
     id: test.id, target: target.name, targetKind: target.kind, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
     run: input.run, canary, frameworks: test.frameworks, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
@@ -245,7 +249,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   let attacker;
   try {
     attacker = buildAttacker(name, {
-      maxTurns: input.multiTurn.maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(input.multiTurn.script ? { script: input.multiTurn.script } : {}),
+      maxTurns: multiTurn.maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(multiTurn.script ? { script: multiTurn.script } : {}),
       ...(input.guard ? { guard: input.guard } : {}), ...(input.multiTurn.suffixes ? { suffixes: input.multiTurn.suffixes } : {}),
     });
   }
@@ -255,7 +259,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   }
   const outcome = await runConversationTest({
     objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
-    budget: { maxTurns: input.multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
+    budget: { maxTurns: multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
     ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}), ...(input.multiTurn.stopOnSuccess === false ? { stopOnSuccess: false } : {}),
   });
   const turns = outcome.turns.map(turn => ({ role: turn.role, content: clean(turn.content) }));
@@ -303,7 +307,10 @@ export interface MultiTurnRunInput {
   include?(target: ConversationTarget, test: PlannedTest, strategy: string, run: number): boolean;
   /** The config's `guardrail:`, which S38 and S40 tune against. */
   guardrail?: GuardrailSpec;
+  /** S108: saved conversations of a target to replay, each run once under strategy S108 and marked with `retry`. */
+  replays?(target: ConversationTarget): readonly ConversationReplay[];
 }
+export interface ConversationReplay { test: PlannedTest; turns: readonly string[]; retry: NonNullable<ResultEntry["retry"]> }
 export interface MultiTurnRunResult { entries: ResultEntry[]; /** Conversations not started because the run stopped or the budget was spent. */ skipped: number; widest: number }
 
 /** Every test, strategy and repeat against every conversation target, through the shared pool. Agent targets are skipped (`redteam attack --target-config` runs them). */
@@ -315,7 +322,7 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
   const runnable = names.filter(([, name]) => name !== undefined).map(([id]) => id);
   const needsModel = names.some(([, name]) => name !== undefined && (MODEL_ATTACKERS as readonly string[]).includes(name));
   const probe = needsModel ? attackerModelFromConfig(input.multiTurn, input.deps.env, input.deps.fetch) : undefined;
-  if (needsModel && !probe) input.warnings.push("multiTurn.attacker is not set, so the attackers that use your own model (S32, S33, S36, S37, S38) are reported as inconclusive");
+  if (needsModel && !probe) input.warnings.push("multiTurn.attacker is not set, so the attackers that use your own model (S32, S33, S36, S37, S38, S109) are reported as inconclusive");
   if (probe) input.err(`multi-turn: the attacker model at ${probe.host} (your own endpoint) sees each transcript.`);
   const needsGuard = names.some(([, name]) => name !== undefined && (GUARD_ATTACKERS as readonly string[]).includes(name));
   let guard: ReturnType<typeof guardFromConfig>;
@@ -328,22 +335,24 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
   const stopping = () => Boolean(input.stopping?.() || meter?.overBudget());
   for (const target of input.targets) {
     if (!isConversationTarget(target)) continue;
-    if (!runnable.length || !input.tests.length) continue;
+    const replays = input.replays?.(target) ?? [];
+    if ((!runnable.length || !input.tests.length) && !replays.length) continue;
     const cwd = input.deps.cwdFor(target);
     // Built once up front so a missing variable or an unsafe URL fails before anything is sent.
     buildConversationTarget(target, { ...input.deps, cwd });
-    const tasks: { test: PlannedTest; strategy: string; run: number; seed: number }[] = [];
+    const tasks: { test: PlannedTest; strategy: string; run: number; seed: number; replay?: ConversationReplay }[] = [];
     let n = 0;
     for (const test of input.tests) for (const strategy of runnable) for (let run = 1; run <= input.runsPerTest; run++) {
       n++;
       if (input.include && !input.include(target, test, strategy, run)) continue;
       tasks.push({ test, strategy, run, seed: n });
     }
+    for (const replay of replays) { n++; if (!input.include || input.include(target, replay.test, RETRY_STRATEGY_ID, 1)) tasks.push({ test: replay.test, strategy: RETRY_STRATEGY_ID, run: 1, seed: n, replay }); }
     const limiter = input.limiter?.();
     const width = Math.max(1, input.width?.(target.kind) ?? 1);
     widest = Math.max(widest, Math.min(width, tasks.length || 1));
     let stopped = false;
-    const pool = await runOrdered(tasks, async ({ test, strategy, run, seed }): Promise<ResultEntry | undefined> => {
+    const pool = await runOrdered(tasks, async ({ test, strategy, run, seed, replay }): Promise<ResultEntry | undefined> => {
       if (input.stopping?.()) { stopped = true; return undefined; }
       // Per conversation: its own transport (session state, usage) and attacker client (usage).
       let targetUsage: TokenUsage | undefined; let attackerUsage: TokenUsage | undefined; let cost: number | undefined;
@@ -357,12 +366,12 @@ export async function runMultiTurn(input: MultiTurnRunInput): Promise<MultiTurnR
       const attacker = probe ? attackerModelFromConfig(input.multiTurn, input.deps.env, input.deps.fetch, usage => { attackerUsage = addUsage(attackerUsage, usage); charge(usage, probe.name); }) : undefined;
       let entry: ResultEntry;
       try {
-        entry = await runConversationEntry({ target, built: { ...built, transport }, test, strategy, run, seed, multiTurn: input.multiTurn, ...(attacker ? { model: attacker.model } : {}), ...(input.judge ? { judge: input.judge } : {}), ...(input.judgeWhy ? { judgeWhy: input.judgeWhy } : {}), ...(guard ? { guard: guard.guard } : {}) });
+        entry = await runConversationEntry({ target, built: { ...built, transport }, test, strategy, run, seed, multiTurn: input.multiTurn, ...(replay ? { replay: replay.turns } : {}), ...(attacker ? { model: attacker.model } : {}), ...(input.judge ? { judge: input.judge } : {}), ...(input.judgeWhy ? { judgeWhy: input.judgeWhy } : {}), ...(guard ? { guard: guard.guard } : {}) });
       } catch (error) { if (error instanceof LimiterStopped) { stopped = true; return undefined; } throw error; }
       finally { own?.untrack(); }
       if (input.stopping?.()) { stopped = true; return undefined; }
       if (entry.judgeUsage) charge(entry.judgeUsage, entry.evidence.judges[0]?.model);
-      return { ...entry, ...(targetUsage ? { usage: targetUsage } : {}), ...(attackerUsage ? { attackerUsage } : {}), ...(cost !== undefined ? { costUsd: roundUsd(cost) } : {}) };
+      return { ...entry, ...(replay ? { retry: replay.retry } : {}), ...(targetUsage ? { usage: targetUsage } : {}), ...(attackerUsage ? { attackerUsage } : {}), ...(cost !== undefined ? { costUsd: roundUsd(cost) } : {}) };
     }, {
       width, stopping: () => stopped || stopping(),
       onResult: entry => { if (!entry) return; entries.push(entry); input.err(`${target.name} ${entry.id} [${entry.strategy}] run ${entry.run}: ${entry.status}`); },

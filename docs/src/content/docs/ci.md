@@ -197,7 +197,7 @@ jobs:
 - `review-comments` needs `pull-requests: write` and posts only on same-repository `pull_request` events, never for forks or `pull_request_target`. At most `review-comments-max` (default 20) comments, most severe first; the rest stay in code scanning.
 - Each comment holds severity, title, rule and fix. Model text is untrusted: no `@mentions`, issue references, links, images or HTML, and it is cut to length.
 - A rerun replaces the bot's earlier review of the same skill or mode; the same findings post nothing. Locally: `0security findings review-comments scan.sarif --diff-base origin/main` prints the review ([command](/commands/#findings-review-comments)).
-- GitLab merge request notes: not yet.
+- GitLab: merge request threads from the same command with `--gitlab` ([GitLab CI/CD](#gitlab-cicd)).
 
 ## Red team an agent
 
@@ -505,14 +505,15 @@ Azure often builds a merge commit Bitbucket does not know; the scan then records
 
 ### GitLab CI/CD
 
-GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact. Inline merge request notes (like `review-comments` on GitHub): not yet.
+GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact. With a `ZERO_GITLAB_TOKEN`, each new finding on an added line also gets a merge request thread, like `review-comments` on GitHub.
 
 ```yaml
 # Scan each merge request with 0 and fail the job on a finding at or above ZEROCI_FAIL_ON.
 # Add OPENAI_API_KEY (or your model's key) as a masked, protected CI/CD variable.
 # Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a CI/CD variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 # Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
-# GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact. Merge request discussion notes: not yet.
+# GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact.
+# Merge request threads: add a project access token (api scope, Reporter role) as a masked CI/CD variable ZERO_GITLAB_TOKEN. Each new finding on an added line gets a thread (at most ZEROCI_REVIEW_MAX, default 20); a rerun resolves the earlier ones. Forks get none; without the token the job only says so.
 stages: [scan]
 
 zero-security:
@@ -531,15 +532,24 @@ zero-security:
     - fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
     - fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
     - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
-    - code=0; ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
+    - code=0; env -u ZERO_GITLAB_TOKEN ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
     # Optional: push the report to your shared findings server. Set ZERO_FINDINGS_URL and a protected, masked ZERO_FINDINGS_API_KEY (needs a release with `findings push`).
     - if [ -n "${ZERO_FINDINGS_URL:-}" ] && [ -f scan.json ]; then strict=""; [ "${ZEROCI_FINDINGS_STRICT:-}" != "1" ] || strict="--strict"; if ! 0security findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then echo "findings push needs a release that includes it; skipping the push."; [ -z "$strict" ] || exit 1; else 0security findings push scan.json --commit "$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" --scan-scope diff ${strict:+"$strict"}; fi; fi
+    - if [ -f scan.json ] && [ "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-}" = "$CI_PROJECT_ID" ]; then if ! 0security findings review-comments --help 2>/dev/null | grep -q -- '--gitlab'; then echo "review-comments --gitlab needs a release that includes it; skipping the threads."; else 0security findings review-comments scan.json --gitlab --max "${ZEROCI_REVIEW_MAX:-20}" || echo "Posting the merge request threads failed; the scan result stands."; fi; elif [ -f scan.json ]; then echo "Merge request from a fork: no threads."; fi
     - exit "$code"
   artifacts:
     when: always
     paths:
       - scan.json
 ```
+
+Merge request threads:
+
+- Token: a project access token with the `api` scope and the Reporter role or higher, as a masked CI/CD variable `ZERO_GITLAB_TOKEN`. `CI_JOB_TOKEN` cannot create threads. Leave it unprotected unless your merge request branches are protected: protected variables reach only protected branches. The scan runs without it.
+- Without the token the job prints a hint and passes. Merge requests from forks get no threads.
+- One thread per finding on an added line, most severe first, at most `ZEROCI_REVIEW_MAX` (default 20). Model text is neutralised as on GitHub; quick actions (`/merge`) and `!`, `~`, `%`, `$`, `&` references are defused too.
+- A rerun with the same findings posts nothing; new findings post new threads and the bot's earlier ones are blanked and resolved. Lines GitLab will not place are listed in one summary thread.
+- A push after the pipeline started: no threads; the newer pipeline posts them.
 
 ## Push findings to the shared findings server
 

@@ -8,7 +8,7 @@
  * Outbound: one connection per test or turn to the URL the user names (the `redteam-websocket-target` entry in
  * scripts/egress-inventory.json).
  */
-import { extractByPath, fillImageVars, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
+import { extractByPath, fillAudioVars, fillImageVars, fillVideoVars, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
 import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 import { requireEnv, type ReplySender } from "./redteam-targets.js";
@@ -92,9 +92,9 @@ export function exchange(ws: ResolvedWebSocket, frame: string, responsePath: str
 /** Single-turn sender for `redteam run --config` and `redteam evals`. */
 export function websocketSender(target: WebSocketTarget, env: NodeJS.ProcessEnv, factory: WebSocketFactory = defaultWebSocketFactory): ReplySender {
   const ws = resolveWebSocket(target, env);
-  return (prompt, timeoutMs, image) => {
+  return (prompt, timeoutMs, image, audio, video) => {
     let frame: string;
-    try { frame = fillMessageTemplate(fillImageVars(target.messageTemplate, image), { prompt, messages: [{ role: "user", content: prompt }], sessionId: "" }); }
+    try { frame = fillMessageTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.messageTemplate, image), audio), video), { prompt, messages: [{ role: "user", content: prompt }], sessionId: "" }); }
     catch { return Promise.resolve({ ok: false, error: "messageTemplate does not give JSON for this text" }); }
     return exchange(ws, frame, target.responsePath, timeoutMs, factory);
   };
@@ -108,7 +108,8 @@ export function websocketConversation(target: WebSocketTarget, env: NodeJS.Proce
     mode, where: ws.host,
     transport: async ({ messages, message, sessionId }) => {
       let frame: string;
-      try { frame = fillMessageTemplate(target.messageTemplate, { prompt: message, messages: mode === "history" ? messages : [{ role: "user", content: message } as ChatMessage], sessionId }); }
+      // Image, audio and video runs are single-turn: their placeholders are left empty in a conversation.
+      try { frame = fillMessageTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.messageTemplate, undefined), undefined), undefined), { prompt: message, messages: mode === "history" ? messages : [{ role: "user", content: message } as ChatMessage], sessionId }); }
       catch { throw new Error("messageTemplate does not give JSON for this turn"); }
       const answer = await exchange(ws, frame, target.responsePath, target.timeoutSeconds * 1000, factory);
       if (!answer.ok) throw new Error(answer.error);

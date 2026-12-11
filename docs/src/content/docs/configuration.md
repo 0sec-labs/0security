@@ -104,6 +104,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | --- | --- |
 | `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
 | `ZERO_DB_PATH` | Database file. |
+| `ZERO_SHELL` | Windows only: the shell red-team `command`, `agent` and stdio `mcp` targets run through (`bash`, `pwsh`, `cmd`). Default `cmd.exe`. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
 | `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |

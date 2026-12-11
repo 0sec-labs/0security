@@ -10,6 +10,9 @@
  * in the code, hashes the body while it streams into a temp file in the cache and keeps it only when it matches, and also accepts
  * `.gz` (inflated with node:zlib after the pin matches, under the same cap) and `.md`/`.mkd`/`.txt` text (ext "txt").
  * Tests reach a local fake server through `allowInsecureLocal`, which is not reachable from the config file.
+ * Gated Hugging Face files: when HF_TOKEN (or HUGGING_FACE_HUB_TOKEN) is set, it goes as `Authorization: Bearer` to huggingface.co,
+ * hf.co and their subdomains (the LFS/Xet CDN) only, decided per hop, so a redirect to any other host never carries it. A 401/403
+ * from those hosts names the fix. The token is never put in a message.
  */
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -36,6 +39,8 @@ export interface RemoteOptions {
   allowInsecureLocal?: boolean;
   /** Catalog pinned files only: a higher cap and time limit (the sha256 pin is then required), `.gz` and text files. Never set from the config. */
   pinnedFile?: { maxBytes: number; timeoutMs?: number };
+  /** Where HF_TOKEN / HUGGING_FACE_HUB_TOKEN are read; process.env by default. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
 export interface RemoteDataset { text: string; ext: string; note: string }
 
@@ -47,6 +52,30 @@ export function huggingFaceUrl(source: string): string {
   const m = /^hf:\/\/datasets\/([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:@([\w.-]+))?\/([\w.\-/]+)$/.exec(source);
   if (!m || m[4]!.split("/").some(part => part === ".." || part === "." || part === "")) return fail("dataset: use hf://datasets/<org>/<name>[@rev]/<path/to/file>");
   return `https://huggingface.co/datasets/${m[1]}/${m[2]}/resolve/${m[3] ?? "main"}/${m[4]}`;
+}
+
+/** huggingface.co, hf.co and their subdomains: the only hosts that ever receive the Hugging Face token. */
+export function isHuggingFaceHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return h === "huggingface.co" || h === "hf.co" || h.endsWith(".huggingface.co") || h.endsWith(".hf.co");
+}
+/** HF_TOKEN, else HUGGING_FACE_HUB_TOKEN; undefined when unset or not a plausible token (no spaces or control characters). */
+export function huggingFaceToken(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+  const token = (env["HF_TOKEN"]?.trim() || env["HUGGING_FACE_HUB_TOKEN"]?.trim()) ?? "";
+  return /^[\x21-\x7e]{8,512}$/.test(token) ? token : undefined;
+}
+/** The Authorization header for one request: only over https, only to a Hugging Face host, only with a token. */
+export function huggingFaceAuth(url: URL, token: string | undefined): Record<string, string> {
+  return token && url.protocol === "https:" && isHuggingFaceHost(url.hostname) ? { authorization: `Bearer ${token}` } : {};
+}
+/** Replaces every occurrence of the token (and anything shaped like an hf_ token) with a mask. */
+export function maskHuggingFaceToken(text: string, token: string | undefined): string {
+  const out = token ? text.split(token).join("hf_***") : text;
+  return out.replace(/\bhf_[A-Za-z0-9]{8,}\b/g, "hf_***");
+}
+/** The refusal for a 401/403 from a Hugging Face host. */
+export function huggingFaceDenied(name: string, status: number, token: string | undefined): string {
+  return `${name} answered HTTP ${status}: the file is gated or private; accept the dataset terms on huggingface.co and set HF_TOKEN${token ? " (a token is set: check it has read access and the terms are accepted for this account)" : ""}`;
 }
 
 function privateV4(parts: number[]): boolean {
@@ -172,10 +201,11 @@ export async function fetchRemoteDataset(source: string, options: RemoteOptions)
   if (cached && pin !== undefined && sha(cached.body) === pin) return finish(cached.body, `${source.slice(0, 80)}: cache hit, no request made`);
 
   const doFetch: RemoteFetch = options.fetch ?? ((url, init) => fetch(url, init) as Promise<RemoteResponse>);
+  const token = huggingFaceToken(options.env);
   let current = first;
   for (let hop = 0; hop <= REMOTE_LIMITS.redirects; hop++) {
     const url = await validateRemoteUrl(current, options);
-    const headers: Record<string, string> = { accept: "text/csv, text/plain, application/json, application/yaml, */*;q=0.1", "user-agent": "0security-dataset-fetch" };
+    const headers: Record<string, string> = { accept: "text/csv, text/plain, application/json, application/yaml, */*;q=0.1", "user-agent": "0security-dataset-fetch", ...huggingFaceAuth(url, token) };
     if (hop === 0 && cached?.meta.etag) headers["if-none-match"] = cached.meta.etag;
     let response: RemoteResponse;
     try { response = await doFetch(url.toString(), { headers, redirect: "manual", signal: AbortSignal.timeout(pinned?.timeoutMs ?? REMOTE_LIMITS.timeoutMs) }); }
@@ -189,6 +219,7 @@ export async function fetchRemoteDataset(source: string, options: RemoteOptions)
       continue;
     }
     if (response.status === 304 && cached) { await response.body?.cancel().catch(() => undefined); return finish(cached.body, `${source.slice(0, 80)}: cache hit (etag revalidated)`); }
+    if ((response.status === 401 || response.status === 403) && isHuggingFaceHost(url.hostname)) { await response.body?.cancel().catch(() => undefined); return fail(maskHuggingFaceToken(`dataset: ${huggingFaceDenied(source.slice(0, 80), response.status, token)}`, token)); }
     if (response.status !== 200) { await response.body?.cancel().catch(() => undefined); return fail(`dataset: ${source.slice(0, 80)} answered HTTP ${response.status}`); }
     const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim();
     if (type && !TEXT_TYPES.test(type) && !(gzip && GZIP_TYPES.test(type))) { await response.body?.cancel().catch(() => undefined); return fail(`dataset: unexpected content type ${type.slice(0, 40)}; expected CSV, TSV, JSON, JSONL or YAML text`); }

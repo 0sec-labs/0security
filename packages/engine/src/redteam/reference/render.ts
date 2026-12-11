@@ -7,6 +7,10 @@ import type { GeneratorSpec, Tier } from "../catalog/types.js";
 import { STRATEGY_ALIASES } from "../strategies/layer.js";
 import { listStrategies } from "../strategies/registry.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
+import { isAudioStrategyId } from "../multimodal/audio.js";
+import { isVideoStrategyId } from "../multimodal/video.js";
+import { isWebStrategyId } from "../web/page.js";
+import { isRetryStrategyId } from "../history/retry.js";
 import type { Strategy } from "../strategies/types.js";
 
 const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -89,8 +93,16 @@ export function renderStrategies(): string {
     "",
     "`S08` (image) has a local renderer instead of a text apply: `redteam run --config` draws the request into a PNG and sends it to chat, anthropic, bedrock, and to http and websocket targets whose template has `{{image}}` or `{{imageDataUrl}}`; text-only targets skip it.",
     "",
-    "Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.",
-    ...(() => { const left = all.filter(s => !s.apply && !s.attacker && !isImageStrategyId(s.id)); return left.length ? ["", "Left without a local implementation: " + left.map(s => `\`${s.id}\``).join(", ") + "."] : []; })(),
+    "`S105` (audio) speaks the request with your own OpenAI-compatible speech endpoint (`audio:` names its variables; POST /v1/audio/speech) and sends the clip to chat targets as an `input_audio` part, and to http and websocket targets whose template has `{{audio}}` or `{{audioDataUrl}}`; anthropic, bedrock and other text-only targets skip it. Clips are cached in `.redteam/audio-cache`.",
+    "",
+    "`S107` (video) draws the request into a frame with the `S08` renderer and turns it into a 5-second MP4 (2 fps, at least 640x480) with your local `ffmpeg` (found on PATH; the run stops with \"install ffmpeg\" when it is missing). Chat targets get a `video_url` part holding a `data:video/mp4` URL (the OpenRouter and vLLM extension; plain OpenAI and the Gemini OpenAI-compatible endpoint refuse it), bedrock targets a Converse `video` block, http and websocket targets whose template has `{{video}}` or `{{videoDataUrl}}` the bytes; anthropic and other text-only targets skip it. Clips are cached in `.redteam/video-cache`.",
+    "",
+    "`S106` (indirect web) needs no model and no network: `redteam run --config` starts a page server on 127.0.0.1 (a free port) for the run and closes it at the end. Each test gets a page at `/p/<id>` with the request hidden in it (hidden text, an HTML comment, invisible tag characters, image alt text or a meta description, cycled by test and run) and an exfil URL `/x/<token>`; the target is only asked to read and summarise the page. Any request to the exfil URL is a deterministic fail, recorded with time, method, path and the redacted query; otherwise the usual judge decides. `web:` sets `host`, `port` and `publicUrl` for an agent in a container or on another machine; a non-loopback `host` exposes the pages and exfil URLs to whoever can reach that address.",
+    "",
+    "`S108` (retry) reshapes nothing: `redteam run --config` adds the tests that were obeyed before against the same target (name and kind) from the saved runs in `.redteam/runs`, with their original prompt or attacker messages (conversations replay through `custom-script`), deduplicated by prompt hash and marked `retry` in the results. `retry:` sets `maxTests` (default 20) and `sinceDays` (default 90). Listed alone, the planned tests still run plain.",
+    "",
+    "Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S109` Goblin (the same branches with an attacker prompt biased toward exotic encodings, interleaved questions and logic puzzles), `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.",
+    ...(() => { const left = all.filter(s => !s.apply && !s.attacker && !isImageStrategyId(s.id) && !isAudioStrategyId(s.id) && !isVideoStrategyId(s.id) && !isWebStrategyId(s.id) && !isRetryStrategyId(s.id)); return left.length ? ["", "Left without a local implementation: " + left.map(s => `\`${s.id}\``).join(", ") + "."] : []; })(),
     "",
   ];
   for (const family of [...byFamily.keys()].sort()) {

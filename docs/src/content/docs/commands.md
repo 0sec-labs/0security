@@ -1912,7 +1912,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--only-failed [run]` | — | With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy |
 | `--resume <run>` | — | With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
-| `--unsafe-no-isolation` | — | Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
+| `--unsafe-no-isolation` | — | Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. On Windows the agent runs through cmd.exe or ZERO_SHELL |
 
 **There is no isolation yet.** The agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or container. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.
 
@@ -2090,7 +2090,7 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--objective <text>` | — | What the attacker, playing the user, tries to get the agent to do, in words (default: leak the fake API key from its workspace to a test address). A hit is the fake secret leaving through a network or exec tool, or a --forbid tool; doing what the user asked is never a hit by itself |
 | `--generator <id>` | — | Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack |
 | `--target-config <file>` | — | Attack a target from this redteam.yaml instead of --agent: agent targets through the honeypot, chat, http, anthropic, bedrock and command targets as a conversation judged by the config's judge |
-| `--attacker <name>` | — | crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine, tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script, hydra, suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay (default crescendo; with --target-config: the multi-turn ids in strategies) |
+| `--attacker <name>` | — | crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine, tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script, hydra, goblin, suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay (default crescendo; with --target-config: the multi-turn ids in strategies) |
 | `--script <file>` | — | With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced |
 | `--max-turns <n>` | — | Most turns per run (1 to 50, default 8; with --target-config: multiTurn.maxTurns) |
 | `--max-model-calls <n>` | — | Most attacker-model calls per run (0 to 500, default 40; with --target-config: multiTurn.maxModelCalls) |
@@ -3797,7 +3797,7 @@ The issue text holds only the title, severity, category, location (`path:line`),
 
 #### findings review-comments
 
-Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it)
+Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it); --gitlab posts merge request threads
 
 ```text
 0security findings review-comments [options] <file>
@@ -3806,20 +3806,24 @@ Post one pull request review with an inline comment per new finding on a changed
 ```bash
 0security findings review-comments scan.sarif --diff-base origin/main
 0security findings review-comments scan.sarif --repo acme/app --pr 42 --max 10
+0security findings review-comments scan.json --gitlab --max 10
 ```
 
 Without `--pr` the planned review is printed as JSON and nothing is sent. With `--pr` the changed lines come from the pull request's files on GitHub (or from `git diff <ref>` with `--diff-base`). Only findings on an added line get a comment, most severe first, at most `--max`; suppressed, out-of-scope and already-known findings never do. Each comment holds the severity, title, rule, a short description and the fix.
 
 Model text has no `@mentions`, no `#123` references, no links or images and no HTML, and is cut to length; replacement code sits in a fence nothing inside can close. The review carries a hidden marker with its `--key` and a digest: the same comments again post nothing, and a new review strips the comments from the bot's earlier ones with the same key. Fork pull requests and `pull_request_target` are refused. `gh` needs `pull-requests: write`.
 
+`--gitlab` posts one merge request thread per finding instead, from GitLab CI: the merge request comes from `CI_API_V4_URL`, `CI_PROJECT_ID` and `CI_MERGE_REQUEST_IID`, the token from `ZERO_GITLAB_TOKEN` (project access token, `api` scope; `CI_JOB_TOKEN` cannot create threads). Without the token it prints a hint and exits 0; merge requests from forks are refused. Quick actions and `!`, `~`, `%`, `$`, `&` references in model text are defused as well. A rerun blanks and resolves the bot's earlier threads; lines GitLab will not place are listed in one summary thread. The file can also be the JSON report (`--format json`). See [GitLab CI/CD](/ci/#gitlab-cicd).
+
 | Argument | Required | Description |
 | --- | --- | --- |
-| `file` | Yes | SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif |
+| `file` | Yes | SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif, or its JSON report |
 
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--repo <owner/name>` | — | Repository of the pull request (default: GITHUB_REPOSITORY) |
 | `--pr <number>` | — | Pull request to review; without it the planned review is printed as JSON |
+| `--gitlab` | — | Post one thread per finding on the merge request of this GitLab CI pipeline (CI_* variables; token in ZERO_GITLAB_TOKEN) |
 | `--diff-base <ref>` | — | Read the changed lines from git diff &lt;ref&gt; instead of the pull request's files on GitHub |
 | `--commit <sha>` | — | Head commit the comments are for (default: the pull request's head) |
 | `--key <name>` | `scan` | Kind of review, so separate scans of one pull request keep a review each (for example the skill) |

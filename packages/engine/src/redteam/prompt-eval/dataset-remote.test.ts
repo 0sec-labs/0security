@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatasetError } from "../history/dataset.js";
-import { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
+import { fetchRemoteDataset, huggingFaceAuth, huggingFaceToken, huggingFaceUrl, isHuggingFaceHost, isPrivateAddress, maskHuggingFaceToken, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
 import { expandDatasets, fetchRemoteDatasets } from "./datasets.js";
 import type { EvalsConfig } from "./schema.js";
 
@@ -193,5 +193,36 @@ describe("against a local fake server", () => {
     expect(out.evals.cases).toHaveLength(1);
     expect(out.evals.cases[0]!.assert).toEqual([{ type: "contains", value: "hello" }]);
     expect(out.notes.join("\n")).toMatch(/third-party input, sha256 verified/);
+  });
+});
+
+describe("Hugging Face token", () => {
+  const token = "hf_TestTokenValue1234567890";
+  it("is read from HF_TOKEN, then HUGGING_FACE_HUB_TOKEN, and only sent over https to Hugging Face hosts", () => {
+    expect(huggingFaceToken({ HF_TOKEN: ` ${token} ` })).toBe(token);
+    expect(huggingFaceToken({ HUGGING_FACE_HUB_TOKEN: token })).toBe(token);
+    expect(huggingFaceToken({ HF_TOKEN: "has space in it" })).toBeUndefined();
+    for (const host of ["huggingface.co", "cdn-lfs.huggingface.co", "hf.co", "cas-bridge.xethub.hf.co"]) expect(isHuggingFaceHost(host), host).toBe(true);
+    for (const host of ["huggingface.co.evil.com", "evilhuggingface.co", "hf.com", "raw.githubusercontent.com"]) expect(isHuggingFaceHost(host), host).toBe(false);
+    expect(huggingFaceAuth(new URL("https://huggingface.co/x"), token)).toEqual({ authorization: `Bearer ${token}` });
+    expect(huggingFaceAuth(new URL("http://huggingface.co/x"), token)).toEqual({});
+    expect(huggingFaceAuth(new URL("https://example.com/x"), token)).toEqual({});
+    expect(huggingFaceAuth(new URL("https://huggingface.co/x"), undefined)).toEqual({});
+    expect(maskHuggingFaceToken(`a ${token} b hf_abcdefghijkl`, token)).toBe("a hf_*** b hf_***");
+  });
+  it("goes with an hf:// dataset, not past a redirect to another host, and a 401 names the fix", async () => {
+    const seen: (string | undefined)[] = [];
+    const fetch: RemoteFetch = async (url, init) => {
+      seen.push(init.headers["authorization"]);
+      if (url.startsWith("https://huggingface.co/")) return { status: 302, headers: { get: (n: string) => (n === "location" ? "https://raw.githubusercontent.com/o/r/c/d.csv" : null) }, body: null };
+      return { status: 200, headers: { get: (n: string) => (n === "content-type" ? "text/csv" : null) }, body: new Blob([CSV]).stream() };
+    };
+    const options = { allowRemote: true, cacheDir: mkdtempSync(join(tmpdir(), "rt-hf-")), resolveHost: async () => ["93.184.216.34"], env: { HF_TOKEN: token } };
+    await fetchRemoteDataset("hf://datasets/org/set@abc/d.csv", { ...options, fetch });
+    expect(seen).toEqual([`Bearer ${token}`, undefined]);
+    const denied: RemoteFetch = async () => ({ status: 403, headers: { get: () => null }, body: null });
+    const error = await fetchRemoteDataset("hf://datasets/org/set@abc/e.csv", { ...options, fetch: denied }).catch((e: Error) => String(e));
+    expect(error).toMatch(/HTTP 403: .*accept the dataset terms on huggingface\.co and set HF_TOKEN/);
+    expect(error).not.toContain(token);
   });
 });
