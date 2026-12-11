@@ -4,7 +4,13 @@ Pi is the shared API runtime for the CLI, console, and workers. Bounded source r
 
 The current integration branch has passed local CLI and worker regressions, live GPT-6 Luna review and remediation on synthetic PRs, and standalone provider and worker smoke checks on macOS ARM64 and Linux ARM64. The live fixtures verified pinned commit identity, finding recovery without an API key, and an independent check of the fix.
 
-Release qualification still needs native Linux x64 and Windows execution, a live hosted Action run, and production remote-worker and policy checks. The detailed status below lists workflow and provider compatibility work that remains open.
+Release qualification still needs a hosted run at the integration revision, live Azure Entra, and production remote-worker and policy checks. The detailed status below tracks workflow and provider compatibility separately.
+
+| Remaining release check | Evidence needed |
+| --- | --- |
+| Hosted CI and native Linux x64 and Windows x64 | Successful dry-run jobs for the exact integration revision, with native standalone and packaged smoke results. Linux x64 Rosetta runs and Windows cross-builds provide local evidence. |
+| Azure Entra and subscription connections | Use the deployed identity or subscription to confirm provider selection, streaming, cancellation, and terminal usage on each route before enabling bounded dispatch there. |
+| Production remote worker and signed policy | Use separate authorized hosts and the deployed TLS trust chain. Verify credential ownership, cancellation, settled usage, and report recovery. Exercise forwarded signed policy with production entitlements. |
 
 <details>
 <summary>Coverage and remaining work by surface</summary>
@@ -1115,3 +1121,5 @@ The expanded macOS ARM64 gate passed all 233 selected cases on the standalone ex
 The macOS ARM64 standalone executable from `9dc5f1947` passed native worker bootstrap, confirmed exit, writable storage, and scoped read and edit after restoring a checkpoint. Six loopback provider requests completed.
 
 The Linux x64 baseline executable from `48f23dde0` passed all 15 packaged defensive PR scan cases under Rosetta in an offline x86-64 container. Coverage included partial JSON and SARIF recovery, pinned revisions and deletions, budget refusal, and attached endpoint refusal.
+
+The Linux x64 baseline artifact from `48f23dde0` also passed private native worker bootstrap, confirmed exit, writable storage, and scoped read and edit after checkpoint restore. The offline Rosetta container used the x64 Bun baseline parent and completed six loopback provider requests.
