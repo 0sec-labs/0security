@@ -61,7 +61,9 @@ on:
       - "packages/engine/src/shared/sanitized-env.ts"
       - "packages/engine/src/console/turn-engine/**"
       - "packages/engine/src/console/turn-engine.test.ts"
+      - "packages/cli/src/commands/scan.ts"
       - "packages/cli/src/commands/scan-pi-*.ts"
+      - "packages/cli/src/commands/__tests__/scan.test.ts"
       - "packages/cli/src/scan-pinned-pr-diff.ts"
       - "packages/cli/src/scan-pinned-source.ts"
       - "packages/cli/src/scan-report.ts"
@@ -81,7 +83,7 @@ on:
       - "packages/cli/src/remote-pi-verification.ts"
       - "packages/engine/src/storage/finding-helpers.ts"
       - "packages/cli/src/web/console-source-verification.ts"
-      - "packages/cli/src/commands/scan-remote-source.ts"
+      - "packages/cli/src/commands/scan-remote-source*.ts"
       - "packages/cli/src/commands/scan-remote-batch-run.ts"
       - "packages/cli/src/remote-batch-plan.ts"
       - "packages/cli/src/web/console-source-batch-plan.ts"
@@ -522,7 +524,7 @@ jobs:
           else
             gh release create "$TAG" "${assets[@]}" \
               --repo "${{ github.repository }}" \
-              --title "$TAG" \
+              --title "0security $TAG" \
               --notes-file release-notes.md \
               --verify-tag
           fi
