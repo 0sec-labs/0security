@@ -28,6 +28,8 @@ const backupPath = join(directory, "backup.db");
 const restoredPath = join(directory, "restored.db");
 const scanId = randomUUID();
 const findingId = randomUUID();
+const sourceReview = { runner: "pi", head: "a".repeat(40), files: 2, reviewed: 1 };
+const fileCoverage = { inScope: 2, opened: 1, unopened: ["unreviewed.ts"], unopenedCount: 1, rounds: { allowed: 0, used: 0 } };
 const token = randomUUID() + randomUUID();
 const env = { ...process.env, ZERO_ACCESS_TOKEN: token, ZERO_QUALIFICATION_ENGINE_KEY: randomUUID(), ZERO_ALLOWED_HOSTS: "localhost,127.0.0.1", DO_NOT_TRACK: "1", ZERO_DISABLE_MEMORY: "1", ZERO_TEAM_CONFIG: "" };
 const receipt = { schemaVersion: 1, startedAt: new Date().toISOString(), runtime: process.version, checks: [], scope: "Native local process, synthetic retained finding, real SQLite backup. No model, container, cloud, Bitbucket or real IdP qualification." };
@@ -76,13 +78,24 @@ async function retainedFindingOverHttp(url) {
   assert.ok(control);
   const response = await fetch(`${origin}/api/scans/${scanId}/export?format=json`, { headers: { Cookie: cookie, Origin: origin, "X-0-Control-Token": control, Connection: "close" }, signal: AbortSignal.timeout(10000) });
   assert.equal(response.status, 200);
-  assert.ok((await response.text()).includes(findingId), "restored finding missing from authenticated HTTP report export");
+  const report = await response.json();
+  assert.ok(report.findings.some(finding => finding.id === findingId), "restored finding missing from authenticated HTTP report export");
+  assert.equal(report.scanStatus, "partial");
+  assert.deepEqual(report.sourceReview, sourceReview);
+  assert.deepEqual(report.fileCoverage, fileCoverage);
+  assert.equal(report.estimatedCostUsd, 0.02);
 }
 try {
   const db = new osecDB(database);
   try {
     db.createScan({ target: "disposable-qualification", depth: "quick", format: "json" }, scanId);
     db.saveFinding(scanId, { id: findingId, templateId: "qualification", title: "Synthetic restore qualification finding", description: "Known disposable data for retention checks.", severity: "high", category: "path-traversal", status: "verified", timestamp: Date.now(), evidence: { request: "synthetic", response: "synthetic" } });
+    const at = new Date().toISOString();
+    db.completeScan(scanId, { source: "pi-committed-review", folder: workspace, originalReport: {
+      target: "disposable-qualification", scanDepth: "quick", startedAt: at, completedAt: at, durationMs: 0,
+      summary: { totalAttacks: 0 }, findings: [], warnings: [], scanStatus: "partial", sourceReview, fileCoverage,
+      estimatedCostUsd: 0.02,
+    } });
   } finally { db.close(); }
   const source = await start(database);
   await runSmoke(source.port);
@@ -101,7 +114,7 @@ try {
   retainedFinding(restoredPath);
   await retainedFindingOverHttp(restored);
   receipt.checks.push("restored-database-native-server-restart-auth-and-finding-retained");
-  receipt.checks.push("authenticated-http-report-export-retains-restored-finding");
+  receipt.checks.push("authenticated-http-report-export-retains-restored-pi-coverage-and-finding");
   receipt.completedAt = new Date().toISOString();
   receipt.outcome = "passed";
   if (receiptFile) await writeFile(resolve(receiptFile), JSON.stringify(receipt, null, 2) + "\n", { mode: 0o600 });
