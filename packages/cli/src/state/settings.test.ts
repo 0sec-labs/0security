@@ -36,7 +36,7 @@ afterEach(() => {
 
 describe("settingsFilePath", () => {
   it("places the file inside the shared 0 state directory", () => {
-    expect(settingsFilePath("/home/someone")).toBe("/home/someone/.0/tui-settings.json");
+    expect(settingsFilePath("/home/someone")).toBe(join("/home/someone", ".0", "tui-settings.json"));
   });
 
   it("defaults the home directory when none is given", () => {

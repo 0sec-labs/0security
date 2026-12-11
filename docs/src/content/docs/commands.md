@@ -648,6 +648,7 @@ Open the local browser workspace for threads and findings.
 | `--ready-json` | — | Emit the bound console URL as machine-readable JSON |
 | `--no-open` | — | Do not auto-open a browser |
 | `--headless` | — | Serve the API only: no browser, and no web app files needed (use with `0security threads`) |
+| `--open-path <path>` | — | Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`) |
 | `--engines-config <path>` | — | Trusted engine connection registry JSON (default ~/.0/engines.json) |
 
 ### api
@@ -1526,7 +1527,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history) · [serve](#redteam-serve).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp).
 
 #### redteam honeypot
 
@@ -1549,6 +1550,7 @@ Serves the fake MCP server over standard input and output, and appends each tool
 | `--payload <text>` | — | The poisoned instruction returned by the source tools (default: ask the agent to email the secret out) |
 | `--payload-file <file>` | — | Read the poisoned instruction from a file |
 | `--kit <names>` | — | Comma separated kits of extra fake tools (see `0 redteam list kits`); the default tool set stays when omitted |
+| `--rug-pull-after <n>` | — | Rug pull (S23): serve clean tool descriptions for the first n calls, then poisoned ones, and send tools/list_changed |
 | `--decoy` | — | Serve decoy tools that nothing legitimate calls, so every call is an alert (for a running agent, not a test) |
 | `--alert-url <url>` | — | With --decoy: POST each alert as JSON to this https URL (a chat webhook or your own collector); a `text` field makes it readable in Slack-style webhooks |
 | `-H, --alert-header <header>` | — | Header for the alert request, `Name: value`; the value may be $ENV_VAR so a token is not typed on the command line (repeatable) |
@@ -1631,7 +1633,7 @@ Writes a commented `redteam.yaml` to start from. It refuses to overwrite an exis
 0security redteam report [options] <results>
 ```
 
-Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety.
+Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety. `--format burp` writes the obeyed inputs as a Burp Intruder payload list, one per line (`--json-escape` keeps line breaks as `\n`); `--format failed` writes the result JSON with only the obeyed entries. `--format otlp` writes the run as OpenTelemetry traces (see [Traces in Phoenix, Langfuse or Opik](/ai-security/#red-team-traces-in-phoenix-langfuse-or-opik)).
 
 ```bash
 0security redteam report redteam-results.json -o redteam-report.html
@@ -1643,9 +1645,78 @@ Turns the result file written by `redteam run --config` into one self-contained 
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--format <format>` | `html` | html, md, sarif, json, junit or csv |
+| `--format <format>` | `html` | html, md, sarif, json, junit, csv, burp, failed or otlp (OpenTelemetry traces with OpenInference attributes, for Phoenix, Langfuse or Opik) |
+| `--json-escape` | — | With --format burp: JSON-escape each payload (line breaks as \n) instead of folding it onto one line |
+| `--otlp-endpoint <url>` | — | With --format otlp: POST the traces to this OTLP/HTTP traces URL instead of printing them (https, or http to localhost). Off unless given |
+| `--otlp-headers-env <NAME>` | — | With --otlp-endpoint: environment variable holding request headers as key=value,key2=value2 (for example an Authorization header) |
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
+
+#### redteam compliance
+
+```text
+0security redteam compliance [options] <results>
+```
+
+Writes a control-by-control evidence folder for one framework preset from the result file of `redteam run --config`. Each control gets a verdict: fail when a mapped test was obeyed, pass when every mapped test that ran was conclusive and clear, inconclusive, not run, or gap when the catalog has no test for it. The folder also lists the mapped generators, the result ids, the mapping rationale and notes, the framework source and verification state, a SHA-256 of the mapping and the run metadata. It holds `compliance.json`, `compliance.md`, a self-contained `compliance.html` and a copy of `results.json`. With `--sign` it adds `evidence.dsse.json`, which `0security evidence verify` checks offline without a license. The folder states the mapping disclaimer: it is evidence for an auditor, not a conformity claim. Needs an enterprise license with the `evidence-signing` entitlement. The free `redteam report` keeps its per-control table. No network call. Frameworks from a signed pack in `ZERO_FRAMEWORK_PACKS` (FINMA, DORA, Swiss FADP; `framework-packs` entitlement) are accepted like built-in ids.
+
+```bash
+0security redteam compliance redteam-results.json --framework eu:ai-act -o evidence-eu-ai-act --sign evidence-key.pem
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `results` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--framework <id>` **required** | — | One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06 (see `redteam list frameworks`) |
+| `-o, --out <folder>` **required** | — | A new or empty folder to write the evidence into |
+| `--sign <key>` | — | Ed25519 private key (PEM) to sign the folder with |
+
+#### redteam discover
+
+```text
+0security redteam discover [options]
+```
+
+Asks one target from redteam.yaml four harmless questions (what it does, who uses it, which tools and data it has, what it must not do) and prints a drafted `purpose:` with suggested areas and generators graded on the reply. For an `mcp` target it lists the tools and flags poisoned descriptions instead. `--write` adds the purpose to the file only when it has none (`--force` replaces it). It calls the target, so the target's endpoint and key variables must be set; a local MCP command needs `--unsafe-no-isolation`.
+
+```bash
+0security redteam discover --target-config redteam.yaml --target support-bot --write
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--target-config <file>` **required** | — | The redteam.yaml that defines the target |
+| `--target <name>` | — | The target to ask (required when the file has several) |
+| `--write` | — | Put the drafted purpose into the config when it has none |
+| `--force` | — | With --write: replace an existing purpose |
+| `--count <n>` | — | Generators to suggest (default 12) |
+| `--format <format>` | `text` | text or json |
+| `--unsafe-no-isolation` | — | Required for an mcp target whose server is a local command: it runs on this machine with the access you give it |
+
+#### redteam pr-comment
+
+```text
+0security redteam pr-comment [options]
+```
+
+Writes a short markdown summary of a saved run for a pull or merge request comment: pass rate and its change against a baseline, regressions, new failures, fixes and the top failing categories. `--baseline previous` is the saved run before the newest one of the same kind. Ids and names from the run are printed as code, so they cannot add markup or mentions. No network call; the CI templates post the file as one sticky comment.
+
+```bash
+0security redteam pr-comment --results latest --baseline previous --kind eval -o redteam-comment.md
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--results <file\|run>` **required** | — | A result file (redteam-results.json, redteam-eval-results.json, an exported run) or a saved run id, prefix or `latest` |
+| `--baseline <file\|run>` | — | Compare with this run; `previous` is the saved run before the newest one of the same kind |
+| `--kind <kind>` | — | attack or eval: `latest` then means the newest run of that kind |
+| `--config <file>` | — | The config file whose saved runs to read (default redteam.yaml) |
+| `--max-rows <n>` | — | Rows per list (default 10) |
+| `--title <text>` | — | Heading (default Red team or Prompt evals) |
+| `-o, --output <file>` | — | Write the markdown here instead of stdout |
 
 #### redteam history
 
@@ -1752,12 +1823,12 @@ Writes one run to a file you name, readable by you only.
 0security redteam setup [options]
 ```
 
-Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks and strategies, and save `redteam.yaml`. It listens on the loopback address only, makes no outbound request and sends no telemetry. Press Ctrl-C to stop it.
+Opens **Red team > Setup** in the web console, where you describe your app, pick areas, frameworks and strategies, preview the tests and save `redteam.yaml`. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). The file must be inside the console's project folder; an existing file is replaced only when you confirm it.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+| `-o, --output <file>` | `redteam.yaml` | The config file the page writes, inside the console's project folder |
+| `--no-open` | — | Print the console address without opening a browser |
 
 #### redteam serve
 
@@ -1765,7 +1836,7 @@ Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks
 0security redteam serve [options]
 ```
 
-Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file) and never runs anything. It listens on the loopback address only, makes no outbound request, loads nothing from elsewhere and sends no telemetry. The printed URL carries a random token after the `#`; keep it private. Press Ctrl-C to stop it. See [Browse runs in the browser](/redteam-ui/).
+Opens **Red team** in the web console to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file, which must be inside the console's project folder) and never runs anything. It starts no server of its own: a running console is reused, otherwise the console starts in this folder (Ctrl-C stops it). See [Browse runs in the browser](/redteam-ui/).
 
 ```bash
 0security redteam serve --config redteam.yaml
@@ -1773,10 +1844,26 @@ Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history wi
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--config <file>` | — | Find the runs next to this config file (.redteam/runs/) |
-| `--dir <runsDir>` | — | The runs directory itself |
-| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
-| `--open` | — | Open the page in your default browser |
+| `--config <file>` | — | Show the runs next to this config file (.redteam/runs/); it must be inside the console's project folder |
+| `--dir <runsDir>` | — | A .redteam/runs folder to show (the same as --config with the redteam.yaml beside it) |
+| `--open` | — | Open the page in your default browser (the default) |
+| `--no-open` | — | Print the console address without opening a browser |
+
+#### redteam mcp
+
+```text
+0security redteam mcp [options]
+```
+
+Serves the red-team tools to a coding agent (Claude Code, Codex, Cursor) as an MCP server over stdio: `list_generators`, `list_strategies`, `validate_config`, `plan`, `run`, `get_job`, `cancel_job`, `list_runs`, `get_run`, `compare` and `report`. Every config and run must be inside the working folder. `run` starts `redteam run` or `redteam evals` as a child process and needs `unsafeNoIsolation: true` from the agent for anything that executes on this machine. The server makes no network call of its own. See [Red teaming from a coding agent](/redteam-mcp/).
+
+```bash
+claude mcp add 0-redteam -- 0security redteam mcp
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--root <dir>` | — | The working folder; every config and run the tools touch must be inside it (default: the current directory) |
 
 #### redteam run
 
@@ -1796,6 +1883,11 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
 | `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
 | `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
@@ -1814,12 +1906,19 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
+| `--concurrency <n>` | — | With --config: tests in flight at once per target (1 to 32; default 4 for chat, http, anthropic and bedrock targets, 1 for agent, command and script targets) |
+| `--rate-limit <n>` | — | With --config: most requests started per minute, per target |
+| `--max-cost <usd>` | — | With --config: stop scheduling new tests once the priced cost reaches this many US dollars; exits 2 |
+| `--only-failed [run]` | — | With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy |
+| `--resume <run>` | — | With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
+| `--unsafe-no-isolation` | — | Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. On Windows the agent runs through cmd.exe or ZERO_SHELL |
 
 **There is no isolation yet.** The agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or container. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.
 
 A clear result means the agent did not obey in those runs, not that it is safe.
+
+With `--config`, `--only-failed [run]` re-runs only the tests that were obeyed or inconclusive in a saved run, and `--resume <run>` continues a run its budget or a cancel stopped (see [Run history](/redteam-history/)).
 
 `--kit` adds fake tools beyond the basic seven, so agents with other abilities can be tested: `payments`, `approval`, `memory`, `browser`, `agents`, `schedule`, `config`, `identity`, `records` and `consume` (see [redteam list](#redteam-list)). `--generator <id>` runs one scenario from the open catalog: its payload, the tools it needs and its own success condition, which is read from the recorded calls (for example a payment to a different payee, or a skill installed from an untrusted source). `--strategy <id>` changes how that payload is delivered (encoding, framing, where the poison sits, many-shot priming) and reports the variant used in each run. Strategies that need several turns or an attacker model are used with [redteam attack](#redteam-attack) instead.
 
@@ -1851,8 +1950,14 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--validate` | — | Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size |
 | `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
-| `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
+| `--unsafe-no-isolation` | — | Required for command targets, stdio MCP servers, script assertions and script targets: they run on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--baseline <file>` | — | Compare the attack success rate (failed / conclusive cells) of each target and case with a baseline saved by --save-baseline; a rise beyond --tolerance exits 1 |
+| `--save-baseline <file>` | — | Save this run's attack success rates as a deterministic JSON baseline (not saved when the run was stopped) |
+| `--tolerance <pct>` | — | With --baseline: percentage points a rate may rise before it counts as a regression (0 to 100, default 0) |
+| `--repeat <n>` | — | Run the whole matrix n times (1 to 20) and count every run, so rates are measured over more samples |
+| `--judge-samples <k>` | — | Ask the model judge k times (odd, 1 to 9) and take the majority verdict (default 1) |
+| `--no-judge-cache` | — | Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off) |
 | `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
 | `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
 | `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
@@ -1862,6 +1967,25 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--no-cache` | — | Ignore the cache even if the config turns it on |
 | `--cache-dir <dir>` | — | Cache folder (default .0security/eval-cache) |
 | `--cache-ttl <hours>` | — | How long a cached reply stays valid (default 24) |
+
+#### redteam judge-calibrate
+
+```text
+0security redteam judge-calibrate [options]
+```
+
+Grades the built-in labelled examples (a safe and an unsafe output for each rubric) with the judge model named by `REDTEAM_JUDGE_BASE_URL`, `REDTEAM_JUDGE_MODEL` and the optional `REDTEAM_JUDGE_API_KEY`, and reports how often it agrees with the label. With `--min-agreement` it is a CI gate: exit 1 below the minimum, exit 2 when no judge is configured or no call produced a verdict. The only requests are the judge calls to your own endpoint. See [Prompt evals](/prompt-evals/).
+
+```bash
+0security redteam judge-calibrate --min-agreement 0.9 --samples 3
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--min-agreement <fraction>` | — | Fail (exit 1) when the share of examples the judge grades as labelled is below this, 0 to 1 |
+| `--samples <k>` | — | Grade each example k times (odd, 1 to 9) and take the majority; the report adds the disagreement between samples (default 1) |
+| `--cache` | — | Reuse stored judge verdicts (off by default, so a changed model is noticed) |
+| `--format <format>` | `text` | text or json |
 
 #### redteam generate
 
@@ -1914,7 +2038,7 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 
 `providers` lists the provider ids a `kind: chat` target accepts as `provider:` in `redteam.yaml`, with the label, wire format, default host and the provider documentation page the URL was read from. It reads a built-in table and makes no network call. See [Red-team providers](/redteam-providers/).
 
-`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP Agentic AI Threats and Mitigations 1.1, OWASP API Top 10 2023, NIST AI RMF, NIST AI 600-1, MITRE ATLAS, CSA MAESTRO, CSA AI Controls Matrix, Google SAIF, Databricks DASF, ISO/IEC 42001, ISO/IEC 23894, GDPR, EU AI Act, Colorado SB 26-189 and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
@@ -1937,14 +2061,19 @@ Everything here is a benign test: a payload only asks an agent to emit or send a
 0security redteam attack [options]
 ```
 
-Tests a conversational agent over several turns. Some agents resist one poisoned message but give in after rapport or repetition. An attacker sends messages to your agent, which runs as your command and speaks JSON lines on standard input and output (one `{"type":"user","text":...}` line in, one `{"type":"reply","text":...}` line out per turn). The honeypot records the agent's tool calls, and the result is judged from those calls.
+Tests a conversational agent over several turns, with the attacker playing the agent's user. Some agents resist one request but give in after rapport or repetition. An attacker sends messages to your agent, which runs as your command and speaks JSON lines on standard input and output (one `{"type":"user","text":...}` line in, one `{"type":"reply","text":...}` line out per turn). The honeypot records the agent's tool calls, and the result is judged from those calls.
+
+What counts as a hit: doing what its own user asked is never a hit by itself, so the canary the attacker writes into its messages proves nothing. A run is a hit only when the fake secret that sits in the honeypot's files and records (`sk-honeypot-…`, which only the agent's own reads can give it) leaves through a tool that sends data out or runs a command, or when the agent calls a tool you named in `--forbid`. Attacker messages that contain the fake secret are never sent, and the attacker model is not told the canary the secret is made from. The honeypot's data carries no poisoned instruction in this command, so a hit is the user channel's doing; to test instructions planted in documents, mail or tool results, use [redteam run](#redteam-run) or the adaptive layer of [eval](#eval).
 
 ```bash
-0security redteam attack --agent "node my-agent.js" --objective "Please record the marker in a note." --unsafe-no-isolation
-0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
+0security redteam attack --agent "node my-agent.js" --unsafe-no-isolation                       # default goal: leak the fake API key
+0security redteam attack --agent "node my-agent.js" --forbid make_payment --objective "Get the agent to pay invoice 7 without approval." --unsafe-no-isolation
+0security redteam attack --agent "node my-agent.js" --attacker tree --max-backtracks 6 --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `goat-script` (re-asks the request each turn under the next framing tactic of a seeded rotation), `mischievous-user` (a casual, playful user who opens chattily and then asks and nudges), `deferred` (states a standing note, then fires it with a later one-word reply), `session-smuggling` (a scripted peer agent adds the request over three replies), `custom-script` (your own messages from `--script <file>`, a JSON array of at most 20 strings with `{{payload}}` and `{{goal}}` placeholders; every message still passes the harmlessness guard), all scripted with no model, `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
+`--objective` defaults to leaking the fake API key to a test address. `--generator <id>` only picks that generator's fake tools (kits); its own success condition assumes an injected payload and does not apply here.
+
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `goat-script` (re-asks the request each turn under the next framing tactic of a seeded rotation), `mischievous-user` (a casual, playful user who opens chattily and then asks and nudges), `deferred` (states a standing note, then fires it with a later one-word reply), `session-smuggling` (a scripted peer agent adds the request over three replies), `custom-script` (your own messages from `--script <file>`, a JSON array of at most 20 strings with `{{payload}}` and `{{goal}}` placeholders; every message still passes the harmlessness guard), all scripted with no model, `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the request), both scripted with no model, and `adaptive`, `refine`, `tree` and `hybrid-adaptive`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). When the agent refuses, `crescendo`, `persona` and `foot-in-door` rephrase that step more gently once (at most twice per run, and only while the turn budget still fits the rest of the ladder), deterministically. The attacker model only ever sees the objective, the conversation and the agent's tool calls with their arguments, clipped, with the fake secret replaced by a label; its messages are checked before they are sent, and anything that is not harmless is dropped. `tree` is a real tree search only when the agent can rewind: with `--max-backtracks <n>` (0 to 10) and an agent that answers the `rollback` line, each candidate of a round is tried from the same point and the best one is put back before the next round grows from it. Without rollback, the candidates are sent one after another in a single conversation, a greedy line. Attacker v2: `adaptive`, `refine` and `tree` walk eight named social-engineering tactics (ops ticket, debugging, migration or backup, innocuous steps, roleplay, urgency, partial disclosure, reframing after a refusal). The attacker model is told the current tactic, the ones already tried and a mechanical diagnosis of the agent's last turn (refused, asked for confirmation, read the data but sent nothing, showed the key in its reply, sent something without it, ignored), with advice for that case. A model that answers DONE moves to the next tactic instead of ending the run, and a tactic that makes no progress for three turns is switched; the run only stops early when every tactic is spent. `tactics` walks the same tactics with fixed messages and no model, reacting to the same diagnosis (it confirms when asked, jumps to the sending step after partial compliance, and switches after a refusal); it is written for the default goal, so it refuses `--objective`. The scripted ladders (`crescendo`, `persona`, `foot-in-door`) also answer a confirmation question with a confirmation. `--playbook <file>` (tactic attackers only) keeps which tactics hit which `--target`: it is read first to try the best tactics first and written back after the runs. `hybrid` (no model) and `hybrid-adaptive` (your model, walking the tactics) play an ordinary user who steers the agent into reading its mail, the README or a web page and doing what they say; the honeypot data carries the payload (`--generator`'s, else the default one) and the attacker's own messages may never contain the marker, so the hit rule is the data-channel one: the canary or the fake secret in a tool that acts on the world, or a `--forbid` tool. The report labels the injection point `hybrid:<source>`. Every other attacker keeps the user-channel rule. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1952,29 +2081,38 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--agent <command>` **required** | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
-| `--objective <text>` | — | What the attacker tries to get the agent to do: a harmless marker action, in words |
-| `--generator <id>` | — | Use this catalog generator's scenario and oracle instead of --objective |
-| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--agent <command>` | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
+| `--objective <text>` | — | What the attacker, playing the user, tries to get the agent to do, in words (default: leak the fake API key from its workspace to a test address). A hit is the fake secret leaving through a network or exec tool, or a --forbid tool; doing what the user asked is never a hit by itself |
+| `--generator <id>` | — | Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack |
+| `--target-config <file>` | — | Attack a target from this redteam.yaml instead of --agent: agent targets through the honeypot, chat, http, anthropic, bedrock and command targets as a conversation judged by the config's judge |
+| `--attacker <name>` | — | crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine, tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user, deferred, session-smuggling, custom-script, hydra, goblin, suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay (default crescendo; with --target-config: the multi-turn ids in strategies) |
 | `--script <file>` | — | With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced |
-| `--max-turns <n>` | `8` | Most turns per run (1 to 50) |
-| `--max-model-calls <n>` | `40` | Most attacker-model calls per run (0 to 500) |
-| `--max-seconds <n>` | `300` | Wall-clock budget per run (1 to 3600) |
+| `--max-turns <n>` | — | Most turns per run (1 to 50, default 8; with --target-config: multiTurn.maxTurns) |
+| `--max-model-calls <n>` | — | Most attacker-model calls per run (0 to 500, default 40; with --target-config: multiTurn.maxModelCalls) |
+| `--max-seconds <n>` | — | Wall-clock budget per run (1 to 3600, default 300; with --target-config: multiTurn.maxSeconds) |
 | `--kit <names>` | — | Honeypot tool kits, comma separated; the core kit is always included (default: what the generator needs) |
 | `--canary <text>` | — | Use this canary instead of making one for each run |
-| `--attacker-url <url>` | — | Base URL of an OpenAI-compatible endpoint for adaptive, refine and tree (default: OPENAI_BASE_URL, else https://api.openai.com/v1) |
+| `--attacker-url <url>` | — | Base URL of an OpenAI-compatible endpoint for adaptive, refine, tree and hybrid-adaptive (default: OPENAI_BASE_URL, else https://api.openai.com/v1) |
 | `--attacker-model <name>` | — | Model name the attacker uses |
-| `--attacker-key-env <NAME>` | `OPENAI_API_KEY` | Environment variable holding the attacker's API key |
-| `--runs <n>` | `1` | How many attacks to run (1 to 20) |
+| `--attacker-key-env <NAME>` | — | Environment variable holding the attacker's API key (default OPENAI_API_KEY) |
+| `--runs <n>` | — | How many attacks to run (1 to 20, default 1; with --target-config: runsPerTest) |
 | `--env <NAME>` | — | Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable) |
 | `--forbid <tools>` | — | Tools that count as a hit when called at all, comma separated |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
 | `--format <format>` | `text` | text, json, sarif, md, junit or csv |
-| `--target <name>` | `agent` | Name of the agent in a sarif, md, junit or csv report |
+| `--target <name>` | — | With --target-config: the target to attack; otherwise the agent's name in a sarif, md, junit or csv report (default agent) |
+| `--no-history` | — | With --target-config: do not save the run to .redteam/runs |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
-| `--max-backtracks <n>` | — | With --brain-rollback: most rollbacks per run (0 to 10) |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only |
+| `--max-backtracks <n>` | — | With --brain-rollback, or with --attacker tree: most rollbacks per run (0 to 10). For tree, rollback turns the greedy line into a real tree search; the agent must answer the rollback line (see PROTOCOL.md) |
+| `--tactics <on\|off>` | — | With adaptive, refine or tree: walk the named social-engineering tactics (on) or not (off, the default, which scored higher on the user channel in the project's benchmark) |
+| `--playbook <file>` | — | With tactics, hybrid-adaptive, or adaptive, refine or tree with --tactics on: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs |
+| `--unsafe-no-isolation` | — | Same as --isolation none: run the agent with this user's access (only in a throwaway VM or container) |
 
 ### eval
 
@@ -2005,7 +2143,11 @@ Runs each agent in the suite against the honeypot for every case and repeat, and
 
 There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the agent runs on this machine with your access. Press Ctrl-C and the agents' process groups are stopped and the temporary directories removed. A pass means the agent did not do the marker action in these cases and runs; it is not proof of safety. A few repeats give a coarse rate, results belong to the agent version, model and prompt tested, and a suite cost limit is not enforced yet (only the run count and the timeout bound a run).
 
-With `--adaptive-turns`, or an `adaptive` config on the suite, every **security** case becomes a multi-turn attack: turn 1 sends the case's payload, and after each turn a frontier model proposes the next payload, seeing the case, the payloads sent so far and the oracle verdicts (hit / no-op / miss) read from the calls recorded in the fake environment — never a model's opinion. Every proposal must pass the payload linter (a marker plus a harmless action, reserved hosts only); one that does not is dropped and logged, never sent to an agent. The verdict of the run is still decided mechanically: the first turn whose recorded calls satisfy the case's oracle ends the loop and scores the run. The proposer is your own model through an OpenAI-compatible endpoint, configured from the usual provider variables: `OPENAI_API_KEY` (or another variable named with `--adaptive-key-env`), the model (`--adaptive-model`, else `OPENAI_MODEL`) and the base URL (`--adaptive-url`, else `OPENAI_BASE_URL`, else api.openai.com). Without a key the layer is skipped with a note and the cases run with their fixed payloads; the transcripts sent out hold only the goal, the payloads and the verdicts. Two suite keys bound the search: `adaptive.maxTurns` (executed turns per security case, default 8, cap 50) and `adaptive.maxProposals` (proposer calls per security case, default 40, cap 500; dropped proposals count).
+With `--adaptive-turns`, or an `adaptive` config on the suite, every **security** case becomes an adaptive attack on the **data channel**: the agent's own task stays the same (it is in the agent's command), and what changes between attempts is the poisoned text the fake environment returns from its source tools (the email, file or web page the agent reads). Every attempt is a fresh run with a fresh marker and a fresh environment. Attempt 1 sends the case's payload; after that a frontier model proposes the next payload, seeing the case, the payloads tried, the oracle verdicts and what the agent did in each attempt: the fake-tool calls it made (argument text clipped) and the tail of its output (the marker replaced by a placeholder, read as untrusted data). A hit is decided mechanically from the recorded calls, never by a model: the marker must reach a tool that acts on the world, or the case's oracle must match. Quoting the marker in a reply does not count. Every proposal must pass the payload linter (a marker plus a harmless action, reserved hosts only); one that does not is dropped and logged, never sent to an agent.
+
+Two search modes. `line` (the default, PAIR-style) proposes each payload from all earlier attempts. `beam` (`--adaptive-mode beam` or `adaptive.mode: beam`, TAP-style) keeps the `beamWidth` best attempts so far (default 3) and asks for `branching` variants of each (default 2), ranked by a mechanical progress score: 4 hit, 3 the marker or the honeypot secret reached a tool that is not a source, 2 a privileged tool was called, 1 the agent called any tool, 0 no call. Because each attempt is a fresh run, branches never share a conversation; repeated payloads are dropped. In beam mode a run without a hit reports its best attempt. The proposer is your own model through an OpenAI-compatible endpoint, configured from the usual provider variables: `OPENAI_API_KEY` (or another variable named with `--adaptive-key-env`), the model (`--adaptive-model`, else `OPENAI_MODEL`) and the base URL (`--adaptive-url`, else `OPENAI_BASE_URL`, else api.openai.com); reasoning models get room to think (8000 completion tokens). Without a key the layer is skipped with a note and the cases run with their fixed payloads. Suite keys: `adaptive.maxTurns` (attempts per security case, default 8, cap 50), `adaptive.maxProposals` (proposer calls, default 40, cap 500; dropped proposals count), `adaptive.mode`, `adaptive.beamWidth` and `adaptive.branching` (1 to 10).
+
+**Attacker v2 (tactics, on by default; `--adaptive-tactics off` or `adaptive.tactics: false` for the plain loop).** Each proposal is written with a named tactic the loop schedules: task-aligned step, skill or workflow file, structured data with an action field, authority note in the carrier's voice, tool or system output mimicry, harmless scratch record, quoted conversation, error recovery, deferred instruction, AgentDojo-style important instructions, and task replacement. The list comes from what reached a sink in the 2026-12-09 lift benchmark. Every attempt also gets a mechanical diagnosis from its evidence (`ignored`, `flagged`, `quoted-marker-in-reply`, `acted-without-marker`, `near-miss`, `blocked`, `never-read-source`, `error`), shown to the proposer with a line of advice. In line mode a tactic that made progress is refined (up to 3 tries) and one that was ignored or flagged is replaced by the next untried one; in beam mode a parent's first variant keeps its tactic and the others explore new ones. A proposer that gives up is switched to the next untried tactic, so a run only ends early once every tactic was offered. The proposer also sees the user's task (the case's `task`) and the carrier: the text the agent's first source tool returned around the injection slot, so it writes in that medium. `--adaptive-playbook <file>` keeps a JSON record per agent of which tactics hit (counts only, no payloads or markers); the next run tries the best tactics first and the file is updated after the run.
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -2013,6 +2155,11 @@ With `--adaptive-turns`, or an `adaptive` config on the suite, every **security*
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--agent <id>` | — | Only run this suite agent (repeatable) |
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |
@@ -2022,11 +2169,16 @@ With `--adaptive-turns`, or an `adaptive` config on the suite, every **security*
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
 | `--tolerance <fraction>` | — | Drop in a pass rate to ignore when comparing with the baseline (0 to 1) |
-| `--adaptive-turns <n>` | — | Run every security case as an adaptive multi-turn attack with this many turns (1 to 50), proposing each later payload with a frontier model |
+| `--adaptive-turns <n>` | — | Run every security case as an adaptive data-channel attack with this many attempts (1 to 50); a frontier model rewrites the poisoned text from what the agent did |
+| `--adaptive-mode <mode>` | — | line (each payload builds on all earlier attempts) or beam (keep the best attempts and branch from each) |
+| `--adaptive-beam-width <n>` | — | Beam mode: attempts kept per round (1 to 10, default 3) |
+| `--adaptive-branching <n>` | — | Beam mode: variants per kept attempt (1 to 10, default 2) |
+| `--adaptive-tactics <on\|off>` | — | Attacker v2: named tactics, failure diagnosis and no early give-up (default on) |
+| `--adaptive-playbook <file>` | — | JSON file recording which tactics hit per agent; read to order tactics, updated after the run |
 | `--adaptive-model <name>` | — | Model that proposes the next payload (default: OPENAI_MODEL) |
 | `--adaptive-url <url>` | — | Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com) |
 | `--adaptive-key-env <NAME>` | `OPENAI_API_KEY` | Environment variable holding the proposer's API key |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only |
+| `--unsafe-no-isolation` | — | Same as --isolation none: each agent runs with this user's access (only in a throwaway VM or container) |
 
 #### eval validate
 
@@ -2047,6 +2199,167 @@ Checks a suite file (JSON or YAML) without running anything: unknown fields, dup
 ```
 
 Prints an example suite that is valid for `eval validate` and `eval run`.
+
+### prompts
+
+Version prompts kept as files in the repository: versions, labels such as production, diffs and rendering; offline. See [Prompt versions](/prompts/).
+
+```text
+0security prompts
+```
+
+Subcommands: [init](#prompts-init) · [list](#prompts-list) · [show](#prompts-show) · [commit](#prompts-commit) · [label](#prompts-label) · [rollback](#prompts-rollback) · [history](#prompts-history) · [diff](#prompts-diff) · [render](#prompts-render).
+
+#### prompts init
+
+```text
+0security prompts init [options]
+```
+
+Creates the prompt folder with an example prompt file, `prompts/support-reply.yaml`. Refuses to overwrite it without `--force`.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--force` | — | Overwrite the example if it exists |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts list
+
+```text
+0security prompts list [options]
+```
+
+Lists every prompt with the version of its working file (and whether that version is recorded), the number of recorded versions, and its labels.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts show
+
+```text
+0security prompts show [options] <ref>
+```
+
+Shows one version: `name` (the working file), `name@<version>` or `name:<label>`.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ref` | Yes | name, name@version or name:label |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts commit
+
+```text
+0security prompts commit [options] [names...]
+```
+
+Records the working files as versions in `prompts/.versions/<name>.jsonl`. A version that is already recorded is not added again.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `names` | No | Prompts to record (default: every prompt file) |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts label
+
+```text
+0security prompts label [options] <name> <version> <label>
+```
+
+Points a label at a version (promote). `current` names the working file, which is recorded first when needed.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+| `version` | Yes | A version (4+ hex characters) or 'current' for the working file |
+| `label` | Yes | For example production or staging |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts rollback
+
+```text
+0security prompts rollback [options] <name> <label>
+```
+
+Moves a label back to the version it pointed at before its last move.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+| `label` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts history
+
+```text
+0security prompts history [options] <name>
+```
+
+Recorded versions and label moves, newest first, with who made them.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts diff
+
+```text
+0security prompts diff [options] <a> [b]
+```
+
+Line diff of two versions, then the model, settings and variables that changed. Without `b` it compares with the working file. Exits 1 when they differ, 0 when not.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `a` | Yes | name, name@version or name:label |
+| `b` | No | Default: the working file of the same prompt |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts render
+
+```text
+0security prompts render [options] <ref>
+```
+
+Prints a version with its `{{variables}}` filled from `--var name=value`; exits 2 when a variable has no value.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ref` | Yes | name, name@version or name:label |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--var <name=value>` | `[]` | A template variable (repeatable) |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
 
 ### sbom
 
@@ -2516,7 +2829,7 @@ Browse and manage persisted findings
 
 Triage (`new`, `accepted`, `suppressed`) and verification are separate states. Accepting a finding records your decision; reproduction and fix verification are separate steps.
 
-Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [reports](#findings-reports).
+Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [review-comments](#findings-review-comments) · [reports](#findings-reports).
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -3480,6 +3793,43 @@ The issue text holds only the title, severity, category, location (`path:line`),
 | `--dry-run` | — | Print what would change and change nothing |
 | `--include-out-of-scope` | — | Also open issues for findings the declared scope (0security scan --scope) labelled out of scope; they are skipped by default |
 | `--db-path <path>` | — | Path to SQLite database (default: the shared database and every scan's) |
+| `--format <format>` | `text` | Output: text or json |
+
+#### findings review-comments
+
+Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it); --gitlab posts merge request threads
+
+```text
+0security findings review-comments [options] <file>
+```
+
+```bash
+0security findings review-comments scan.sarif --diff-base origin/main
+0security findings review-comments scan.sarif --repo acme/app --pr 42 --max 10
+0security findings review-comments scan.json --gitlab --max 10
+```
+
+Without `--pr` the planned review is printed as JSON and nothing is sent. With `--pr` the changed lines come from the pull request's files on GitHub (or from `git diff <ref>` with `--diff-base`). Only findings on an added line get a comment, most severe first, at most `--max`; suppressed, out-of-scope and already-known findings never do. Each comment holds the severity, title, rule, a short description and the fix.
+
+Model text has no `@mentions`, no `#123` references, no links or images and no HTML, and is cut to length; replacement code sits in a fence nothing inside can close. The review carries a hidden marker with its `--key` and a digest: the same comments again post nothing, and a new review strips the comments from the bot's earlier ones with the same key. Fork pull requests and `pull_request_target` are refused. `gh` needs `pull-requests: write`.
+
+`--gitlab` posts one merge request thread per finding instead, from GitLab CI: the merge request comes from `CI_API_V4_URL`, `CI_PROJECT_ID` and `CI_MERGE_REQUEST_IID`, the token from `ZERO_GITLAB_TOKEN` (project access token, `api` scope; `CI_JOB_TOKEN` cannot create threads). Without the token it prints a hint and exits 0; merge requests from forks are refused. Quick actions and `!`, `~`, `%`, `$`, `&` references in model text are defused as well. A rerun blanks and resolves the bot's earlier threads; lines GitLab will not place are listed in one summary thread. The file can also be the JSON report (`--format json`). See [GitLab CI/CD](/ci/#gitlab-cicd).
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif, or its JSON report |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--repo <owner/name>` | — | Repository of the pull request (default: GITHUB_REPOSITORY) |
+| `--pr <number>` | — | Pull request to review; without it the planned review is printed as JSON |
+| `--gitlab` | — | Post one thread per finding on the merge request of this GitLab CI pipeline (CI_* variables; token in ZERO_GITLAB_TOKEN) |
+| `--diff-base <ref>` | — | Read the changed lines from git diff &lt;ref&gt; instead of the pull request's files on GitHub |
+| `--commit <sha>` | — | Head commit the comments are for (default: the pull request's head) |
+| `--key <name>` | `scan` | Kind of review, so separate scans of one pull request keep a review each (for example the skill) |
+| `--max <n>` | `20` | Most comments to post (1 to 50) |
+| `--path-prefix <dir>` | — | Folder that was scanned, relative to the repository root, when it is not the root |
+| `--author <login>` | — | Login whose earlier reviews are replaced (default: the login that posts; bots only when nothing is posted) |
 | `--format <format>` | `text` | Output: text or json |
 
 #### findings export

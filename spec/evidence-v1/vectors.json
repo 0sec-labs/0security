@@ -1,0 +1,151 @@
+{
+  "spec": "https://0.security/evidence/v1",
+  "note": "Test keys only. exit is the exit code of a conforming verifier run as: verify <bundle> --pub <pubkey>.",
+  "keyIds": {
+    "public-key.pem": "8edab8ed8beac81f54110e92655e2edaae5ed6c4989f3dbbc8cc70f6ac381f83",
+    "other-public-key.pem": "68cede0fc380060b012a69437596bfbb0ef6e8194dc5f95020015a86f96da5c7"
+  },
+  "cases": [
+    {
+      "name": "valid",
+      "description": "Untouched bundle, signed by key A, verified with key A.",
+      "bundle": "bundles/valid",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 0,
+        "ok": true,
+        "problemKinds": []
+      }
+    },
+    {
+      "name": "wrong-key",
+      "description": "The valid bundle checked with key B: the key id in the envelope does not match.",
+      "bundle": "bundles/wrong-key",
+      "pubkey": "other-public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "wrong-key"
+        ]
+      }
+    },
+    {
+      "name": "modified-file",
+      "description": "findings.json changed by one byte after signing.",
+      "bundle": "bundles/modified-file",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "modified"
+        ]
+      }
+    },
+    {
+      "name": "missing-file",
+      "description": "A signed file (findings.md) was deleted.",
+      "bundle": "bundles/missing-file",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "missing"
+        ]
+      }
+    },
+    {
+      "name": "added-file",
+      "description": "An unsigned file was added to the folder.",
+      "bundle": "bundles/added-file",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "added"
+        ]
+      }
+    },
+    {
+      "name": "no-signature",
+      "description": "evidence.dsse.json is absent.",
+      "bundle": "bundles/no-signature",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "no-signature"
+        ]
+      }
+    },
+    {
+      "name": "bad-signature",
+      "description": "One bit of the signature flipped.",
+      "bundle": "bundles/bad-signature",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "bad-signature"
+        ]
+      }
+    },
+    {
+      "name": "tampered-payload",
+      "description": "The signed statement was edited (signedAt moved) without re-signing.",
+      "bundle": "bundles/tampered-payload",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "bad-signature"
+        ]
+      }
+    },
+    {
+      "name": "malformed-envelope",
+      "description": "evidence.dsse.json is valid JSON but not a DSSE envelope.",
+      "bundle": "bundles/malformed-envelope",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "malformed"
+        ]
+      }
+    },
+    {
+      "name": "unsafe-subject-name",
+      "description": "Correctly signed, but a subject name is a path (../escape). Verifiers must reject it, not read it.",
+      "bundle": "bundles/unsafe-subject-name",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 1,
+        "ok": false,
+        "problemKinds": [
+          "malformed"
+        ]
+      }
+    },
+    {
+      "name": "unsupported-version",
+      "description": "Correctly signed, but the predicate type is https://0.security/evidence/v2. Inconclusive, not tampering.",
+      "bundle": "bundles/unsupported-version",
+      "pubkey": "public-key.pem",
+      "expect": {
+        "exit": 2,
+        "ok": false,
+        "problemKinds": [
+          "unsupported-version"
+        ]
+      }
+    }
+  ]
+}

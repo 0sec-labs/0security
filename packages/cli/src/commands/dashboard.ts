@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 import { extname, join } from "node:path";
 import { URL } from "node:url";
 import { enginesConfigOption } from "./shared-options.js";
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import chalk from "chalk";
 import { z } from "zod";
 import { BackendRequestIdSchema, BackendDescriptorSchema } from "@0/engine/shared";
@@ -85,6 +85,8 @@ type DashboardOptions = {
   // Commander 12 maps `--no-open` to `opts.open = false` (not `opts.noOpen = true`).
   // See: https://github.com/tj/commander.js/blob/master/Readme.md#other-option-types-negatable-boolean-and-booleanvalue
   open?: boolean;
+  /** Internal (`redteam serve`, `redteam setup`): the console page to open or print instead of /chats. */
+  openPath?: string;
 };
 
 
@@ -119,8 +121,11 @@ export function registerDashboardCommand(program: Command): void {
     .option("--ready-json", "Emit the bound console URL as machine-readable JSON")
     .option("--no-open", "Do not auto-open a browser")
     .option("--headless", "Serve the API only: no browser, and no web app files needed (use with `0security threads`)")
+    .addOption(new Option("--open-path <path>", "Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`)").hideHelp())
     .action(async (opts: DashboardOptions) => {
       if (opts.headless) opts.open = false;
+      const page = opts.openPath ?? "/chats";
+      if (!page.startsWith("/") || page.startsWith("//") || /[\s\\]/.test(page)) throw new Error("--open-path must be a path on the console, starting with /.");
       const serverMode = opts.serverMode === true || process.env.ZERO_SERVER_MODE === "1";
       const host = opts.host?.trim() || "127.0.0.1";
       const port = parseInt(opts.port ?? "48123", 10);
@@ -166,7 +171,8 @@ export function registerDashboardCommand(program: Command): void {
       if (runningOrigin) {
         console.log(chalk.gray(`  0 is already running: ${runningOrigin}`));
         if (opts.readyJson) console.log(`ZERO_DASHBOARD_READY ${JSON.stringify({ url: runningOrigin })}`);
-        if (opts.open !== false) openBrowser(`${runningOrigin}/chats`);
+        if (opts.openPath) console.log(`  ${runningOrigin}${page}`);
+        if (opts.open !== false) openBrowser(`${runningOrigin}${page}`);
         return;
       }
 
@@ -637,6 +643,16 @@ export function registerDashboardCommand(program: Command): void {
                 res.end(artifact.body);
                 return;
               }
+              // Red team runs and setup: files inside the folder this console was started in, the same folder the local engine registers.
+              if (requestUrl.pathname.startsWith("/api/redteam/")) {
+                const { handleRedteamRequest } = await import("../web/redteam-routes.js");
+                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
+              }
+              // Prompt files, versions and labels of the same project folder; `GET /api/prompts/<name>?label=` is the runtime read.
+              if (requestUrl.pathname === "/api/prompts" || requestUrl.pathname.startsWith("/api/prompts/")) {
+                const { handlePromptsRequest } = await import("../web/prompts-routes.js");
+                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
+              }
               const consoleHandled = await handleWebConsoleApiRequest(req, res, requestUrl, consoleGateway, operator, workflows, github, sentinels, engineRequest ? undefined : { auth: teamAuth, collaboration }, skills, webhookConsole);
               if (consoleHandled) return;
               const handled = await handleApiRequest(req, res, requestUrl.pathname, opts.dbPath, controlToken, engineBearer, engine ? id => engine!.resolveScanDatabase(id) : undefined, (() => {
@@ -731,9 +747,10 @@ export function registerDashboardCommand(program: Command): void {
           }
           phase = "ready";
           if (opts.readyJson || serverMode) console.log(`ZERO_DASHBOARD_READY ${JSON.stringify({ url: serverMode && publicUrl ? publicUrl : url, ...(serverMode ? { mode: "server" } : {}) })}`);
+          if (opts.openPath) console.log(`  ${url}${page}`);
           console.log(chalk.gray("  Ctrl+C to stop"));
           updates.start();
-          if (opts.open !== false && !serverMode) openBrowser(`${url}/chats`);
+          if (opts.open !== false && !serverMode) openBrowser(`${url}${page}`);
         };
         server.listen(port, host, onListening);
 

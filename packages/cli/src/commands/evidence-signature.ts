@@ -43,7 +43,7 @@ const dssePae = (payloadType: string, payload: Buffer): Buffer => {
 const keyIdOf = (der: Buffer): string => createHash("sha256").update(der).digest("hex");
 const sha256File = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 
-export type EvidenceProblemKind = "no-signature" | "malformed" | "wrong-key" | "bad-signature" | "modified" | "missing" | "added";
+export type EvidenceProblemKind = "no-signature" | "malformed" | "wrong-key" | "bad-signature" | "modified" | "missing" | "added" | "unsupported-version";
 export interface EvidenceProblem { kind: EvidenceProblemKind; file?: string; message: string }
 
 export interface EvidenceVerification {
@@ -99,8 +99,11 @@ export function verifyEvidenceFolder(folder: string, publicKeyPem: string): Evid
   let statement: { _type?: unknown; subject?: unknown; predicateType?: unknown; predicate?: Partial<EvidencePredicate> };
   try {
     statement = JSON.parse(payload.toString("utf8")) as typeof statement;
-    if (statement._type !== EVIDENCE_STATEMENT_TYPE || statement.predicateType !== EVIDENCE_PREDICATE_TYPE || !Array.isArray(statement.subject)) throw new Error("shape");
+    if (statement._type !== EVIDENCE_STATEMENT_TYPE || typeof statement.predicateType !== "string" || !Array.isArray(statement.subject)) throw new Error("shape");
+    if (statement.predicateType !== EVIDENCE_PREDICATE_TYPE && !/^https:\/\/0\.security\/evidence\/v[0-9]+$/.test(statement.predicateType)) throw new Error("shape");
   } catch { return fail("malformed", "The signed statement is not a 0security evidence statement."); }
+  // A genuine signature over a format version this verifier does not know: report it as inconclusive, not as tampering.
+  if (statement.predicateType !== EVIDENCE_PREDICATE_TYPE) return fail("unsupported-version", `The folder is signed, but its format (${String(statement.predicateType)}) is newer than this verifier understands (${EVIDENCE_PREDICATE_TYPE}). Use a newer verifier.`);
   result.signedAt = typeof statement.predicate?.signedAt === "string" ? statement.predicate.signedAt : null;
   result.commit = typeof statement.predicate?.repository?.commit === "string" ? statement.predicate.repository.commit : null;
 

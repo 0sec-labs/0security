@@ -52,6 +52,7 @@ import {
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
 import { closeSync, openSync, realpathSync } from "node:fs";
+import { clearLockHolder, noteLockHolder, registerLocalConnection, recoverStaleDatabaseLock, withStaleLockRecovery } from "./stale-lock.js";
 import { assertAgentChildMayWrite, registerDatabaseOwnerBestEffort } from "./database-ownership.js";
 
 /**
@@ -299,23 +300,42 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
   // Opening the resolved file makes every route to one file share one lock.
   let canonical = path;
   if (path !== ":memory:" && path !== "") { try { canonical = realpathSync(path); } catch { /* missing file: nothing to resolve */ } }
+  // A killed process may have left the VFS lock behind; clear it when provably stale, before and when a statement hits it.
+  const onDisk = canonical !== ":memory:" && canonical !== "" && !canonical.startsWith("file:");
+  if (onDisk) { try { recoverStaleDatabaseLock(canonical); } catch { /* recovery is best effort */ } }
+  const guard = <T>(operation: () => T): T => {
+    if (!onDisk) return operation();
+    if (!readOnly) noteLockHolder(canonical);
+    return withStaleLockRecovery(canonical, operation);
+  };
   const wasm: WasmDatabase = new WasmDatabaseCtor(canonical, readOnly ? { readOnly: true } : {});
   // node-sqlite3-wasm's get() stops at SQLITE_ROW without resetting the
   // cursor. Its close_v2() also defers closing while statements survive.
   // Finish every execution, then reprepare transparently on reuse so read
   // locks never outlive synchronous shim calls (including failed calls).
+  const unregister = onDisk ? registerLocalConnection(canonical, () => wasm.isOpen && wasm.inTransaction) : () => {};
   const prepared = new Set<WasmStatement>();
   const wrapStatement = (sql: string): RawStatement => {
-    let initial: WasmStatement | undefined = wasm.prepare(sql);
+    let initial: WasmStatement | undefined = guard(() => wasm.prepare(sql));
     prepared.add(initial);
     const execute = <T>(operation: (statement: WasmStatement) => T): T => {
       if (!wasm.isOpen) throw new Error("Database already closed");
-      const statement = initial ?? wasm.prepare(sql);
+      let statement = initial ?? guard(() => wasm.prepare(sql));
       initial = undefined;
       prepared.add(statement);
       let succeeded = false;
+      let attempts = 0;
       try {
-        const result = operation(statement);
+        const result = guard(() => {
+          // After a stale lock was cleared the failed statement cannot be reset, so the retry runs a fresh one.
+          if (attempts++ > 0) {
+            prepared.delete(statement);
+            try { statement.finalize(); } catch { /* the failed statement is discarded */ }
+            statement = wasm.prepare(sql);
+            prepared.add(statement);
+          }
+          return operation(statement);
+        });
         succeeded = true;
         return result;
       } finally {
@@ -340,12 +360,13 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
   return {
     prepare: sql => wrapStatement(sql),
     exec: (sql) => {
-      wasm.exec(sql);
+      guard(() => wasm.exec(sql));
     },
     close: () => {
       for (const statement of prepared) statement.finalize();
       prepared.clear();
-      wasm.close();
+      unregister();
+      try { wasm.close(); } finally { if (onDisk && !readOnly) clearLockHolder(canonical); }
     },
     get inTransaction() {
       return wasm.inTransaction;

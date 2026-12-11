@@ -54,7 +54,7 @@ function runtimeUsesServerSideCompaction(runtime: NativeRuntime): boolean {
   return typeof tokens === "number" && tokens > 0;
 }
 
-/** Maximum consecutive transport reconnect attempts per failure streak (mirrors native-loop MAX_TRANSIENT_RETRIES). */
+/** Maximum consecutive transport reconnect attempts per failure streak. */
 export const MAX_PLANNER_RECONNECTS = 6;
 
 export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSession {

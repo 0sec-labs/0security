@@ -44,6 +44,7 @@ import { registerVariantsCommand } from "./variants.js";
 import { registerFindingsUploadCommand } from "./findings-upload.js";
 import { registerFindingsPushCommand } from "./findings-push.js";
 import { registerFindingsIssuesCommand } from "./findings-issues.js";
+import { registerFindingsReviewCommentsCommand } from "./findings-review-comments.js";
 import { registerSentinelsCommand } from "./sentinels.js";
 import { registerAutomationManageCommands } from "./automation-manage.js";
 import { registerSkillsCommand } from "./skills.js";
@@ -60,6 +61,7 @@ import { registerEvidenceCommand } from "./evidence.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerEvalCommand } from "./eval.js";
+import { registerPromptsCommand } from "./prompts.js";
 import { registerPolicyCommand } from "./policy.js";
 import { registerAgentBridgeCommand, registerFindingBridgeCommand } from "./agent-bridge.js";
 
@@ -71,11 +73,12 @@ export function registerCommandTree(program: Command): void {
   registerProbeCommand(program);
   registerRedteamCommand(program);
   registerEvalCommand(program);
+  registerPromptsCommand(program);
   // Evidence.
   registerReportsCommand(program);
   registerFindingsCommand(program);
   registerEvidenceCommand(program);
-  nest(program, "findings", [registerFindingsExportCommand, registerFindingsKeysCommand, registerFindingsImportCommand, (parent) => registerFixCommand(parent), (parent) => registerBurndownCommand(parent), (parent) => registerVerifyCommand(parent), (parent) => registerVariantsCommand(parent), (parent) => registerFindingsUploadCommand(parent), (parent) => registerFindingsPushCommand(parent),(parent) => registerFindingsIssuesCommand(parent), (parent) => registerFindingsReportDraftCommand(parent), (parent) => registerFindingsEvidenceCommand(parent), (parent) => registerFindingsExportFixesCommand(parent), (parent) => registerFindingsMetricsCommand(parent), (parent) => registerFindingsRollupCommand(parent), (parent) => registerFindingsReproduceCommand(parent), (parent) => registerFindingsContextCommand(parent)]);
+  nest(program, "findings", [registerFindingsExportCommand, registerFindingsKeysCommand, registerFindingsImportCommand, (parent) => registerFixCommand(parent), (parent) => registerBurndownCommand(parent), (parent) => registerVerifyCommand(parent), (parent) => registerVariantsCommand(parent), (parent) => registerFindingsUploadCommand(parent), (parent) => registerFindingsPushCommand(parent),(parent) => registerFindingsIssuesCommand(parent), (parent) => registerFindingsReviewCommentsCommand(parent), (parent) => registerFindingsReportDraftCommand(parent), (parent) => registerFindingsEvidenceCommand(parent), (parent) => registerFindingsExportFixesCommand(parent), (parent) => registerFindingsMetricsCommand(parent), (parent) => registerFindingsRollupCommand(parent), (parent) => registerFindingsReproduceCommand(parent), (parent) => registerFindingsContextCommand(parent)]);
   registerWorkflowCommand(program); // also registers `chats` and `automation`
   registerMissionsCommand(program);
   nest(program, "automation", [(parent) => registerAutomationManageCommands(parent)]);

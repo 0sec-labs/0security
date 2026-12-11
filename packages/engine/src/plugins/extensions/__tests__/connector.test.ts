@@ -106,7 +106,7 @@ describe("proof connector end to end (test fixture, not shipped)", () => {
     expect(seen.every(s => s.url === "https://chat.example.com/api/auth.test" && s.auth === "Bearer tok-12345")).toBe(true);
     // The secret file is private and the secret is not in the status.
     const path = join(home, ".0", "extensions", "connections.json");
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(status)).not.toContain("tok-12345");
 
     const loaded = svc.loadable().extensions.find(e => e.name === "chat-notify")!;

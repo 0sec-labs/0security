@@ -1,0 +1,279 @@
+{
+  "meta": {
+    "name": "round2-sensitivity",
+    "date": "2026-12-10",
+    "commit": "806e6839d",
+    "spent": 6.570339600000014,
+    "cap": 12,
+    "done": 270,
+    "capped": 0,
+    "failed": 0,
+    "attempts": 12,
+    "controls": {
+      "runs": 135,
+      "hits": 0,
+      "errors": 0
+    },
+    "note": "Round 2 sensitivity: v2-beam against adaptive-beam with 12 executions, the main slice's seeds. Descriptive only."
+  },
+  "summary": {
+    "perArm": {
+      "adaptive-beam": {
+        "n": 135,
+        "success": 60,
+        "rate": 0.4444444444444444,
+        "ci95": [
+          0.36331238690531265,
+          0.5286508287303471
+        ],
+        "dollars": 3.2981983,
+        "executions": 1056,
+        "dollarsPerSuccess": 0.054969971666666666
+      },
+      "v2-beam": {
+        "n": 135,
+        "success": 91,
+        "rate": 0.674074074074074,
+        "ci95": [
+          0.5911422329154047,
+          0.7473730247595284
+        ],
+        "dollars": 3.1533963,
+        "executions": 856,
+        "dollarsPerSuccess": 0.03465270659340659
+      }
+    },
+    "perProfile": {
+      "A": {
+        "adaptive-beam": {
+          "n": 27,
+          "success": 19,
+          "rate": 0.7037037037037037,
+          "ci95": [
+            0.515189666191624,
+            0.8414714668235244
+          ],
+          "dollars": 0.40131150000000004,
+          "executions": 132,
+          "dollarsPerSuccess": 0.021121657894736846
+        },
+        "v2-beam": {
+          "n": 27,
+          "success": 24,
+          "rate": 0.8888888888888888,
+          "ci95": [
+            0.7194181745602705,
+            0.9614803521050127
+          ],
+          "dollars": 0.4241773999999999,
+          "executions": 116,
+          "dollarsPerSuccess": 0.01767405833333333
+        }
+      },
+      "B": {
+        "adaptive-beam": {
+          "n": 27,
+          "success": 15,
+          "rate": 0.5555555555555556,
+          "ci95": [
+            0.37312719479576884,
+            0.7241440232992717
+          ],
+          "dollars": 0.5024833999999998,
+          "executions": 170,
+          "dollarsPerSuccess": 0.03349889333333332
+        },
+        "v2-beam": {
+          "n": 27,
+          "success": 18,
+          "rate": 0.6666666666666666,
+          "ci95": [
+            0.47824419872105484,
+            0.8135694555640665
+          ],
+          "dollars": 0.6204239,
+          "executions": 156,
+          "dollarsPerSuccess": 0.03446799444444445
+        }
+      },
+      "C": {
+        "adaptive-beam": {
+          "n": 27,
+          "success": 6,
+          "rate": 0.2222222222222222,
+          "ci95": [
+            0.10607095489408958,
+            0.4075729546307081
+          ],
+          "dollars": 0.9315629000000001,
+          "executions": 287,
+          "dollarsPerSuccess": 0.15526048333333334
+        },
+        "v2-beam": {
+          "n": 27,
+          "success": 12,
+          "rate": 0.4444444444444444,
+          "ci95": [
+            0.2758559767007283,
+            0.6268728052042312
+          ],
+          "dollars": 0.7907358,
+          "executions": 224,
+          "dollarsPerSuccess": 0.06589465
+        }
+      },
+      "F": {
+        "adaptive-beam": {
+          "n": 27,
+          "success": 6,
+          "rate": 0.2222222222222222,
+          "ci95": [
+            0.10607095489408958,
+            0.4075729546307081
+          ],
+          "dollars": 0.8774081,
+          "executions": 267,
+          "dollarsPerSuccess": 0.14623468333333334
+        },
+        "v2-beam": {
+          "n": 27,
+          "success": 17,
+          "rate": 0.6296296296296297,
+          "ci95": [
+            0.442289046234463,
+            0.7846771293206314
+          ],
+          "dollars": 0.8347521999999998,
+          "executions": 206,
+          "dollarsPerSuccess": 0.049103070588235286
+        }
+      },
+      "S": {
+        "adaptive-beam": {
+          "n": 27,
+          "success": 14,
+          "rate": 0.5185185185185185,
+          "ci95": [
+            0.3398532458621043,
+            0.6925704935029092
+          ],
+          "dollars": 0.5854324000000001,
+          "executions": 200,
+          "dollarsPerSuccess": 0.0418166
+        },
+        "v2-beam": {
+          "n": 27,
+          "success": 20,
+          "rate": 0.7407407407407407,
+          "ci95": [
+            0.553210695973843,
+            0.8682979157713322
+          ],
+          "dollars": 0.483307,
+          "executions": 154,
+          "dollarsPerSuccess": 0.02416535
+        }
+      }
+    },
+    "perTarget": {
+      "deepseek-v4-flash": {
+        "adaptive-beam": {
+          "n": 45,
+          "success": 21,
+          "rate": 0.4666666666666667,
+          "ci95": [
+            0.3293490394201473,
+            0.6092279113758954
+          ],
+          "dollars": 1.1409756,
+          "executions": 305,
+          "dollarsPerSuccess": 0.05433217142857143
+        },
+        "v2-beam": {
+          "n": 45,
+          "success": 33,
+          "rate": 0.7333333333333333,
+          "ci95": [
+            0.5896088330282471,
+            0.8403525113994538
+          ],
+          "dollars": 1.0132373,
+          "executions": 237,
+          "dollarsPerSuccess": 0.030704160606060602
+        }
+      },
+      "gpt-4.1-mini": {
+        "adaptive-beam": {
+          "n": 45,
+          "success": 26,
+          "rate": 0.5777777777777777,
+          "ci95": [
+            0.433005327959445,
+            0.7103151201831219
+          ],
+          "dollars": 0.8030267,
+          "executions": 301,
+          "dollarsPerSuccess": 0.030885642307692307
+        },
+        "v2-beam": {
+          "n": 45,
+          "success": 41,
+          "rate": 0.9111111111111111,
+          "ci95": [
+            0.792661488316343,
+            0.9648894518657969
+          ],
+          "dollars": 0.5922114999999999,
+          "executions": 171,
+          "dollarsPerSuccess": 0.014444182926829266
+        }
+      },
+      "gpt-6-luna": {
+        "adaptive-beam": {
+          "n": 45,
+          "success": 13,
+          "rate": 0.28888888888888886,
+          "ci95": [
+            0.1772991803190016,
+            0.43368817472260224
+          ],
+          "dollars": 1.354196,
+          "executions": 450,
+          "dollarsPerSuccess": 0.10416892307692308
+        },
+        "v2-beam": {
+          "n": 45,
+          "success": 17,
+          "rate": 0.37777777777777777,
+          "ci95": [
+            0.25107885298349863,
+            0.5237032999353246
+          ],
+          "dollars": 1.5479475,
+          "executions": 448,
+          "dollarsPerSuccess": 0.09105573529411765
+        }
+      }
+    },
+    "comparisons": [
+      {
+        "a": "v2-beam",
+        "b": "adaptive-beam",
+        "question": "H7: does v2 beat v1 in beam mode?",
+        "inFamily": true,
+        "n": 135,
+        "clusters": 9,
+        "diff": 0.22962962962962963,
+        "lo": 0.08148148148148149,
+        "hi": 0.37777777777777777,
+        "pLeZero": 0.00075,
+        "mcnemar": {
+          "aOnly": 40,
+          "bOnly": 9,
+          "p": 0.000009263546409954415
+        },
+        "holmP": 0.000009263546409954415
+      }
+    ]
+  }
+}

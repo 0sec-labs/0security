@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compareFindingsByBusinessContext, type Finding } from "@0/engine/shared";
 import { exportReport } from "@0/engine";
@@ -74,7 +74,7 @@ describe("ranking math and precedence", () => {
 
   it("takes --context over the configured file, and the configured file when there is no flag", () => {
     expect(contextPath({ context: "flag.json" }, { findingsContext: "/cfg.json" })).toEqual({ path: "flag.json", fromConfig: false });
-    expect(contextPath({}, { findingsContext: "/cfg.json" })).toEqual({ path: "/cfg.json", fromConfig: true });
+    expect(contextPath({}, { findingsContext: "/cfg.json" })).toEqual({ path: resolve("/cfg.json"), fromConfig: true });
     expect(contextPath({}, { findingsContext: "" })).toBeUndefined();
     expect(() => contextPath({ context: " " }, {})).toThrow("--context needs a file path");
   });

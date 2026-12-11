@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -37,9 +37,12 @@ describe("recordAudit", () => {
     expect(events.length).toBeLessThan(12);
   });
   it("never throws and is append-only", () => {
-    expect(() => recordAudit({ actor: "system", action: "x" }, { dbPath: "/dev/null/nope/audit.db" })).not.toThrow();
-    expect(listAudit({}, { dbPath: "/dev/null/nope/audit.db" })).toEqual({ events: [], nextBefore: null });
     const target = fresh();
+    // A path below a regular file can never be created, on any platform (/dev/null/... only fails on POSIX).
+    const file = join(target.dbPath, "..", "plain-file"); writeFileSync(file, "x");
+    const unusable = { dbPath: join(file, "nope", "audit.db") };
+    expect(() => recordAudit({ actor: "system", action: "x" }, unusable)).not.toThrow();
+    expect(listAudit({}, unusable)).toEqual({ events: [], nextBefore: null });
     expect(() => recordAudit({ actor: undefined as unknown as string, action: undefined as unknown as string, detail: 5 as never }, target)).not.toThrow();
     recordAudit({ actor: "system", action: "kept" }, target);
     expect(listAudit({}, target).events.map(e => e.action)).toContain("kept");

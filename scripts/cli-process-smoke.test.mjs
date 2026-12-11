@@ -47,7 +47,6 @@ test("deprecated environment names still work and warn once at the CLI entry", {
   for (const [old, replacement] of [
     ["ZERO_CHATGPT_AUTH_FILE", "ZERO_CODEX_AUTH_JSON_PATH"],
     ["ZERO_WPSCAN_API_TOKEN", "WPSCAN_API_TOKEN"],
-    ["ZERO_SKIP_PROVIDER_BANNER", "ZERO_SUPPRESS_PROVIDER_STARTUP_LOG"],
   ]) {
     const result = cli(["--help"], { [old]: join(root, "value") });
     assert.equal(result.status, 0, result.stderr);

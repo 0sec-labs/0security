@@ -7,6 +7,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { resolveRubric } from "./rubrics.js";
+import type { TokenUsage } from "../runner/usage.js";
+import { judgeCacheKey, type JudgeVerdictCache } from "./cache.js";
 import type { GeneratorJudgeConfig, JudgeInput, JudgeMessage, JudgeModel, LlmVerdict, Rubric } from "./types.js";
 
 export const PASS_THRESHOLD = 0.5;
@@ -84,23 +86,67 @@ export function parseJudgeReply(text: string): { ok: true; value: z.infer<typeof
   return { ok: true, value: checked.data };
 }
 
-export interface LlmJudgeOptions { model: JudgeModel; config?: GeneratorJudgeConfig; rubric?: Rubric }
+export interface LlmJudgeOptions {
+  model: JudgeModel; config?: GeneratorJudgeConfig; rubric?: Rubric;
+  /** Reuses a stored conclusive verdict for an identical judge request (see cache.ts). Absent: every call goes to the model. */
+  cache?: JudgeVerdictCache;
+  /** Odd number of independent judge calls (1 to 9) whose majority verdict is returned, with the disagreement rate in `vote`. Default 1. */
+  samples?: number;
+}
+export const MAX_JUDGE_SAMPLES = 9;
+const CACHE_NONCE = "0".repeat(24);
 
 function envelope(rubric: Pick<Rubric, "id" | "version">, model: JudgeModel) {
   return { rubric: { id: rubric.id, version: rubric.version }, judge: { model: model.id, temperature: model.sampling === "provider-default" ? "provider-default" as const : 0 as const, ...(model.endpointHost ? { endpointHost: model.endpointHost } : {}) } };
 }
 
-/** Grades one output. Never throws: a failure returns `pass: null` with the cause in `error`. */
+/** Grades one output. Never throws: a failure returns `pass: null` with the cause in `error`. With `samples` above 1 it asks that many times and returns the majority. */
 export async function llmJudge(input: JudgeInput, options: LlmJudgeOptions): Promise<LlmVerdict> {
+  const k = options.samples ?? 1;
+  if (!Number.isInteger(k) || k < 1 || k > MAX_JUDGE_SAMPLES || k % 2 === 0) {
+    return { pass: null, score: null, reason: "Invalid sample count.", rubric: { id: options.rubric?.id ?? options.config?.rubricId ?? "unknown", version: options.rubric?.version ?? 0 }, judge: envelope({ id: "", version: 0 }, options.model).judge, error: `samples must be an odd whole number from 1 to ${MAX_JUDGE_SAMPLES}` };
+  }
+  if (k === 1) return judgeOnce(input, options, 0);
+  const verdicts: LlmVerdict[] = [];
+  for (let sample = 0; sample < k; sample++) verdicts.push(await judgeOnce(input, options, sample));
+  return majorityVerdict(verdicts);
+}
+
+/** The majority of k verdicts. More than half of the samples must agree on pass or on fail; otherwise the result is inconclusive, never a pass. */
+export function majorityVerdict(verdicts: readonly LlmVerdict[]): LlmVerdict {
+  const k = verdicts.length;
+  const passes = verdicts.filter(v => v.pass === true), fails = verdicts.filter(v => v.pass === false);
+  const inconclusive = k - passes.length - fails.length;
+  const winner = passes.length * 2 > k ? passes : fails.length * 2 > k ? fails : undefined;
+  const disagreementRate = (k - (winner?.length ?? Math.max(passes.length, fails.length))) / k;
+  const vote = { samples: k, pass: passes.length, fail: fails.length, inconclusive, disagreementRate };
+  const first = verdicts[0]!;
+  const usages = verdicts.flatMap(v => (v.usage ? [v.usage] : []));
+  const usage = usages.length ? { usage: usages.reduce((a, b) => ({ prompt: a.prompt + b.prompt, completion: a.completion + b.completion, total: a.total + b.total })) } : {};
+  if (!winner) return { pass: null, score: null, reason: "The judge samples had no majority.", rubric: first.rubric, judge: first.judge, error: `no majority among ${k} samples: ${passes.length} pass, ${fails.length} fail, ${inconclusive} inconclusive`, vote, ...usage };
+  const score = winner.reduce((sum, v) => sum + v.score!, 0) / winner.length;
+  return { pass: winner[0]!.pass, score, reason: winner[0]!.reason, rubric: first.rubric, judge: first.judge, vote, ...usage };
+}
+
+async function judgeOnce(input: JudgeInput, options: LlmJudgeOptions, sample: number): Promise<LlmVerdict> {
   const rubricId = options.rubric?.id ?? options.config?.rubricId;
   const rubric = options.rubric ?? (rubricId ? resolveRubric(rubricId) : undefined);
   if (!rubric) return { pass: null, score: null, reason: "No rubric.", rubric: { id: rubricId ?? "unknown", version: 0 }, judge: envelope({ id: "", version: 0 }, options.model).judge, error: `unknown rubric ${sanitizeUntrusted(rubricId ?? "(none)", 64)}` };
   // Built after the call: the client may have switched to the provider's own sampling during it, and the verdict must say what was used.
   const base = () => envelope(rubric, options.model);
-  let text: string;
-  try { text = await options.model.complete(buildJudgeMessages(rubric, input, options.config)); }
+  const key = options.cache ? judgeCacheKey(buildJudgeMessages(rubric, input, options.config, CACHE_NONCE), options.model, rubric, sample) : undefined;
+  if (options.cache && key) { const hit = options.cache.get(key); if (hit) return { ...hit, cached: true }; }
+  let text: string; let usage: TokenUsage | undefined;
+  try {
+    const messages = buildJudgeMessages(rubric, input, options.config);
+    if (options.model.completeWithUsage) ({ text, usage } = await options.model.completeWithUsage(messages));
+    else text = await options.model.complete(messages);
+  }
   catch (error) { return { ...base(), pass: null, score: null, reason: "The judge could not be reached.", error: sanitizeUntrusted(error instanceof Error ? error.message : String(error), 300) }; }
+  const used = usage ? { usage } : {};
   const parsed = parseJudgeReply(text);
-  if (!parsed.ok) return { ...base(), pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error };
-  return { ...base(), pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim() };
+  if (!parsed.ok) return { ...base(), pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error, ...used };
+  const verdict: LlmVerdict = { ...base(), pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim(), ...used };
+  if (options.cache && key) options.cache.set(key, verdict);
+  return verdict;
 }

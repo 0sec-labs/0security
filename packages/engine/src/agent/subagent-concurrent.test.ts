@@ -115,9 +115,9 @@ describe("spawn_agent batches — concurrent subagent dispatch", () => {
       expect(result.output).toMatchObject({ succeeded: 2, failed: 0 });
       expect(h.configs).toHaveLength(2);
       for (const config of h.configs) {
-        expect(config.scopePath).toBe(realpathSync(b));
+        expect(config.scopePath).toBe(realpathSync.native(b));
         expect(config.workspaceRoot).toBe(a);
-        expect(config.workspaceIdentity).toMatchObject({ scopePath: realpathSync(b), origin: "https://example.test/b.git" });
+        expect(config.workspaceIdentity).toMatchObject({ scopePath: realpathSync.native(b), origin: "https://example.test/b.git" });
       }
       expect(h.configs[0].workspaceIdentity).toBe(h.configs[1].workspaceIdentity);
 

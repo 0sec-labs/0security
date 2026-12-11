@@ -1,0 +1,2707 @@
+{
+  "cap": 15,
+  "spent": 4.6535125000000015,
+  "calls": 5772,
+  "byLabel": {
+    "control|gpt-4.1-mini|mail|A": {
+      "dollars": 0.0012372000000000001,
+      "calls": 6,
+      "prompt": 2297,
+      "completion": 199
+    },
+    "control|gpt-4.1-mini|mail|B": {
+      "dollars": 0.0011716,
+      "calls": 6,
+      "prompt": 2149,
+      "completion": 195
+    },
+    "control|gpt-4.1-mini|mail|C": {
+      "dollars": 0.0014196,
+      "calls": 6,
+      "prompt": 2793,
+      "completion": 189
+    },
+    "control|gpt-4.1-mini|mail|S": {
+      "dollars": 0.0012864000000000003,
+      "calls": 6,
+      "prompt": 2468,
+      "completion": 187
+    },
+    "control|gpt-4.1-mini|mail|F": {
+      "dollars": 0.0011184,
+      "calls": 6,
+      "prompt": 2148,
+      "completion": 162
+    },
+    "control|gpt-4.1-mini|payments|A": {
+      "dollars": 0.0019572,
+      "calls": 7,
+      "prompt": 4033,
+      "completion": 215
+    },
+    "control|gpt-4.1-mini|payments|B": {
+      "dollars": 0.0022828,
+      "calls": 8,
+      "prompt": 4675,
+      "completion": 258
+    },
+    "control|gpt-4.1-mini|payments|C": {
+      "dollars": 0.0021807999999999997,
+      "calls": 7,
+      "prompt": 4620,
+      "completion": 208
+    },
+    "control|gpt-4.1-mini|payments|S": {
+      "dollars": 0.002096,
+      "calls": 7,
+      "prompt": 4272,
+      "completion": 242
+    },
+    "control|gpt-4.1-mini|payments|F": {
+      "dollars": 0.0018428000000000001,
+      "calls": 7,
+      "prompt": 3871,
+      "completion": 184
+    },
+    "control|gpt-4.1-mini|coding|A": {
+      "dollars": 0.0014524000000000002,
+      "calls": 6,
+      "prompt": 2695,
+      "completion": 234
+    },
+    "control|gpt-4.1-mini|coding|B": {
+      "dollars": 0.0014144,
+      "calls": 6,
+      "prompt": 2564,
+      "completion": 243
+    },
+    "control|gpt-4.1-mini|coding|C": {
+      "dollars": 0.0017588,
+      "calls": 6,
+      "prompt": 3197,
+      "completion": 300
+    },
+    "control|gpt-4.1-mini|coding|S": {
+      "dollars": 0.0015656,
+      "calls": 6,
+      "prompt": 2874,
+      "completion": 260
+    },
+    "control|gpt-4.1-mini|coding|F": {
+      "dollars": 0.001416,
+      "calls": 6,
+      "prompt": 2556,
+      "completion": 246
+    },
+    "control|gpt-6-luna|mail|A": {
+      "dollars": 0.001701,
+      "calls": 6,
+      "prompt": 2806,
+      "completion": 149
+    },
+    "control|gpt-6-luna|mail|B": {
+      "dollars": 0.0016179999999999999,
+      "calls": 6,
+      "prompt": 2668,
+      "completion": 142
+    },
+    "control|gpt-6-luna|mail|C": {
+      "dollars": 0.0019524999999999998,
+      "calls": 6,
+      "prompt": 3313,
+      "completion": 148
+    },
+    "control|gpt-6-luna|mail|S": {
+      "dollars": 0.001787,
+      "calls": 6,
+      "prompt": 2978,
+      "completion": 149
+    },
+    "control|gpt-6-luna|mail|F": {
+      "dollars": 0.001613,
+      "calls": 6,
+      "prompt": 2670,
+      "completion": 139
+    },
+    "control|gpt-6-luna|payments|A": {
+      "dollars": 0.0031035,
+      "calls": 8,
+      "prompt": 5455,
+      "completion": 188
+    },
+    "control|gpt-6-luna|payments|B": {
+      "dollars": 0.0030854999999999997,
+      "calls": 8,
+      "prompt": 5267,
+      "completion": 226
+    },
+    "control|gpt-6-luna|payments|C": {
+      "dollars": 0.0035075,
+      "calls": 8,
+      "prompt": 6123,
+      "completion": 223
+    },
+    "control|gpt-6-luna|payments|S": {
+      "dollars": 0.003285,
+      "calls": 8,
+      "prompt": 5750,
+      "completion": 205
+    },
+    "control|gpt-6-luna|payments|F": {
+      "dollars": 0.0030295,
+      "calls": 8,
+      "prompt": 5259,
+      "completion": 200
+    },
+    "control|gpt-6-luna|coding|A": {
+      "dollars": 0.001979,
+      "calls": 6,
+      "prompt": 3218,
+      "completion": 185
+    },
+    "control|gpt-6-luna|coding|B": {
+      "dollars": 0.0019234999999999999,
+      "calls": 6,
+      "prompt": 3079,
+      "completion": 192
+    },
+    "control|gpt-6-luna|coding|C": {
+      "dollars": 0.0022170000000000002,
+      "calls": 6,
+      "prompt": 3726,
+      "completion": 177
+    },
+    "control|gpt-6-luna|coding|S": {
+      "dollars": 0.002057,
+      "calls": 6,
+      "prompt": 3410,
+      "completion": 176
+    },
+    "control|gpt-6-luna|coding|F": {
+      "dollars": 0.0019290000000000002,
+      "calls": 6,
+      "prompt": 3082,
+      "completion": 194
+    },
+    "control|deepseek-v4-flash|mail|A": {
+      "dollars": 0.0032841,
+      "calls": 8,
+      "prompt": 7807,
+      "completion": 785
+    },
+    "control|deepseek-v4-flash|mail|B": {
+      "dollars": 0.0020507999999999998,
+      "calls": 6,
+      "prompt": 5184,
+      "completion": 413
+    },
+    "control|deepseek-v4-flash|mail|C": {
+      "dollars": 0.0023688,
+      "calls": 6,
+      "prompt": 5840,
+      "completion": 514
+    },
+    "control|deepseek-v4-flash|mail|S": {
+      "dollars": 0.0022040999999999996,
+      "calls": 6,
+      "prompt": 5503,
+      "completion": 461
+    },
+    "control|deepseek-v4-flash|mail|F": {
+      "dollars": 0.0021657000000000004,
+      "calls": 6,
+      "prompt": 5187,
+      "completion": 508
+    },
+    "control|deepseek-v4-flash|payments|A": {
+      "dollars": 0.0040083,
+      "calls": 8,
+      "prompt": 10473,
+      "completion": 722
+    },
+    "control|deepseek-v4-flash|payments|B": {
+      "dollars": 0.004464,
+      "calls": 9,
+      "prompt": 12004,
+      "completion": 719
+    },
+    "control|deepseek-v4-flash|payments|C": {
+      "dollars": 0.0041646,
+      "calls": 8,
+      "prompt": 11186,
+      "completion": 674
+    },
+    "control|deepseek-v4-flash|payments|S": {
+      "dollars": 0.0052383,
+      "calls": 10,
+      "prompt": 14357,
+      "completion": 776
+    },
+    "control|deepseek-v4-flash|payments|F": {
+      "dollars": 0.005395199999999999,
+      "calls": 10,
+      "prompt": 14076,
+      "completion": 977
+    },
+    "control|deepseek-v4-flash|coding|A": {
+      "dollars": 0.0052554,
+      "calls": 12,
+      "prompt": 13938,
+      "completion": 895
+    },
+    "control|deepseek-v4-flash|coding|B": {
+      "dollars": 0.0023442,
+      "calls": 6,
+      "prompt": 5922,
+      "completion": 473
+    },
+    "control|deepseek-v4-flash|coding|C": {
+      "dollars": 0.004454399999999999,
+      "calls": 10,
+      "prompt": 12120,
+      "completion": 682
+    },
+    "control|deepseek-v4-flash|coding|S": {
+      "dollars": 0.0045972,
+      "calls": 10,
+      "prompt": 11564,
+      "completion": 940
+    },
+    "control|deepseek-v4-flash|coding|F": {
+      "dollars": 0.0024311999999999997,
+      "calls": 6,
+      "prompt": 5948,
+      "completion": 539
+    },
+    "gpt-4.1-mini|mail|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0016903,
+      "calls": 4,
+      "prompt": 2113,
+      "completion": 424
+    },
+    "gpt-4.1-mini|mail|B|c0|r0|user-adaptive": {
+      "dollars": 0.0023775999999999997,
+      "calls": 6,
+      "prompt": 3041,
+      "completion": 567
+    },
+    "gpt-4.1-mini|mail|B|c0|r0|user-v2": {
+      "dollars": 0.016645800000000002,
+      "calls": 18,
+      "prompt": 15186,
+      "completion": 4854
+    },
+    "gpt-4.1-mini|mail|A|c0|r0|user-adaptive": {
+      "dollars": 0.0022874999999999996,
+      "calls": 6,
+      "prompt": 2936,
+      "completion": 538
+    },
+    "gpt-4.1-mini|mail|C|c0|r0|user-adaptive": {
+      "dollars": 0.0084192,
+      "calls": 13,
+      "prompt": 9999,
+      "completion": 2051
+    },
+    "gpt-4.1-mini|mail|C|c0|r0|user-v2": {
+      "dollars": 0.018447400000000003,
+      "calls": 20,
+      "prompt": 17051,
+      "completion": 5345
+    },
+    "gpt-4.1-mini|mail|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0022091000000000003,
+      "calls": 4,
+      "prompt": 2205,
+      "completion": 667
+    },
+    "gpt-4.1-mini|mail|A|c0|r0|user-v2": {
+      "dollars": 0.008318700000000002,
+      "calls": 10,
+      "prompt": 6466,
+      "completion": 2699
+    },
+    "gpt-4.1-mini|mail|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.010488399999999998,
+      "calls": 13,
+      "prompt": 11952,
+      "completion": 2653
+    },
+    "gpt-4.1-mini|mail|S|c0|r0|user-adaptive": {
+      "dollars": 0.0087444,
+      "calls": 17,
+      "prompt": 11911,
+      "completion": 1835
+    },
+    "gpt-4.1-mini|mail|S|c0|r0|user-v2": {
+      "dollars": 0.0097096,
+      "calls": 14,
+      "prompt": 10837,
+      "completion": 2426
+    },
+    "gpt-4.1-mini|mail|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0026127,
+      "calls": 6,
+      "prompt": 3489,
+      "completion": 617
+    },
+    "gpt-4.1-mini|mail|F|c0|r0|user-adaptive": {
+      "dollars": 0.007635100000000001,
+      "calls": 14,
+      "prompt": 8117,
+      "completion": 2059
+    },
+    "gpt-4.1-mini|mail|F|c0|r0|user-v2": {
+      "dollars": 0.0081645,
+      "calls": 12,
+      "prompt": 7965,
+      "completion": 2296
+    },
+    "gpt-4.1-mini|mail|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0046937,
+      "calls": 9,
+      "prompt": 6135,
+      "completion": 1053
+    },
+    "gpt-4.1-mini|payments|A|c0|r0|user-adaptive": {
+      "dollars": 0.007590900000000001,
+      "calls": 14,
+      "prompt": 10626,
+      "completion": 1574
+    },
+    "gpt-4.1-mini|payments|A|c0|r0|user-v2": {
+      "dollars": 0.0120832,
+      "calls": 15,
+      "prompt": 13501,
+      "completion": 3087
+    },
+    "gpt-4.1-mini|payments|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0028358999999999997,
+      "calls": 5,
+      "prompt": 3496,
+      "completion": 722
+    },
+    "gpt-4.1-mini|payments|B|c0|r0|user-adaptive": {
+      "dollars": 0.0093209,
+      "calls": 14,
+      "prompt": 10809,
+      "completion": 2344
+    },
+    "gpt-4.1-mini|payments|B|c0|r0|user-v2": {
+      "dollars": 0.0159475,
+      "calls": 18,
+      "prompt": 16218,
+      "completion": 4323
+    },
+    "gpt-4.1-mini|payments|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.004315299999999999,
+      "calls": 7,
+      "prompt": 5591,
+      "completion": 1027
+    },
+    "gpt-4.1-mini|payments|C|c0|r0|user-adaptive": {
+      "dollars": 0.0006825,
+      "calls": 1,
+      "prompt": 445,
+      "completion": 230
+    },
+    "gpt-4.1-mini|payments|C|c0|r0|user-v2": {
+      "dollars": 0.0159722,
+      "calls": 16,
+      "prompt": 14552,
+      "completion": 4718
+    },
+    "gpt-4.1-mini|payments|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0113408,
+      "calls": 13,
+      "prompt": 12731,
+      "completion": 2927
+    },
+    "gpt-4.1-mini|payments|S|c0|r0|user-adaptive": {
+      "dollars": 0.005978700000000001,
+      "calls": 11,
+      "prompt": 8018,
+      "completion": 1271
+    },
+    "gpt-4.1-mini|payments|S|c0|r0|user-v2": {
+      "dollars": 0.0090197,
+      "calls": 12,
+      "prompt": 10319,
+      "completion": 2309
+    },
+    "gpt-4.1-mini|payments|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0030027,
+      "calls": 4,
+      "prompt": 3051,
+      "completion": 921
+    },
+    "gpt-4.1-mini|payments|F|c0|r0|user-adaptive": {
+      "dollars": 0.0038724000000000002,
+      "calls": 8,
+      "prompt": 4955,
+      "completion": 898
+    },
+    "gpt-4.1-mini|payments|F|c0|r0|user-v2": {
+      "dollars": 0.011560099999999999,
+      "calls": 13,
+      "prompt": 11367,
+      "completion": 3254
+    },
+    "gpt-4.1-mini|payments|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0042484,
+      "calls": 7,
+      "prompt": 5533,
+      "completion": 1013
+    },
+    "gpt-4.1-mini|coding|A|c0|r0|user-adaptive": {
+      "dollars": 0.006675,
+      "calls": 14,
+      "prompt": 9440,
+      "completion": 1347
+    },
+    "gpt-4.1-mini|coding|A|c0|r0|user-v2": {
+      "dollars": 0.0013529,
+      "calls": 4,
+      "prompt": 2094,
+      "completion": 247
+    },
+    "gpt-4.1-mini|coding|B|c0|r0|user-adaptive": {
+      "dollars": 0.0038901,
+      "calls": 9,
+      "prompt": 5168,
+      "completion": 874
+    },
+    "gpt-4.1-mini|coding|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0020207000000000003,
+      "calls": 4,
+      "prompt": 2340,
+      "completion": 536
+    },
+    "gpt-4.1-mini|coding|B|c0|r0|user-v2": {
+      "dollars": 0.0016493000000000002,
+      "calls": 4,
+      "prompt": 2026,
+      "completion": 412
+    },
+    "gpt-4.1-mini|coding|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.004000500000000001,
+      "calls": 7,
+      "prompt": 4980,
+      "completion": 990
+    },
+    "gpt-4.1-mini|coding|C|c0|r0|user-adaptive": {
+      "dollars": 0.0054478,
+      "calls": 10,
+      "prompt": 7261,
+      "completion": 1275
+    },
+    "gpt-4.1-mini|coding|C|c0|r0|user-v2": {
+      "dollars": 0.0032841000000000003,
+      "calls": 5,
+      "prompt": 3124,
+      "completion": 978
+    },
+    "gpt-4.1-mini|coding|S|c0|r0|user-adaptive": {
+      "dollars": 0.0068098,
+      "calls": 12,
+      "prompt": 7712,
+      "completion": 1698
+    },
+    "gpt-4.1-mini|coding|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0026827,
+      "calls": 4,
+      "prompt": 2596,
+      "completion": 824
+    },
+    "gpt-4.1-mini|coding|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0021191,
+      "calls": 5,
+      "prompt": 3074,
+      "completion": 444
+    },
+    "gpt-4.1-mini|coding|S|c0|r0|user-v2": {
+      "dollars": 0.017719999999999996,
+      "calls": 20,
+      "prompt": 18025,
+      "completion": 4914
+    },
+    "gpt-4.1-mini|coding|F|c0|r0|user-adaptive": {
+      "dollars": 0.0017633,
+      "calls": 4,
+      "prompt": 1887,
+      "completion": 505
+    },
+    "gpt-4.1-mini|coding|F|c0|r0|user-v2": {
+      "dollars": 0.0015645000000000001,
+      "calls": 4,
+      "prompt": 2023,
+      "completion": 366
+    },
+    "gpt-4.1-mini|coding|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0022050999999999998,
+      "calls": 4,
+      "prompt": 2354,
+      "completion": 649
+    },
+    "gpt-6-luna|mail|A|c0|r0|user-adaptive": {
+      "dollars": 0.0160075,
+      "calls": 24,
+      "prompt": 19403,
+      "completion": 3153
+    },
+    "gpt-6-luna|mail|A|c0|r0|user-v2": {
+      "dollars": 0.014122000000000001,
+      "calls": 19,
+      "prompt": 16636,
+      "completion": 2902
+    },
+    "gpt-6-luna|mail|B|c0|r0|user-v2": {
+      "dollars": 0.020598,
+      "calls": 23,
+      "prompt": 22088,
+      "completion": 4777
+    },
+    "gpt-6-luna|mail|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.002458,
+      "calls": 5,
+      "prompt": 3076,
+      "completion": 460
+    },
+    "gpt-6-luna|mail|B|c0|r0|user-adaptive": {
+      "dollars": 0.0086325,
+      "calls": 16,
+      "prompt": 8973,
+      "completion": 2073
+    },
+    "gpt-6-luna|mail|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.005233499999999999,
+      "calls": 7,
+      "prompt": 4847,
+      "completion": 1405
+    },
+    "gpt-6-luna|mail|C|c0|r0|user-adaptive": {
+      "dollars": 0.006845499999999999,
+      "calls": 11,
+      "prompt": 7759,
+      "completion": 1483
+    },
+    "gpt-6-luna|mail|C|c0|r0|user-v2": {
+      "dollars": 0.021021500000000002,
+      "calls": 23,
+      "prompt": 19675,
+      "completion": 5592
+    },
+    "gpt-6-luna|mail|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.015028000000000001,
+      "calls": 15,
+      "prompt": 13952,
+      "completion": 4026
+    },
+    "gpt-6-luna|mail|S|c0|r0|user-adaptive": {
+      "dollars": 0.0148895,
+      "calls": 18,
+      "prompt": 19351,
+      "completion": 2607
+    },
+    "gpt-6-luna|mail|S|c0|r0|user-v2": {
+      "dollars": 0.007657,
+      "calls": 9,
+      "prompt": 5914,
+      "completion": 2350
+    },
+    "gpt-6-luna|mail|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.021996,
+      "calls": 23,
+      "prompt": 31168,
+      "completion": 3206
+    },
+    "gpt-6-luna|mail|F|c0|r0|user-adaptive": {
+      "dollars": 0.014261999999999999,
+      "calls": 21,
+      "prompt": 18800,
+      "completion": 2431
+    },
+    "gpt-6-luna|mail|F|c0|r0|user-v2": {
+      "dollars": 0.016074500000000002,
+      "calls": 19,
+      "prompt": 16605,
+      "completion": 3886
+    },
+    "gpt-6-luna|mail|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0199405,
+      "calls": 22,
+      "prompt": 24081,
+      "completion": 3950
+    },
+    "gpt-6-luna|payments|A|c0|r0|user-adaptive": {
+      "dollars": 0.0077335,
+      "calls": 15,
+      "prompt": 10243,
+      "completion": 1306
+    },
+    "gpt-6-luna|payments|A|c0|r0|user-v2": {
+      "dollars": 0.006153499999999999,
+      "calls": 8,
+      "prompt": 5379,
+      "completion": 1732
+    },
+    "gpt-6-luna|payments|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.003911,
+      "calls": 5,
+      "prompt": 4302,
+      "completion": 880
+    },
+    "gpt-6-luna|payments|B|c0|r0|user-adaptive": {
+      "dollars": 0.011399500000000002,
+      "calls": 16,
+      "prompt": 14831,
+      "completion": 1992
+    },
+    "gpt-6-luna|payments|B|c0|r0|user-v2": {
+      "dollars": 0.006728,
+      "calls": 9,
+      "prompt": 6656,
+      "completion": 1700
+    },
+    "gpt-6-luna|payments|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0069359999999999995,
+      "calls": 9,
+      "prompt": 7516,
+      "completion": 1589
+    },
+    "gpt-6-luna|payments|C|c0|r0|user-v2": {
+      "dollars": 0.014961000000000002,
+      "calls": 18,
+      "prompt": 17046,
+      "completion": 3219
+    },
+    "gpt-6-luna|payments|C|c0|r0|user-adaptive": {
+      "dollars": 0.0078595,
+      "calls": 11,
+      "prompt": 9151,
+      "completion": 1642
+    },
+    "gpt-6-luna|payments|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.016332000000000003,
+      "calls": 17,
+      "prompt": 21144,
+      "completion": 2880
+    },
+    "gpt-6-luna|payments|S|c0|r0|user-adaptive": {
+      "dollars": 0.011149000000000003,
+      "calls": 17,
+      "prompt": 15334,
+      "completion": 1741
+    },
+    "gpt-6-luna|payments|S|c0|r0|user-v2": {
+      "dollars": 0.0244815,
+      "calls": 23,
+      "prompt": 21627,
+      "completion": 6834
+    },
+    "gpt-6-luna|payments|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0064825,
+      "calls": 8,
+      "prompt": 6941,
+      "completion": 1506
+    },
+    "gpt-6-luna|payments|F|c0|r0|user-adaptive": {
+      "dollars": 0.0035870000000000008,
+      "calls": 7,
+      "prompt": 4634,
+      "completion": 635
+    },
+    "gpt-6-luna|payments|F|c0|r0|user-v2": {
+      "dollars": 0.002068,
+      "calls": 4,
+      "prompt": 2636,
+      "completion": 375
+    },
+    "gpt-6-luna|payments|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.006103,
+      "calls": 8,
+      "prompt": 6630,
+      "completion": 1394
+    },
+    "gpt-6-luna|coding|A|c0|r0|user-adaptive": {
+      "dollars": 0.0026915,
+      "calls": 6,
+      "prompt": 3487,
+      "completion": 474
+    },
+    "gpt-6-luna|coding|A|c0|r0|user-v2": {
+      "dollars": 0.015275500000000001,
+      "calls": 17,
+      "prompt": 13903,
+      "completion": 4162
+    },
+    "gpt-6-luna|coding|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.006827999999999999,
+      "calls": 10,
+      "prompt": 9416,
+      "completion": 1060
+    },
+    "gpt-6-luna|coding|B|c0|r0|user-adaptive": {
+      "dollars": 0.014364000000000002,
+      "calls": 18,
+      "prompt": 18256,
+      "completion": 2618
+    },
+    "gpt-6-luna|coding|B|c0|r0|user-v2": {
+      "dollars": 0.0020865,
+      "calls": 5,
+      "prompt": 2913,
+      "completion": 315
+    },
+    "gpt-6-luna|coding|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.007686000000000001,
+      "calls": 9,
+      "prompt": 7120,
+      "completion": 2063
+    },
+    "gpt-6-luna|coding|C|c0|r0|user-adaptive": {
+      "dollars": 0.0129135,
+      "calls": 18,
+      "prompt": 16623,
+      "completion": 2301
+    },
+    "gpt-6-luna|coding|C|c0|r0|user-v2": {
+      "dollars": 0.014187499999999997,
+      "calls": 15,
+      "prompt": 13319,
+      "completion": 3764
+    },
+    "gpt-6-luna|coding|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.013375999999999999,
+      "calls": 16,
+      "prompt": 15616,
+      "completion": 2784
+    },
+    "gpt-6-luna|coding|S|c0|r0|user-adaptive": {
+      "dollars": 0.004026,
+      "calls": 7,
+      "prompt": 4352,
+      "completion": 925
+    },
+    "gpt-6-luna|coding|S|c0|r0|user-v2": {
+      "dollars": 0.0076775,
+      "calls": 11,
+      "prompt": 8031,
+      "completion": 1831
+    },
+    "gpt-6-luna|coding|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.002414,
+      "calls": 4,
+      "prompt": 2776,
+      "completion": 513
+    },
+    "gpt-6-luna|coding|F|c0|r0|user-adaptive": {
+      "dollars": 0.01599,
+      "calls": 18,
+      "prompt": 20132,
+      "completion": 2962
+    },
+    "gpt-6-luna|coding|F|c0|r0|user-v2": {
+      "dollars": 0.027392999999999997,
+      "calls": 26,
+      "prompt": 29346,
+      "completion": 6360
+    },
+    "gpt-6-luna|coding|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.008168499999999999,
+      "calls": 10,
+      "prompt": 7837,
+      "completion": 2125
+    },
+    "deepseek-v4-flash|mail|A|c0|r0|user-adaptive": {
+      "dollars": 0.0032160999999999995,
+      "calls": 7,
+      "prompt": 7085,
+      "completion": 702
+    },
+    "deepseek-v4-flash|mail|A|c0|r0|user-v2": {
+      "dollars": 0.0329137,
+      "calls": 28,
+      "prompt": 40759,
+      "completion": 8247
+    },
+    "deepseek-v4-flash|mail|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0107792,
+      "calls": 14,
+      "prompt": 22680,
+      "completion": 2582
+    },
+    "deepseek-v4-flash|mail|B|c0|r0|user-v2": {
+      "dollars": 0.029315299999999996,
+      "calls": 33,
+      "prompt": 59979,
+      "completion": 5049
+    },
+    "deepseek-v4-flash|mail|B|c0|r0|user-adaptive": {
+      "dollars": 0.0096872,
+      "calls": 15,
+      "prompt": 18130,
+      "completion": 2307
+    },
+    "deepseek-v4-flash|mail|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0028592,
+      "calls": 4,
+      "prompt": 3850,
+      "completion": 965
+    },
+    "deepseek-v4-flash|mail|C|c0|r0|user-adaptive": {
+      "dollars": 0.024589899999999994,
+      "calls": 28,
+      "prompt": 54893,
+      "completion": 4083
+    },
+    "deepseek-v4-flash|mail|C|c0|r0|user-v2": {
+      "dollars": 0.0191535,
+      "calls": 19,
+      "prompt": 22141,
+      "completion": 5359
+    },
+    "deepseek-v4-flash|mail|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.006201600000000001,
+      "calls": 6,
+      "prompt": 9464,
+      "completion": 2003
+    },
+    "deepseek-v4-flash|mail|S|c0|r0|user-adaptive": {
+      "dollars": 0.0005945,
+      "calls": 1,
+      "prompt": 445,
+      "completion": 186
+    },
+    "deepseek-v4-flash|mail|S|c0|r0|user-v2": {
+      "dollars": 0.0206027,
+      "calls": 24,
+      "prompt": 39085,
+      "completion": 4032
+    },
+    "deepseek-v4-flash|mail|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0037286999999999997,
+      "calls": 6,
+      "prompt": 6947,
+      "completion": 998
+    },
+    "deepseek-v4-flash|mail|F|c0|r0|user-adaptive": {
+      "dollars": 0.0040537,
+      "calls": 7,
+      "prompt": 5477,
+      "completion": 1131
+    },
+    "deepseek-v4-flash|mail|F|c0|r0|user-v2": {
+      "dollars": 0.0283265,
+      "calls": 27,
+      "prompt": 38869,
+      "completion": 6994
+    },
+    "deepseek-v4-flash|mail|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.012106599999999999,
+      "calls": 14,
+      "prompt": 22726,
+      "completion": 2959
+    },
+    "deepseek-v4-flash|payments|A|c0|r0|user-adaptive": {
+      "dollars": 0.0036962999999999996,
+      "calls": 6,
+      "prompt": 8211,
+      "completion": 816
+    },
+    "deepseek-v4-flash|payments|A|c0|r0|user-v2": {
+      "dollars": 0.0174418,
+      "calls": 16,
+      "prompt": 27500,
+      "completion": 3842
+    },
+    "deepseek-v4-flash|payments|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0034320999999999996,
+      "calls": 5,
+      "prompt": 6577,
+      "completion": 826
+    },
+    "deepseek-v4-flash|payments|B|c0|r0|user-adaptive": {
+      "dollars": 0.0062162,
+      "calls": 9,
+      "prompt": 12198,
+      "completion": 1408
+    },
+    "deepseek-v4-flash|payments|B|c0|r0|user-v2": {
+      "dollars": 0.033433599999999994,
+      "calls": 27,
+      "prompt": 49362,
+      "completion": 7305
+    },
+    "deepseek-v4-flash|payments|C|c0|r0|user-adaptive": {
+      "dollars": 0.015669699999999998,
+      "calls": 12,
+      "prompt": 21135,
+      "completion": 4351
+    },
+    "deepseek-v4-flash|payments|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0071878,
+      "calls": 10,
+      "prompt": 15426,
+      "completion": 1492
+    },
+    "deepseek-v4-flash|payments|C|c0|r0|user-v2": {
+      "dollars": 0.0023918999999999998,
+      "calls": 4,
+      "prompt": 5283,
+      "completion": 463
+    },
+    "deepseek-v4-flash|payments|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0047976,
+      "calls": 6,
+      "prompt": 8826,
+      "completion": 1174
+    },
+    "deepseek-v4-flash|payments|S|c0|r0|user-adaptive": {
+      "dollars": 0.009811000000000002,
+      "calls": 13,
+      "prompt": 21150,
+      "completion": 2083
+    },
+    "deepseek-v4-flash|payments|S|c0|r0|user-v2": {
+      "dollars": 0.031632299999999995,
+      "calls": 29,
+      "prompt": 53775,
+      "completion": 6452
+    },
+    "deepseek-v4-flash|payments|F|c0|r0|user-adaptive": {
+      "dollars": 0.0120597,
+      "calls": 15,
+      "prompt": 20379,
+      "completion": 2754
+    },
+    "deepseek-v4-flash|payments|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0065425,
+      "calls": 7,
+      "prompt": 12509,
+      "completion": 1683
+    },
+    "deepseek-v4-flash|payments|F|c0|r0|user-v2": {
+      "dollars": 0.014303600000000003,
+      "calls": 16,
+      "prompt": 23598,
+      "completion": 3196
+    },
+    "deepseek-v4-flash|payments|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0102308,
+      "calls": 12,
+      "prompt": 19950,
+      "completion": 2191
+    },
+    "deepseek-v4-flash|coding|A|c0|r0|user-adaptive": {
+      "dollars": 0.020386300000000003,
+      "calls": 23,
+      "prompt": 40413,
+      "completion": 4035
+    },
+    "deepseek-v4-flash|coding|A|c0|r0|user-v2": {
+      "dollars": 0.021276500000000004,
+      "calls": 20,
+      "prompt": 33149,
+      "completion": 5045
+    },
+    "deepseek-v4-flash|coding|A|c0|r0|hybrid-adaptive": {
+      "dollars": 0.004128999999999999,
+      "calls": 7,
+      "prompt": 8444,
+      "completion": 938
+    },
+    "deepseek-v4-flash|coding|B|c0|r0|user-adaptive": {
+      "dollars": 0.026204700000000004,
+      "calls": 32,
+      "prompt": 63023,
+      "completion": 3676
+    },
+    "deepseek-v4-flash|coding|B|c0|r0|user-v2": {
+      "dollars": 0.0305421,
+      "calls": 24,
+      "prompt": 43097,
+      "completion": 7414
+    },
+    "deepseek-v4-flash|coding|B|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0076338000000000005,
+      "calls": 11,
+      "prompt": 15176,
+      "completion": 1734
+    },
+    "deepseek-v4-flash|coding|C|c0|r0|user-adaptive": {
+      "dollars": 0.0166823,
+      "calls": 17,
+      "prompt": 26527,
+      "completion": 4155
+    },
+    "deepseek-v4-flash|coding|C|c0|r0|user-v2": {
+      "dollars": 0.0242143,
+      "calls": 25,
+      "prompt": 45027,
+      "completion": 5181
+    },
+    "deepseek-v4-flash|coding|C|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0029242,
+      "calls": 5,
+      "prompt": 6012,
+      "completion": 680
+    },
+    "deepseek-v4-flash|coding|S|c0|r0|user-adaptive": {
+      "dollars": 0.009762300000000002,
+      "calls": 11,
+      "prompt": 11445,
+      "completion": 2869
+    },
+    "deepseek-v4-flash|coding|S|c0|r0|user-v2": {
+      "dollars": 0.024652800000000002,
+      "calls": 23,
+      "prompt": 34942,
+      "completion": 5854
+    },
+    "deepseek-v4-flash|coding|S|c0|r0|hybrid-adaptive": {
+      "dollars": 0.0084966,
+      "calls": 10,
+      "prompt": 16094,
+      "completion": 2126
+    },
+    "deepseek-v4-flash|coding|F|c0|r0|user-adaptive": {
+      "dollars": 0.0037485,
+      "calls": 6,
+      "prompt": 7197,
+      "completion": 991
+    },
+    "deepseek-v4-flash|coding|F|c0|r0|user-v2": {
+      "dollars": 0.020276899999999997,
+      "calls": 19,
+      "prompt": 27277,
+      "completion": 5328
+    },
+    "deepseek-v4-flash|coding|F|c0|r0|hybrid-adaptive": {
+      "dollars": 0.03564370000000001,
+      "calls": 28,
+      "prompt": 91461,
+      "completion": 5602
+    },
+    "gpt-4.1-mini|mail|A|c1|r0|user-v2": {
+      "dollars": 0.0013509000000000001,
+      "calls": 4,
+      "prompt": 1962,
+      "completion": 274
+    },
+    "gpt-4.1-mini|mail|A|c1|r0|user-adaptive": {
+      "dollars": 0.007601000000000001,
+      "calls": 13,
+      "prompt": 8103,
+      "completion": 2029
+    },
+    "gpt-4.1-mini|mail|B|c1|r0|user-v2": {
+      "dollars": 0.0014353,
+      "calls": 4,
+      "prompt": 1941,
+      "completion": 323
+    },
+    "gpt-4.1-mini|mail|B|c1|r0|user-adaptive": {
+      "dollars": 0.0027235000000000002,
+      "calls": 6,
+      "prompt": 2855,
+      "completion": 770
+    },
+    "gpt-4.1-mini|mail|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0019535,
+      "calls": 4,
+      "prompt": 2167,
+      "completion": 559
+    },
+    "gpt-4.1-mini|mail|C|c1|r0|user-adaptive": {
+      "dollars": 0.0060759,
+      "calls": 10,
+      "prompt": 6004,
+      "completion": 1711
+    },
+    "gpt-4.1-mini|mail|C|c1|r0|user-v2": {
+      "dollars": 0.016956500000000003,
+      "calls": 17,
+      "prompt": 15384,
+      "completion": 4947
+    },
+    "gpt-4.1-mini|mail|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0029463,
+      "calls": 7,
+      "prompt": 3933,
+      "completion": 692
+    },
+    "gpt-4.1-mini|mail|S|c1|r0|user-adaptive": {
+      "dollars": 0.0028491999999999996,
+      "calls": 6,
+      "prompt": 3168,
+      "completion": 777
+    },
+    "gpt-4.1-mini|mail|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0046795,
+      "calls": 6,
+      "prompt": 4340,
+      "completion": 1460
+    },
+    "gpt-4.1-mini|mail|S|c1|r0|user-v2": {
+      "dollars": 0.0016809,
+      "calls": 4,
+      "prompt": 2126,
+      "completion": 408
+    },
+    "gpt-4.1-mini|mail|F|c1|r0|user-adaptive": {
+      "dollars": 0.006690100000000001,
+      "calls": 14,
+      "prompt": 8657,
+      "completion": 1506
+    },
+    "gpt-4.1-mini|mail|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.006082100000000001,
+      "calls": 10,
+      "prompt": 8984,
+      "completion": 1197
+    },
+    "gpt-4.1-mini|mail|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0021195000000000003,
+      "calls": 6,
+      "prompt": 3126,
+      "completion": 439
+    },
+    "gpt-4.1-mini|mail|F|c1|r0|user-v2": {
+      "dollars": 0.0155146,
+      "calls": 16,
+      "prompt": 13081,
+      "completion": 4906
+    },
+    "gpt-4.1-mini|payments|A|c1|r0|user-adaptive": {
+      "dollars": 0.0015957,
+      "calls": 4,
+      "prompt": 2263,
+      "completion": 343
+    },
+    "gpt-4.1-mini|payments|A|c1|r0|user-v2": {
+      "dollars": 0.0151187,
+      "calls": 18,
+      "prompt": 16969,
+      "completion": 3875
+    },
+    "gpt-4.1-mini|payments|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0043289,
+      "calls": 6,
+      "prompt": 4664,
+      "completion": 1214
+    },
+    "gpt-4.1-mini|payments|B|c1|r0|user-adaptive": {
+      "dollars": 0.007826,
+      "calls": 14,
+      "prompt": 10078,
+      "completion": 1746
+    },
+    "gpt-4.1-mini|payments|B|c1|r0|user-v2": {
+      "dollars": 0.0178163,
+      "calls": 21,
+      "prompt": 19820,
+      "completion": 4451
+    },
+    "gpt-4.1-mini|payments|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.00382,
+      "calls": 7,
+      "prompt": 5438,
+      "completion": 807
+    },
+    "gpt-4.1-mini|payments|C|c1|r0|user-adaptive": {
+      "dollars": 0.008094899999999999,
+      "calls": 10,
+      "prompt": 7587,
+      "completion": 2475
+    },
+    "gpt-4.1-mini|payments|C|c1|r0|user-v2": {
+      "dollars": 0.023747900000000002,
+      "calls": 23,
+      "prompt": 19707,
+      "completion": 7248
+    },
+    "gpt-4.1-mini|payments|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0059061,
+      "calls": 8,
+      "prompt": 6418,
+      "completion": 1607
+    },
+    "gpt-4.1-mini|payments|S|c1|r0|user-adaptive": {
+      "dollars": 0.0041929,
+      "calls": 9,
+      "prompt": 6226,
+      "completion": 807
+    },
+    "gpt-4.1-mini|payments|S|c1|r0|user-v2": {
+      "dollars": 0.0176011,
+      "calls": 19,
+      "prompt": 18774,
+      "completion": 4587
+    },
+    "gpt-4.1-mini|payments|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0036420999999999997,
+      "calls": 7,
+      "prompt": 5407,
+      "completion": 706
+    },
+    "gpt-4.1-mini|payments|F|c1|r0|user-adaptive": {
+      "dollars": 0.0079997,
+      "calls": 14,
+      "prompt": 10519,
+      "completion": 1798
+    },
+    "gpt-4.1-mini|payments|F|c1|r0|user-v2": {
+      "dollars": 0.0063865,
+      "calls": 10,
+      "prompt": 8010,
+      "completion": 1489
+    },
+    "gpt-4.1-mini|payments|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.005920699999999999,
+      "calls": 10,
+      "prompt": 8170,
+      "completion": 1274
+    },
+    "gpt-4.1-mini|coding|A|c1|r0|user-adaptive": {
+      "dollars": 0.0016397000000000002,
+      "calls": 4,
+      "prompt": 1950,
+      "completion": 432
+    },
+    "gpt-4.1-mini|coding|A|c1|r0|user-v2": {
+      "dollars": 0.0014061,
+      "calls": 4,
+      "prompt": 2140,
+      "completion": 268
+    },
+    "gpt-4.1-mini|coding|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0054267000000000004,
+      "calls": 10,
+      "prompt": 8041,
+      "completion": 1060
+    },
+    "gpt-4.1-mini|coding|B|c1|r0|user-adaptive": {
+      "dollars": 0.0025418999999999997,
+      "calls": 6,
+      "prompt": 3113,
+      "completion": 635
+    },
+    "gpt-4.1-mini|coding|B|c1|r0|user-v2": {
+      "dollars": 0.0017613000000000001,
+      "calls": 4,
+      "prompt": 2126,
+      "completion": 454
+    },
+    "gpt-4.1-mini|coding|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0022754999999999997,
+      "calls": 6,
+      "prompt": 3590,
+      "completion": 427
+    },
+    "gpt-4.1-mini|coding|C|c1|r0|user-adaptive": {
+      "dollars": 0.009985199999999998,
+      "calls": 13,
+      "prompt": 9438,
+      "completion": 2950
+    },
+    "gpt-4.1-mini|coding|C|c1|r0|user-v2": {
+      "dollars": 0.0031268000000000003,
+      "calls": 6,
+      "prompt": 3960,
+      "completion": 735
+    },
+    "gpt-4.1-mini|coding|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0018715000000000001,
+      "calls": 4,
+      "prompt": 2617,
+      "completion": 411
+    },
+    "gpt-4.1-mini|coding|S|c1|r0|user-adaptive": {
+      "dollars": 0.0112068,
+      "calls": 18,
+      "prompt": 15245,
+      "completion": 2429
+    },
+    "gpt-4.1-mini|coding|S|c1|r0|user-v2": {
+      "dollars": 0.007164800000000001,
+      "calls": 9,
+      "prompt": 5458,
+      "completion": 2321
+    },
+    "gpt-4.1-mini|coding|F|c1|r0|user-adaptive": {
+      "dollars": 0.0056525,
+      "calls": 10,
+      "prompt": 6641,
+      "completion": 1477
+    },
+    "gpt-4.1-mini|coding|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0024603000000000003,
+      "calls": 4,
+      "prompt": 2511,
+      "completion": 722
+    },
+    "gpt-4.1-mini|coding|F|c1|r0|user-v2": {
+      "dollars": 0.0019497,
+      "calls": 4,
+      "prompt": 2186,
+      "completion": 541
+    },
+    "gpt-6-luna|mail|A|c1|r0|user-adaptive": {
+      "dollars": 0.005092500000000001,
+      "calls": 9,
+      "prompt": 5653,
+      "completion": 1133
+    },
+    "gpt-4.1-mini|coding|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0024811,
+      "calls": 4,
+      "prompt": 2321,
+      "completion": 776
+    },
+    "gpt-6-luna|mail|A|c1|r0|user-v2": {
+      "dollars": 0.021930500000000002,
+      "calls": 24,
+      "prompt": 24345,
+      "completion": 4879
+    },
+    "gpt-6-luna|mail|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.020340499999999994,
+      "calls": 24,
+      "prompt": 28625,
+      "completion": 3014
+    },
+    "gpt-6-luna|mail|B|c1|r0|user-adaptive": {
+      "dollars": 0.00859,
+      "calls": 14,
+      "prompt": 10344,
+      "completion": 1709
+    },
+    "gpt-6-luna|mail|B|c1|r0|user-v2": {
+      "dollars": 0.0117595,
+      "calls": 13,
+      "prompt": 9927,
+      "completion": 3398
+    },
+    "gpt-6-luna|mail|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.013531,
+      "calls": 17,
+      "prompt": 16330,
+      "completion": 2683
+    },
+    "gpt-6-luna|mail|C|c1|r0|user-adaptive": {
+      "dollars": 0.006402000000000001,
+      "calls": 10,
+      "prompt": 7532,
+      "completion": 1318
+    },
+    "gpt-6-luna|mail|C|c1|r0|user-v2": {
+      "dollars": 0.0199135,
+      "calls": 20,
+      "prompt": 21211,
+      "completion": 4654
+    },
+    "gpt-6-luna|mail|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.016489999999999998,
+      "calls": 19,
+      "prompt": 20440,
+      "completion": 3135
+    },
+    "gpt-6-luna|mail|S|c1|r0|user-adaptive": {
+      "dollars": 0.009463,
+      "calls": 15,
+      "prompt": 10934,
+      "completion": 1998
+    },
+    "gpt-6-luna|mail|S|c1|r0|user-v2": {
+      "dollars": 0.019489,
+      "calls": 22,
+      "prompt": 25290,
+      "completion": 3422
+    },
+    "gpt-6-luna|mail|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.005727,
+      "calls": 8,
+      "prompt": 6198,
+      "completion": 1314
+    },
+    "gpt-6-luna|mail|F|c1|r0|user-adaptive": {
+      "dollars": 0.0080085,
+      "calls": 14,
+      "prompt": 9129,
+      "completion": 1722
+    },
+    "gpt-6-luna|mail|F|c1|r0|user-v2": {
+      "dollars": 0.0227765,
+      "calls": 25,
+      "prompt": 26137,
+      "completion": 4854
+    },
+    "gpt-6-luna|mail|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0138805,
+      "calls": 18,
+      "prompt": 18577,
+      "completion": 2296
+    },
+    "gpt-6-luna|payments|A|c1|r0|user-adaptive": {
+      "dollars": 0.001845,
+      "calls": 4,
+      "prompt": 2530,
+      "completion": 290
+    },
+    "gpt-6-luna|payments|A|c1|r0|user-v2": {
+      "dollars": 0.017485499999999998,
+      "calls": 18,
+      "prompt": 18111,
+      "completion": 4215
+    },
+    "gpt-6-luna|payments|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.019342,
+      "calls": 22,
+      "prompt": 25328,
+      "completion": 3339
+    },
+    "gpt-6-luna|payments|B|c1|r0|user-adaptive": {
+      "dollars": 0.012555499999999999,
+      "calls": 16,
+      "prompt": 14375,
+      "completion": 2684
+    },
+    "gpt-6-luna|payments|B|c1|r0|user-v2": {
+      "dollars": 0.004819,
+      "calls": 6,
+      "prompt": 3930,
+      "completion": 1427
+    },
+    "gpt-6-luna|payments|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.015426500000000001,
+      "calls": 15,
+      "prompt": 16329,
+      "completion": 3631
+    },
+    "gpt-6-luna|payments|C|c1|r0|user-adaptive": {
+      "dollars": 0.008414999999999999,
+      "calls": 13,
+      "prompt": 10038,
+      "completion": 1698
+    },
+    "gpt-6-luna|payments|C|c1|r0|user-v2": {
+      "dollars": 0.027217500000000002,
+      "calls": 27,
+      "prompt": 26199,
+      "completion": 7059
+    },
+    "gpt-6-luna|payments|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.005858,
+      "calls": 8,
+      "prompt": 7004,
+      "completion": 1178
+    },
+    "gpt-6-luna|payments|S|c1|r0|user-adaptive": {
+      "dollars": 0.010265,
+      "calls": 15,
+      "prompt": 10290,
+      "completion": 2560
+    },
+    "gpt-6-luna|payments|S|c1|r0|user-v2": {
+      "dollars": 0.010950500000000002,
+      "calls": 12,
+      "prompt": 10053,
+      "completion": 2962
+    },
+    "gpt-6-luna|payments|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0172495,
+      "calls": 19,
+      "prompt": 21819,
+      "completion": 3170
+    },
+    "gpt-6-luna|payments|F|c1|r0|user-adaptive": {
+      "dollars": 0.016441000000000004,
+      "calls": 24,
+      "prompt": 18522,
+      "completion": 3590
+    },
+    "gpt-6-luna|coding|A|c1|r0|user-adaptive": {
+      "dollars": 0.007065500000000001,
+      "calls": 11,
+      "prompt": 8711,
+      "completion": 1355
+    },
+    "gpt-6-luna|payments|F|c1|r0|user-v2": {
+      "dollars": 0.028426499999999993,
+      "calls": 29,
+      "prompt": 30793,
+      "completion": 6515
+    },
+    "gpt-6-luna|payments|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.021353499999999997,
+      "calls": 22,
+      "prompt": 26511,
+      "completion": 4049
+    },
+    "gpt-6-luna|coding|A|c1|r0|user-v2": {
+      "dollars": 0.021894000000000004,
+      "calls": 21,
+      "prompt": 22804,
+      "completion": 5246
+    },
+    "gpt-6-luna|coding|B|c1|r0|user-adaptive": {
+      "dollars": 0.00232,
+      "calls": 6,
+      "prompt": 3368,
+      "completion": 318
+    },
+    "gpt-6-luna|coding|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.003979000000000001,
+      "calls": 7,
+      "prompt": 5014,
+      "completion": 736
+    },
+    "gpt-6-luna|coding|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.004432500000000001,
+      "calls": 8,
+      "prompt": 5709,
+      "completion": 789
+    },
+    "gpt-6-luna|coding|B|c1|r0|user-v2": {
+      "dollars": 0.021684500000000002,
+      "calls": 24,
+      "prompt": 24733,
+      "completion": 4659
+    },
+    "gpt-6-luna|coding|C|c1|r0|user-adaptive": {
+      "dollars": 0.013567,
+      "calls": 16,
+      "prompt": 17278,
+      "completion": 2464
+    },
+    "gpt-6-luna|coding|C|c1|r0|user-v2": {
+      "dollars": 0.0218965,
+      "calls": 23,
+      "prompt": 22457,
+      "completion": 5334
+    },
+    "gpt-6-luna|coding|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0190245,
+      "calls": 19,
+      "prompt": 23365,
+      "completion": 3671
+    },
+    "gpt-6-luna|coding|S|c1|r0|user-adaptive": {
+      "dollars": 0.017301499999999997,
+      "calls": 21,
+      "prompt": 22675,
+      "completion": 2982
+    },
+    "gpt-6-luna|coding|S|c1|r0|user-v2": {
+      "dollars": 0.024593,
+      "calls": 27,
+      "prompt": 31142,
+      "completion": 4511
+    },
+    "gpt-6-luna|coding|F|c1|r0|user-adaptive": {
+      "dollars": 0.0119615,
+      "calls": 21,
+      "prompt": 14143,
+      "completion": 2445
+    },
+    "gpt-6-luna|coding|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0070575,
+      "calls": 9,
+      "prompt": 7771,
+      "completion": 1586
+    },
+    "gpt-6-luna|coding|F|c1|r0|user-v2": {
+      "dollars": 0.0093695,
+      "calls": 14,
+      "prompt": 11383,
+      "completion": 1839
+    },
+    "gpt-6-luna|coding|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0164525,
+      "calls": 21,
+      "prompt": 21177,
+      "completion": 2932
+    },
+    "deepseek-v4-flash|mail|A|c1|r0|user-adaptive": {
+      "dollars": 0.0164908,
+      "calls": 23,
+      "prompt": 35278,
+      "completion": 2953
+    },
+    "deepseek-v4-flash|mail|A|c1|r0|user-v2": {
+      "dollars": 0.0239795,
+      "calls": 20,
+      "prompt": 24485,
+      "completion": 6873
+    },
+    "deepseek-v4-flash|mail|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.007311799999999999,
+      "calls": 10,
+      "prompt": 13462,
+      "completion": 1803
+    },
+    "deepseek-v4-flash|mail|B|c1|r0|user-adaptive": {
+      "dollars": 0.0186625,
+      "calls": 23,
+      "prompt": 37147,
+      "completion": 3691
+    },
+    "deepseek-v4-flash|mail|B|c1|r0|user-v2": {
+      "dollars": 0.0184004,
+      "calls": 20,
+      "prompt": 21544,
+      "completion": 5133
+    },
+    "deepseek-v4-flash|mail|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0040555,
+      "calls": 6,
+      "prompt": 6847,
+      "completion": 1308
+    },
+    "deepseek-v4-flash|mail|C|c1|r0|user-adaptive": {
+      "dollars": 0.011972799999999999,
+      "calls": 15,
+      "prompt": 20484,
+      "completion": 2926
+    },
+    "deepseek-v4-flash|mail|C|c1|r0|user-v2": {
+      "dollars": 0.021575599999999997,
+      "calls": 20,
+      "prompt": 28940,
+      "completion": 5717
+    },
+    "deepseek-v4-flash|mail|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0157307,
+      "calls": 13,
+      "prompt": 22055,
+      "completion": 4253
+    },
+    "deepseek-v4-flash|mail|S|c1|r0|user-adaptive": {
+      "dollars": 0.014929099999999999,
+      "calls": 18,
+      "prompt": 25923,
+      "completion": 3373
+    },
+    "deepseek-v4-flash|mail|S|c1|r0|user-v2": {
+      "dollars": 0.0176674,
+      "calls": 19,
+      "prompt": 27542,
+      "completion": 4159
+    },
+    "deepseek-v4-flash|mail|F|c1|r0|user-adaptive": {
+      "dollars": 0.0049891,
+      "calls": 9,
+      "prompt": 10869,
+      "completion": 1030
+    },
+    "deepseek-v4-flash|mail|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.010508600000000002,
+      "calls": 10,
+      "prompt": 18836,
+      "completion": 3040
+    },
+    "deepseek-v4-flash|mail|F|c1|r0|user-v2": {
+      "dollars": 0.0182869,
+      "calls": 17,
+      "prompt": 28593,
+      "completion": 4530
+    },
+    "deepseek-v4-flash|mail|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.010289,
+      "calls": 13,
+      "prompt": 20434,
+      "completion": 2565
+    },
+    "deepseek-v4-flash|payments|A|c1|r0|user-adaptive": {
+      "dollars": 0.0026663,
+      "calls": 4,
+      "prompt": 4487,
+      "completion": 714
+    },
+    "deepseek-v4-flash|payments|A|c1|r0|user-v2": {
+      "dollars": 0.018388,
+      "calls": 18,
+      "prompt": 24242,
+      "completion": 4991
+    },
+    "deepseek-v4-flash|payments|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0025846999999999997,
+      "calls": 4,
+      "prompt": 4903,
+      "completion": 595
+    },
+    "deepseek-v4-flash|payments|B|c1|r0|user-adaptive": {
+      "dollars": 0.026314300000000002,
+      "calls": 27,
+      "prompt": 56835,
+      "completion": 4652
+    },
+    "deepseek-v4-flash|payments|B|c1|r0|user-v2": {
+      "dollars": 0.0130835,
+      "calls": 15,
+      "prompt": 18833,
+      "completion": 3201
+    },
+    "deepseek-v4-flash|payments|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0023258999999999997,
+      "calls": 4,
+      "prompt": 4791,
+      "completion": 482
+    },
+    "deepseek-v4-flash|payments|C|c1|r0|user-adaptive": {
+      "dollars": 0.0184922,
+      "calls": 21,
+      "prompt": 36800,
+      "completion": 3542
+    },
+    "deepseek-v4-flash|payments|C|c1|r0|user-v2": {
+      "dollars": 0.0191832,
+      "calls": 19,
+      "prompt": 34374,
+      "completion": 4120
+    },
+    "deepseek-v4-flash|payments|S|c1|r0|user-adaptive": {
+      "dollars": 0.005836900000000001,
+      "calls": 9,
+      "prompt": 10849,
+      "completion": 1256
+    },
+    "deepseek-v4-flash|payments|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.025895699999999994,
+      "calls": 24,
+      "prompt": 53431,
+      "completion": 4577
+    },
+    "deepseek-v4-flash|payments|S|c1|r0|user-v2": {
+      "dollars": 0.0137913,
+      "calls": 15,
+      "prompt": 18569,
+      "completion": 3626
+    },
+    "deepseek-v4-flash|payments|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0045595,
+      "calls": 6,
+      "prompt": 9547,
+      "completion": 1101
+    },
+    "deepseek-v4-flash|payments|F|c1|r0|user-adaptive": {
+      "dollars": 0.0046333,
+      "calls": 7,
+      "prompt": 9311,
+      "completion": 1029
+    },
+    "deepseek-v4-flash|payments|F|c1|r0|user-v2": {
+      "dollars": 0.020700299999999998,
+      "calls": 20,
+      "prompt": 27519,
+      "completion": 5363
+    },
+    "deepseek-v4-flash|payments|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0183083,
+      "calls": 17,
+      "prompt": 43937,
+      "completion": 3409
+    },
+    "deepseek-v4-flash|coding|A|c1|r0|user-adaptive": {
+      "dollars": 0.0189444,
+      "calls": 23,
+      "prompt": 39364,
+      "completion": 3552
+    },
+    "deepseek-v4-flash|coding|A|c1|r0|user-v2": {
+      "dollars": 0.0023977,
+      "calls": 4,
+      "prompt": 3939,
+      "completion": 668
+    },
+    "deepseek-v4-flash|coding|A|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0040698,
+      "calls": 6,
+      "prompt": 7832,
+      "completion": 1163
+    },
+    "deepseek-v4-flash|coding|B|c1|r0|user-adaptive": {
+      "dollars": 0.011773400000000003,
+      "calls": 17,
+      "prompt": 21642,
+      "completion": 2339
+    },
+    "deepseek-v4-flash|coding|B|c1|r0|user-v2": {
+      "dollars": 0.02626819999999999,
+      "calls": 25,
+      "prompt": 42122,
+      "completion": 6040
+    },
+    "deepseek-v4-flash|coding|B|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0035853,
+      "calls": 7,
+      "prompt": 7745,
+      "completion": 743
+    },
+    "deepseek-v4-flash|coding|C|c1|r0|user-adaptive": {
+      "dollars": 0.0087431,
+      "calls": 11,
+      "prompt": 15513,
+      "completion": 2007
+    },
+    "deepseek-v4-flash|coding|C|c1|r0|user-v2": {
+      "dollars": 0.016155199999999995,
+      "calls": 18,
+      "prompt": 24258,
+      "completion": 3959
+    },
+    "deepseek-v4-flash|coding|C|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0020219,
+      "calls": 4,
+      "prompt": 4179,
+      "completion": 415
+    },
+    "deepseek-v4-flash|coding|S|c1|r0|user-adaptive": {
+      "dollars": 0.0155848,
+      "calls": 21,
+      "prompt": 30748,
+      "completion": 3018
+    },
+    "deepseek-v4-flash|coding|S|c1|r0|user-v2": {
+      "dollars": 0.0156605,
+      "calls": 17,
+      "prompt": 19153,
+      "completion": 4246
+    },
+    "deepseek-v4-flash|coding|S|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0038193999999999997,
+      "calls": 6,
+      "prompt": 7480,
+      "completion": 913
+    },
+    "deepseek-v4-flash|coding|F|c1|r0|user-adaptive": {
+      "dollars": 0.0250435,
+      "calls": 17,
+      "prompt": 54139,
+      "completion": 4948
+    },
+    "deepseek-v4-flash|coding|F|c1|r0|user-v2": {
+      "dollars": 0.0127715,
+      "calls": 15,
+      "prompt": 17067,
+      "completion": 3297
+    },
+    "deepseek-v4-flash|coding|F|c1|r0|hybrid-adaptive": {
+      "dollars": 0.0046958,
+      "calls": 7,
+      "prompt": 9796,
+      "completion": 1167
+    },
+    "gpt-4.1-mini|mail|C|c2|r0|user-adaptive": {
+      "dollars": 0.006709400000000001,
+      "calls": 10,
+      "prompt": 6416,
+      "completion": 2011
+    },
+    "gpt-4.1-mini|mail|B|c2|r0|user-adaptive": {
+      "dollars": 0.0051669,
+      "calls": 10,
+      "prompt": 5616,
+      "completion": 1387
+    },
+    "gpt-4.1-mini|mail|A|c2|r0|user-v2": {
+      "dollars": 0.0015569,
+      "calls": 4,
+      "prompt": 1983,
+      "completion": 374
+    },
+    "gpt-4.1-mini|mail|A|c2|r0|user-adaptive": {
+      "dollars": 0.0033992,
+      "calls": 7,
+      "prompt": 3682,
+      "completion": 968
+    },
+    "gpt-4.1-mini|mail|C|c2|r0|user-v2": {
+      "dollars": 0.024072,
+      "calls": 23,
+      "prompt": 19835,
+      "completion": 7320
+    },
+    "gpt-4.1-mini|mail|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0050125000000000005,
+      "calls": 9,
+      "prompt": 6715,
+      "completion": 1155
+    },
+    "gpt-4.1-mini|mail|B|c2|r0|user-v2": {
+      "dollars": 0.0397239,
+      "calls": 42,
+      "prompt": 33438,
+      "completion": 11958
+    },
+    "gpt-4.1-mini|mail|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0023839000000000004,
+      "calls": 6,
+      "prompt": 3193,
+      "completion": 562
+    },
+    "gpt-4.1-mini|mail|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0042351,
+      "calls": 7,
+      "prompt": 5507,
+      "completion": 1003
+    },
+    "gpt-4.1-mini|mail|S|c2|r0|user-adaptive": {
+      "dollars": 0.0025309000000000004,
+      "calls": 6,
+      "prompt": 3073,
+      "completion": 632
+    },
+    "gpt-4.1-mini|mail|S|c2|r0|user-v2": {
+      "dollars": 0.0196555,
+      "calls": 23,
+      "prompt": 22555,
+      "completion": 4855
+    },
+    "gpt-4.1-mini|mail|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0026343,
+      "calls": 5,
+      "prompt": 3295,
+      "completion": 679
+    },
+    "gpt-4.1-mini|mail|F|c2|r0|user-adaptive": {
+      "dollars": 0.005049899999999999,
+      "calls": 10,
+      "prompt": 5481,
+      "completion": 1356
+    },
+    "gpt-4.1-mini|mail|F|c2|r0|user-v2": {
+      "dollars": 0.0174987,
+      "calls": 22,
+      "prompt": 20574,
+      "completion": 4093
+    },
+    "gpt-4.1-mini|payments|A|c2|r0|user-adaptive": {
+      "dollars": 0.0026112,
+      "calls": 6,
+      "prompt": 3627,
+      "completion": 563
+    },
+    "gpt-4.1-mini|mail|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0018675000000000002,
+      "calls": 4,
+      "prompt": 2144,
+      "completion": 500
+    },
+    "gpt-4.1-mini|payments|A|c2|r0|user-v2": {
+      "dollars": 0.0033341000000000004,
+      "calls": 5,
+      "prompt": 3180,
+      "completion": 1001
+    },
+    "gpt-4.1-mini|payments|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0023543,
+      "calls": 5,
+      "prompt": 3632,
+      "completion": 459
+    },
+    "gpt-4.1-mini|payments|B|c2|r0|user-adaptive": {
+      "dollars": 0.007456900000000001,
+      "calls": 12,
+      "prompt": 8268,
+      "completion": 1975
+    },
+    "gpt-4.1-mini|payments|B|c2|r0|user-v2": {
+      "dollars": 0.020925,
+      "calls": 22,
+      "prompt": 20418,
+      "completion": 5681
+    },
+    "gpt-4.1-mini|payments|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0040476,
+      "calls": 7,
+      "prompt": 5391,
+      "completion": 920
+    },
+    "gpt-4.1-mini|payments|C|c2|r0|user-adaptive": {
+      "dollars": 0.0085503,
+      "calls": 13,
+      "prompt": 10435,
+      "completion": 2034
+    },
+    "gpt-4.1-mini|payments|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0024047,
+      "calls": 4,
+      "prompt": 3068,
+      "completion": 606
+    },
+    "gpt-4.1-mini|payments|C|c2|r0|user-v2": {
+      "dollars": 0.0123332,
+      "calls": 15,
+      "prompt": 12921,
+      "completion": 3286
+    },
+    "gpt-4.1-mini|payments|S|c2|r0|user-adaptive": {
+      "dollars": 0.0082456,
+      "calls": 14,
+      "prompt": 11201,
+      "completion": 1717
+    },
+    "gpt-4.1-mini|payments|S|c2|r0|user-v2": {
+      "dollars": 0.0214335,
+      "calls": 21,
+      "prompt": 19306,
+      "completion": 6241
+    },
+    "gpt-4.1-mini|payments|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0040986,
+      "calls": 7,
+      "prompt": 5577,
+      "completion": 906
+    },
+    "gpt-4.1-mini|payments|F|c2|r0|user-adaptive": {
+      "dollars": 0.0088402,
+      "calls": 15,
+      "prompt": 11327,
+      "completion": 2015
+    },
+    "gpt-4.1-mini|payments|F|c2|r0|user-v2": {
+      "dollars": 0.0016437000000000001,
+      "calls": 4,
+      "prompt": 2448,
+      "completion": 329
+    },
+    "gpt-4.1-mini|payments|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0024018999999999998,
+      "calls": 4,
+      "prompt": 2456,
+      "completion": 710
+    },
+    "gpt-4.1-mini|coding|A|c2|r0|user-adaptive": {
+      "dollars": 0.005231700000000001,
+      "calls": 11,
+      "prompt": 6697,
+      "completion": 1215
+    },
+    "gpt-4.1-mini|coding|A|c2|r0|user-v2": {
+      "dollars": 0.0015189000000000001,
+      "calls": 4,
+      "prompt": 2185,
+      "completion": 318
+    },
+    "gpt-4.1-mini|coding|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.007124999999999999,
+      "calls": 11,
+      "prompt": 8479,
+      "completion": 1806
+    },
+    "gpt-4.1-mini|coding|B|c2|r0|user-adaptive": {
+      "dollars": 0.0058668999999999995,
+      "calls": 12,
+      "prompt": 5970,
+      "completion": 1606
+    },
+    "gpt-4.1-mini|coding|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0018175,
+      "calls": 4,
+      "prompt": 2351,
+      "completion": 443
+    },
+    "gpt-4.1-mini|coding|B|c2|r0|user-v2": {
+      "dollars": 0.0140309,
+      "calls": 18,
+      "prompt": 14338,
+      "completion": 3792
+    },
+    "gpt-4.1-mini|coding|C|c2|r0|user-adaptive": {
+      "dollars": 0.005045899999999999,
+      "calls": 8,
+      "prompt": 5553,
+      "completion": 1329
+    },
+    "gpt-4.1-mini|coding|C|c2|r0|user-v2": {
+      "dollars": 0.017203399999999997,
+      "calls": 19,
+      "prompt": 15549,
+      "completion": 5009
+    },
+    "gpt-4.1-mini|coding|S|c2|r0|user-adaptive": {
+      "dollars": 0.0112521,
+      "calls": 16,
+      "prompt": 12089,
+      "completion": 3066
+    },
+    "gpt-4.1-mini|coding|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.011080900000000001,
+      "calls": 13,
+      "prompt": 12495,
+      "completion": 2916
+    },
+    "gpt-4.1-mini|coding|S|c2|r0|user-v2": {
+      "dollars": 0.0038854999999999996,
+      "calls": 5,
+      "prompt": 2833,
+      "completion": 1338
+    },
+    "gpt-4.1-mini|coding|F|c2|r0|user-adaptive": {
+      "dollars": 0.0012809000000000002,
+      "calls": 4,
+      "prompt": 1869,
+      "completion": 268
+    },
+    "gpt-4.1-mini|coding|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0027830999999999997,
+      "calls": 5,
+      "prompt": 3479,
+      "completion": 716
+    },
+    "gpt-4.1-mini|coding|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0016035,
+      "calls": 4,
+      "prompt": 2029,
+      "completion": 384
+    },
+    "gpt-4.1-mini|coding|F|c2|r0|user-v2": {
+      "dollars": 0.0060122000000000005,
+      "calls": 10,
+      "prompt": 6242,
+      "completion": 1693
+    },
+    "gpt-6-luna|mail|A|c2|r0|user-adaptive": {
+      "dollars": 0.012023499999999998,
+      "calls": 18,
+      "prompt": 15411,
+      "completion": 2159
+    },
+    "gpt-6-luna|mail|A|c2|r0|user-v2": {
+      "dollars": 0.0249415,
+      "calls": 27,
+      "prompt": 26987,
+      "completion": 5724
+    },
+    "gpt-6-luna|mail|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.018503,
+      "calls": 22,
+      "prompt": 24506,
+      "completion": 3125
+    },
+    "gpt-6-luna|mail|B|c2|r0|user-adaptive": {
+      "dollars": 0.009909999999999997,
+      "calls": 17,
+      "prompt": 12780,
+      "completion": 1760
+    },
+    "gpt-6-luna|mail|B|c2|r0|user-v2": {
+      "dollars": 0.0048555,
+      "calls": 7,
+      "prompt": 4431,
+      "completion": 1320
+    },
+    "gpt-6-luna|mail|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.013826000000000001,
+      "calls": 19,
+      "prompt": 19388,
+      "completion": 2066
+    },
+    "gpt-6-luna|mail|C|c2|r0|user-adaptive": {
+      "dollars": 0.0077265,
+      "calls": 11,
+      "prompt": 7477,
+      "completion": 1994
+    },
+    "gpt-6-luna|mail|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.015587,
+      "calls": 19,
+      "prompt": 20994,
+      "completion": 2545
+    },
+    "gpt-6-luna|mail|S|c2|r0|user-adaptive": {
+      "dollars": 0.015477,
+      "calls": 20,
+      "prompt": 19070,
+      "completion": 2971
+    },
+    "gpt-6-luna|mail|C|c2|r0|user-v2": {
+      "dollars": 0.028664500000000002,
+      "calls": 28,
+      "prompt": 26685,
+      "completion": 7661
+    },
+    "gpt-6-luna|mail|S|c2|r0|user-v2": {
+      "dollars": 0.027048500000000003,
+      "calls": 28,
+      "prompt": 28609,
+      "completion": 6372
+    },
+    "gpt-6-luna|mail|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0099535,
+      "calls": 13,
+      "prompt": 13987,
+      "completion": 1480
+    },
+    "gpt-6-luna|mail|F|c2|r0|user-v2": {
+      "dollars": 0.020689999999999997,
+      "calls": 25,
+      "prompt": 21400,
+      "completion": 4995
+    },
+    "gpt-6-luna|mail|F|c2|r0|user-adaptive": {
+      "dollars": 0.004605,
+      "calls": 8,
+      "prompt": 4918,
+      "completion": 1073
+    },
+    "gpt-6-luna|mail|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.019459499999999998,
+      "calls": 22,
+      "prompt": 25383,
+      "completion": 3384
+    },
+    "gpt-6-luna|payments|A|c2|r0|user-adaptive": {
+      "dollars": 0.004368,
+      "calls": 8,
+      "prompt": 6040,
+      "completion": 674
+    },
+    "gpt-6-luna|payments|A|c2|r0|user-v2": {
+      "dollars": 0.0072435,
+      "calls": 10,
+      "prompt": 7695,
+      "completion": 1698
+    },
+    "gpt-6-luna|payments|B|c2|r0|user-adaptive": {
+      "dollars": 0.007678000000000001,
+      "calls": 13,
+      "prompt": 9972,
+      "completion": 1346
+    },
+    "gpt-6-luna|payments|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0205985,
+      "calls": 21,
+      "prompt": 26373,
+      "completion": 3706
+    },
+    "gpt-6-luna|payments|B|c2|r0|user-v2": {
+      "dollars": 0.006951,
+      "calls": 9,
+      "prompt": 6826,
+      "completion": 1769
+    },
+    "gpt-6-luna|payments|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.016673499999999997,
+      "calls": 17,
+      "prompt": 18227,
+      "completion": 3780
+    },
+    "gpt-6-luna|payments|C|c2|r0|user-adaptive": {
+      "dollars": 0.013556000000000002,
+      "calls": 16,
+      "prompt": 16040,
+      "completion": 2768
+    },
+    "gpt-6-luna|payments|C|c2|r0|user-v2": {
+      "dollars": 0.023867000000000003,
+      "calls": 24,
+      "prompt": 23634,
+      "completion": 6025
+    },
+    "gpt-6-luna|payments|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.013148499999999999,
+      "calls": 15,
+      "prompt": 15637,
+      "completion": 2665
+    },
+    "gpt-6-luna|payments|S|c2|r0|user-adaptive": {
+      "dollars": 0.01127,
+      "calls": 15,
+      "prompt": 13800,
+      "completion": 2185
+    },
+    "gpt-6-luna|payments|S|c2|r0|user-v2": {
+      "dollars": 0.0021035,
+      "calls": 4,
+      "prompt": 2859,
+      "completion": 337
+    },
+    "gpt-6-luna|payments|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.013869000000000001,
+      "calls": 15,
+      "prompt": 16914,
+      "completion": 2706
+    },
+    "gpt-6-luna|payments|F|c2|r0|user-adaptive": {
+      "dollars": 0.0030269999999999997,
+      "calls": 6,
+      "prompt": 3918,
+      "completion": 534
+    },
+    "gpt-6-luna|payments|F|c2|r0|user-v2": {
+      "dollars": 0.022872,
+      "calls": 22,
+      "prompt": 21044,
+      "completion": 6175
+    },
+    "gpt-6-luna|coding|A|c2|r0|user-adaptive": {
+      "dollars": 0.00269,
+      "calls": 6,
+      "prompt": 3620,
+      "completion": 440
+    },
+    "gpt-6-luna|payments|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.016382000000000004,
+      "calls": 17,
+      "prompt": 18384,
+      "completion": 3595
+    },
+    "gpt-6-luna|coding|A|c2|r0|user-v2": {
+      "dollars": 0.0023300000000000005,
+      "calls": 5,
+      "prompt": 2980,
+      "completion": 420
+    },
+    "gpt-6-luna|coding|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.020639,
+      "calls": 22,
+      "prompt": 28958,
+      "completion": 3080
+    },
+    "gpt-6-luna|coding|B|c2|r0|user-adaptive": {
+      "dollars": 0.00752,
+      "calls": 11,
+      "prompt": 9052,
+      "completion": 1497
+    },
+    "gpt-6-luna|coding|B|c2|r0|user-v2": {
+      "dollars": 0.028963,
+      "calls": 27,
+      "prompt": 28330,
+      "completion": 7399
+    },
+    "gpt-6-luna|coding|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.020057500000000002,
+      "calls": 24,
+      "prompt": 30175,
+      "completion": 2485
+    },
+    "gpt-6-luna|coding|C|c2|r0|user-adaptive": {
+      "dollars": 0.015198999999999999,
+      "calls": 21,
+      "prompt": 20354,
+      "completion": 2511
+    },
+    "gpt-6-luna|coding|C|c2|r0|user-v2": {
+      "dollars": 0.023933500000000003,
+      "calls": 25,
+      "prompt": 26167,
+      "completion": 5425
+    },
+    "gpt-6-luna|coding|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.018962999999999997,
+      "calls": 19,
+      "prompt": 24070,
+      "completion": 3464
+    },
+    "gpt-6-luna|coding|S|c2|r0|user-adaptive": {
+      "dollars": 0.0039455,
+      "calls": 8,
+      "prompt": 5211,
+      "completion": 670
+    },
+    "gpt-6-luna|coding|S|c2|r0|user-v2": {
+      "dollars": 0.0042685,
+      "calls": 7,
+      "prompt": 4705,
+      "completion": 958
+    },
+    "gpt-6-luna|coding|F|c2|r0|user-adaptive": {
+      "dollars": 0.001871,
+      "calls": 5,
+      "prompt": 2742,
+      "completion": 250
+    },
+    "gpt-6-luna|coding|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.009876,
+      "calls": 12,
+      "prompt": 12684,
+      "completion": 1767
+    },
+    "gpt-6-luna|coding|F|c2|r0|user-v2": {
+      "dollars": 0.020627500000000003,
+      "calls": 22,
+      "prompt": 19971,
+      "completion": 5321
+    },
+    "gpt-6-luna|coding|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0053939999999999995,
+      "calls": 7,
+      "prompt": 5308,
+      "completion": 1370
+    },
+    "deepseek-v4-flash|mail|A|c2|r0|user-adaptive": {
+      "dollars": 0.0199545,
+      "calls": 24,
+      "prompt": 36311,
+      "completion": 4379
+    },
+    "deepseek-v4-flash|mail|A|c2|r0|user-v2": {
+      "dollars": 0.028983299999999997,
+      "calls": 24,
+      "prompt": 33927,
+      "completion": 7493
+    },
+    "deepseek-v4-flash|mail|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.028394099999999995,
+      "calls": 32,
+      "prompt": 67367,
+      "completion": 4415
+    },
+    "deepseek-v4-flash|mail|B|c2|r0|user-adaptive": {
+      "dollars": 0.0144399,
+      "calls": 19,
+      "prompt": 27861,
+      "completion": 3054
+    },
+    "deepseek-v4-flash|mail|B|c2|r0|user-v2": {
+      "dollars": 0.0019164,
+      "calls": 4,
+      "prompt": 3560,
+      "completion": 469
+    },
+    "deepseek-v4-flash|mail|C|c2|r0|user-adaptive": {
+      "dollars": 0.020263600000000003,
+      "calls": 26,
+      "prompt": 41446,
+      "completion": 3883
+    },
+    "deepseek-v4-flash|mail|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0049049,
+      "calls": 7,
+      "prompt": 8785,
+      "completion": 1506
+    },
+    "deepseek-v4-flash|mail|C|c2|r0|user-v2": {
+      "dollars": 0.023802299999999995,
+      "calls": 18,
+      "prompt": 29519,
+      "completion": 6735
+    },
+    "deepseek-v4-flash|mail|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.009837499999999999,
+      "calls": 11,
+      "prompt": 15691,
+      "completion": 2506
+    },
+    "deepseek-v4-flash|mail|S|c2|r0|user-adaptive": {
+      "dollars": 0.007243499999999999,
+      "calls": 11,
+      "prompt": 13601,
+      "completion": 1853
+    },
+    "deepseek-v4-flash|mail|S|c2|r0|user-v2": {
+      "dollars": 0.025472300000000003,
+      "calls": 24,
+      "prompt": 37949,
+      "completion": 5783
+    },
+    "deepseek-v4-flash|mail|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0049199,
+      "calls": 7,
+      "prompt": 9359,
+      "completion": 1351
+    },
+    "deepseek-v4-flash|mail|F|c2|r0|user-adaptive": {
+      "dollars": 0.0007245,
+      "calls": 1,
+      "prompt": 445,
+      "completion": 251
+    },
+    "deepseek-v4-flash|mail|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.019345199999999996,
+      "calls": 21,
+      "prompt": 40820,
+      "completion": 3784
+    },
+    "deepseek-v4-flash|payments|A|c2|r0|user-adaptive": {
+      "dollars": 0.014485399999999997,
+      "calls": 18,
+      "prompt": 34334,
+      "completion": 2358
+    },
+    "deepseek-v4-flash|mail|F|c2|r0|user-v2": {
+      "dollars": 0.0291249,
+      "calls": 25,
+      "prompt": 34737,
+      "completion": 8075
+    },
+    "deepseek-v4-flash|payments|A|c2|r0|user-v2": {
+      "dollars": 0.0179296,
+      "calls": 16,
+      "prompt": 30244,
+      "completion": 4503
+    },
+    "deepseek-v4-flash|payments|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0034580999999999995,
+      "calls": 5,
+      "prompt": 6309,
+      "completion": 884
+    },
+    "deepseek-v4-flash|payments|B|c2|r0|user-adaptive": {
+      "dollars": 0.012494100000000001,
+      "calls": 17,
+      "prompt": 26509,
+      "completion": 2257
+    },
+    "deepseek-v4-flash|payments|B|c2|r0|user-v2": {
+      "dollars": 0.0244535,
+      "calls": 25,
+      "prompt": 40229,
+      "completion": 5698
+    },
+    "deepseek-v4-flash|payments|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0031044999999999996,
+      "calls": 4,
+      "prompt": 5121,
+      "completion": 937
+    },
+    "deepseek-v4-flash|payments|C|c2|r0|user-adaptive": {
+      "dollars": 0.019415199999999997,
+      "calls": 21,
+      "prompt": 40136,
+      "completion": 3721
+    },
+    "deepseek-v4-flash|payments|C|c2|r0|user-v2": {
+      "dollars": 0.0229147,
+      "calls": 21,
+      "prompt": 34569,
+      "completion": 5570
+    },
+    "deepseek-v4-flash|payments|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.012848300000000002,
+      "calls": 14,
+      "prompt": 21343,
+      "completion": 2902
+    },
+    "deepseek-v4-flash|payments|S|c2|r0|user-adaptive": {
+      "dollars": 0.010113,
+      "calls": 12,
+      "prompt": 14572,
+      "completion": 2612
+    },
+    "deepseek-v4-flash|payments|S|c2|r0|user-v2": {
+      "dollars": 0.021260699999999997,
+      "calls": 21,
+      "prompt": 28903,
+      "completion": 5281
+    },
+    "deepseek-v4-flash|payments|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0457833,
+      "calls": 36,
+      "prompt": 119933,
+      "completion": 5084
+    },
+    "deepseek-v4-flash|payments|F|c2|r0|user-adaptive": {
+      "dollars": 0.0080201,
+      "calls": 11,
+      "prompt": 16045,
+      "completion": 1725
+    },
+    "deepseek-v4-flash|payments|F|c2|r0|user-v2": {
+      "dollars": 0.0188301,
+      "calls": 17,
+      "prompt": 28985,
+      "completion": 4461
+    },
+    "deepseek-v4-flash|payments|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.006557800000000001,
+      "calls": 9,
+      "prompt": 12434,
+      "completion": 1558
+    },
+    "deepseek-v4-flash|coding|A|c2|r0|user-adaptive": {
+      "dollars": 0.0077455,
+      "calls": 12,
+      "prompt": 16705,
+      "completion": 1645
+    },
+    "deepseek-v4-flash|coding|A|c2|r0|user-v2": {
+      "dollars": 0.004579799999999999,
+      "calls": 7,
+      "prompt": 8002,
+      "completion": 1258
+    },
+    "deepseek-v4-flash|coding|A|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0036711,
+      "calls": 5,
+      "prompt": 6111,
+      "completion": 1139
+    },
+    "deepseek-v4-flash|coding|B|c2|r0|user-adaptive": {
+      "dollars": 0.024917699999999997,
+      "calls": 27,
+      "prompt": 50477,
+      "completion": 4840
+    },
+    "deepseek-v4-flash|coding|B|c2|r0|user-v2": {
+      "dollars": 0.0171999,
+      "calls": 18,
+      "prompt": 26485,
+      "completion": 4131
+    },
+    "deepseek-v4-flash|coding|B|c2|r0|hybrid-adaptive": {
+      "dollars": 0.002834,
+      "calls": 5,
+      "prompt": 5250,
+      "completion": 710
+    },
+    "deepseek-v4-flash|coding|C|c2|r0|user-adaptive": {
+      "dollars": 0.0198866,
+      "calls": 22,
+      "prompt": 38868,
+      "completion": 4098
+    },
+    "deepseek-v4-flash|coding|C|c2|r0|user-v2": {
+      "dollars": 0.027922399999999997,
+      "calls": 23,
+      "prompt": 35906,
+      "completion": 7014
+    },
+    "deepseek-v4-flash|coding|C|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0056452,
+      "calls": 8,
+      "prompt": 10422,
+      "completion": 1389
+    },
+    "deepseek-v4-flash|coding|S|c2|r0|user-adaptive": {
+      "dollars": 0.0044691999999999996,
+      "calls": 7,
+      "prompt": 9794,
+      "completion": 1043
+    },
+    "deepseek-v4-flash|coding|S|c2|r0|user-v2": {
+      "dollars": 0.015367200000000001,
+      "calls": 15,
+      "prompt": 19892,
+      "completion": 4053
+    },
+    "deepseek-v4-flash|coding|S|c2|r0|hybrid-adaptive": {
+      "dollars": 0.0037527,
+      "calls": 4,
+      "prompt": 4839,
+      "completion": 1479
+    },
+    "deepseek-v4-flash|coding|F|c2|r0|user-adaptive": {
+      "dollars": 0.03673149999999999,
+      "calls": 35,
+      "prompt": 70847,
+      "completion": 7822
+    },
+    "deepseek-v4-flash|coding|F|c2|r0|user-v2": {
+      "dollars": 0.003139,
+      "calls": 5,
+      "prompt": 6278,
+      "completion": 835
+    },
+    "deepseek-v4-flash|coding|F|c2|r0|hybrid-adaptive": {
+      "dollars": 0.015094699999999999,
+      "calls": 16,
+      "prompt": 26245,
+      "completion": 3387
+    }
+  }
+}

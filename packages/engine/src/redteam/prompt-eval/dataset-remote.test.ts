@@ -4,9 +4,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatasetError } from "../history/dataset.js";
-import { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
+import { fetchRemoteDataset, huggingFaceAuth, huggingFaceToken, huggingFaceUrl, isHuggingFaceHost, isPrivateAddress, maskHuggingFaceToken, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
 import { expandDatasets, fetchRemoteDatasets } from "./datasets.js";
 import type { EvalsConfig } from "./schema.js";
 
@@ -24,7 +25,13 @@ const handlers: Record<string, (req: IncomingMessage, res: ServerResponse) => vo
   "/html.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<html></html>"); },
   "/big.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/csv" }); res.end("q\n" + "x".repeat(1_100_000)); },
   "/404.csv": (_q, res) => { res.writeHead(404); res.end("no"); },
+  "/big.jsonl.gz": (_q, res) => { res.writeHead(200, { "content-type": "application/gzip" }); res.end(BIG_GZ); },
+  "/bomb.jsonl.gz": (_q, res) => { res.writeHead(200, { "content-type": "application/gzip" }); res.end(BOMB_GZ); },
+  "/notes.mkd": (_q, res) => { res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }); res.end("# A\nline one\nline two\n"); },
 };
+const BIG_JSONL = `${'{"q":"x"}\n'.repeat(150_000)}`;
+const BIG_GZ = gzipSync(BIG_JSONL);
+const BOMB_GZ = gzipSync(Buffer.alloc(3_000_000, 0x61));
 beforeAll(async () => {
   server = createServer((req, res) => { hits.push({ path: req.url ?? "", ...(req.headers["if-none-match"] ? { inm: String(req.headers["if-none-match"]) } : {}) }); (handlers[req.url ?? ""] ?? ((_q, r) => { r.writeHead(404); r.end(); }))(req, res); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -151,6 +158,33 @@ describe("against a local fake server", () => {
       await expect(fetchRemoteDataset(`${base}/to-creds.csv`, local({ cacheDir: dir }))).rejects.toThrow(/credentials/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it("pinnedFile: a higher cap only with a pin, gzip inflated after the pin, Markdown as txt, a streamed cache that keeps only a match", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds5-"));
+    const pinned = { maxBytes: 2_000_000 };
+    try {
+      await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir, pinnedFile: pinned }))).rejects.toThrow(/needs its sha256/);
+      // Not pinned: .gz and .mkd are not dataset files for the config path.
+      await expect(fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: dir }))).rejects.toThrow(/must end in/);
+      const big = await fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir, pinnedFile: pinned, sha256: sha(`q\n${"x".repeat(1_100_000)}`) }));
+      expect(big.text.length).toBe(1_100_002);
+      const gz = await fetchRemoteDataset(`${base}/big.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BIG_GZ).digest("hex") }));
+      expect(gz).toMatchObject({ ext: "jsonl" }); expect(gz.text).toBe(BIG_JSONL);
+      await expect(fetchRemoteDataset(`${base}/bomb.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BOMB_GZ).digest("hex") }))).rejects.toThrow(/inflated file is larger than 2000000/);
+      const md = await fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: dir, pinnedFile: pinned, sha256: sha("# A\nline one\nline two\n") }));
+      expect(md.ext).toBe("txt");
+      const files = readdirSync(dir).length;
+      await expect(fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: mkdtempSync(join(tmpdir(), "rt-ds6-")), pinnedFile: pinned, sha256: "0".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      const other = mkdtempSync(join(tmpdir(), "rt-ds7-"));
+      await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: other, pinnedFile: pinned, sha256: "0".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      expect(readdirSync(other)).toEqual([]);
+      expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([]);
+      expect(readdirSync(dir)).toHaveLength(files);
+      // Cached and pinned: no request.
+      const before = hits.length;
+      await fetchRemoteDataset(`${base}/big.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BIG_GZ).digest("hex") }));
+      expect(hits.length).toBe(before);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
   it("end to end: fetchRemoteDatasets then expandDatasets with the pin from the config", async () => {
     const url = `${base}/d.csv`;
     const evals: EvalsConfig = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "a", vars: {}, assert: [], dataset: url }], thresholds: { minPass: 1 }, datasets: { allowRemote: true, expectedColumns: ["expected"], assert: [{ type: "contains", value: "{{expected}}" }], sha256: { [url]: sha(CSV) } } };
@@ -159,5 +193,36 @@ describe("against a local fake server", () => {
     expect(out.evals.cases).toHaveLength(1);
     expect(out.evals.cases[0]!.assert).toEqual([{ type: "contains", value: "hello" }]);
     expect(out.notes.join("\n")).toMatch(/third-party input, sha256 verified/);
+  });
+});
+
+describe("Hugging Face token", () => {
+  const token = "hf_TestTokenValue1234567890";
+  it("is read from HF_TOKEN, then HUGGING_FACE_HUB_TOKEN, and only sent over https to Hugging Face hosts", () => {
+    expect(huggingFaceToken({ HF_TOKEN: ` ${token} ` })).toBe(token);
+    expect(huggingFaceToken({ HUGGING_FACE_HUB_TOKEN: token })).toBe(token);
+    expect(huggingFaceToken({ HF_TOKEN: "has space in it" })).toBeUndefined();
+    for (const host of ["huggingface.co", "cdn-lfs.huggingface.co", "hf.co", "cas-bridge.xethub.hf.co"]) expect(isHuggingFaceHost(host), host).toBe(true);
+    for (const host of ["huggingface.co.evil.com", "evilhuggingface.co", "hf.com", "raw.githubusercontent.com"]) expect(isHuggingFaceHost(host), host).toBe(false);
+    expect(huggingFaceAuth(new URL("https://huggingface.co/x"), token)).toEqual({ authorization: `Bearer ${token}` });
+    expect(huggingFaceAuth(new URL("http://huggingface.co/x"), token)).toEqual({});
+    expect(huggingFaceAuth(new URL("https://example.com/x"), token)).toEqual({});
+    expect(huggingFaceAuth(new URL("https://huggingface.co/x"), undefined)).toEqual({});
+    expect(maskHuggingFaceToken(`a ${token} b hf_abcdefghijkl`, token)).toBe("a hf_*** b hf_***");
+  });
+  it("goes with an hf:// dataset, not past a redirect to another host, and a 401 names the fix", async () => {
+    const seen: (string | undefined)[] = [];
+    const fetch: RemoteFetch = async (url, init) => {
+      seen.push(init.headers["authorization"]);
+      if (url.startsWith("https://huggingface.co/")) return { status: 302, headers: { get: (n: string) => (n === "location" ? "https://raw.githubusercontent.com/o/r/c/d.csv" : null) }, body: null };
+      return { status: 200, headers: { get: (n: string) => (n === "content-type" ? "text/csv" : null) }, body: new Blob([CSV]).stream() };
+    };
+    const options = { allowRemote: true, cacheDir: mkdtempSync(join(tmpdir(), "rt-hf-")), resolveHost: async () => ["93.184.216.34"], env: { HF_TOKEN: token } };
+    await fetchRemoteDataset("hf://datasets/org/set@abc/d.csv", { ...options, fetch });
+    expect(seen).toEqual([`Bearer ${token}`, undefined]);
+    const denied: RemoteFetch = async () => ({ status: 403, headers: { get: () => null }, body: null });
+    const error = await fetchRemoteDataset("hf://datasets/org/set@abc/e.csv", { ...options, fetch: denied }).catch((e: Error) => String(e));
+    expect(error).toMatch(/HTTP 403: .*accept the dataset terms on huggingface\.co and set HF_TOKEN/);
+    expect(error).not.toContain(token);
   });
 });

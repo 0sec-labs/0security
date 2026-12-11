@@ -7,7 +7,7 @@ import { bedrockRegion, hasBedrockCredentialSignals, createNativeApiRuntime, isA
   TOOL_DEFINITIONS, getToolsForRole,
   listProjectReviewChecks, updateProjectReviewChecks,
   recommendModels, untrustedGitConfig, type NativeRuntime, type RuntimeConfig, type ReviewCheckMutation } from "@0/engine";
-import { VERSION, modelProvider, type ConsoleRuntimeSelection, type ConsoleRuntimeSnapshot } from "@0/engine/shared";
+import { VERSION, ensurePricingCatalogue, modelProvider, type ConsoleRuntimeSelection, type ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import {
   credentialEnvPatch, loadCredentials, accountEnvPatch, loadAccountStore, saveAccountStore,
   addAccount, removeAccount, logoutProvider, setActiveAccount, listAccounts,
@@ -568,6 +568,7 @@ export class WebOperatorServices {
         .catch(() => null).finally(() => { this.#catalogRefresh = undefined; });
     }
     const discovered = await this.#discoverModelsCached(env, ids, fresh);
+    await ensurePricingCatalogue();
     const metadata = new Map(buildFullModelCatalog().map(model => [`${model.provider}/${model.id}`, model]));
     const disabledByProvider = new Map<string, Set<string>>();
     const accountStore = loadAccountStore();
@@ -625,7 +626,7 @@ export class WebOperatorServices {
    * model ID and endpoint end to end, and says plainly when AWS could not be reached. No credential value is returned.
    */
   async #testBedrock() {
-    const env: Record<string, string> = { ...webRuntimeEnv(), AWS_MAX_ATTEMPTS: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" };
+    const env: Record<string, string> = { ...webRuntimeEnv(), AWS_MAX_ATTEMPTS: "1", ZERO_LLM_FALLBACK: "" };
     const region = bedrockRegion(env) ?? "us-east-1";
     const sources = bedrockCredentialSources(env);
     const base = { region, credentialSources: sources, endpoint: env.BEDROCK_BASE_URL ? new URL(env.BEDROCK_BASE_URL).origin : `https://bedrock-runtime.${region}.amazonaws.com` };

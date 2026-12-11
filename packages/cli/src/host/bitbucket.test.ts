@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyTestLicense, makeTestLicense } from "../web/__fixtures__/test-license.js";
@@ -206,11 +206,11 @@ describe("bitbucket-native is re-checked before every write of a fix pull reques
     expect(calls).toEqual(["GET"]);
     reason = "bitbucket-native: license expired on 2027-12-01";
     await expect(host.pushBranch("fix/x")).rejects.toThrow("expired on 2027-12-01");
-    await expect(host.createPullRequest({ base: "main", head: "fix/x", title: "t", bodyFile: "/dev/null", draft: true })).rejects.toThrow("expired on 2027-12-01");
-    await expect(host.updatePullRequestBody(1, "/dev/null")).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.createPullRequest({ base: "main", head: "fix/x", title: "t", bodyFile: devNull, draft: true })).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.updatePullRequestBody(1, devNull)).rejects.toThrow("expired on 2027-12-01");
     expect(calls).toEqual(["GET"]);
     reason = null;
-    await host.updatePullRequestBody(1, "/dev/null").catch(() => undefined);
+    await host.updatePullRequestBody(1, devNull).catch(() => undefined);
     expect(calls.length).toBeGreaterThan(1);
   });
 });

@@ -294,7 +294,7 @@ describe("Lima worker tunnel configuration and isolation", () => {
 
     expect(readFileSync(configPath, "utf8")).toBe(sshConfigContent);
     const stats = statSync(configPath);
-    expect(stats.mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(stats.mode & 0o777).toBe(0o600);
   });
 
   it("supports multiple concurrent tunnels using the same VM without file collision", () => {

@@ -50,7 +50,7 @@ afterEach(() => {
 
 describe("credentialsFilePath", () => {
   it("places the file inside the shared 0 state directory", () => {
-    expect(credentialsFilePath("/home/someone")).toBe("/home/someone/.0/credentials.json");
+    expect(credentialsFilePath("/home/someone")).toBe(join("/home/someone", ".0", "credentials.json"));
   });
 
   it("defaults the home directory when none is given", () => {
@@ -156,8 +156,8 @@ describe("saveCredentials / loadCredentials", () => {
     expect(saveCredentials({ anthropic: "sk-ant-secret" }, home)).toBe(true);
 
     const path = credentialsFilePath(home);
-    expect(permissionsOf(path)).toBe(0o600);
-    expect(permissionsOf(join(home, ".0"))).toBe(0o700);
+    if (process.platform !== "win32") expect(permissionsOf(path)).toBe(0o600);
+    if (process.platform !== "win32") expect(permissionsOf(join(home, ".0"))).toBe(0o700);
   });
 
   it("tightens a pre-existing world-readable file instead of leaving it alone", () => {
@@ -171,11 +171,11 @@ describe("saveCredentials / loadCredentials", () => {
     chmodSync(dir, 0o755);
     writeFileSync(path, '{"anthropic":"sk-ant-old"}\n', "utf8");
     chmodSync(path, 0o644);
-    expect(permissionsOf(path)).toBe(0o644);
+    if (process.platform !== "win32") expect(permissionsOf(path)).toBe(0o644);
 
     expect(saveCredentials({ anthropic: "sk-ant-new" }, home)).toBe(true);
-    expect(permissionsOf(path)).toBe(0o600);
-    expect(permissionsOf(dir)).toBe(0o700);
+    if (process.platform !== "win32") expect(permissionsOf(path)).toBe(0o600);
+    if (process.platform !== "win32") expect(permissionsOf(dir)).toBe(0o700);
     expect(loadCredentials(home)).toEqual({ anthropic: "sk-ant-new" });
   });
 
@@ -513,8 +513,8 @@ describe("loadAccountStore / saveAccountStore", () => {
 
     const store = addAccount(empty(), "chatgpt-codex", OAUTH).store;
     expect(saveAccountStore(store, home)).toBe(true);
-    expect(permissionsOf(path)).toBe(0o600);
-    expect(permissionsOf(dir)).toBe(0o700);
+    if (process.platform !== "win32") expect(permissionsOf(path)).toBe(0o600);
+    if (process.platform !== "win32") expect(permissionsOf(dir)).toBe(0o700);
   });
 
   it("returns false instead of throwing when the path is unwritable", () => {

@@ -239,6 +239,13 @@ test("the GitLab template and the Action check for `findings push` before callin
   assert.match(action, /skipping the push/);
 });
 
+test("the GitLab template keeps the thread token out of the scan and posts threads only for same-project merge requests", () => {
+  const gitlab = read("deploy/ci/" + "git" + "lab-ci.yml");
+  assert.match(gitlab, /env -u ZERO_GITLAB_TOKEN [^\n]*0-ci-scan\.sh/);
+  assert.match(gitlab, /CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-\}" = "\$CI_PROJECT_ID"[^\n]*review-comments --help[^\n]*grep -q -- '--gitlab'[^\n]*skipping the threads[^\n]*review-comments scan\.json --gitlab/);
+  assert.ok(gitlab.indexOf("review-comments scan.json --gitlab") < gitlab.indexOf('exit "$code"'), "threads are posted before the job exits with the scan's code");
+});
+
 test("both scripts are valid POSIX shell", () => {
   for (const script of [scan, publish]) assert.equal(spawnSync("sh", ["-n", script]).status, 0, script);
 });

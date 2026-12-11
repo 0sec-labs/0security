@@ -22,6 +22,15 @@ describe("roles", () => {
     expect(() => resolveRoles({ ok: { permissions: [], scope: { teams: [] } } })).toThrow("unknown scope field");
   });
 
+  it("gives custom roles written before managed prompts the prompt permissions their older ones already allowed", () => {
+    const roles = resolveRoles({ reader: { permissions: ["workspace.read"] }, worker: { permissions: ["workspace.read", "threads.run"] }, audit: { permissions: ["audit.read"] } });
+    expect(roles.get("reader")!.permissions).toEqual(["workspace.read", "prompts.read"]);
+    expect(roles.get("worker")!.permissions).toEqual(["workspace.read", "threads.run", "prompts.read", "prompts.write"]);
+    expect(roles.get("audit")!.permissions).toEqual(["audit.read"]);
+    expect(BUILT_IN_ROLES.viewer!.permissions).toContain("prompts.read");
+    expect(BUILT_IN_ROLES.editor!.permissions).toContain("prompts.write");
+    expect(BUILT_IN_ROLES.auditor!.permissions).not.toContain("prompts.read");
+  });
   it("maps any permission set to the nearest free role without raising it", () => {
     expect(nearestBuiltInRole(BUILT_IN_ROLES.owner!.permissions)).toBe("owner");
     expect(nearestBuiltInRole(BUILT_IN_ROLES.editor!.permissions)).toBe("editor");

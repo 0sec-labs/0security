@@ -54,8 +54,10 @@ export const ALLOWED_EXCEPTIONS = [
 export const RUNTIME_CONSTRUCTION_ALLOWED = [
   "packages/engine/src/runtime/api-runtime.ts",
   "packages/engine/src/runtime/pi/runtime.ts",
+  "packages/engine/src/runtime/roder/runtime.ts",
 ];
-const DIRECT_RUNTIME_RE = /\bnew\s+PiAiRuntime\s*\(|\bPiAiRuntime\.fromPrivateWorkerBinding\s*\(/;
+const DIRECT_RUNTIME_RE =
+  /\bnew\s+(?:PiAiRuntime|RoderRuntime)\s*\(|\b(?:PiAiRuntime|RoderRuntime)\.fromPrivateWorkerBinding\s*\(/;
 const isTestFile = (rel) => /\.test\.[cm]?[jt]sx?$/.test(rel) || /(^|\/)test\//.test(rel) || /(^|\/)__tests__\//.test(rel);
 
 /** File-size ratchet: a non-test, non-generated source file over MAX_FILE_LINES must be in the baseline and may grow by at most FILE_GROWTH. */

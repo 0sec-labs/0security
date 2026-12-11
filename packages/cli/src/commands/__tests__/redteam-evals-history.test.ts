@@ -5,7 +5,9 @@ import { createMockJudge } from "@0/engine";
 import { afterAll, describe, expect, it } from "vitest";
 import { runHistoryCompare, runHistoryList } from "../redteam-history.js";
 import { runRedteamEvals } from "../redteam-evals.js";
-import { startServeServer } from "../redteam-serve-server.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { handleRedteamRequest } from "../../web/redteam-routes.js";
 import type { RunDeps } from "../redteam-run.js";
 
 const roots: string[] = [];
@@ -63,20 +65,22 @@ describe("eval runs in the run history", () => {
     // The other direction is a fix, not a regression, and --fail-on-new stays quiet.
     expect(runHistoryCompare(newer.id, older.id, { config, format: "json", failOnNew: true }, { ...deps, out: () => {} })).toBe(0);
 
-    const handle = await startServeServer({ config });
+    // The console's Red team routes, with the project folder the config lives in.
+    const server = createServer((req, res) => { void handleRedteamRequest(req, res, new URL(req.url ?? "/", "http://127.0.0.1"), { root }); });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     try {
-      const base = handle.url.split("#")[0]!.replace(/\/$/, "");
-      const get = (path: string) => fetch(`${base}${path}`, { headers: { "x-serve-token": handle.token } });
-      const served = await (await get("/api/compare?a=" + older.id + "&b=" + newer.id)).json() as { regressions: unknown[] };
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/redteam`;
+      const get = (path: string) => fetch(`${base}${path}`);
+      const served = await (await get("/compare?a=" + older.id + "&b=" + newer.id)).json() as { regressions: unknown[] };
       expect(served.regressions).toHaveLength(1);
-      const junit = await get(`/api/runs/${newer.id}/export?format=junit`);
+      const junit = await get(`/runs/${newer.id}/export?format=junit`);
       expect(junit.status).toBe(200);
       expect(junit.headers.get("content-type")).toContain("application/xml");
       const xml = await junit.text();
       expect(xml).toContain('failures="1"');
       expect(xml).toContain('name="terse / refund"');
-      expect((await (await get(`/api/runs/${older.id}/export?format=csv`)).text()).split("\r\n")[1]).toContain("bot,bot,terse,terse / refund,pass");
-      expect((await get(`/api/runs/${newer.id}/export?format=sarif`)).status).toBe(400);
-    } finally { await handle.close(); }
+      expect((await (await get(`/runs/${older.id}/export?format=csv`)).text()).split("\r\n")[1]).toContain("bot,bot,terse,terse / refund,pass");
+      expect((await get(`/runs/${newer.id}/export?format=sarif`)).status).toBe(400);
+    } finally { await new Promise<void>(done => { server.close(() => done()); server.closeAllConnections(); }); }
   });
 });

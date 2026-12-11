@@ -106,7 +106,7 @@ describe("every API route has a permission rule", () => {
   });
 
   it("has no rule that names a permission outside the list", () => {
-    const known = new Set(["session", "workspace.read", "findings.read", "findings.triage", "threads.run", "settings.write", "audit.read", "users.manage"]);
+    const known = new Set(["session", "workspace.read", "findings.read", "findings.triage", "threads.run", "settings.write", "audit.read", "users.manage", "prompts.read", "prompts.write"]);
     for (const rule of ROUTE_RULES) expect(known.has(rule.permission)).toBe(true);
   });
 });

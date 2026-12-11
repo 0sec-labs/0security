@@ -104,8 +104,9 @@ describe("thread with a verifier skill", () => {
   });
 });
 
+// Windows runners ship Docker in Windows-container mode, so the Linux image this test needs cannot run there.
 const hasDocker = spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0;
-describe.skipIf(!hasDocker)("thread with a verifier skill (real zizmor and actionlint)", () => {
+describe.skipIf(!hasDocker || process.platform === "win32")("thread with a verifier skill (real zizmor and actionlint)", () => {
   it("verifies a pinned fixture in a real container", async () => {
     const repo = fixtureRepo();
     const { outcome } = await run(repo, fakeModel(repo, "Pinned the action; fixed.", true), new OciRunner(), 540_000);

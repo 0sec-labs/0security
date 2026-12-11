@@ -103,6 +103,10 @@ export function sanitizedEnv(
  */
 const CHILD_ENV_ALLOWLIST = [
   "PATH",
+  // Windows needs these for any child to start (non-secret; absent on POSIX).
+  "SYSTEMROOT",
+  "COMSPEC",
+  "PATHEXT",
   "HOME",
   "SHELL",
   "USER",
@@ -174,5 +178,25 @@ export function allowlistedChildEnv(
   }
   // Always last, so neither the operator allow-list nor extras can drop or override it.
   out[AGENT_SESSION_ENV] = "1";
+  return out;
+}
+
+/** Environment variable names the engine reads as "use this provider / model" (see providers/provider-detect.ts and pi/route.ts). */
+export const PIN_PROVIDER_ENV = "ZERO_SELECTED_PROVIDER";
+export const PIN_MODEL_ENV = "ZERO_MODEL";
+
+/**
+ * The variables that keep a `0` command run from a thread's shell on that thread's connection. The shell's environment is
+ * allowlisted, so without them a nested `0 scan` finds no provider choice, auto-detects from the stored credentials (a
+ * ChatGPT sign-in outranks an API key) and starts threads on another provider and the default model. With them it uses the
+ * same provider and model, or fails with "no configured credentials" when it cannot reach that provider; it never switches.
+ * Nothing secret is exported: both values are public names.
+ */
+export function modelPinEnv(pin: { provider?: string | undefined; model?: string | undefined } | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const provider = pin?.provider?.trim();
+  const model = pin?.model?.trim();
+  if (provider && provider !== "pi-ai") out[PIN_PROVIDER_ENV] = provider;
+  if (model && model !== "unknown" && out[PIN_PROVIDER_ENV]) out[PIN_MODEL_ENV] = model;
   return out;
 }

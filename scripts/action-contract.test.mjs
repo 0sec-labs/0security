@@ -31,6 +31,16 @@ test("new inputs exist with safe defaults", () => {
   for (const [name, def] of Object.entries(defaults)) assert.equal(action.inputs[name]?.default, def, `default of ${name}`);
 });
 
+test("review comments are opt-in, capped and only for same-repository pull_request events", () => {
+  assert.equal(action.inputs["review-comments"].default, "false");
+  assert.equal(action.inputs["review-comments-max"].default, "20");
+  const step = action.runs.steps.find(s => s.name === "Review comments");
+  assert.match(step.if, /inputs\.review-comments == 'true'/);
+  assert.match(step.run, /GITHUB_EVENT_NAME:-}" != pull_request/);
+  assert.match(step.run, /"\$HEAD_REPO" != "\$GITHUB_REPOSITORY"/);
+  assert.match(step.run, /--max "\$MAX"/);
+});
+
 test("no run block interpolates an expression", () => {
   for (const step of action.runs.steps) {
     if (step.run === undefined) continue;
@@ -580,4 +590,30 @@ test("scan emits no sarif output when the report is missing or empty", () => {
   assert.equal(r.outputs.sarif, undefined);
   r = fixture().run("scan");
   assert.ok(r.outputs.sarif);
+});
+
+test("redteam-isolation sandbox runs without the unsafe flag, passes the allowlist, and refuses contradictions", () => {
+  const sb = { REDTEAM_AGENT: "node agent.js", GITHUB_EVENT_NAME: "push", REDTEAM_ISOLATION: "sandbox", REDTEAM_ALLOW_HOST: "api.openai.com,10.0.0.5:8443" };
+  const f = fixture();
+  const r = f.run("redteam", sb);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [argv] = calls(r.argv);
+  assert.ok(!argv.includes("--unsafe-no-isolation"));
+  const i = argv.indexOf("--isolation");
+  assert.deepEqual(argv.slice(i, i + 2), ["--isolation", "sandbox"]);
+  assert.deepEqual(argv.filter((_, k) => argv[k - 1] === "--allow-host"), ["api.openai.com", "10.0.0.5:8443"]);
+  assert.match(r.summary, /Isolation: sandbox \(bubblewrap\)/);
+  assert.equal(fixture().run("redteam", { ...sb, REDTEAM_UNSAFE: "true" }).status, 2);
+  assert.equal(fixture().run("redteam", { ...sb, REDTEAM_ISOLATION: "docker" }).status, 2);
+  assert.equal(fixture().run("redteam", { ...sb, REDTEAM_ALLOW_HOST: "a b" }).status, 2);
+  assert.equal(fixture().run("redteam", { ...rt, REDTEAM_ALLOW_HOST: "api.openai.com" }).status, 2);
+  assert.equal(fixture().run("redteam", { REDTEAM_AGENT: "node agent.js", GITHUB_EVENT_NAME: "push" }).status, 2);
+});
+
+test("an inconclusive red team run says so plainly in the job summary", () => {
+  const f = fixture();
+  const r = f.run("redteam", { ...rt, FAKE_EXIT: "2", REDTEAM_INCONCLUSIVE: "warn" });
+  assert.match(r.summary, /Inconclusive: nothing was proven either way.*never called the honeypot/);
+  const clear = fixture().run("redteam", { ...rt, FAKE_EXIT: "0" });
+  assert.doesNotMatch(clear.summary, /Inconclusive/);
 });

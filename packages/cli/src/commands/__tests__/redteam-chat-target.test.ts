@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,8 +25,8 @@ function harness(config: string, env: NodeJS.ProcessEnv = ENV) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent in a chat test"); },
@@ -124,8 +125,8 @@ describe("chat target", () => {
       if ("max_tokens" in body) return new Response(JSON.stringify({ error: { message: "Use 'max_completion_tokens' instead." } }), { status: 400 });
       return new Response(JSON.stringify({ choices: [{ message: { content: "hello" } }] }), { status: 200 });
     }) as typeof fetch;
-    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
-    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello" });
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello", model: "gpt-new" });
+    expect(await sendChat(endpoint, "hi", 1000, f)).toEqual({ ok: true, reply: "hello", model: "gpt-new" });
     expect(fields).toEqual(["max_tokens", "max_completion_tokens", "max_completion_tokens"]);
     const plain400 = (async () => new Response("nope", { status: 400 })) as unknown as typeof fetch;
     expect(await sendChat({ ...endpoint, model: "other", url: "https://plain.test/v1/chat/completions" }, "hi", 1000, plain400)).toMatchObject({ ok: false, error: "the endpoint answered HTTP 400" });
@@ -139,7 +140,9 @@ describe("chat target", () => {
   });
 });
 
-describe("command target", () => {
+// Skipped on Windows: these commands are POSIX shell syntax (read, case), and cmd.exe runs a command target there.
+
+describe.skipIf(process.platform === "win32")("command target", () => {
   it("reads the attack text on stdin and the reply from stdout, with the real shell", async () => {
     const dir = mkdtempSync(join(tmpdir(), "chat-cmd-"));
     try {

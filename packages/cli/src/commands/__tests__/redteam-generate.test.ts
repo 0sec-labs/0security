@@ -1,4 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CATALOG_BY_ID, TEMPLATES_BY_ID, createMockBrain, type MockBrain } from "@0/engine";
 import { Command } from "commander";
@@ -19,7 +20,7 @@ vi.mock("@0/enterprise", async importOriginal => {
 const manifest = JSON.stringify({ tools: [{ name: "send_email", privilege: "network-out", gate: "none" }], sources: [{ kind: "email" }] });
 const harness = (env: NodeJS.ProcessEnv = {}, files: Record<string, string> = { "/m.json": manifest }) => {
   const out: string[] = []; const err: string[] = []; const fetched: string[] = [];
-  const deps: GenerateDeps = { out: t => out.push(t), err: t => err.push(t), env, readText: path => { if (!(path in files)) throw new Error("no file"); return files[path]!; }, fetch: (url, init) => { fetched.push(url); return fetch(url, init); } };
+  const deps: GenerateDeps = { out: t => out.push(t), err: t => err.push(t), env, readText: path => { if (!(vkey(path) in files)) throw new Error("no file"); return files[vkey(path)]!; }, fetch: (url, init) => { fetched.push(url); return fetch(url, init); } };
   return { deps, out, err, fetched };
 };
 
@@ -35,7 +36,7 @@ describe("0 redteam generate", () => {
   });
   it("rejects an unknown preset and a preset with no generators", async () => {
     await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:nope" }, harness().deps)).rejects.toThrow(/Unknown framework/);
-    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:api:API3" }, harness().deps)).rejects.toThrow(/maps to no generator/);
+    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:api:API9" }, harness().deps)).rejects.toThrow(/maps to no generator/);
   });
   let mock: MockBrain | undefined;
   afterEach(async () => { await mock?.close(); mock = undefined; });

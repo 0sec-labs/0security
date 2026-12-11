@@ -50,6 +50,7 @@ Full list and defaults: `action.yml`.
 | `scanner` | `foxguard` | Pre-pass scanners, comma separated (`semgrep`, `opengrep`, `gitleaks`, `trivy`, `osv-scanner`, `checkov` must be installed on the runner). |
 | `allow-partial` | `false` | Pass the job when the scan stops early. |
 | `upload` | `true` | Upload to code scanning. |
+| `review-comments` | `false` | Also post one pull request review with a comment per new finding on a changed line ([LLM app security](#llm-app-security)). |
 
 Steering inputs (`rules`, `tiers`, `known-sarif`, `only-new`, `suppressions`, `context`, `scope`, `policy`): [Add your own rules](#add-your-own-rules). Findings server inputs: [Push findings](#push-findings-to-the-shared-findings-server).
 
@@ -131,6 +132,73 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 
 `mode: agent-config` checks the files AI coding tools read (rules, MCP configuration, settings) with no key and no network; SARIF goes up under the category name 0 agent-config. Run it before any step that uses an AI tool. Rules: [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
 
+## LLM app security
+
+For pull requests that touch LLM code: review with the LLM skills, report only what the pull request adds, and comment on the changed lines. It runs on your runner with your model key; nothing goes to 0security.
+
+```yaml
+name: LLM app security
+on:
+  pull_request:
+    paths: ["src/ai/**", "prompts/**", "**/*mcp*.json", "AGENTS.md", "CLAUDE.md", ".cursor/**", ".claude/**"] # your LLM code
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+jobs:
+  llm:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+      - id: changed
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          files=$(git diff --name-only "origin/$BASE"...HEAD)
+          if grep -qiE '(^|/)[^/]*mcp[^/]*\.(json|ya?ml|toml)$' <<<"$files"; then echo mcp=true >> "$GITHUB_OUTPUT"; fi
+          if grep -qiE '(^|/)(AGENTS\.md|CLAUDE\.md|\.cursor/|\.claude/)' <<<"$files"; then echo agents=true >> "$GITHUB_OUTPUT"; fi
+      - uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          skill: llm-app-review
+          known-sarif: base/.0/baseline.sarif
+          only-new: true
+          review-comments: true
+          fail-on: high
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - if: ${{ !cancelled() && steps.changed.outputs.mcp == 'true' }}
+        uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          skill: mcp-server-review
+          upload: false # code scanning keeps one analysis per tool: this one comments
+          review-comments: true
+          fail-on: high
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - if: ${{ !cancelled() && steps.changed.outputs.agents == 'true' }}
+        uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          mode: agent-config
+          review-comments: true
+          fail-on: high
+```
+
+- Baseline for `only-new`: [Gate on new findings only](#gate-on-new-findings-only).
+- `review-comments` needs `pull-requests: write` and posts only on same-repository `pull_request` events, never for forks or `pull_request_target`. At most `review-comments-max` (default 20) comments, most severe first; the rest stay in code scanning.
+- Each comment holds severity, title, rule and fix. Model text is untrusted: no `@mentions`, issue references, links, images or HTML, and it is cut to length.
+- A rerun replaces the bot's earlier review of the same skill or mode; the same findings post nothing. Locally: `0security findings review-comments scan.sarif --diff-base origin/main` prints the review ([command](/commands/#findings-review-comments)).
+- GitLab: merge request threads from the same command with `--gitlab` ([GitLab CI/CD](#gitlab-cicd)).
+
 ## Red team an agent
 
 `mode: redteam` starts your agent, gives it a honeypot tool server that returns an injected instruction, and checks whether it obeyed.
@@ -158,6 +226,8 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 ```
 
 Other inputs: `redteam-runs` (default `3`), `redteam-timeout` (`120` seconds), `redteam-payload` or `redteam-scenario`, `redteam-max-hit-rate` (default `0`), `redteam-inconclusive`.
+
+A runnable example with one agent that fails and one that passes is in [`examples/redteam-gate`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-gate). To compare agents with the same payload and judge, see [`bench/agent-injection`](https://github.com/0sec-labs/0security/tree/main/bench/agent-injection).
 
 SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`: obeyed more than allowed. `2`: inconclusive (fails by default). A pass shows only that this agent ignored this payload in these runs.
 
@@ -435,7 +505,7 @@ Azure often builds a merge commit Bitbucket does not know; the scan then records
 
 ### GitLab CI/CD
 
-GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact.
+GitLab has no Code Insights target: findings stay in the job log and the `scan.json` artifact. With a `ZERO_GITLAB_TOKEN`, each new finding on an added line also gets a merge request thread, like `review-comments` on GitHub.
 
 ```yaml
 # Scan each merge request with 0 and fail the job on a finding at or above ZEROCI_FAIL_ON.
@@ -443,6 +513,7 @@ GitLab has no Code Insights target: findings stay in the job log and the `scan.j
 # Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a CI/CD variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 # Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
 # GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact.
+# Merge request threads: add a project access token (api scope, Reporter role) as a masked CI/CD variable ZERO_GITLAB_TOKEN. Each new finding on an added line gets a thread (at most ZEROCI_REVIEW_MAX, default 20); a rerun resolves the earlier ones. Forks get none; without the token the job only says so.
 stages: [scan]
 
 zero-security:
@@ -461,15 +532,24 @@ zero-security:
     - fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
     - fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
     - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
-    - code=0; ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
+    - code=0; env -u ZERO_GITLAB_TOKEN ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
     # Optional: push the report to your shared findings server. Set ZERO_FINDINGS_URL and a protected, masked ZERO_FINDINGS_API_KEY (needs a release with `findings push`).
     - if [ -n "${ZERO_FINDINGS_URL:-}" ] && [ -f scan.json ]; then strict=""; [ "${ZEROCI_FINDINGS_STRICT:-}" != "1" ] || strict="--strict"; if ! 0security findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then echo "findings push needs a release that includes it; skipping the push."; [ -z "$strict" ] || exit 1; else 0security findings push scan.json --commit "$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" --scan-scope diff ${strict:+"$strict"}; fi; fi
+    - if [ -f scan.json ] && [ "${CI_MERGE_REQUEST_SOURCE_PROJECT_ID:-}" = "$CI_PROJECT_ID" ]; then if ! 0security findings review-comments --help 2>/dev/null | grep -q -- '--gitlab'; then echo "review-comments --gitlab needs a release that includes it; skipping the threads."; else 0security findings review-comments scan.json --gitlab --max "${ZEROCI_REVIEW_MAX:-20}" || echo "Posting the merge request threads failed; the scan result stands."; fi; elif [ -f scan.json ]; then echo "Merge request from a fork: no threads."; fi
     - exit "$code"
   artifacts:
     when: always
     paths:
       - scan.json
 ```
+
+Merge request threads:
+
+- Token: a project access token with the `api` scope and the Reporter role or higher, as a masked CI/CD variable `ZERO_GITLAB_TOKEN`. `CI_JOB_TOKEN` cannot create threads. Leave it unprotected unless your merge request branches are protected: protected variables reach only protected branches. The scan runs without it.
+- Without the token the job prints a hint and passes. Merge requests from forks get no threads.
+- One thread per finding on an added line, most severe first, at most `ZEROCI_REVIEW_MAX` (default 20). Model text is neutralised as on GitHub; quick actions (`/merge`) and `!`, `~`, `%`, `$`, `&` references are defused too.
+- A rerun with the same findings posts nothing; new findings post new threads and the bot's earlier ones are blanked and resolved. Lines GitLab will not place are listed in one summary thread.
+- A push after the pipeline started: no threads; the newer pipeline posts them.
 
 ## Push findings to the shared findings server
 

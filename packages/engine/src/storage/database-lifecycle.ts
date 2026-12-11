@@ -70,6 +70,7 @@ export function resetOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {})
       rmSync(`${path}${suffix}`, { force: true });
     }
     rmSync(`${path}.lock`, { force: true, recursive: true });
+    rmSync(`${path}.lock.holder`, { force: true });
     return path;
   });
 }

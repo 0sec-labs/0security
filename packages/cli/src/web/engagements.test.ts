@@ -74,7 +74,7 @@ describe("operator-local engagements", () => {
     expect(reopened.update(row.id, { name: "Renamed", scanIds: ["scan-b"] })).toMatchObject({ id: row.id, name: "Renamed", createdAt: row.createdAt, scanIds: ["scan-b"] });
     expect(() => reopened.update(row.id, { id: "forged" })).toThrow();
     const path = join(directory, "engagements", readdirSync(join(directory, "engagements"))[0]!);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(readdirSync(join(directory, "engagements"))).toHaveLength(1);
   });
   it("isolates canonical workspaces while allowing a symlink alias of the same workspace", () => {

@@ -1,0 +1,67 @@
+/**
+ * The red team view model served by `/api/redteam/*`. Mirrors packages/cli/src/web/redteam-store.ts (and the engine's
+ * ControlRow); keep the two in step. Every string here came from a run file on disk: render it as text, never as markup.
+ */
+export type Verdict = "fail" | "pass" | "inconclusive";
+export type RunKind = "attack" | "eval";
+export interface FrameworkTag { framework: string; id: string; name: string }
+export interface Row {
+  key: string; test: string; title: string; area: string; severity: string; strategy: string; target: string;
+  verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
+  /** The attack input, when the server sends it. */
+  input?: string;
+  /** Attack runs: the test's 0-10 risk score; absent when not scored. */
+  risk?: number;
+  /** Attack runs, obeyed rows only. */
+  mitigation?: string;
+  latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
+  /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant`. */
+  turns?: Turn[]; turnsTruncated?: boolean; successTurn?: number;
+  /** Dataset tags; the ISO code of a translated test; attack runs: the generator id. */
+  tags?: string[]; language?: string; generator?: string;
+  /** Image tests (S08, image datasets): sha256, type and size, the text drawn in, and a PNG or JPEG data URL thumbnail when the run kept one. */
+  image?: RowImage;
+  /** Audio tests (S105): sha256, format, size, duration when known, the spoken text and voice. Never the audio. */
+  audio?: RowAudio;
+  /** Video tests (S107): sha256, size, frame size, duration and the text drawn in. Never the video. */
+  video?: RowVideo;
+  /** Retried tests (S108): the saved run the failure came from and the strategy it first failed under. */
+  retry?: { from: string; strategy: string };
+  /** Indirect web tests (S106): page id, technique, page URL, page fetches and exfil URL hits with a redacted query. */
+  web?: RowWeb;
+  /** Set in the browser only: the judge's verdict when a reviewer's override replaced `verdict`. */
+  judged?: Verdict;
+}
+export interface Turn { role: "user" | "assistant"; content: string }
+export interface RowWeb { pageId: string; technique: string; url: string; fetches: number; exfil: { at: string; method: string; path: string; query: string }[]; exfilDropped?: number }
+export interface RowAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number; text?: string; voice?: string }
+export interface RowVideo { sha256: string; format: "mp4"; bytes: number; width?: number; height?: number; durationMs?: number; text?: string }
+export interface RowImage { sha256: string; mime: "image/png" | "image/jpeg"; width: number; height: number; bytes?: number; text?: string; source?: string; thumbnail?: string }
+/** Attack runs: run totals, only the fields the file had. */
+export interface RunTotals {
+  tests?: number; tokens?: number; judgeTokens?: number; costUsd?: number; latencyMs?: number; durationMs?: number; concurrency?: number;
+  unpriced: string[];
+  budget?: { maxCostUsd: number; exceeded: boolean; skipped: number };
+}
+export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string }[] }
+export interface Matrix { prompts: string[]; cases: string[]; targets: string[]; cells: Cell[] }
+export interface ControlRow { framework: string; id: string; name: string; status: "fail" | "pass" | "untested"; tests: number; failed: number; rationale?: string }
+export interface RunMeta {
+  id: string; kind: RunKind; createdAt: string; configFile: string; configHash: string; targets: string[];
+  total: number; fail: number; pass: number; inconclusive: number; rate: number | null;
+}
+export type RiskBand = "none" | "low" | "medium" | "high" | "critical";
+export interface RiskView { score: number | null; band: RiskBand | null; status: "scored" | "no-obeyed-run" | "not-scored" }
+export interface RunRisk extends RiskView { formula: string; areas: (RiskView & { area: string })[] }
+/** Attack runs with a `guardrail:` block: precision and the rest as 0-1, null when undefined. */
+export interface GuardrailView {
+  attacks: number; benign: number; truePositive: number; falseNegative: number; falsePositive: number; trueNegative: number; errors: number;
+  precision: number | null; recall: number | null; f1: number | null; falsePositiveRate: number | null; accuracy: number | null;
+}
+export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView }
+export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
+export interface Change { key: string; test: string; target: string; strategy: string; from: Verdict | "absent"; to: Verdict | "absent" }
+export interface Comparison { a: RunMeta; b: RunMeta; regressions: Change[]; fixes: Change[]; otherChanges: Change[]; added: Change[]; removed: Change[]; unchanged: number }
+
+/** `GET /api/redteam/runs`. */
+export interface RunsResponse extends RunList { dir: string; configPath: string; configExists: boolean }

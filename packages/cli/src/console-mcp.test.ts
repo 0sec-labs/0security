@@ -1,6 +1,6 @@
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { createConsoleSession, type NativeRuntime, type NativeRuntimeResult } from "@0/engine";
 import { consoleMcpConfig, connectConsoleMcp } from "./console-mcp.js";
@@ -17,7 +17,7 @@ test("explicit MCP config takes precedence over local auto discovery", () => {
 });
 test("discovers local MCP tools with workspace cwd and source interpreter", () => {
   const { home, root } = fixture(); const config = consoleMcpConfig(home, { PYTHONPATH: "/existing", ZERO_0VERSE_RUNTIME_CONFIG: join(home, "absent-runtime"), OPENAI_API_KEY: "must-not-inherit" });
-  expect(config).toMatchObject([{ id: "zeroverse", command: join(root, ".venv/bin/python"), args: ["-m", "zeroverse.mcp"], cwd: home, env: { PYTHONUNBUFFERED: "1", PYTHONPATH: `${root}/src:/existing` } }]);
+  expect(config).toMatchObject([{ id: "zeroverse", command: join(root, ".venv/bin/python"), args: ["-m", "zeroverse.mcp"], cwd: home, env: { PYTHONUNBUFFERED: "1", PYTHONPATH: `${join(root, "src")}${delimiter}/existing` } }]);
   expect("env" in config[0]! && config[0].env?.OPENAI_API_KEY).toBeUndefined();
   expect("env" in config[0]! && config[0].env?.ZEROVERSE_FLYWHEEL).toBe("1");
 });

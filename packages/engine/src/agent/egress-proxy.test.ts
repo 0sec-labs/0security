@@ -88,13 +88,14 @@ describe("egress proxy", () => {
     expect((await viaProxy(p, "http://[fd00:ec2::254]/latest/")).status).toBe(403);
   });
 
-  it("floor mode denies loopback that is not in scope", async () => {
+  it("floor mode lets a local server through, strict mode denies it unless in scope", async () => {
     const o = await origin();
     const { proxy: p } = await proxy({});
     expect(p.mode).toBe("floor");
-    const res = await viaProxy(p, `http://127.0.0.1:${o.port}/`);
-    expect(res.status).toBe(403);
-    expect(o.hits).toHaveLength(0);
+    expect((await viaProxy(p, `http://127.0.0.1:${o.port}/`)).status).toBe(200);
+    const { proxy: strict } = await proxy({ scope: ["app.test"] });
+    expect((await viaProxy(strict, `http://127.0.0.1:${o.port}/`)).status).toBe(403);
+    expect(o.hits).toHaveLength(1);
   });
 
   it("floor mode allows loopback listed in allowHosts", async () => {
@@ -174,9 +175,11 @@ describe("egress proxy", () => {
     const port = (v6.address() as net.AddressInfo).port;
     const { proxy: p } = await proxy({ scope: ["[::1]"] });
     expect(await viaProxy(p, `http://[::1]:${port}/`)).toEqual({ status: 200, body: "v6-ok" });
+    const { proxy: strict } = await proxy({ scope: ["app.test"] });
+    expect((await viaProxy(strict, `http://[::1]:${port}/`)).status).toBe(403);
+    expect((await connectVia(strict, `[::1]:${port}`)).status).toBe(403);
     const { proxy: floor } = await proxy({});
-    expect((await viaProxy(floor, `http://[::1]:${port}/`)).status).toBe(403);
-    expect((await connectVia(floor, `[::1]:${port}`)).status).toBe(403);
+    expect((await viaProxy(floor, `http://[::1]:${port}/`)).status).toBe(200);
   });
 
   it("rejects non-proxy requests and unresolvable hosts", async () => {
@@ -223,6 +226,27 @@ describe("egress env and hooks", () => {
     const out = await new Promise<string>((resolve, reject) => execFile("curl", ["-s", "--max-time", "5", `http://127.0.0.1:${o.port}/`], { env: { ...process.env, ...p.env } }, (error, stdout) => error ? reject(error) : resolve(stdout)));
     expect(out).toBe("origin-ok");
     expect(decisions).toHaveLength(1);
+  });
+
+  it("floor: curl and node clients reach a local server through the proxy, curl to metadata is refused", async () => {
+    const o = await origin();
+    const { proxy: p, decisions } = await proxy({});
+    const { execFile } = await import("node:child_process");
+    const run = (file: string, args: string[]) => new Promise<string>(resolve => execFile(file, args, { env: { ...process.env, ...p.env } }, (_error, stdout) => resolve(stdout)));
+    expect(await run("curl", ["-s", "--max-time", "5", `http://127.0.0.1:${o.port}/`])).toBe("origin-ok");
+    expect(await run("curl", ["-s", "--max-time", "5", "http://169.254.169.254/latest/meta-data/"])).toContain("egress denied");
+    expect(await run("curl", ["-s", "--max-time", "5", "-p", `http://127.0.0.1:${o.port}/`])).toBe("origin-ok");
+    // Node's http client with an explicit agent-free proxy request, as pip/requests/npm do through the env.
+    expect((await viaProxy(p, `http://localhost:${o.port}/`)).body).toBe("origin-ok");
+    expect(decisions.filter(d => d.decision === "deny")).toEqual([expect.objectContaining({ host: "169.254.169.254" })]);
+  });
+
+  it("an https-style CONNECT tunnel to a local TLS-less port works at floor (git/pip/npm use CONNECT)", async () => {
+    const port = await echoTcp();
+    const { proxy: p } = await proxy({});
+    const tunnel = await connectVia(p, `127.0.0.1:${port}`);
+    expect(tunnel.status).toBe(200);
+    tunnel.socket.destroy();
   });
 
   it("startEgressProxyFromConfig honours ZERO_EGRESS_PROXY=off and picks the mode", async () => {

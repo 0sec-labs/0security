@@ -60,7 +60,8 @@ describe("0 sbom generate --resolve", () => {
     return bin;
   };
   const env = (bin: string) => ({ PATH: `${bin}:/usr/bin:/bin` });
-  it("warns, runs the build tool with --allow-build-tools, and marks resolved components", async () => {
+  // POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("warns, runs the build tool with --allow-build-tools, and marks resolved components", async () => {
     const io = deps({ env: env(fakeBin()) });
     await runGenerateWith(project({ "pom.xml": pom }), { resolve: true, allowBuildTools: true }, io.deps);
     expect(io.err.join("\n")).toContain("warning: --resolve runs the project's own build tool");
@@ -73,7 +74,8 @@ describe("0 sbom generate --resolve", () => {
     await expect(runGenerateWith(project({ "pom.xml": pom }), { resolve: true }, io.deps)).rejects.toThrow(/--allow-build-tools/);
     expect(io.out).toEqual([]);
   });
-  it("runs after a yes at the prompt and not after a no", async () => {
+  // POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("runs after a yes at the prompt and not after a no", async () => {
     const yes = deps({ env: env(fakeBin()), confirm: async () => true });
     await runGenerateWith(project({ "pom.xml": pom }), { resolve: true }, yes.deps);
     expect(yes.out.join("")).toContain("org.example/extra");
@@ -85,7 +87,8 @@ describe("0 sbom generate --resolve", () => {
     await expect(runGenerateWith(project({ "pom.xml": pom }), { allowBuildTools: true }, io.deps)).rejects.toThrow(/only apply with --resolve/);
     await expect(runGenerateWith(project({ "pom.xml": pom }), { resolve: true, generator: "syft" }, io.deps)).rejects.toThrow(/builtin generator only/);
   });
-  it("turns a failing build tool into a usage error with the tool's message", async () => {
+  // POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+  it.skipIf(process.platform === "win32")("turns a failing build tool into a usage error with the tool's message", async () => {
     const bin = mkdtempSync(join(tmpdir(), "0-fakemvn-")); dirs.push(bin);
     writeFileSync(join(bin, "mvn"), "#!/bin/sh\necho '[ERROR] Could not resolve' >&2\nexit 1\n", { mode: 0o755 });
     await expect(runGenerateWith(project({ "pom.xml": pom }), { resolve: true, allowBuildTools: true }, deps({ env: env(bin) }).deps)).rejects.toThrow(/mvn failed.*Could not resolve/s);

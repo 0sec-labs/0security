@@ -1,6 +1,17 @@
 // Test setup: let license checks also trust the throwaway keys that tests make (see src/web/__fixtures__/test-license.ts).
 // This is a mock of the enterprise module for tests. The product has no way to add a trusted signing key.
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { vi } from "vitest";
+
+// On Windows the runner's temp folder is reported by its 8.3 short name (C:\Users\RUNNER~1), while the product
+// canonicalises paths to the long name. Point TEMP/TMP at the long form so tests that compare a temp path with a
+// canonical one see the same spelling. Child processes inherit it.
+if (process.platform === "win32") {
+  const longTemp = realpathSync.native(tmpdir());
+  process.env.TEMP = longTemp;
+  process.env.TMP = longTemp;
+}
 
 vi.mock("@0/enterprise", async (importOriginal) => {
   const real = await importOriginal<typeof import("@0/enterprise")>();

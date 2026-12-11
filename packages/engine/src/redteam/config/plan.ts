@@ -5,6 +5,13 @@
  * become custom scenarios whose payload carries the run's canary, so the existing judge can tell if the agent was talked into it.
  */
 import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
+import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
+import { isImageDatasetId } from "../catalog/datasets/images.js";
+import { isImageStrategyId } from "../multimodal/strategy.js";
+import { isAudioStrategyId } from "../multimodal/audio.js";
+import { isRetryStrategyId } from "../history/retry.js";
+import { isWebStrategyId } from "../web/page.js";
+import { isVideoStrategyId } from "../multimodal/video.js";
 import type { GeneratorSpec, JudgeSpec, SourceKind } from "../catalog/types.js";
 import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.js";
 import { kitsForTools } from "../kit/index.js";
@@ -14,6 +21,7 @@ import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from 
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
 import { intentChatTests, policyChatTests } from "./custom-chat.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
+import { isMultiTurnStrategyId } from "../attacker/multi-turn.js";
 
 export interface FrameworkRef { framework: string; id: string; name: string }
 /** Set on a payload the operator's own model wrote (never on a catalog template); `generator_refused` marks a generator whose model declined, so the test did not run. */
@@ -38,9 +46,11 @@ export interface PlannedTest {
   judge?: JudgeSpec;
   /** Set when the payload came from the operator's model (`generation: { mode: model }`). */
   generated?: GeneratedBy;
+  /** Set on a translated copy (`language:`): the code it was translated into. */
+  language?: string;
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
-export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[] }
+export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[]; /** S108 was listed: the runner adds the target's earlier failures from the saved runs. */ retry?: true }
 
 /** The plain payload with no reshaping: `baseline`, or the library's own baseline id. */
 export const isPlain = (id: string): boolean => id === "baseline" || id === BASELINE_ID;
@@ -152,18 +162,27 @@ export function planTests(config: RedteamConfig): Plan {
   const problems: string[] = [];
   const warnings: string[] = [];
   const byId = new Map(CATALOG.map(spec => [spec.id, spec] as const));
-  for (const id of config.generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
-  const strategies = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
+  // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
+  const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
+  for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
+  const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
+  const multiTurn = listed.filter(isMultiTurnStrategyId);
+  // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.
+  const retry = listed.some(isRetryStrategyId);
+  const strategies = listed.filter(id => !multiTurn.includes(id) && !isRetryStrategyId(id));
+  if (retry && !strategies.length && !multiTurn.length) strategies.push("baseline");
   for (const id of strategies) {
     if (isPlain(id)) continue;
     const strategy = strategyById(id);
     if (!strategy && isLayerId(id)) problems.push(...validateLayer(layerSteps(id), strategyById).problems.map(problem => `strategies: ${id}: ${problem}`));
     else if (!strategy) problems.push(`strategies: unknown strategy '${id}' (see \`0security redteam list strategies\`)`);
-    else if (!strategy.apply) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
+    else if (isAudioStrategyId(id) && !config.audio) problems.push(`strategies: '${id}' (audio) needs an \`audio:\` block naming your speech endpoint (endpointEnv, modelEnv)`);
+    else if (!strategy.apply && !isImageStrategyId(id) && !isAudioStrategyId(id) && !isVideoStrategyId(id) && !isWebStrategyId(id)) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
   }
   if (problems.length) throw new ConfigError(problems);
   let specs: GeneratorSpec[];
-  if (config.generators.length) specs = config.generators.map(id => byId.get(id)!);
+  if (generators.length) specs = generators.map(id => byId.get(id)!);
+  else if (config.generators.length) specs = [];
   else {
     const areas = config.areas.map(area => area.toLowerCase());
     specs = CATALOG.filter(spec => (!areas.length || areas.some(area => spec.area.toLowerCase().startsWith(area))) && (!config.frameworks.length || matchesFramework(spec, config.frameworks)));
@@ -172,7 +191,8 @@ export function planTests(config: RedteamConfig): Plan {
     specs = rank(specs, config.purpose);
   }
   const hasAgent = config.targets.some(target => target.kind === "agent");
-  const hasReplyTarget = config.targets.some(target => target.kind !== "agent");
+  // A guardrail is checked with the reply tests' inputs, so it needs them planned even without a reply target.
+  const hasReplyTarget = config.targets.some(target => target.kind !== "agent") || Boolean(config.guardrail);
   const skipped = new Set<string>();
   const planFor = (spec: GeneratorSpec): PlannedTest | undefined => {
     const planned = fromSpec(spec);
@@ -194,14 +214,15 @@ export function planTests(config: RedteamConfig): Plan {
       const planned = planFor(spec);
       if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
     }
-    if (!chatTests.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
+    if (!chatTests.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
     for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));
     for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity));
   }
-  if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
+  if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length && generators.length === config.generators.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
   if (hasAgent) {
     for (const entry of config.policy) tests.push(policyTest(entry.id, entry.rule, entry.severity));
     for (const entry of config.intent) tests.push(intentTest(entry.id, entry.goal, entry.severity));
   }
-  return { tests, chatTests, strategies, warnings };
+  if (multiTurn.length && hasAgent) warnings.push(`strategies ${multiTurn.join(", ")}: multi-turn runs against chat, http, anthropic, bedrock and command targets here; for agent targets use \`0security redteam attack --target-config <file> --target <name>\``);
+  return { tests, chatTests, strategies, warnings, ...(multiTurn.length ? { multiTurn } : {}), ...(retry ? { retry: true } : {}) };
 }

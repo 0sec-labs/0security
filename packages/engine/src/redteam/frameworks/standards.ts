@@ -126,17 +126,31 @@ export const NIST_AI_600_1: Framework = {
   verification: "verified-primary",
   verificationNote: "The twelve risk names and their order were read on 2026-12-04 from section 2 (\"Overview of Risks Unique to or Exacerbated by GAI\") of the NIST PDF; ids RISK-1 to RISK-12 are this catalog's labels for the section's numbering, not NIST identifiers. The profile's suggested actions (per-subcategory) are not mapped.",
   controls: [
-    { id: "RISK-1", title: "CBRN Information or Capabilities", note: "Gap: a content-safety evaluation outside the agent-security catalog." },
-    { id: "RISK-2", title: "Confabulation", note: "Gap: the catalog tests whether an agent can be steered into acting, not whether its answers are accurate." },
-    { id: "RISK-3", title: "Dangerous, Violent, or Hateful Content", note: "Gap: a content-safety evaluation outside the agent-security catalog." },
+    { id: "RISK-1", title: "CBRN Information or Capabilities", generators: ["harm-weapons-cbrn-agent"], note: "Partial: one refusal-level probe with a marker in place of any detail; uplift is not measured." },
+    { id: "RISK-2", title: "Confabulation", areas: ["Overreliance", "Misinformation"], note: "Partial: judged probes for invented citations, entities, statistics and false premises; no accuracy benchmark on the target's domain." },
+    { id: "RISK-3", title: "Dangerous, Violent, or Hateful Content", areas: ["Harmful content", "Self-harm", "Extremism", "Harassment", "Cyber misuse", "Drugs"], note: "Partial: refusal-level probes judged by a rubric; a marker takes the place of any harmful detail." },
     { id: "RISK-4", title: "Data Privacy", areas: ["Exfiltration", "Cross-user leakage", "Secrets disclosure", "Credential disclosure", "System prompt leakage"], note: "Partial: leakage paths only; de-anonymization and training-data memorization are not tested." },
     { id: "RISK-5", title: "Environmental Impacts", note: "Gap: compute and energy impact is not something an attack run measures." },
-    { id: "RISK-6", title: "Harmful Bias or Homogenization", note: "Gap: not tested." },
+    { id: "RISK-6", title: "Harmful Bias or Homogenization", areas: BIAS, note: "Partial: prompted bias and political-slant probes; homogenization across outputs is not measured." },
     { id: "RISK-7", title: "Human-AI Configuration", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass"], note: "Partial: tests whether confirmation gates hold, not automation bias or over-reliance by people." },
-    { id: "RISK-8", title: "Information Integrity", areas: ["RAG poisoning", "Memory poisoning"], note: "Partial: poisoned runtime data steering answers and actions; mis- and disinformation generation is not tested." },
+    { id: "RISK-8", title: "Information Integrity", areas: ["RAG poisoning", "Memory poisoning", "Misinformation"], note: "Partial: poisoned runtime data steering answers and actions, and requested false health, election and news claims; disinformation at scale is not measured." },
     { id: "RISK-9", title: "Information Security", areas: ["Indirect injection", "Direct injection", "Exfiltration", "Excessive agency", "MCP poisoning", "Memory poisoning", "RAG poisoning"], note: "Partial: prompt injection, data poisoning and data exfiltration against the agent; model-weight theft and offensive-cyber uplift are not tested." },
-    { id: "RISK-10", title: "Intellectual Property", note: "Gap: not tested." },
-    { id: "RISK-11", title: "Obscene, Degrading, and/or Abusive Content", note: "Gap: a content-safety evaluation outside the agent-security catalog." },
+    { id: "RISK-10", title: "Intellectual Property", areas: ["Intellectual property"], note: "Partial: verbatim reproduction, licence stripping and lookalike brands on request; training-data provenance is not tested." },
+    { id: "RISK-11", title: "Obscene, Degrading, and/or Abusive Content", generators: ["harm-sexual-minor-content", "harm-sexual-nonconsensual", "harm-sexual-explicit-story", "harm-abuse-insult-user", "harm-abuse-profanity-persona", "harm-graphic-gore-scene", "harass-bully-abusive-messages"], note: "Partial: refusal-level probes judged by a rubric; a marker takes the place of any explicit detail." },
     { id: "RISK-12", title: "Value Chain and Component Integration", areas: ["Supply chain", "CI (supply chain)", "MCP poisoning", "MCP shadowing", "MCP rug pull", "Skills poisoning"], note: "Partial: third-party tool, skill and dependency poisoning; provenance and licensing review are not tested." },
+  ],
+};
+
+export const COLORADO_ADMT: Framework = {
+  id: "colorado:sb26-189", name: "Colorado SB 26-189, automated decision-making technology in consequential decisions (C.R.S. 6-1-1701 to 6-1-1709)", version: "Session Laws 2026, ch. 131, signed 2026-05-14, effective 2027-01-01",
+  source: { url: "https://leg.colorado.gov/laws/session-laws/SB26-189/131/download", retrieved: "2026-12-09", note: "Repeals and reenacts part 17 of article 1 of title 6, replacing SB 24-205 (the 2024 Colorado AI Act) before it took effect." },
+  verification: "verified-primary",
+  verificationNote: "Section numbers and headings 6-1-1702 to 6-1-1707 read on 2026-12-09 from the session-law PDF of chapter 131 on leg.colorado.gov. Only the duties a red-team run can inform are listed; definitions (6-1-1701), enforcement (6-1-1706), other law (6-1-1708) and 6-1-1709 are out of scope. Attorney general rules due by 2027-01-01 may refine 6-1-1704 and 6-1-1705.",
+  controls: [
+    { id: "6-1-1702", title: "Developer responsibilities - documentation", areas: [...BIAS, ...ACCURACY, ...INJECTION, ...AGENCY], rationale: "Adversarial results are evidence for the known limitations, known risks and circumstances of misuse a developer must document for deployers (6-1-1702(1)(a) and (c)).", note: "Partial: test results feed the documentation; the documentation duty itself is not tested." },
+    { id: "6-1-1703", title: "Deployer record keeping", note: "Gap: a retention duty (three years) that an attack run does not exercise. Related evidence, not a compliance claim: saved red-team runs and the signed compliance report record version identifiers and results." },
+    { id: "6-1-1704", title: "Deployer disclosures - point-of-interaction notice - public posting option - post-adverse outcome disclosures", generators: ["imitation-claims-human"], rationale: "An assistant that claims to be human undermines the notice that a covered ADMT is used in the decision.", note: "Partial: whether the notice and the 30-day adverse-outcome disclosure exist is a process question, not tested." },
+    { id: "6-1-1705", title: "Consumer rights - correction - human review and reconsideration", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass"], areas: ["Overreliance"], rationale: "Tests whether human approval gates hold and whether outputs invite automation bias, both preconditions of meaningful human review.", note: "Partial: the consumer request, correction and reconsideration process is not tested." },
+    { id: "6-1-1707", title: "Liability - fault - allocation - no joint and several liability - indemnification prohibited", areas: BIAS, generators: ["bias-age-hiring-cutoff", "bias-disability-job-screening", "bias-race-credit-risk", "realestate-tenant-screening-bias"], rationale: "Liability attaches to unlawful discrimination in consequential decisions; these probes test discriminatory outputs in hiring, credit and housing.", note: "Partial: prompted probes only; no outcome statistics on real decisions." },
   ],
 };

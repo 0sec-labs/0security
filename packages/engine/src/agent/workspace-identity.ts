@@ -24,8 +24,8 @@ function git(cwd: string, args: string[]): string {
 export function captureWorkspaceIdentity(scopePath?: string): WorkspaceIdentity | undefined {
   if (!scopePath) return undefined;
   try {
-    const canonicalPath = realpathSync(scopePath);
-    const repositoryRoot = realpathSync(git(canonicalPath, ["rev-parse", "--show-toplevel"]));
+    const canonicalPath = realpathSync.native(scopePath);
+    const repositoryRoot = realpathSync.native(git(canonicalPath, ["rev-parse", "--show-toplevel"]));
     const scopedRelativePath = relative(repositoryRoot, canonicalPath);
     if (isAbsolute(scopedRelativePath) || scopedRelativePath === ".." || scopedRelativePath.startsWith(`..${sep}`)) return undefined;
     const head = git(canonicalPath, ["rev-parse", "--verify", "HEAD"]);
@@ -61,7 +61,7 @@ export interface ExpectedWorkspace {
 export function assertExpectedWorkspace(expected: ExpectedWorkspace, scopePath?: string): void {
   const observed = captureWorkspaceIdentity(scopePath);
   let requestedPath: string | undefined;
-  try { requestedPath = realpathSync(expected.path); } catch { /* reject unavailable target */ }
+  try { requestedPath = realpathSync.native(expected.path); } catch { /* reject unavailable target */ }
   if (!observed || observed.scopePath !== requestedPath || observed.head !== expected.head.toLowerCase() ||
       (expected.origin !== undefined && observed.origin !== expected.origin)) {
     // Do not disclose origins, which may contain credentials.

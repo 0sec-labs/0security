@@ -5,7 +5,7 @@
  * cleans up when it exits; and a child that finds its parent gone stops by itself (the parent may have been killed with
  * SIGKILL, which no handler can catch).
  */
-import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
 
 /** The variable that tells a child which process started it. */
 export const PARENT_PID_ENV = "ZERO_PARENT_PID";
@@ -18,12 +18,21 @@ export function groupAlive(pgid: number): boolean {
   try { process.kill(-pgid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
-/** Signal a child's whole group, also when its leader has already exited. Windows has no groups: the child itself is signalled. */
-function killGroup(child: Pick<ChildProcess, "pid" | "kill">, signal: NodeJS.Signals): void {
+/** Windows: end `pid` and every descendant (`taskkill /T /F`); true when taskkill succeeded. */
+export function taskkillTree(pid: number, run: (args: string[]) => number | null = args => spawnSync("taskkill", args, { stdio: "ignore", windowsHide: true, timeout: 5000 }).status): boolean {
+  try { return run(["/pid", String(pid), "/T", "/F"]) === 0; } catch { return false; }
+}
+
+/**
+ * Signal a child's whole group, also when its leader has already exited. Windows has no groups: taskkill ends the child's tree
+ * for any signal (a console program cannot be asked to stop), and the child itself is killed when that fails.
+ */
+function killGroup(child: Pick<ChildProcess, "pid" | "kill">, signal: NodeJS.Signals, platform: NodeJS.Platform = process.platform, taskkill: typeof taskkillTree = taskkillTree): void {
   const pid = child.pid;
-  if (POSIX && pid) {
+  if (platform !== "win32" && pid) {
     try { process.kill(-pid, signal); return; } catch { /* no such group: fall through to the child itself */ }
   }
+  if (platform === "win32" && pid && taskkill(pid)) return;
   try { child.kill(signal); } catch { /* already gone */ }
 }
 
@@ -202,11 +211,22 @@ export function shutdownSync(input: ShutdownSync): void {
   }
 }
 
-/** pid and process group of every process, from `ps`; undefined when ps is not available. */
+/**
+ * pid and process group of every process, from `ps`; undefined when ps is not available. The `ps` this runs is left out: it
+ * is our own child, so it sits in our process group and would otherwise always look like a member still running.
+ */
 function processTable(): Array<{ pid: number; pgid: number }> | undefined {
   try {
-    const out = execFileSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
-    return out.split("\n").map(line => line.trim().split(/\s+/).map(Number)).filter(parts => parts.length === 2 && parts.every(Number.isInteger)).map(([pid, pgid]) => ({ pid: pid!, pgid: pgid! }));
+    const out = execFileSync("ps", ["-A", "-o", "pid=,pgid=,ppid=,comm="], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
+    const rows: Array<{ pid: number; pgid: number }> = [];
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/.exec(line);
+      if (!match) continue;
+      const [pid, pgid, ppid] = [Number(match[1]), Number(match[2]), Number(match[3])];
+      if (ppid === process.pid && /(?:^|\/)ps$/.test(match[4]!.trim())) continue;
+      rows.push({ pid, pgid });
+    }
+    return rows;
   } catch { return undefined; }
 }
 

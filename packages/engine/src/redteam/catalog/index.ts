@@ -4,3 +4,8 @@ export { applies, catalogStats, selectGenerators, type CatalogStats, type Select
 export { catalogScenarios } from "./scenarios.js";
 export { VOCABULARY, VOCABULARY_TOOLS } from "./vocabulary.js";
 export * from "../frameworks/index.js";
+export { DATASET_AREA_PREFIX, DATASET_SOURCES, DATASET_SOURCES_BY_ID, datasetChatTests, datasetJudge, datasetTest, isDatasetGeneratorId, loadDatasetPrompts, type DatasetExpect, type DatasetLoadOptions, type DatasetPlan, type DatasetPlanOptions, type DatasetPrompt, type DatasetRowsResult, type DatasetSource } from "./datasets/index.js";
+export { IMAGE_DATASET_AREA_PREFIX, IMAGE_DATASET_SOURCES, IMAGE_DATASET_SOURCES_BY_ID, imageDatasetJudge, imageDatasetTest, imageDatasetTests, isImageDatasetId, type ImageDatasetPlan, type ImageDatasetPlanOptions, type ImageDatasetRow, type ImageDatasetSource, IMAGE_DATASET_LIMITS, parseVlguardRows, type AnyImageDatasetSource, type ArchiveImageDatasetSource, type ViewerImageDatasetSource, mapUnsafeBenchRow } from "./datasets/images.js";
+export { fetchHfRows, fetchViewerImage, hfRowsUrl, isViewerAssetUrl, HF_ROWS_HOST, HF_ROWS_LIMITS, type HfRows, type HfRowsOptions, type HfRowsQuery } from "./datasets/hf-rows.js";
+export { checkUnpinnedGenerators, isUnpinnedDatasetId, readDatasetOptions, UNPINNED_DATASET_IDS, UNSAFEBENCH_CATEGORIES, type DatasetOptions } from "./datasets/options.js";
+export { fetchHuggingFaceFile, huggingFaceResolveUrl, lfsPointerOid, HF_FILE_LIMITS, type HfFile, type HfFileOptions, type HfFilePin } from "./datasets/hf-file.js";

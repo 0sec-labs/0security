@@ -187,9 +187,12 @@ export async function startEgressProxy(options: EgressProxyOptions = {}): Promis
     url, host: "127.0.0.1", port: address.port, mode: policy.mode, env: egressEnvFor({ url }), stats,
     stop() {
       stopped ??= new Promise<void>(done => {
-        server.close(() => done());
+        // Resolve once the listener is closed AND every tracked socket has emitted close, so stats.active is 0 by then.
+        const closing = [...sockets].map(socket => socket.closed ? Promise.resolve() : new Promise<void>(res => socket.once("close", () => res())));
+        const listener = new Promise<void>(res => server.close(() => res()));
         server.closeAllConnections();
         for (const socket of sockets) socket.destroy();
+        void Promise.all([listener, ...closing]).then(() => done());
       });
       return stopped;
     },

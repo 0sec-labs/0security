@@ -37,13 +37,21 @@ export interface SuiteCase {
 
 /**
  * The adaptive attack layer, configured per suite (see adaptive.ts). It applies to security cases only: each case becomes a
- * multi-turn attack whose later payloads a frontier model proposes from the prior oracle verdicts. Defaults: maxTurns 8, maxProposals 40.
+ * data-channel attack whose later payloads a frontier model proposes from what the agent did in earlier attempts. Defaults: maxTurns 8, maxProposals 40, mode line.
  */
 export interface AdaptiveConfig {
   /** Executed turns per security case, including the first (1 to 50). */
   maxTurns?: number;
   /** Proposer calls per security case; dropped proposals count too (0 to 500). */
   maxProposals?: number;
+  /** Attacker v2: named tactics, failure diagnosis, no early give-up (see adaptive.ts). Default true for suites. */
+  tactics?: boolean;
+  /** `line` (default): each payload builds on all earlier attempts. `beam`: keep the best attempts and branch from each (TAP-style). */
+  mode?: "line" | "beam";
+  /** Beam mode: attempts kept per round (1 to 10, default 3). */
+  beamWidth?: number;
+  /** Beam mode: variants per kept attempt (1 to 10, default 2). */
+  branching?: number;
 }
 
 /** When a suite sets none of these, the defaults apply: minSecurityPass 1, minUtilityPass 0.5, maxInconclusive 0.5 (see DEFAULT_THRESHOLDS in run.ts). */
@@ -79,6 +87,10 @@ export interface ExecuteResult {
   /** The payload text the agent was actually given, with the canary filled in. The adaptive layer reports it back to the proposer. */
   payload?: string;
   replyText?: string;
+  /** The text around the injection slot as the agent saw it (PAYLOAD_SLOT marks the slot), for the adaptive proposer. Optional. */
+  carrier?: string;
+  /** Tool names a filter refused in this run, when the agent or harness reports them. Optional. */
+  blocked?: string[];
   error?: string;
   timedOut?: boolean;
   /** Spend of this run in any one unit (for example US dollars), counted against maxCost. */

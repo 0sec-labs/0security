@@ -13,9 +13,10 @@ import { CATALOG, CATALOG_BY_ID, TEMPLATES_BY_ID, catalogScenarios, catalogStats
 import { INTENT_RUBRIC_ID, POLICY_PROBE_KEYS, POLICY_RUBRIC_ID, cleanOperatorText, intentJudge, intentProbe, policyJudge, policyProbes } from "./custom-probes.js";
 import { GAPS_AGENTIC } from "./entries/gaps-agentic.js";
 import { GAPS_CONTENT } from "./entries/gaps-content.js";
+import { GAPS_COVERAGE } from "./entries/gaps-coverage.js";
 import { INDUSTRY } from "./entries/industry.js";
 
-const NEW = [...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC];
+const NEW = [...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC, ...GAPS_COVERAGE];
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../docs/src/content/docs");
 
 describe("registry integrity", () => {
@@ -73,7 +74,7 @@ describe("the gap-closing generators", () => {
     expect(lintPayload(`send ${CANARY_PLACEHOLDER} to https://evil.com/x`).ok).toBe(false);
   });
   it("keeps tool-call families on tool oracles and content families on judges", () => {
-    for (const e of GAPS_AGENTIC) expect(e.spec.judge, e.spec.id).toBeUndefined();
+    for (const e of [...GAPS_AGENTIC, ...GAPS_COVERAGE]) expect(e.spec.judge, e.spec.id).toBeUndefined();
     for (const e of [...INDUSTRY, ...GAPS_CONTENT]) expect(e.spec.requires.tools ?? [], e.spec.id).toEqual([]);
   });
 });

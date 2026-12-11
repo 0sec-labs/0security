@@ -69,6 +69,8 @@ The first id is a known-good run you chose as the baseline (see `history list`).
 
 On a CI runner the store starts empty. Keep the baseline as a file with `history export <id> -o baseline.json`, commit it, and copy it into `.redteam/runs/` under its original id as the file name (`<id>.json`) before comparing. The exported file has the same format as a stored run.
 
+To check a fix, `redteam run --config redteam.yaml --only-failed` re-runs only what was obeyed or inconclusive in the previous run (or `--only-failed <id>`); `--resume <id>` finishes a run that its budget or a cancel stopped. Both record `rerun` in the result file.
+
 Pass `--no-history` to `redteam run` to skip saving. A failure to save is a warning and never changes the exit code of the run.
 
 ## Datasets for evals

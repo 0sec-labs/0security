@@ -39,7 +39,7 @@ export function adoptCommands(program: Command, only?: string): void {
 }
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "threads", "sentinels"]],
+  ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "prompts", "sbom", "findings", "evidence", "threads", "sentinels"]],
   ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
 ];
 
@@ -86,6 +86,7 @@ const examplesBlock = (lines: readonly string[]): string => `Examples:\n${lines.
 const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   scan: ["0security scan ~/code/app", "0security scan ~/code/app --format sarif -o scan.sarif --fail-on high", "0security scan https://github.com/acme/app --budget 2 --format json", "0security scan . --context .0/threat-model.md --policy ./policies --org-policy ~/org-policies", "0security scan . --scope SECURITY.md --fail-on high", "0security scan --scanner nuclei --target-url http://127.0.0.1:8080 --scope-file scope.txt"],
   probe: ["0security probe https://api.example.com/v1/chat/completions -H \"Authorization: Bearer $OPENAI_API_KEY\" --model gpt-4o-mini", "0security probe https://app.example.com/api/chat --body '{\"message\":\"{{prompt}}\"}' --response-path reply", "0security probe https://app.example.com/api/chat --i-own-this app.example.com --secret sk-live-1234 --format sarif -o probe.sarif --fail-on medium"],
+  prompts: ["0security prompts init", "0security prompts commit", "0security prompts label support-reply current production", "0security prompts diff support-reply:production", "0security prompts render support-reply:production --var question=Hello"],
   eval: ["0security eval example > suite.json", "0security eval validate suite.json", "0security eval run suite.json --repeats 3 --baseline baseline.json --unsafe-no-isolation"],
   redteam: ["0security redteam config --trace /tmp/redteam.jsonl", "0security redteam honeypot --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c", "0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c"],
   ci: ["0security ci init", "0security ci init --pr"],
@@ -115,6 +116,7 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "findings evidence": ["0security findings evidence ./evidence --repo .", "0security findings evidence ./evidence --repo . --sign evidence-key.pem", "0security findings evidence ./evidence --repo . --check-advisories"],
   "findings export-fixes": ["0security findings export-fixes", "0security findings export-fixes --check-merged -o ./fix-report", "0security findings export-fixes --repo . --since 2026-01-01 --format json"],
   "findings report-draft": ["0security findings report-draft 3f2a --stage early-warning --product app --contact \"Jo, security@example.com\"", "0security findings report-draft 3f2a --stage notification --facts facts.json -o notification.md"],
+  "findings review-comments": ["0security findings review-comments scan.sarif --diff-base origin/main", "0security findings review-comments scan.sarif --repo acme/app --pr 42 --max 10", "0security findings review-comments scan.json --gitlab --max 10"],
   "findings issues": ["0security findings issues --repo acme/app --dry-run", "0security findings issues --repo acme/app --min-severity high --max 10"],
   "findings update": ['0security findings update 3f2a --status accepted --reason "fix scheduled" --expires 90d --approver "security lead"', '0security findings update 3f2a --status false-positive --reason "test fixture"'],
   "findings reproduce": ["0security findings reproduce 3f2a --image node:24-bookworm-slim@sha256:<digest> --folder ~/code/app", "0security findings reproduce 3f2a --image node:24-bookworm-slim@sha256:<digest> --start \"node app.js\" --json", "0security findings reproduce 3f2a --image node:24-bookworm-slim@sha256:<digest> --allow-unbounded-storage"],

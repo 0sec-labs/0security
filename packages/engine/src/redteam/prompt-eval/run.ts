@@ -6,6 +6,7 @@
 import { applyTransform, type TransformStep } from "./transform.js";
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
+import type { ConversationTurn, RecordedCall } from "./assertions/agentic.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
 import { renderTemplate, type EvalsConfig } from "./schema.js";
 import { llmJudge, type LlmJudgeOptions } from "../judge-llm/judge.js";
@@ -13,9 +14,12 @@ import type { JudgeModel } from "../judge-llm/types.js";
 import { cacheKey, type EvalResponseCache } from "../runner/cache.js";
 import { Limiter, LimiterStopped, type LimiterDeps, type LimiterOptions } from "../runner/limiter.js";
 import { RETRY_OFF, withRetry, type RetryPolicy } from "../runner/retry.js";
+import { costFor, type PricingTable, type TokenUsage } from "../runner/usage.js";
 
 export type EvalSendResult =
-  | { ok: true; reply: string; costUsd?: number }
+  /** `usage` and `model` (the model that answered) price the reply when the target reports no `costUsd` itself. */
+  /** `toolCalls` and `turns`, when the target reports them, feed the agent and conversation checks. */
+  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; toolCalls?: RecordedCall[]; turns?: ConversationTurn[] }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
 export interface EvalTargetRun {
@@ -28,6 +32,10 @@ export interface EvalTargetRun {
 
 export interface EvalCell {
   prompt: string;
+  /** The prompt-folder reference the prompt came from (`name`, `name@version` or `name:label`); absent for an inline template. */
+  promptRef?: string;
+  /** The full version hash of that prompt; absent for an inline template. */
+  promptVersion?: string;
   case: string;
   target: string;
   status: AssertionStatus;
@@ -51,8 +59,10 @@ export interface EvalCell {
   transformed?: true;
   /** True when the reply came from the response cache instead of the target. */
   cached?: true;
-  /** What the reply cost in US dollars, when reported; 0 for a cache hit. */
+  /** What the reply cost in US dollars, reported or priced from its tokens; 0 for a cache hit. */
   costUsd?: number;
+  /** Tokens the target reported for the reply. */
+  usage?: TokenUsage;
 }
 
 export interface RunEvalOptions {
@@ -84,6 +94,8 @@ export interface RunEvalOptions {
   cache?: EvalResponseCache;
   /** Time, sleeping and randomness, injected by tests. */
   clock?: LimiterDeps & { random?: () => number };
+  /** Prices (US dollars per million tokens) over the built-in table, for replies that report tokens but no cost. */
+  pricing?: PricingTable;
 }
 
 export const EVAL_TEXT_CLIP = 2000;
@@ -91,9 +103,9 @@ export const EVAL_TEXT_CLIP = 2000;
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "");
 
 /** Builds the judge function from the existing LLM judge and a model. */
-export function judgeFromModel(model: JudgeModel): EvalJudge {
+export function judgeFromModel(model: JudgeModel, options: Pick<LlmJudgeOptions, "cache" | "samples"> = {}): EvalJudge {
   return input => llmJudge({ output: input.output, prompt: input.prompt, ...(input.reference ? { reference: input.reference } : {}) }, {
-    model, ...(input.rubric ? { rubric: input.rubric } : {}),
+    model, ...(options.cache ? { cache: options.cache } : {}), ...(options.samples !== undefined ? { samples: options.samples } : {}), ...(input.rubric ? { rubric: input.rubric } : {}),
     config: { rubricId: input.rubricId, ...(input.criteria ? { criteria: input.criteria } : {}), ...(input.guidance ? { graderGuidance: input.guidance } : {}) },
   } satisfies LlmJudgeOptions);
 }
@@ -129,17 +141,20 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
 
   const runTask = async ({ target, evalCase, prompt }: (typeof tasks)[number]): Promise<EvalCell | undefined> => {
     const rendered = renderTemplate(prompt.template, evalCase.vars);
-    const base = { prompt: prompt.id, case: evalCase.id, target: target.name };
+    const base = { prompt: prompt.id, case: evalCase.id, target: target.name, ...(prompt.ref && prompt.version ? { promptRef: prompt.ref, promptVersion: prompt.version } : {}) };
     const began = Date.now();
     const cell = await runCell(target, evalCase, prompt, rendered, base);
     if (cell) cell.durationMs = Date.now() - began;
     return cell;
   };
-  const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string }): Promise<EvalCell | undefined> => {
+  const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string; promptRef?: string; promptVersion?: string }): Promise<EvalCell | undefined> => {
     if (rendered.missing.length) return { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
     const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
     if (!got) return undefined;
-    const { sent, retries, cached, latencyMs } = got;
+    const { sent: got0, retries, cached, latencyMs } = got;
+    // A reply that reports tokens but no cost is priced here, so `max-cost` and the totals see it.
+    const priced = got0.ok && got0.costUsd === undefined ? costFor(got0.usage, got0.model, options.pricing) : undefined;
+    const sent: EvalSendResult = priced !== undefined && got0.ok ? { ...got0, costUsd: priced } : got0;
     const input = clip(rendered.text).text;
     const extra = { ...(retries ? { retries } : {}), ...(cached ? { cached: true as const } : {}) };
     if (!sent.ok) return { ...base, status: "inconclusive", input, assertions: [], ...extra, note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})${retries ? ` after ${retries} ${retries === 1 ? "retry" : "retries"}` : ""}` };
@@ -152,12 +167,12 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       replyText = changed.text;
     }
     const assertions: AssertionResult[] = [];
-    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
     const reply = clip(replyText);
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;
     const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
-    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}) };
+    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}) };
   };
 
   // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.

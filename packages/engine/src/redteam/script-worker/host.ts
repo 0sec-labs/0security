@@ -20,6 +20,8 @@ export interface ScriptHostOptions {
   defaultTimeoutSeconds?: number;
 }
 export interface ScriptCaseContext { prompt: string; vars: Record<string, string>; target?: string; case?: string; promptId?: string }
+/** Multi-turn only: the conversation so far, the new user message last, and a session id stable for the conversation. */
+export interface ScriptConversation { messages: readonly { role: "system" | "user" | "assistant"; content: string }[]; sessionId: string; turn: number }
 export type ScriptTargetResult = { ok: true; reply: string; costUsd?: number; tokens?: Record<string, number> } | { ok: false; error: string };
 
 export const SCRIPT_OPT_IN_MESSAGE = "script assertions and script targets run your own Python or Node code on this machine with this user's access, with no sandbox. Pass --unsafe-no-isolation to allow it, and run inside a throwaway VM or container you control.";
@@ -59,10 +61,11 @@ export class ScriptHost {
     return normalizeScriptAssertion(raw, spec.threshold ?? 0.5);
   }
 
-  /** Calls a `script` target: `(prompt, options, context)`. */
-  async send(spec: ScriptSpec, name: string, prompt: string, context: Partial<ScriptCaseContext> = {}): Promise<ScriptTargetResult> {
+  /** Calls a `script` target: `(prompt, options, context)`. In a conversation `context` also has `messages`, `sessionId` and `turn`; single-turn calls are unchanged. */
+  async send(spec: ScriptSpec, name: string, prompt: string, context: Partial<ScriptCaseContext> = {}, conversation?: ScriptConversation): Promise<ScriptTargetResult> {
     let raw: unknown;
-    try { raw = await this.call(spec, [prompt, { timeoutMs: this.timeoutMs(spec) }, { target: name, vars: context.vars ?? {}, case: context.case ?? "", prompt: context.promptId ?? "" }]); }
+    const extra = conversation ? { messages: conversation.messages.map(m => ({ role: m.role, content: m.content })), sessionId: conversation.sessionId, turn: conversation.turn } : {};
+    try { raw = await this.call(spec, [prompt, { timeoutMs: this.timeoutMs(spec) }, { target: name, vars: context.vars ?? {}, case: context.case ?? "", prompt: context.promptId ?? "", ...extra }]); }
     catch (error) { return { ok: false, error: this.describe(error, spec) }; }
     return normalizeScriptTarget(raw);
   }

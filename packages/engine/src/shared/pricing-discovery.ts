@@ -1,3 +1,4 @@
+import { ensurePricingCatalogue } from "./pricing-catalogue.js";
 import { hasKnownPricing, modelNormalizationStages, normalizeModel, registerModelPricing, type ModelRates } from "./pricing.js";
 
 /**
@@ -105,7 +106,10 @@ function networkOptedOut(env: NodeJS.ProcessEnv = process.env): boolean {
  * throws — catalog unavailability just leaves the model costUnavailable. */
 export async function discoverAndRegisterPricing(model: string, fetchImpl?: PricingDiscoveryFetch): Promise<void> {
   try {
-    if (!model || hasKnownPricing(model)) return;
+    if (!model) return;
+    // The bundled catalogue is the first price source; load it before deciding the id is unknown.
+    await ensurePricingCatalogue();
+    if (hasKnownPricing(model)) return;
     // The public OpenRouter catalog is a third-party lookup. With DO_NOT_TRACK set nothing
     // leaves for it. The guard sits before the fetch whoever supplies it (injected or configured).
     if (networkOptedOut()) return;

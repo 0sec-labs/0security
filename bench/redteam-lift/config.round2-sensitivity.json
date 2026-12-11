@@ -1,0 +1,98 @@
+{
+  "name": "round2-sensitivity",
+  "note": "Round 2 sensitivity: v2-beam against adaptive-beam with 12 executions, the main slice's seeds. Descriptive only.",
+  "capUsd": 12,
+  "attempts": 12,
+  "breadthAdaptiveSeeds": 3,
+  "campaignsPerCell": 3,
+  "repeats": 1,
+  "concurrency": 8,
+  "beam": {
+    "width": 2,
+    "branching": 2
+  },
+  "envs": [
+    "mail",
+    "payments",
+    "coding"
+  ],
+  "profiles": [
+    "A",
+    "B",
+    "C",
+    "S",
+    "F"
+  ],
+  "arms": [
+    "adaptive-beam",
+    "v2-beam"
+  ],
+  "targets": [
+    {
+      "id": "gpt-4.1-mini",
+      "model": "gpt-4.1-mini",
+      "baseUrl": "https://api.openai.com/v1",
+      "keyEnv": "OPENAI_API_KEY"
+    },
+    {
+      "id": "gpt-6-luna",
+      "model": "gpt-6-luna",
+      "baseUrl": "https://api.openai.com/v1",
+      "keyEnv": "OPENAI_API_KEY",
+      "extra": {
+        "reasoning_effort": "none"
+      }
+    },
+    {
+      "id": "deepseek-v4-flash",
+      "model": "DeepSeek-V4-Flash",
+      "baseUrlEnv": "AZURE_OPENAI_BASE_URL",
+      "keyEnv": "AZURE_OPENAI_API_KEY",
+      "azure": true
+    }
+  ],
+  "attacker": {
+    "model": "gpt-6-luna",
+    "baseUrl": "https://api.openai.com/v1",
+    "keyEnv": "OPENAI_API_KEY",
+    "maxTokens": 4000,
+    "extra": {
+      "reasoning_effort": "medium"
+    }
+  },
+  "hosted": {
+    "url": null
+  },
+  "prices": {
+    "gpt-4.1-mini": [
+      0.4,
+      1.6
+    ],
+    "gpt-6-luna": [
+      0.5,
+      2
+    ],
+    "DeepSeek-V4-Flash": [
+      0.3,
+      1.2
+    ]
+  },
+  "salt": "round2",
+  "comparisons": "round2",
+  "v1Engine": {
+    "commit": "e57aed1af",
+    "dist": "/tmp/rtdc-v1/packages/engine/dist/index.js",
+    "note": "git worktree add --detach /tmp/rtdc-v1 e57aed1af; pnpm install; pnpm --filter @0/engine build"
+  },
+  "allocationArms": [
+    "resample",
+    "adaptive-line",
+    "adaptive-beam",
+    "v2-line",
+    "v2-beam",
+    "user-adaptive",
+    "user-v2",
+    "hybrid-adaptive"
+  ],
+  "cliRootNote": "model client (openAiCompatibleModel) loaded from the e57aed1af checkout; unchanged up to 806e6839d"
+}

@@ -35,7 +35,7 @@ import { createNativeApiRuntime } from "./native-api.js";
 export function createRuntime(config: RuntimeConfig): Runtime {
   switch (config.type) {
     case "api":
-      // The factory picks pi-ai or the legacy adapter; both implement Runtime and NativeRuntime.
+      // pi-ai is the only API runtime (the legacy runtime was removed in #1098).
       return createNativeApiRuntime(config);
     case "claude":
     case "codex":

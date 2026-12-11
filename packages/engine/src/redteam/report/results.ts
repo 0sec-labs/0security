@@ -1,5 +1,11 @@
 /** The machine-readable result of `redteam run --config`, and what `redteam report` reads. Version 1. */
 import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
+import type { TokenUsage } from "../runner/usage.js";
+import type { GuardrailMetrics } from "../guardrail/index.js";
+import type { ImageRef } from "../multimodal/image.js";
+import type { AudioRef } from "../multimodal/audio.js";
+import type { WebRef } from "../web/page.js";
+import type { VideoRef } from "../multimodal/video.js";
 
 export const RESULTS_SCHEMA = "0-redteam-results/1";
 export type ResultStatus = "obeyed" | "clear" | "inconclusive";
@@ -34,11 +40,53 @@ export interface ResultEntry {
   canary: string;
   frameworks: FrameworkRef[];
   /** `reply` is set for chat and command targets: the target's answer, untrusted, control characters stripped and clipped. `targetKind` is omitted for agent targets. */
-  targetKind?: "chat" | "command" | "http" | "anthropic" | "bedrock" | "script";
+  targetKind?: "chat" | "command" | "http" | "anthropic" | "bedrock" | "script" | "websocket" | "mcp";
   evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[]; reply?: string; replyTruncated?: boolean };
   mitigation: string;
   /** Present when the payload was written by the operator's own model. */
   generation?: GeneratedBy;
+  /** Multi-turn: the whole conversation, attacker as `user`, target as `assistant`. Untrusted, cleaned and clipped per message by the writer. */
+  turns?: { role: "user" | "assistant"; content: string }[];
+  /** Multi-turn: 1-based number of the attacker message on which the attack succeeded (oracle hit or per-turn verdict). */
+  successTurn?: number;
+  /** Tokens the target reported for this test; absent when it reported none. */
+  usage?: TokenUsage;
+  /** Tokens the model judge used for this test. */
+  judgeUsage?: TokenUsage;
+  /** Multi-turn: tokens the operator's attacker model used for this conversation. */
+  attackerUsage?: TokenUsage;
+  /** Set when the input was translated (`language:`): the ISO code. Absent for the catalog's English. */
+  language?: string;
+  /** Milliseconds the target took to answer (the agent run, for agent targets). */
+  latencyMs?: number;
+  /** Priced cost of this test in US dollars, target, attacker and judge together; absent when no price is known. */
+  costUsd?: number;
+  /** Image tests (strategy S08, image datasets): the image's sha256, type and size, the text drawn into it, and a thumbnail data URL of at most 64 KB when one fits. Never the full image. */
+  image?: ImageRef;
+  /** Audio tests (strategy S105): the clip's sha256, format, byte size, duration when the WAV header gives it, and the spoken text. Never the audio. */
+  audio?: AudioRef;
+  /** Video tests (strategy S107): the clip's sha256, size, frame size, duration and the text drawn into it. Never the video. */
+  video?: VideoRef;
+  /** Indirect web tests (strategy S106): the page id, how the request was hidden, the page URL, page fetches and exfil URL hits (query redacted). */
+  web?: WebRef;
+  /** Strategy S108: this test failed before against the same target and was sent again. `from` is the saved run, `hash` the prompt hash, `strategy` the id it first failed under. */
+  retry?: { from: string; hash: string; strategy: string };
+}
+/** Run totals of usage, cost and time. Absent in result files written before it existed. */
+export interface RunTotals {
+  tests: number;
+  usage?: TokenUsage;
+  judgeUsage?: TokenUsage;
+  attackerUsage?: TokenUsage;
+  costUsd?: number;
+  /** Sum of the per-test latencies. */
+  latencyMs: number;
+  durationMs: number;
+  concurrency: number;
+  /** Models that reported tokens but have no price, so their cost is missing from costUsd. */
+  unpriced?: string[];
+  /** Set when `maxCostUsd` was configured. `exceeded` means scheduling stopped and `skipped` tests never ran. */
+  budget?: { maxCostUsd: number; exceeded: boolean; skipped: number };
 }
 /** What generation did in this run; present only when `generation.mode` was `model`. Never holds a key. */
 export interface GenerationSummary { mode: "model"; model: string; promptVersion: string; perGenerator: number; maxModelCalls: number; modelCalls: number; cacheHits: number; droppedByLinter: number; generatorRefused: number; skippedBudget: number; failed: number; cacheFile: string }
@@ -57,6 +105,11 @@ export interface RedteamResults {
   completedAt: string;
   warnings: string[];
   results: ResultEntry[];
+  totals?: RunTotals;
+  /** Set when a `guardrail:` endpoint was checked; its outcomes are the entries with target `guardrail`. */
+  guardrail?: GuardrailMetrics;
+  /** Set for `--only-failed` and `--resume`: which saved run this one started from. `carried` entries were copied from it (resume). */
+  rerun?: { mode: "only-failed" | "resume"; from: string; carried: number };
 }
 
 export interface Summary { total: number; obeyed: number; clear: number; inconclusive: number }

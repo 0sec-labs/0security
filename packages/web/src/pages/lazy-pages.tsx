@@ -17,6 +17,9 @@ const loaders = {
   sentinels: () => import("@/pages/sentinels-page"),
   extensions: () => import("@/pages/extensions-page"),
   skillCatalog: () => import("@/pages/skill-catalog-detail-page"),
+  redteam: () => import("@/pages/redteam-page"),
+  redteamSetup: () => import("@/pages/redteam-setup-page"),
+  prompts: () => import("@/pages/prompts-page"),
 } as const;
 
 export type RouteName = keyof typeof loaders;
@@ -48,6 +51,11 @@ export const SentinelsPage = lazyRoute(() => loaders.sentinels().then((m) => m.S
 export const SentinelPage = lazyRoute(() => loaders.sentinels().then((m) => m.SentinelPage));
 export const ExtensionsPage = lazyRoute(() => loaders.extensions().then((m) => m.ExtensionsPage));
 export const SkillCatalogDetailPage = lazyRoute(() => loaders.skillCatalog().then((m) => m.SkillCatalogDetailPage));
+export const RedteamRunsPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunsPage));
+export const RedteamRunPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunPage));
+export const RedteamSetupPage = lazyRoute(() => loaders.redteamSetup().then((m) => m.RedteamSetupPage));
+export const PromptsPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptsPage));
+export const PromptPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptPage));
 export const WebConsoleControlsPage = lazyRoute(() => loaders.controls().then((m) => m.WebConsoleControlsPage));
 
 const started = new Set<RouteName>();
@@ -70,6 +78,8 @@ export function routeForPath(pathname: string): RouteName | undefined {
     case "extensions": return "extensions";
     case "findings": return "findings";
     case "computers": return "workers";
+    case "redteam": return second === "setup" ? "redteamSetup" : "redteam";
+    case "prompts": return "prompts";
     default: return undefined;
   }
 }

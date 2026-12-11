@@ -16,12 +16,12 @@ const DIGEST = /^[0-9a-f]{64}$/;
 export class Spool {
   constructor(readonly dir: string) {}
 
-  /** Make the folder if needed, and refuse one another user could write to or a link: files in it are read back and sent to the server. */
+  /** Make the folder if needed, and refuse one another user could write to or a link: files in it are read back and sent to the server. Windows reports no group or world permission bits, so only the type and owner checks apply there. */
   private ensure(): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const info = lstatSync(this.dir);
     const owner = typeof process.getuid === "function" ? process.getuid() : undefined;
-    if (!info.isDirectory() || (owner !== undefined && info.uid !== owner) || (info.mode & 0o022) !== 0) {
+    if (!info.isDirectory() || (owner !== undefined && info.uid !== owner) || (process.platform !== "win32" && (info.mode & 0o022) !== 0)) {
       throw new PushConfigError("The spool folder must be a real folder that only you can write to (not a link, not owned by someone else, not group- or world-writable).");
     }
   }

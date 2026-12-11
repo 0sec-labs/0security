@@ -22,6 +22,9 @@ const COMPLETED = [
   { type: "result", subtype: "success", is_error: false, result: '{"findings":[]}' },
 ];
 
+// The fake claude/codex is a POSIX shell script on PATH. Windows cannot start it without a .cmd shim, and ProcessRuntime
+// spawns without a shell (it passes the prompt as an argument), so these tests run on POSIX only.
+const posix = process.platform !== "win32";
 const originalPath = process.env.PATH;
 const dirs: string[] = [];
 afterEach(() => {
@@ -40,7 +43,7 @@ function fakeCli(command: string, events: object[], exitCode: number): string {
 }
 
 describe("ProcessRuntime claude", () => {
-  it("reports a Claude Code error result as a runtime error, not as model output", async () => {
+  it.skipIf(!posix)("reports a Claude Code error result as a runtime error, not as model output", async () => {
     fakeCli("claude", LOGGED_OUT, 1);
     const onThinking = vi.fn();
 
@@ -52,7 +55,7 @@ describe("ProcessRuntime claude", () => {
     expect(onThinking).not.toHaveBeenCalled();
   });
 
-  it("drops the model text of a run that ends in an error result", async () => {
+  it.skipIf(!posix)("drops the model text of a run that ends in an error result", async () => {
     fakeCli("claude", ERROR_AFTER_TEXT, 1);
 
     const result = await new ProcessRuntime({ type: "claude", timeout: 10_000 }).execute("Assess the target.");
@@ -61,7 +64,7 @@ describe("ProcessRuntime claude", () => {
     expect(result.error).toBe("Claude Code returned an error result.");
   });
 
-  it("returns the final result text of a completed run", async () => {
+  it.skipIf(!posix)("returns the final result text of a completed run", async () => {
     fakeCli("claude", COMPLETED, 0);
 
     const result = await new ProcessRuntime({ type: "claude", timeout: 10_000 }).execute("Assess the target.");
@@ -74,7 +77,7 @@ describe("ProcessRuntime claude", () => {
 describe("ProcessRuntime Codex cyber access program", () => {
   const events = [{ type: "item.completed", item: { type: "agent_message", text: "Source review complete." } }];
 
-  it.each(["standard", "daybreak_blue", "daybreak_red"] as const)("passes explicit %s separately from the model and retains requested-only metadata", async cyberAccessProgram => {
+  (posix ? it : it.skip).each(["standard", "daybreak_blue", "daybreak_red"] as const)("passes explicit %s separately from the model and retains requested-only metadata", async cyberAccessProgram => {
     const bin = fakeCli("codex", events, 0);
     const result = await new ProcessRuntime({ type: "codex", timeout: 10_000, model: "gpt-fixture", cyberAccessProgram }).execute("Review source.");
     const args = readFileSync(join(bin, "argv.txt"), "utf8").trim().split("\n");
@@ -84,7 +87,7 @@ describe("ProcessRuntime Codex cyber access program", () => {
     expect(result.output).toBe("Source review complete.");
   });
 
-  it("preserves server defaults when no program is explicitly selected, even for a cyber model alias", async () => {
+  it.skipIf(!posix)("preserves server defaults when no program is explicitly selected, even for a cyber model alias", async () => {
     const bin = fakeCli("codex", events, 0);
     const result = await new ProcessRuntime({ type: "codex", timeout: 10_000, model: "gpt-daybreak-blue-latest" }).execute("Review source.");
     expect(readFileSync(join(bin, "argv.txt"), "utf8")).not.toContain("--cyber-access-program");
@@ -104,7 +107,7 @@ describe("ProcessRuntime Codex cyber access program", () => {
     expect(() => new ProcessRuntime({ type: "claude", timeout: 10_000, cyberAccessProgram: "daybreak_blue" })).toThrow("--runtime codex");
   });
 
-  it("retains requested treatment and surfaces a terminal policy failure without treating prior text as success", async () => {
+  it.skipIf(!posix)("retains requested treatment and surfaces a terminal policy failure without treating prior text as success", async () => {
     fakeCli("codex", [...events, { type: "turn.failed", error: { message: "cyber_policy: request refused" } }], 1);
     const result = await new ProcessRuntime({ type: "codex", timeout: 10_000, cyberAccessProgram: "daybreak_blue" }).execute("Review source.");
     expect(result.error).toBe("cyber_policy: request refused");

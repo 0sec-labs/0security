@@ -2,10 +2,12 @@
  * Egress policy for the local proxy that model-run shell commands are pointed at (agent/egress-proxy.ts).
  *
  * Two modes:
- * - `floor` (no declared scope): cloud metadata and every link-local or otherwise reserved address are refused, and so are
- *   loopback and private ranges, unless the operator listed the host in `allowHosts`. Public hosts pass.
- * - `strict` (a scope is declared): everything outside the scope is refused, except hosts in `allowHosts`. The floor still
- *   applies on top: a metadata or link-local address is refused even when a scope entry names it.
+ * - `floor` (no declared scope, the default): cloud metadata and every link-local or otherwise reserved address are refused.
+ *   Loopback and private ranges PASS, because a model legitimately starts an app and curls it, and scans of private-range
+ *   targets must keep working. Public hosts pass.
+ * - `strict` (a scope is declared): everything outside the scope is refused, loopback and private ranges included, except
+ *   hosts in `allowHosts`. The floor still applies on top: a metadata or link-local address is refused even when a scope
+ *   entry names it.
  *
  * The decision is split in two so the caller resolves the name once, checks the answers and connects to an address it
  * checked (no second lookup, which defeats DNS rebinding): `checkName` runs before resolving, `checkAddresses` after.
@@ -28,10 +30,14 @@ export type EgressMode = "floor" | "strict";
 export type EgressDenyCode = "metadata" | "reserved" | "private" | "out-of-scope" | "unresolved";
 export type EgressVerdict = { allowed: true; reason: string } | { allowed: false; reason: string; code: EgressDenyCode };
 
-/** Package registries commonly needed by a model's `pip install` / `npm install`. Off by default; pass them as `allowHosts`. */
+/**
+ * Package registries and release hosts a model's `pip install`, `npm install`, `cargo`, `go get`, `bundle` or `git clone` needs.
+ * Added to `allowHosts` by default (policy/egress-config.ts), so they stay reachable in strict mode; `ZERO_EGRESS_ALLOW_REGISTRIES=0` drops them.
+ */
 export const PACKAGE_REGISTRY_HOSTS: readonly string[] = [
   "registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org",
-  "crates.io", "static.crates.io", "index.crates.io", "repo.maven.apache.org", "rubygems.org",
+  "crates.io", "static.crates.io", "index.crates.io", "repo.maven.apache.org", "repo1.maven.org", "rubygems.org", "index.rubygems.org",
+  "github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com", "raw.githubusercontent.com",
 ];
 
 /** Names that are cloud metadata endpoints. Refused before any lookup. */
@@ -166,9 +172,9 @@ export function createEgressPolicy(options: EgressPolicyOptions = {}): EgressPol
       const scoped = ipMatch(scopeEntries, address, port) || scopeName === "exact" || (scopeName === "suffix" && kind === "public");
       if (mode === "strict") {
         if (!scoped) return { allowed: false, code: "out-of-scope", reason: `${address} is outside the declared scope` };
-      } else if (kind !== "public") return { allowed: false, code: "private", reason: `${kind} address ${address} is not part of a declared scope` };
+      }
     }
-    return { allowed: true, reason: mode === "strict" ? "in declared scope or allowed host" : "public address" };
+    return { allowed: true, reason: mode === "strict" ? "in declared scope or allowed host" : "not metadata or link-local" };
   };
 
   return { mode, checkName, checkAddresses };

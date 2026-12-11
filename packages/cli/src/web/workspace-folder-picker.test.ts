@@ -22,7 +22,8 @@ describe("native host folder chooser", () => {
     expect(await chooseWorkspaceFolder(undefined, { ...base, interactive: () => false, run })).toMatchObject({ supported: false, message: expect.stringContaining("without a desktop session") });
     expect(run).not.toHaveBeenCalled();
   });
-  it("passes literal paths as argv to a fixed bounded executable and canonicalizes the selection", async () => {
+  // macOS-only by design: the folder name contains a double quote, which Windows forbids in a file name.
+  it.skipIf(process.platform === "win32")("passes literal paths as argv to a fixed bounded executable and canonicalizes the selection", async () => {
     const root = fixture(), initial = join(root, '$(touch nope) "quoted"'), selected = join(root, "selected ");
     mkdirSync(initial); mkdirSync(selected);
     const run = vi.fn(async () => ok(`${selected}/\n`));

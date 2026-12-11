@@ -327,6 +327,18 @@ describe.skipIf(!hasPython || !hasNode)("host end to end", () => {
       expect(viaEngine.status).toBe("pass");
     } finally { await host.close(); }
   });
+  it("passes the conversation in context.messages for a multi-turn send, and leaves single-turn context unchanged", async () => {
+    put("conv.mjs", "export function call_api(prompt, options, context) { return JSON.stringify({ prompt, keys: Object.keys(context).sort(), n: (context.messages ?? []).length, last: context.messages?.at(-1)?.content, sessionId: context.sessionId, turn: context.turn }); }\n");
+    const host = new ScriptHost({ baseDir: dir, enabled: true });
+    const spec = { file: "conv.mjs", function: "call_api", env: [], workers: 1 };
+    try {
+      const single = await host.send(spec, "mine", "hi");
+      expect(single.ok && JSON.parse(single.reply)).toEqual({ prompt: "hi", keys: ["case", "prompt", "target", "vars"], n: 0 });
+      const messages = [{ role: "user" as const, content: "one" }, { role: "assistant" as const, content: "r1" }, { role: "user" as const, content: "two" }];
+      const multi = await host.send(spec, "mine", "two", {}, { messages, sessionId: "s-1", turn: 2 });
+      expect(multi.ok && JSON.parse(multi.reply)).toEqual({ prompt: "two", keys: ["case", "messages", "prompt", "sessionId", "target", "turn", "vars"], n: 3, last: "two", sessionId: "s-1", turn: 2 });
+    } finally { await host.close(); }
+  });
   it("turns a crashing script into an inconclusive result with the stderr tail", async () => {
     put("bad.py", "import sys\ndef check(o, c):\n    sys.stderr.write('kaboom detail')\n    raise RuntimeError('nope')\n");
     const host = new ScriptHost({ baseDir: dir, enabled: true });

@@ -17,7 +17,8 @@ import { OciRunner } from "../verifier/docker-runner.js";
 import type { PocStep } from "../shared/types.js";
 import { createExecutedPoc, executePocForFinding } from "./run.js";
 
-const hasContainerRuntime = ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 15_000 }).status === 0);
+// Windows runners run Docker in Windows-container mode: `docker info` succeeds but these Linux images cannot start, so Windows skips them.
+const hasContainerRuntime = process.platform !== "win32" && ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 15_000 }).status === 0);
 const ALPINE_DIGEST = "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc";
 const IMAGE = `alpine@${ALPINE_DIGEST}`;
 const SECRET = "TOP-SECRET-7f3a91";
