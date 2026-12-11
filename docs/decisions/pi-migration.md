@@ -1105,3 +1105,5 @@ Report exports include an explicit file-attestation warning when a Pi source rec
 New standalone attached Pi reviews with settled usage retain a local report bound to the selected engine and checkout, using the same storage as attached multi-pass reports. Resume by report ID can recover full and partial results without contacting the engine. It preserves original coverage and spend and records zero new usage. Existing multi-pass receipts remain readable.
 
 The packaged release gate now runs attached partial coverage, retained-report recovery after a dropped connection, and engine-only single- and multi-pass recovery fixtures on every supported native runner. All 22 selected attached admission and recovery fixtures passed locally before the full gate run.
+
+All 22 expanded attached admission and recovery fixtures passed inside the offline Linux ARM64 container. The Linux ARM64 standalone executable from `a57472a4b` also passed the packaged unattested-review recovery, including SARIF export, and attached endpoint refusal cases.
