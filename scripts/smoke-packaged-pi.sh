@@ -36,8 +36,8 @@ pnpm --filter @0/cli exec vitest run \
 pnpm --filter @0/cli exec vitest run src/web/console-source-review.test.ts \
   -t 'checks Azure Chat source review|admits bounded Chat Completions only for the qualified route|retains a metered coverage gap|returns the retained report after a connection loss'
 
-pnpm --filter @0/cli exec vitest run src/commands/__tests__/scan.test.ts \
-  -t 'unmirrored unattested review|revision-bound engine-only Pi passes'
+pnpm --filter @0/cli exec vitest run src/commands/__tests__/scan.test.ts src/commands/scan-remote-source.test.ts \
+  -t 'unmirrored unattested review|revision-bound engine-only Pi passes|validates attached coverage'
 
 if [[ "$platform" == darwin && "$(node -p 'process.arch')" == arm64 ]]; then
   pnpm --filter @0/engine exec vitest run src/runtime/smolvm-darwin.test.ts

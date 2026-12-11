@@ -352,7 +352,7 @@ export async function tryAttachedSourceReview(
     : matchesSelection && state?.state === "complete" ? state.usage : undefined;
   const costUsd = measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
-    && state.head === receipt.head && state.files === receipt.files
+    && state.head !== undefined && state.head === receipt.head && state.files === receipt.files
     && (!remoteWorkspace?.repositoryContext || receipt.repositoryContext === remoteWorkspace.repositoryContext)
     && (!repositoryContext || receipt.repositoryContext === repositoryContext)
     && (!context?.length || context.every((file, index) => receipt.contextFiles?.[index] === file.name))
@@ -367,7 +367,8 @@ export async function tryAttachedSourceReview(
     && (!remoteWorkspace?.expectedRevision || (receipt.head === remoteWorkspace.expectedRevision.head
       && receipt.base === remoteWorkspace.expectedRevision.base))
     && (!selection || (matchesSelection && receipt.base === selection.base && receipt.partialPr === selection.partialPr))
-    && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
+    && Number.isSafeInteger(receipt.reviewed) && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
+    && (report.scanStatus !== "complete" || receipt.reviewed === receipt.files)
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
   const partial = report?.scanStatus === "partial";

@@ -189,6 +189,29 @@ it.each(["matching", "wrong base", "missing paths", "wrong paths"] as const)(
   },
 );
 
+it.each(["complete", "missing revision", "fractional coverage", "contradictory completion"] as const)(
+  "validates attached coverage before accepting a stored report (%s)", async mode => {
+    const head = mode === "missing revision" ? undefined : "a".repeat(40);
+    const reportId = "0548c530-383d-4c4d-9875-000000000001";
+    const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: {
+      version: 1, state: "complete", sessionId: "session", head, files: 1, reportId,
+      usage: { costUsd: 0.01, inputTokens: 12, outputTokens: 3 },
+    } }));
+    const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+    const loadReport = vi.fn().mockResolvedValue({
+      scanStatus: mode === "fractional coverage" ? "partial" : "complete",
+      sourceReview: { runner: "pi", head, files: 1,
+        reviewed: mode === "fractional coverage" ? 0.5 : mode === "contradictory completion" ? 0 : 1 },
+    });
+    const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport };
+    const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1);
+    expect(result?.done.failed).toBe(mode !== "complete");
+    expect(result?.stored.sourceReview?.head).toBe(mode === "complete" ? head : undefined);
+    expect(result?.costUsd).toBe(0.01);
+    expect(request).toHaveBeenCalledOnce();
+  },
+);
+
 it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing report"])(
   "only exposes retryable failure for a verified attached receipt (%s)", async mode => {
     const selection = { head: "a".repeat(40), paths: ["retention.ts"] };
