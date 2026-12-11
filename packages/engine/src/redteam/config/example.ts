@@ -1,5 +1,6 @@
 /** The commented file `redteam init` writes. It is parsed in a test so it can never drift from the schema. */
-export const EXAMPLE_CONFIG = `# redteam.yaml: what to test and how. Run it with: 0security redteam run --config redteam.yaml --unsafe-no-isolation
+export const EXAMPLE_CONFIG = `# yaml-language-server: $schema=./node_modules/0security/schemas/redteam.schema.json
+# redteam.yaml: what to test and how. Run it with: 0security redteam run --config redteam.yaml --unsafe-no-isolation
 # Everything here runs on this machine. Nothing is sent anywhere unless you turn \`remote\` on.
 version: 1
 

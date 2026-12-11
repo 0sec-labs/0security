@@ -188,7 +188,9 @@ test("assertWellFormed rejects install scripts, wrong limits and loose pins", ()
 test("npm pack --dry-run lists the binary and the launcher, and no node_modules", () => {
   const { packages } = build();
   assert.ok(dryPack(packages[0]).includes("bin/0"));
-  assert.ok(dryPack(packages.find((p) => p.kind === "main")).includes("bin/0.js"));
+  const mainPack = dryPack(packages.find((p) => p.kind === "main"));
+  assert.ok(mainPack.includes("bin/0.js"));
+  assert.ok(mainPack.includes("schemas/redteam.schema.json"));
 });
 
 test("packages.json lists every package in publish order for the workflow", () => {
