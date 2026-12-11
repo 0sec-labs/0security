@@ -26,6 +26,8 @@ class ScriptedRuntime implements NativeRuntime {
 const end = (text: string): NativeRuntimeResult => ({ content: [{ type: "text", text }], stopReason: "end_turn", durationMs: 1 });
 const use = (name: string, input: Record<string, unknown>): NativeRuntimeResult => ({ content: [{ type: "tool_use", id: "c1", name, input }], stopReason: "tool_use", durationMs: 1 });
 
+// Git bash reads backslashes as escapes, so a Windows path in a command is written with forward slashes.
+const shellPath = (p: string): string => p.replace(/\\/g, "/");
 let dir: string;
 let mark: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "core-safety-")); mark = join(dir, "MARK"); writeFileSync(join(dir, "victim.txt"), "keep\n"); });
@@ -37,7 +39,7 @@ describe("There is one mode: the shell runs, and an older access value changes n
       const asks = legacy === "standard" || legacy === "propose";
       const approveTool = vi.fn(async () => true);
       const session = createConsoleSession({
-        runtime: new ScriptedRuntime([use("bash", { command: `touch ${mark}` }), end("done")]),
+        runtime: new ScriptedRuntime([use("bash", { command: `touch ${shellPath(mark)}` }), end("done")]),
         autonomyMode: legacy, ...(asks ? { approveTool } : {}), refineObjective: false,
       });
       try {
@@ -58,7 +60,7 @@ describe("Ask before running commands puts every shell command to the operator",
   it("does not run a command the operator declines, and runs it only after approval", async () => {
     const approveTool = vi.fn(async () => false);
     const session = createConsoleSession({
-      runtime: new ScriptedRuntime([use("bash", { command: `touch ${mark}` }), end("declined")]),
+      runtime: new ScriptedRuntime([use("bash", { command: `touch ${shellPath(mark)}` }), end("declined")]),
       approvals: "ask", approveTool, refineObjective: false,
     });
     try {
@@ -70,7 +72,7 @@ describe("Ask before running commands puts every shell command to the operator",
 
     const approve = vi.fn(async () => true);
     const approved = createConsoleSession({
-      runtime: new ScriptedRuntime([use("bash", { command: `touch ${mark}` }), end("done")]),
+      runtime: new ScriptedRuntime([use("bash", { command: `touch ${shellPath(mark)}` }), end("done")]),
       approvals: "ask", approveTool: approve, refineObjective: false,
     });
     try {

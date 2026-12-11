@@ -31,6 +31,16 @@ test("new inputs exist with safe defaults", () => {
   for (const [name, def] of Object.entries(defaults)) assert.equal(action.inputs[name]?.default, def, `default of ${name}`);
 });
 
+test("review comments are opt-in, capped and only for same-repository pull_request events", () => {
+  assert.equal(action.inputs["review-comments"].default, "false");
+  assert.equal(action.inputs["review-comments-max"].default, "20");
+  const step = action.runs.steps.find(s => s.name === "Review comments");
+  assert.match(step.if, /inputs\.review-comments == 'true'/);
+  assert.match(step.run, /GITHUB_EVENT_NAME:-}" != pull_request/);
+  assert.match(step.run, /"\$HEAD_REPO" != "\$GITHUB_REPOSITORY"/);
+  assert.match(step.run, /--max "\$MAX"/);
+});
+
 test("no run block interpolates an expression", () => {
   for (const step of action.runs.steps) {
     if (step.run === undefined) continue;

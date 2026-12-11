@@ -37,7 +37,7 @@ export function learningProjectId(target: string): string {
   const remote = /^[a-z][a-z0-9+.-]*:\/\//i.test(path);
   if (!remote && path && (sourceTarget || isAbsolute(path) || /^\.{1,2}(?:\/|$)/.test(path) || path.startsWith("~/"))) {
     identity = resolve(path.startsWith("~/") ? resolve(homedir(), path.slice(2)) : path);
-    try { identity = realpathSync(identity); } catch { /* Missing source targets still have a stable absolute identity. */ }
+    try { identity = realpathSync.native(identity); } catch { /* Missing source targets still have a stable absolute identity. */ }
   }
   return `sha256:${createHash("sha256").update(identity).digest("hex")}`;
 }

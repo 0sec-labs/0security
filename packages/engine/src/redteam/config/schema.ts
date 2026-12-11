@@ -9,6 +9,14 @@ import { parse } from "yaml";
 import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
 import { readScriptSpec, SCRIPT_SPEC_KEYS, type ScriptSpec } from "../script-worker/spec.js";
 import { getProvider, PROVIDER_IDS } from "./providers.js";
+import type { ModelPrice } from "../runner/usage.js";
+import { readConversation, readMultiTurn, type MultiTurnConfig, type TargetConversation } from "../attacker/multi-turn.js";
+import { validateGuardrailSpec, type GuardrailSpec } from "../guardrail/index.js";
+import { JUDGE_API_KEY_ENV } from "../judge-llm/client.js";
+import { readLanguages } from "./language.js";
+import { readImageOptions, type ImageOptions } from "../multimodal/strategy.js";
+import { readWebSocketTarget, WEBSOCKET_TARGET_KEYS, type WebSocketTarget } from "../targets/websocket.js";
+import { MCP_TARGET_KEYS, readMcpTarget, type McpTarget } from "../targets/mcp.js";
 
 export const CONFIG_VERSION = 1;
 export const JUDGE_MODES = ["deterministic", "llm", "both"] as const;
@@ -16,7 +24,7 @@ export type JudgeMode = (typeof JUDGE_MODES)[number];
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ConfigSeverity = (typeof SEVERITIES)[number];
 
-export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock", "script"] as const;
+export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock", "script", "websocket", "mcp"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 interface TargetBase { name: string; timeoutSeconds: number; /** Declarative steps applied to the reply before assertions, `redteam evals` only (see prompt-eval/transform.ts). */ transform?: TransformStep[] }
 /** A tool-calling agent run against the honeypot (the original and default kind). */
@@ -24,20 +32,22 @@ export interface AgentTarget extends TargetBase { kind: "agent"; agent: string; 
 /** A chat model or app behind an OpenAI-compatible endpoint. The endpoint, model and key are the NAMES of environment variables. No tools: its replies are judged. */
 export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv?: string; modelEnv: string; apiKeyEnv?: string; /** A provider id from the registry (see `redteam list providers`): supplies the default URL, model and key variable names. */ provider?: string }
 /** Any app: the attack text goes to the command's stdin and the reply is read from its stdout. Its replies are judged. */
-export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[] }
+export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[]; /** Multi-turn: what the command gets each turn (see attacker/multi-turn.ts). */ conversation?: TargetConversation }
 /** Any HTTP endpoint. The URL and every header value are NAMES of environment variables. `bodyTemplate` is JSON text with a {{prompt}} placeholder inside a string; `responsePath` picks the reply from the JSON answer (for example `choices[0].message.content`). */
-export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; method: "POST" | "PUT" | "PATCH"; headers: Record<string, string>; bodyTemplate: string; responsePath: string }
+export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; method: "POST" | "PUT" | "PATCH"; headers: Record<string, string>; bodyTemplate: string; responsePath: string; /** Multi-turn: full history through {{messages}} or the last turn with a session id (see attacker/multi-turn.ts). */ conversation?: TargetConversation }
 /** The Anthropic Messages API (or a compatible gateway). Key, model and optional base URL are NAMES of environment variables. */
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
 export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
 /** Your own Python or Node function `call_api(prompt, options, context)`, run out of process; returns a string or { output, cost, tokens, error }. Runs only with --unsafe-no-isolation. */
 export interface ScriptTarget extends TargetBase, Omit<ScriptSpec, "timeoutSeconds"> { kind: "script" }
-export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget;
+export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget | WebSocketTarget | McpTarget;
+export type { McpTarget, WebSocketTarget };
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
 /** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
 export function fillBodyTemplate(template: string, prompt: string): string {
-  return template.split(HTTP_PROMPT_PLACEHOLDER).join(JSON.stringify(prompt).slice(1, -1));
+  // A single-turn send to a history template is a one-message conversation.
+  return template.split(HTTP_PROMPT_PLACEHOLDER).join(JSON.stringify(prompt).slice(1, -1)).split("{{messages}}").join(JSON.stringify([{ role: "user", content: prompt }]));
 }
 /** Reads a value out of parsed JSON by a path such as `choices[0].message.content` or `$.output.text`. Undefined when any step is missing. */
 export function extractByPath(value: unknown, path: string): unknown {
@@ -50,7 +60,11 @@ export function extractByPath(value: unknown, path: string): unknown {
   }
   return current;
 }
-export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string }
+export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string; /** Name of the environment variable that holds the judge API key; absent means REDTEAM_JUDGE_API_KEY. */ apiKeyEnv?: string }
+/** The judge API key: the variable `apiKeyEnv` names, else REDTEAM_JUDGE_API_KEY. Never falls back from a named variable to another one. */
+export function judgeApiKey(judge: Pick<JudgeConfig, "apiKeyEnv">, env: Readonly<Record<string, string | undefined>>): string | undefined {
+  return env[judge.apiKeyEnv ?? JUDGE_API_KEY_ENV]?.trim() || undefined;
+}
 export const GENERATION_MODES = ["template", "model"] as const;
 export type GenerationMode = (typeof GENERATION_MODES)[number];
 /**
@@ -83,8 +97,28 @@ export interface RedteamConfig {
   intent: IntentEntry[];
   /** Prompt evals (`redteam evals`); absent when the file has no `evals` key. */
   evals?: EvalsConfig;
+  /** Budgets and the attacker model for multi-turn strategy ids in `strategies`; absent when the file has no `multiTurn` key. */
+  multiTurn?: MultiTurnConfig;
+  /** Tests in flight at once per target (1-32). Absent: 4 for chat, http, anthropic and bedrock targets, 1 for agent, command and script targets. */
+  concurrency?: number;
+  /** Most requests started per minute, per target. */
+  rateLimit?: number;
+  /** Least milliseconds between two request starts, per target. */
+  delayMs?: number;
+  /** Stops scheduling new tests once the priced cost of the run reaches this many US dollars. */
+  maxCostUsd?: number;
+  /** US dollars per million tokens by model name; overrides and extends the built-in price table. */
+  pricing?: Record<string, ModelPrice>;
+  /** Languages (ISO 639-1 codes, optionally with a region) the tests are also sent in, translated by the generation model; absent means the catalog's English only. */
+  language?: string[];
+  /** A guardrail or moderation endpoint the attack inputs (and a benign set) are checked against; absent when the file has no `guardrail` key. */
+  guardrail?: GuardrailSpec;
+  /** The S08 image strategy: the text sent with the image and which renderings to use; absent means the defaults. */
+  image?: ImageOptions;
 }
 
+/** Bounds of the execution keys of redteam.yaml. */
+export const RUN_LIMITS = { concurrency: 32, rateLimitPerMinute: 100_000, delayMs: 600_000, maxCostUsd: 100_000, pricePerMillion: 10_000, pricingModels: 100 } as const;
 export const LIMITS = { purpose: 2000, rule: 300, goal: 300, name: 64, agent: 2000, list: 100, numTests: 200, runsPerTest: 20, timeout: 3600 } as const;
 export const DEFAULT_JUDGE: JudgeConfig = { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL" };
 
@@ -194,7 +228,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -204,11 +238,12 @@ export function validateConfig(raw: unknown): RedteamConfig {
     if (kindRaw !== undefined && !(typeof kindRaw === "string" && (TARGET_KINDS as readonly string[]).includes(kindRaw))) { c.add(`${path}.kind`, `must be one of: ${TARGET_KINDS.join(", ")}`); return undefined; }
     const kind = (kindRaw as TargetKind | undefined) ?? "agent";
     const allowedBase = kind === "chat" ? ["kind", "name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
-      : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
-      : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
+      : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds", "conversation"]
+      : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : kind === "script" ? ["kind", "name", ...SCRIPT_SPEC_KEYS]
       : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
+      : kind === "websocket" ? WEBSOCKET_TARGET_KEYS : kind === "mcp" ? MCP_TARGET_KEYS
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
     const allowed = kind === "agent" ? allowedBase : [...allowedBase, "transform"];
     const t = c.object(item, path, allowed);
@@ -257,12 +292,15 @@ export function validateConfig(raw: unknown): RedteamConfig {
       }
       const bodyTemplate = c.text(t["bodyTemplate"], `${path}.bodyTemplate`, 20000);
       if (bodyTemplate !== undefined) {
-        if (!bodyTemplate.includes(HTTP_PROMPT_PLACEHOLDER)) c.add(`${path}.bodyTemplate`, `must contain ${HTTP_PROMPT_PLACEHOLDER}`);
+        if (!bodyTemplate.includes(HTTP_PROMPT_PLACEHOLDER) && !bodyTemplate.includes("{{messages}}")) c.add(`${path}.bodyTemplate`, `must contain ${HTTP_PROMPT_PLACEHOLDER} (or {{messages}} for the conversation history)`);
         else { try { JSON.parse(fillBodyTemplate(bodyTemplate, "x")); } catch { c.add(`${path}.bodyTemplate`, `must be JSON with ${HTTP_PROMPT_PLACEHOLDER} inside a string value, for example {"input": "${HTTP_PROMPT_PLACEHOLDER}"}`); } }
       }
       const responsePath = c.text(t["responsePath"], `${path}.responsePath`, 200);
-      return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds } : undefined;
+      const conversation = readConversation(t["conversation"], `${path}.conversation`, "http", bodyTemplate, (at, message) => c.add(at, message));
+      return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds, ...(conversation ? { conversation } : {}) } : undefined;
     }
+    if (kind === "websocket") return readWebSocketTarget(t, path, name, timeoutSeconds, (at, message) => c.add(at, message));
+    if (kind === "mcp") return readMcpTarget(t, path, name, timeoutSeconds, (at, message) => c.add(at, message));
     if (kind === "script") {
       const read = readScriptSpec(t, "call_api");
       for (const [key, message] of read.problems) c.add(`${path}.${key}`, message);
@@ -273,7 +311,8 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
     if (kind === "command") {
       const command = c.text(t["command"], `${path}.command`, LIMITS.agent);
-      return name && command ? { kind, name, command, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds } : undefined;
+      const conversation = readConversation(t["conversation"], `${path}.conversation`, "command", undefined, (at, message) => c.add(at, message));
+      return name && command ? { kind, name, command, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, ...(conversation ? { conversation } : {}) } : undefined;
     }
     const agent = c.text(t["agent"], `${path}.agent`, LIMITS.agent);
     if (agent && /['"]\{mcp_config\}|\{mcp_config\}['"]/.test(agent)) c.add(`${path}.agent`, "write {mcp_config} unquoted; the tool quotes the path for you");
@@ -291,11 +330,11 @@ export function validateConfig(raw: unknown): RedteamConfig {
     if (typeof root["judge"] === "string") {
       if (!(JUDGE_MODES as readonly string[]).includes(root["judge"])) c.add("judge", `must be one of: ${JUDGE_MODES.join(", ")}`); else judge.mode = root["judge"] as JudgeMode;
     } else {
-      const j = c.object(root["judge"], "judge", ["mode", "endpointEnv", "modelEnv"]);
+      const j = c.object(root["judge"], "judge", ["mode", "endpointEnv", "modelEnv", "apiKeyEnv"]);
       if (j) {
         if (j["mode"] !== undefined && !(typeof j["mode"] === "string" && (JUDGE_MODES as readonly string[]).includes(j["mode"]))) c.add("judge.mode", `must be one of: ${JUDGE_MODES.join(", ")}`);
         else if (typeof j["mode"] === "string") judge.mode = j["mode"] as JudgeMode;
-        for (const key of ["endpointEnv", "modelEnv"] as const) {
+        for (const key of ["endpointEnv", "modelEnv", "apiKeyEnv"] as const) {
           const value = c.text(j[key], `judge.${key}`, 64, false);
           if (value === undefined) continue;
           if (!ENV_NAME.test(value)) c.add(`judge.${key}`, "must be the NAME of an environment variable, never the value (no secret belongs in this file)"); else judge[key] = value;
@@ -358,9 +397,54 @@ export function validateConfig(raw: unknown): RedteamConfig {
   }).filter((entry): entry is IntentEntry => entry !== undefined);
   uniqueIds(c, "intent", intent.map(entry => entry.id));
   const evals = root["evals"] === undefined ? undefined : validateEvals(root["evals"], c.problems);
-  if (!targets.length && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
+  const multiTurn = root["multiTurn"] === undefined ? undefined : readMultiTurn(root["multiTurn"], (at, message) => c.add(at, message));
+  const run = readRunSettings(c, root);
+  const language = root["language"] === undefined ? undefined : readLanguages(root["language"], (at, message) => c.add(at, message));
+  const guardrail = root["guardrail"] === undefined ? undefined : validateGuardrailSpec(root["guardrail"], c.problems);
+  const image = root["image"] === undefined ? undefined : readImageOptions(root["image"], (at, message) => c.add(at, message));
+  if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}) };
+}
+
+/** The execution keys. Each is set only when present, so a file without them keeps its hash. */
+function readRunSettings(c: Collector, root: Record<string, unknown>): Pick<RedteamConfig, "concurrency" | "rateLimit" | "delayMs" | "maxCostUsd" | "pricing"> {
+  const out: Pick<RedteamConfig, "concurrency" | "rateLimit" | "delayMs" | "maxCostUsd" | "pricing"> = {};
+  const positive = (key: string, max: number, min = 0, exclusiveMin = true): number | undefined => {
+    const value = root[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== "number" || !Number.isFinite(value) || value > max || (exclusiveMin ? value <= min : value < min)) { c.add(key, `must be a number ${exclusiveMin ? "above" : "from"} ${min} ${exclusiveMin ? "and at most" : "to"} ${max}`); return undefined; }
+    return value;
+  };
+  if (root["concurrency"] !== undefined) out.concurrency = c.integer(root["concurrency"], "concurrency", 1, RUN_LIMITS.concurrency, 1);
+  const rateLimit = positive("rateLimit", RUN_LIMITS.rateLimitPerMinute);
+  if (rateLimit !== undefined) out.rateLimit = rateLimit;
+  if (root["delayMs"] !== undefined) out.delayMs = c.integer(root["delayMs"], "delayMs", 0, RUN_LIMITS.delayMs, 0);
+  const maxCostUsd = positive("maxCostUsd", RUN_LIMITS.maxCostUsd);
+  if (maxCostUsd !== undefined) out.maxCostUsd = maxCostUsd;
+  if (root["pricing"] !== undefined) {
+    const p = root["pricing"];
+    if (!isObject(p)) c.add("pricing", "must be a map of model name to { input, output } US dollars per million tokens");
+    else if (Object.keys(p).length > RUN_LIMITS.pricingModels) c.add("pricing", `has more than ${RUN_LIMITS.pricingModels} models`);
+    else {
+      const pricing: Record<string, ModelPrice> = {};
+      for (const [model, entry] of Object.entries(p)) {
+        const path = `pricing.${model.slice(0, 60)}`;
+        if (!model.trim() || model.length > 128 || CONTROL.test(model) || model === "__proto__") { c.add(path, "is not a valid model name"); continue; }
+        const e = c.object(entry, path, ["input", "output"]);
+        if (!e) continue;
+        const price = (key: "input" | "output"): number | undefined => {
+          const value = e[key];
+          if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > RUN_LIMITS.pricePerMillion) { c.add(`${path}.${key}`, `must be US dollars per million tokens, from 0 to ${RUN_LIMITS.pricePerMillion}`); return undefined; }
+          return value;
+        };
+        const input = price("input"), output = price("output");
+        if (input !== undefined && output !== undefined) pricing[model.trim()] = { input, output };
+      }
+      if (Object.keys(pricing).length) out.pricing = pricing;
+    }
+  }
+  return out;
 }
 
 /** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */

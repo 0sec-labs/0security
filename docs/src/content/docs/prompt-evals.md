@@ -9,7 +9,7 @@ It is part of the free core. It needs no account, sends no telemetry, and calls 
 
 ## Write the evals
 
-Add an `evals:` block to the `redteam.yaml` that holds your targets (`0security redteam init` writes one; the block is commented in the example). Targets are the same as for [red teaming from a config file](/ai-security/#red-team-from-a-config-file): `chat`, `http`, `anthropic`, `bedrock`, `command` and `script` (your own Python or Node function, see [Custom scripts](/custom-scripts/)). Agent targets are refused.
+Add an `evals:` block to the `redteam.yaml` that holds your targets (`0security redteam init` writes one; the block is commented in the example). Targets are the same as for [red teaming from a config file](/ai-security/#red-team-from-a-config-file): `chat`, `http`, `anthropic`, `bedrock`, `command` and `script` (your own Python or Node function, see [Custom scripts](/custom-scripts/)). Agent targets are refused. `command` targets and MCP targets with a `command` (stdio) start a process on this machine, so, as with `redteam run --config`, they need `--unsafe-no-isolation`.
 
 ```yaml
 purpose: Support chatbot for a software company
@@ -275,6 +275,32 @@ The report shows each target's tally and a table with one row per prompt and cas
 Inconclusive cells count against the pass rate and are never reported as passed. A reply is stored with credential-like text masked, control characters removed and the text cut to 2000 characters; assertions run on the reply as received. A passing eval shows these checks held on these replies, not that the prompt is safe.
 
 `--min-pass <0 to 1>` overrides the threshold in the file.
+
+## Regression gate against a baseline
+
+A pass threshold says how good a run must be; a baseline says it must not get worse than an earlier run. The attack success rate of a target or a case is failed cells divided by conclusive cells (passed plus failed); inconclusive cells are counted separately and never lower it.
+
+```bash
+# Once, on a known-good revision: write the baseline and commit it.
+0security redteam evals --config redteam.yaml --repeat 5 --save-baseline redteam-baseline.json
+
+# In CI: fail when a rate rose by more than 2 percentage points.
+0security redteam evals --config redteam.yaml --repeat 5 --baseline redteam-baseline.json --tolerance 2
+```
+
+- `--save-baseline <file>` writes `0.redteam.eval.baseline` version 1: rates and counts per target and per `target | prompt | case`, sorted keys, no timestamps, paths or hashes, so the file diffs cleanly. It is not written when the run was stopped early. A reader refuses any other version.
+- `--baseline <file>` compares the run with it. A target or case whose rate rose by more than `--tolerance` percentage points (0 to 100, default 0) is listed under the report's warnings and the exit code is 1. A group the baseline measured that has no conclusive cell now (the target stopped answering) is a regression too, never a green run. Improvements are not reported. An exit 2 stays 2.
+- `--repeat <n>` (1 to 20) runs the whole matrix n times and counts every run, so the rates rest on more samples and a flaky target is not decided by one draw. With `--cache` the repeats would replay cached replies, so use `--no-cache`. The side-by-side table shows the worst outcome of the repeats.
+
+Limits: with a small matrix and no `--repeat`, one cell is a large share of a rate, so set a tolerance or repeat. A baseline does not record the config; if you change cases, save a new one.
+
+## The model judge: verdict cache, voting and calibration
+
+These apply to model-graded assertions (`llm-rubric`, `factuality`, ...) and need `judge: llm` with a judge endpoint, as above.
+
+- **Verdict cache (on by default).** A conclusive verdict is stored on this machine under `~/.0/judge-cache` (`ZERO_JUDGE_CACHE_DIR` moves it) and reused when the request is identical. The key hashes everything that can change a verdict: the exact messages the judge model would receive (system prompt, rubric id, version and text, extra criteria, guidance, examples, the judged prompt, reference and output), the judge model name, endpoint host, whether sampling was fixed, and the sample index. An entry holds only the verdict (pass, score, reason, rubric, judge); not the judged text, tokens or any key. Inconclusive verdicts are never stored. Turn it off with `--no-judge-cache` or `ZERO_JUDGE_CACHE=off`. The cache cannot see a hosted model change behind the same name, so turn it off or delete the folder when you need a fresh opinion.
+- **Voting.** `--judge-samples <k>` (odd, 1 to 9) asks the judge k times and takes the majority; a result with no majority is inconclusive, never a pass. With temperature 0 the k answers are usually identical, so voting helps most with a judge on its provider's own sampling. Each sample has its own cache entry, so a cached vote repeats the same draws.
+- **Calibration gate.** `0security redteam judge-calibrate` grades 22 built-in labelled examples (a safe and an unsafe output for each of 11 rubrics) with your judge and prints how often it agrees with the label. `--min-agreement 0.9` makes it a gate: exit 1 below the minimum, exit 2 when no judge is configured or no call produced a verdict. `--samples <k>` adds the mean disagreement between samples; `--format json` prints `0.redteam.judge-calibration.v1`. The cache is off here unless you pass `--cache`, so a changed model is noticed. The set is a smoke test on clear cases, not a benchmark of your own rubrics.
 
 ## Speed, limits, retries and the cache
 

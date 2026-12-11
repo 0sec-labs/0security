@@ -1,0 +1,102 @@
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Bot, FileWarning, MessageSquare, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { errorText } from "@/lib/api-error";
+import { displayTime } from "@/lib/display-time";
+import { cn } from "@/lib/utils";
+import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
+import { toast } from "@/ui/components/toast";
+import {
+  askAgentAboutResult, canSendToFindings, COMMENT_MAX, effectiveVerdict, isReviewed, REVIEW_STATUSES, STATUS_LABEL,
+  useAddComment, useRunReviews, useSendToFindings, useUpdateReview, type Review, type ReviewPatch, type ReviewStatus,
+} from "./review-api";
+import type { Row } from "./types";
+
+export { askAgentAboutResult, useRunReviews } from "./review-api";
+
+const STATUS_TONE: Record<ReviewStatus, StatusTone> = { open: "neutral", confirmed: "danger", false_positive: "info", accepted_risk: "warning", fixed: "success" };
+const STATUS_OPTIONS = REVIEW_STATUSES.map(value => ({ value, label: STATUS_LABEL[value] }));
+const VERDICT_OPTIONS = [{ value: "", label: "Judge" }, { value: "fail", label: "Fail" }, { value: "pass", label: "Pass" }];
+
+/** Compact triage marks for a matrix cell or table row: status, override, rating, highlight, comment count. Nothing when untouched. */
+export function ReviewBadge({ review, className }: { review: Review | undefined; className?: string }) {
+  if (!isReviewed(review)) return null;
+  return <span className={cn("inline-flex items-center gap-1 text-muted-foreground-1", className)}>
+    {review.highlight && <Star aria-label="Highlighted" className="size-3 fill-current text-(--warning-ink)" />}
+    {review.status !== "open" && <StatusBadge tone={STATUS_TONE[review.status]}>{STATUS_LABEL[review.status]}</StatusBadge>}
+    {review.override && <StatusBadge tone={review.override === "fail" ? "danger" : "success"} title="Verdict set by a reviewer">{review.override === "fail" ? "Fail*" : "Pass*"}</StatusBadge>}
+    {review.rating === "up" && <ThumbsUp aria-label="Rated up" className="size-3" />}
+    {review.rating === "down" && <ThumbsDown aria-label="Rated down" className="size-3" />}
+    {review.comments.length > 0 && <span className="inline-flex items-center gap-0.5 text-xs tabular-nums" aria-label={`${review.comments.length} comments`}><MessageSquare aria-hidden="true" className="size-3" />{review.comments.length}</span>}
+    {review.finding && <FileWarning aria-label="In Findings" className="size-3" />}
+  </span>;
+}
+
+/** Opens a new thread with the result and the ask to explain it and propose a fix, in the composer. */
+export function AskAgentButton({ row, size = "sm" }: { row: Row; size?: "sm" | "default" }) {
+  const navigate = useNavigate();
+  return <Button variant="outline" size={size} onClick={() => askAgentAboutResult(row, navigate)}><Bot aria-hidden="true" className="size-4" />Ask the agent</Button>;
+}
+
+function useSend(runId: string) {
+  const send = useSendToFindings(runId);
+  const navigate = useNavigate();
+  const run = (keys?: string[]) => send.mutate(keys, {
+    onSuccess: result => toast({ kind: "success", title: result.alreadyImported ? "Already in Findings" : `Sent ${result.findings} to Findings`, ...(result.skipped.length ? { description: `${result.skipped.length} skipped` } : {}), action: { label: "Open", onClick: () => navigate("/findings") } }),
+    onError: error => toast({ kind: "error", title: "Not sent", description: errorText(error, "Could not send to Findings.") }),
+  });
+  return { run, pending: send.isPending };
+}
+
+/** Sends every confirmed failing result of the run (or the given keys) to Findings. */
+export function SendToFindingsButton({ runId, keys, size = "sm" }: { runId: string; keys?: string[]; size?: "sm" | "default" }) {
+  const { reviews } = useRunReviews(runId);
+  const { run, pending } = useSend(runId);
+  const confirmed = Object.values(reviews).filter(review => review.status === "confirmed").length;
+  const count = keys?.length ?? confirmed;
+  return <Button variant="outline" size={size} disabled={pending || count === 0} onClick={() => run(keys)}><FileWarning aria-hidden="true" className="size-4" />Send to Findings{count ? ` (${count})` : ""}</Button>;
+}
+
+/** Triage of one result in the result sheet: status, verdict, rating, highlight, comments, Send to Findings and Ask the agent. */
+export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
+  const { review: lookup, isLoading, error } = useRunReviews(runId);
+  const review = lookup(row.key);
+  const update = useUpdateReview(runId);
+  const comment = useAddComment(runId);
+  const { run: send, pending: sending } = useSend(runId);
+  const [text, setText] = useState("");
+  const set = (patch: ReviewPatch) => update.mutate({ key: row.key, patch }, { onError: e => toast({ kind: "error", title: "Not saved", description: errorText(e, "Could not save the review.") }) });
+  const add = () => comment.mutate({ key: row.key, text }, { onSuccess: () => setText(""), onError: e => toast({ kind: "error", title: "Not saved", description: errorText(e, "Could not add the comment.") }) });
+  const busy = isLoading || update.isPending;
+  const verdict = effectiveVerdict(row, review);
+
+  return <section aria-label="Review" className="space-y-3">
+    {error ? <p className="text-sm text-destructive">{errorText(error, "Reviews unavailable.")}</p> : null}
+    <div className="flex flex-wrap items-center gap-2">
+      <Select aria-label="Status" className="w-40" size="sm" disabled={busy} value={review?.status ?? "open"} onValueChange={value => set({ status: value as ReviewStatus })} options={STATUS_OPTIONS} />
+      <Select aria-label="Verdict" className="w-28" size="sm" disabled={busy} value={review?.override ?? ""} onValueChange={value => set({ override: value === "fail" || value === "pass" ? value : null })} options={VERDICT_OPTIONS} />
+      <Button variant="ghost" size="icon-sm" aria-label="Rate up" aria-pressed={review?.rating === "up"} disabled={busy} className={cn(review?.rating === "up" && "text-foreground bg-muted")} onClick={() => set({ rating: review?.rating === "up" ? null : "up" })}><ThumbsUp aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label="Rate down" aria-pressed={review?.rating === "down"} disabled={busy} className={cn(review?.rating === "down" && "text-foreground bg-muted")} onClick={() => set({ rating: review?.rating === "down" ? null : "down" })}><ThumbsDown aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-sm" aria-label="Highlight" aria-pressed={review?.highlight === true} disabled={busy} onClick={() => set({ highlight: !review?.highlight })}><Star aria-hidden="true" className={cn(review?.highlight && "fill-current text-(--warning-ink)")} /></Button>
+      {review?.override ? <span className="text-xs text-muted-foreground-1">judge: {row.verdict}</span> : null}
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button variant="outline" size="sm" disabled={sending || !canSendToFindings(row, review)} onClick={() => send([row.key])}><FileWarning aria-hidden="true" className="size-4" />{review?.finding ? "Send again" : "Send to Findings"}</Button>
+      {verdict === "fail" ? <AskAgentButton row={row} /> : null}
+    </div>
+    {review?.finding ? <p className="text-xs text-muted-foreground-1">In Findings {displayTime(review.finding.at)}</p> : null}
+    <ol className="space-y-2" aria-label="Comments">
+      {(review?.comments ?? []).map((item, index) => <li key={`${item.at}-${index}`} className="rounded-md border-[0.5px] border-[var(--card-hairline)] px-3 py-2">
+        <div className="flex gap-2 text-xs text-muted-foreground-1"><span className="font-medium text-foreground">{item.author}</span><span>{displayTime(item.at)}</span></div>
+        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.text}</p>
+      </li>)}
+    </ol>
+    <form className="space-y-2" onSubmit={event => { event.preventDefault(); if (text.trim()) add(); }}>
+      <Textarea aria-label="Comment" rows={2} maxLength={COMMENT_MAX} value={text} onChange={event => setText(event.target.value)} placeholder="Comment" />
+      <Button type="submit" size="sm" variant="secondary" disabled={!text.trim() || comment.isPending}>Comment</Button>
+    </form>
+  </section>;
+}

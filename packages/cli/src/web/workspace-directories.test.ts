@@ -37,7 +37,7 @@ describe("connected-host directory metadata", () => {
     await expect(listWorkspaceDirectories(join(root, "missing"))).rejects.toThrow("could not be found");
   });
   it("defaults to this host's home without granting scope or changing files", async () => {
-    const root = fixture(); vi.stubEnv("HOME", root);
+    const root = fixture(); vi.stubEnv("HOME", root); vi.stubEnv("USERPROFILE", root);
     expect(await listWorkspaceDirectories()).toMatchObject({ path: root, homePath: root, entries: [] });
   });
 });

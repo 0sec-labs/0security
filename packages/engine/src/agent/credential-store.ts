@@ -15,9 +15,8 @@
  * in-memory ledger for the lifetime of the scan and is discarded with it.
  *
  * This is a FIRST SLICE (0#771): the load/save APIs and the durable schema
- * exist and are unit-tested, but the native agent loop is only stubbed to call
- * them (see native-loop.ts TODO). The loop wiring is deliberately not rewritten
- * here.
+ * exist and are unit-tested, but the native agent loop does not call them yet.
+ * The loop wiring is deliberately not rewritten here.
  */
 
 import { createHash } from "node:crypto";

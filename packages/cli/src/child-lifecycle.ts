@@ -206,11 +206,22 @@ export function shutdownSync(input: ShutdownSync): void {
   }
 }
 
-/** pid and process group of every process, from `ps`; undefined when ps is not available. */
+/**
+ * pid and process group of every process, from `ps`; undefined when ps is not available. The `ps` this runs is left out: it
+ * is our own child, so it sits in our process group and would otherwise always look like a member still running.
+ */
 function processTable(): Array<{ pid: number; pgid: number }> | undefined {
   try {
-    const out = execFileSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
-    return out.split("\n").map(line => line.trim().split(/\s+/).map(Number)).filter(parts => parts.length === 2 && parts.every(Number.isInteger)).map(([pid, pgid]) => ({ pid: pid!, pgid: pgid! }));
+    const out = execFileSync("ps", ["-A", "-o", "pid=,pgid=,ppid=,comm="], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
+    const rows: Array<{ pid: number; pgid: number }> = [];
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/.exec(line);
+      if (!match) continue;
+      const [pid, pgid, ppid] = [Number(match[1]), Number(match[2]), Number(match[3])];
+      if (ppid === process.pid && /(?:^|\/)ps$/.test(match[4]!.trim())) continue;
+      rows.push({ pid, pgid });
+    }
+    return rows;
   } catch { return undefined; }
 }
 

@@ -250,13 +250,16 @@ const fsState: {
   readBodies: Map<string, string>;
 } = { existsPaths: new Set(), readBodies: new Map() };
 
+// The fake paths are written with forward slashes and no drive; on Windows the product joins them with
+// backslashes and a drive letter, so both sides are compared in one canonical spelling.
+const fakeKey = (p: string) => String(p).replace(/\\/g, "/").replace(/^[A-Za-z]:/, "");
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   return {
     ...actual,
-    existsSync: (p: string) => fsState.existsPaths.has(p),
+    existsSync: (p: string) => [...fsState.existsPaths].some(k => fakeKey(k) === fakeKey(p)),
     readFileSync: (p: string) => {
-      const body = fsState.readBodies.get(p);
+      const body = [...fsState.readBodies].find(([k]) => fakeKey(k) === fakeKey(p))?.[1];
       if (body === undefined) {
         const err = new Error(`ENOENT: ${p}`) as NodeJS.ErrnoException;
         err.code = "ENOENT";

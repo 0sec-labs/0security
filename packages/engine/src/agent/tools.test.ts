@@ -1448,7 +1448,8 @@ describe("ToolExecutor", () => {
       expect(elapsed).toBeLessThan(8_000);
     }, 15_000);
 
-    it("reaps a forked grandchild that holds the stdout pipe", async () => {
+    // python3 is not a given on Windows runners, and the SIGTERM-ignoring grandchild is a POSIX signal case.
+    it.skipIf(process.platform === "win32")("reaps a forked grandchild that holds the stdout pipe", async () => {
       // Reproduces the original bug shape: a python subprocess that ignores
       // SIGTERM on the parent shell would keep stdout open and wedge
       // execSync. With the new spawn-detached + process-group kill, the
@@ -1674,12 +1675,12 @@ describe("ToolExecutor engine handoff", () => {
 describe("approved workspace shell directory", () => {
 
   it("runs bash in the selected directory without changing the server cwd", async () => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-shell-workspace-")));
+    const directory = realpathSync.native(mkdtempSync(join(tmpdir(), "zero-shell-workspace-")));
     const previous = process.cwd();
     try {
       const executor = new ToolExecutor({ target: "", scanId: "workspace-cwd", findings: [], attackResults: [], targetInfo: {}, approvals: "auto" }, null);
       executor.configureWorkspace(directory);
-      const result = await executor.execute({ name: "bash", arguments: { command: "pwd" } });
+      const result = await executor.execute({ name: "bash", arguments: { command: process.platform === "win32" ? "cygpath -w \"$PWD\"" : "pwd" } });
       expect(result.success).toBe(true);
       expect(String(result.output).trim()).toMatch(new RegExp(`^${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\[exit 0, \\d+\\.\\ds\\]$`));
       expect(process.cwd()).toBe(previous);

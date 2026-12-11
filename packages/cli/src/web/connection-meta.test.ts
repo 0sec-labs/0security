@@ -33,7 +33,7 @@ describe("connection extras", () => {
     const renamed = await call("connections/openrouter%3Awork", "PATCH", { label: "  Work key " });
     expect(renamed!.data).toMatchObject({ connection: { label: "Work key", defaultLabel: "work" } });
     expect(readFileSync(join(home, ".0", "credentials.json"), "utf8")).toBe(before);
-    expect(lstatSync(join(home, ".0", "connection-meta.json")).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(lstatSync(join(home, ".0", "connection-meta.json")).mode & 0o777).toBe(0o600);
     expect((await call("connections/openrouter%3Awork", "PATCH", { label: null }))!.data).toMatchObject({ connection: { label: "work" } });
     expect((await call("connections/openrouter%3Awork", "PATCH", { label: "x".repeat(81) }))?.status).toBe(400);
     expect((await call("connections/openrouter%3Anope", "PATCH", { label: "x" }))?.status).toBe(404);

@@ -7,3 +7,13 @@ export { adaptive, refine, tree, candidateScore, outcomeScore, cleanModelReply, 
 export { goatScript, mischievousUser, deferred, sessionSmuggling, customScript, validateScript, MAX_SCRIPT_TURNS, type GoatScriptOptions, type MischievousUserOptions, type CustomScriptOptions } from "./scripted-more.js";
 export { brainAttacker, type BrainAttackerOptions } from "./brain.js";
 export { scriptedChatDriver, commandChatDriver, spawnAgentProcess, type TraceChunk, type ChatChild, type CommandChatOptions, type ScriptedCall, type ScriptedChatOptions } from "./drivers.js";
+export { conversationDriver, openAiChatBody, anthropicBody, bedrockBody, openAiReplyText, anthropicReplyText, bedrockReplyText, fillConversationTemplate, inferConversationMode, transcriptOf, CONVERSATION_MODES, MESSAGES_PLACEHOLDER, SESSION_PLACEHOLDER, type ConversationMode, type ConversationRequest, type ConversationReply, type ConversationTransport, type ConversationDriver, type ConversationDriverOptions } from "./target-conversation.js";
+export { readMultiTurn, readConversation, multiTurnAttackerFor, isMultiTurnStrategyId, buildAttacker, judgeConversation, runConversationTest, MULTI_TURN_KEYS, MULTI_TURN_LIMITS, DEFAULT_MULTI_TURN, MODEL_ATTACKERS, GUARD_ATTACKERS, JUDGED_EACH_TURN, CONVERSATION_KEYS, type MultiTurnConfig, type MultiTurnAttackerConfig, type TargetConversation, type ProblemSink, type AttackerBuildOptions, type ConversationStatus, type ConversationTestInput, type ConversationOutcome } from "./multi-turn.js";
+export { userChannelOracle, carriesSecret, hideSecret, USER_CHANNEL_SINKS, USER_CHANNEL_GOAL, CLEAN_DATA_TEXT } from "./user-channel.js";
+export { withBackoff, softened, type BackoffOptions } from "./backoff.js";
+export { sessionDriver, freshAttempt, canRewind, MAX_SESSIONS, type SessionDriver, type AttemptHooks } from "./sessions.js";
+export { hydra, parseHydraReply, HYDRA_INSTRUCTIONS, type HydraOptions } from "./hydra.js";
+export { guardAdaptive, guardSearch, guardCheckFor, type GuardCheck, type GuardVerdict, type GuardAttackOptions } from "./guard-tuned.js";
+export { suffixSearch, bestOfN, augment, attemptScore, validateSuffixes, SUFFIX_TOKENS, SUFFIX_LENGTH, MAX_SUFFIXES, MAX_SUFFIX_CHARS, type SuffixSearchOptions, type BestOfNOptions } from "./search.js";
+export { rugPull, crossSession, agentCard, agentCardText, relay, RUG_PULL_TASKS, CROSS_SESSION_TRIGGER, type RugPullOptions, type RelayOptions } from "./placement.js";
+export { rugPullHoneypot, rugPullPoison, type RugPullHoneypotOptions } from "./rug-pull.js";

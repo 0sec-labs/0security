@@ -12,7 +12,7 @@
  * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { assertionHelp, buildResults, compareEvalBaseline, createDiskJudgeCache, createEmbedder, createOpenAiCompatibleJudge, defaultJudgeCacheDir, judgeCacheEnabled, MAX_JUDGE_SAMPLES, parseEvalBaseline, toEvalBaseline, type JudgeVerdictCache, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, usageFromTokens, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
@@ -27,10 +27,10 @@ import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./red
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html"];
-export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
+export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; baseline?: string; saveBaseline?: string; tolerance?: number; repeat?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
-type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs">;
-const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
+type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs"> & { /** Builds the judge verdict cache; absent means no cache (tests). */ judgeCache?: () => JudgeVerdictCache };
+const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date(), judgeCache: () => createDiskJudgeCache() };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 
@@ -39,7 +39,20 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const format = options.format ?? "text";
   if (!EVAL_FORMATS.includes(format)) throw new UsageError(`--format must be one of: ${EVAL_FORMATS.join(", ")}.`);
   if (options.minPass !== undefined && (!Number.isFinite(options.minPass) || options.minPass < 0 || options.minPass > 1)) throw new UsageError("--min-pass must be a number from 0 to 1.");
+  if (options.tolerance !== undefined && (!Number.isFinite(options.tolerance) || options.tolerance < 0 || options.tolerance > 100)) throw new UsageError("--tolerance must be a percentage from 0 to 100.");
+  if (options.tolerance !== undefined && !options.baseline) throw new UsageError("--tolerance applies to --baseline.");
+  const repeat = options.repeat ?? 1;
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 20) throw new UsageError("--repeat must be a whole number from 1 to 20.");
+  const samples = options.judgeSamples ?? 1;
+  if (!Number.isInteger(samples) || samples < 1 || samples > MAX_JUDGE_SAMPLES || samples % 2 === 0) throw new UsageError(`--judge-samples must be an odd whole number from 1 to ${MAX_JUDGE_SAMPLES}.`);
   const config: RedteamConfig = loadConfig(options.config, deps.readText);
+  let baseline: ReturnType<typeof parseEvalBaseline> | undefined;
+  if (options.baseline) {
+    let text: string;
+    try { text = deps.readText(resolve(options.baseline)); } catch (error) { throw new UsageError(`Cannot read baseline ${options.baseline}: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
+    baseline = parseEvalBaseline(text);
+    if (!baseline.ok) throw new UsageError(`Invalid baseline ${options.baseline}: ${baseline.error}.`);
+  }
   const declared = config.evals;
   if (!declared) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
   const validating = options.validate || options.validateDataset;
@@ -86,7 +99,9 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       const key = deps.env[JUDGE_API_KEY_ENV]?.trim();
       try {
         const judgeModel = (extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c, extras.fetch as typeof fetch)))({ baseUrl: endpoint, model, ...(key ? { apiKey: key } : {}) });
-        judge = judgeFromModel(judgeModel); select = selectorFromModel(judgeModel);
+        const cache = options.judgeCache === false || !judgeCacheEnabled(deps.env) ? undefined : extras.judgeCache?.();
+        if (cache) deps.err(`judge verdict cache on: ${defaultJudgeCacheDir(deps.env)} (conclusive verdicts only; turn off with --no-judge-cache or ${"ZERO_JUDGE_CACHE=off"})`);
+        judge = judgeFromModel(judgeModel, { ...(cache ? { cache } : {}), ...(samples > 1 ? { samples } : {}) }); select = selectorFromModel(judgeModel);
       }
       catch (error) { throw new UsageError(`judge: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
     }
@@ -106,7 +121,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     if (!embed) warnings.push(`similar assertions in embedding mode will be reported as inconclusive, never as passed: ${noEmbedReason}`);
   }
 
-  if (chosen.some(target => target.kind === "command")) deps.err("warning: command targets run on this machine with this user's access; use a throwaway directory and account.");
+  // Command targets and stdio MCP servers start processes on this machine: the same opt-in as `redteam run --config`.
+  const local = chosen.filter(target => target.kind === "command" || (target.kind === "mcp" && target.command !== undefined));
+  if (local.length && !options.unsafeNoIsolation) throw new UsageError(`${options.config}: ${local.map(target => `${target.kind} target ${target.name}`).join(", ")} start${local.length === 1 ? "s" : ""} a process on this machine with this user's access, with no sandbox. Pass --unsafe-no-isolation to allow it, and run inside a throwaway VM or container you control.`);
+  if (local.length) deps.err("warning: command targets and stdio MCP servers run on this machine with this user's access; use a throwaway directory and account.");
   // Script assertions and script targets run the operator's own code, so they need the same explicit opt-in as the agents and commands.
   const usesScripts = evals.cases.some(c => c.assert.some(a => a.type === "script")) || chosen.some(target => target.kind === "script");
   if (usesScripts && !options.unsafeNoIsolation) throw new UsageError(`${options.config} uses script checks or a script target: ${SCRIPT_OPT_IN_MESSAGE}`);
@@ -115,6 +133,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const exec = resolveExecution(options, evals.execution, dirname(resolve(options.config)), process.cwd());
   if (exec.cache && chosen.some(target => target.kind === "command")) warnings.push("command targets are never cached");
   if (exec.cache && chosen.some(target => target.kind === "script")) warnings.push("script targets are never cached");
+  if (repeat > 1 && exec.cache) warnings.push("--repeat with the response cache on repeats cached replies, so the repeats add no information; use --no-cache");
   if (exec.cacheDir) deps.err(`response cache on: ${exec.cacheDir} (replies are stored as plain text; errors are never cached)`);
   const startedAt = extras.now().toISOString();
   const runCommand = extras.runCommand ?? spawnCommand;
@@ -128,14 +147,15 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
         return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch) };
       }
       if (isRemoteReplyTarget(target)) {
-        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) });
+        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err } });
         return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
       }
       if (target.kind === "script") {
         const script = target;
         return { name: script.name, kind: script.kind, send: async (prompt: string, context): Promise<EvalSendResult> => {
           const answer = await scripts.send(script, script.name, prompt, { ...(context ? { vars: context.vars, case: context.case, promptId: context.prompt } : {}) });
-          return answer.ok ? { ok: true, reply: answer.reply, ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) } : answer;
+          const usage = answer.ok ? usageFromTokens(answer.tokens) : undefined;
+          return answer.ok ? { ok: true, reply: answer.reply, ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}), ...(usage ? { usage } : {}) } : answer;
         } };
       }
       // Only a command target is left (agent targets were filtered out).
@@ -153,18 +173,34 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
         },
       };
     });
-    return runEvals({
-      evals, targets: runners.map((runner, index) => (chosen[index]!.transform ? { ...runner, transform: chosen[index]!.transform } : runner)), ...(filters.include ? { include: filters.include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
+    const cells: EvalCell[] = []; let stopped = false;
+    for (let round = 0; round < repeat && !stopped; round++) {
+      const one = await runEvals({
+      evals, targets: runners.map((runner, index) => (chosen[index]!.transform ? { ...runner, transform: chosen[index]!.transform } : runner)), ...(filters.include ? { include: filters.include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.cache ? { cache: exec.cache } : {}), ...(config.pricing ? { pricing: config.pricing } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
       ...(judge ? { judge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
       ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}),
-      onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
-    });
+      onCell: (cell: EvalCell) => deps.err(`${repeat > 1 ? `[${round + 1}/${repeat}] ` : ""}${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
+      });
+      cells.push(...one.cells); stopped = one.stopped || cleanup.stopping();
+    }
+    return { cells, stopped };
   }, deps).finally(() => scripts.close());
 
+  // Regression gate: compare the attack success rate (failed / conclusive cells) with the baseline before the exit code is decided.
+  const regressions = baseline?.ok ? compareEvalBaseline(outcome.cells, baseline.value, options.tolerance ?? 0) : [];
+  for (const regression of regressions) warnings.push(`regression against the baseline: ${regression.reason}`);
   const results = buildResults({
     toolVersion: VERSION, configHash: configHash(config), configPath: options.config, startedAt, completedAt: extras.now().toISOString(),
     minPass, stopped: outcome.stopped, cells: outcome.cells, targets: chosen.filter(target => !filters.include || outcome.cells.some(cell => cell.target === target.name)).map(target => ({ name: target.name, kind: target.kind })), warnings,
   });
+  if (regressions.length && results.exitCode === 0) results.exitCode = 1;
+  if (options.saveBaseline) {
+    if (outcome.stopped) deps.err("warning: the run was stopped early, so no baseline was saved");
+    else {
+      try { deps.writeOutput(resolve(options.saveBaseline), `${JSON.stringify(toEvalBaseline(outcome.cells), null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write baseline ${options.saveBaseline}: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
+      deps.err(`Wrote ${resolve(options.saveBaseline)}`);
+    }
+  }
   const resultsPath = resolve(options.results ?? DEFAULT_EVAL_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}`);
@@ -191,8 +227,14 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--validate", "Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size")
     .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target")
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
-    .option("--unsafe-no-isolation", "Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed")
+    .option("--unsafe-no-isolation", "Required for command targets, stdio MCP servers, script assertions and script targets: they run on this machine, not sandboxed")
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
+    .option("--baseline <file>", "Compare the attack success rate (failed / conclusive cells) of each target and case with a baseline saved by --save-baseline; a rise beyond --tolerance exits 1")
+    .option("--save-baseline <file>", "Save this run's attack success rates as a deterministic JSON baseline (not saved when the run was stopped)")
+    .option("--tolerance <pct>", "With --baseline: percentage points a rate may rise before it counts as a regression (0 to 100, default 0)", (value: string) => Number(value))
+    .option("--repeat <n>", "Run the whole matrix n times (1 to 20) and count every run, so rates are measured over more samples", (value: string) => Number(value))
+    .option("--judge-samples <k>", `Ask the model judge k times (odd, 1 to ${MAX_JUDGE_SAMPLES}) and take the majority verdict (default 1)`, (value: string) => Number(value))
+    .option("--no-judge-cache", "Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off)")
     .option("--concurrency <n>", "Cells in flight at once (default 1; results keep matrix order)", (value: string) => Number(value))
     .option("--rate-limit <rps>", "Most requests per second to each target (default: unlimited)", (value: string) => Number(value))
     .option("--max-in-flight <n>", "Most requests in flight to each target (default: unlimited)", (value: string) => Number(value))

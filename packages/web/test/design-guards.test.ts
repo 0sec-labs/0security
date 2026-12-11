@@ -30,6 +30,7 @@ const STYLE_ALLOWED: Record<string, string> = {
   "ui/backdrops/index.tsx": "Layer opacity is computed per theme from the contrast guard.",
   "console/context-popover.tsx": "Meter fill width is a runtime percentage.",
   "console/panel/cost-popover.tsx": "Cost share bars and swatches are runtime values.",
+  "redteam/report-view.tsx": "Pass-rate bar widths are runtime percentages.",
 };
 
 function files(dir: string): string[] {

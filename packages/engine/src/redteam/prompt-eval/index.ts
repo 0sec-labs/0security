@@ -21,3 +21,4 @@ export { CONCURRENCY_MAX, type EvalExecutionConfig } from "../runner/options.js"
 export { renderEvalHtml } from "./report-html.js";
 export { applyTransform, parseTransform, TRANSFORM_LIMITS, type TransformResult, type TransformStep } from "./transform.js";
 export { filterCasesByPattern, failingFromResults, type FailingSelection, type PatternFilter } from "./filter.js";
+export { compareEvalBaseline, EVAL_BASELINE_SCHEMA, EVAL_BASELINE_VERSION, parseEvalBaseline, toEvalBaseline, type EvalBaseline, type RateEntry, type RateRegression } from "./regression.js";

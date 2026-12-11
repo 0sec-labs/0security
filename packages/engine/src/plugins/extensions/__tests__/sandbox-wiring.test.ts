@@ -16,6 +16,8 @@ const saved = process.env.ZERO_SANDBOX;
 beforeEach(() => { resetSandboxDetection(); });
 afterEach(() => { cleanup(...dirs.splice(0)); if (saved === undefined) delete process.env.ZERO_SANDBOX; else process.env.ZERO_SANDBOX = saved; });
 const backend = detectSandbox().backend;
+// The script-run helper hands bash a POSIX command line (`sh <abs path>/scripts/probe.sh`), which a Windows path is not.
+const win32 = process.platform === "win32";
 
 const SCRIPT = "#!/bin/sh\nif [ -e \"$PROBE_FILE\" ]; then echo probe-visible; else echo probe-hidden; fi\n";
 async function install(extra: Record<string, unknown>) {
@@ -42,7 +44,7 @@ async function bash(svc: ReturnType<typeof createExtensionService>, command: str
 }
 
 describe("script runs and ZERO_SANDBOX", () => {
-  it("auto leaves an extension with no sandbox block exactly as before, and says so", async () => {
+  it.skipIf(win32)("auto leaves an extension with no sandbox block exactly as before, and says so", async () => {
     delete process.env.ZERO_SANDBOX;
     const { svc, ext } = await install({});
     const probe = path.join(os.tmpdir(), `sbx-probe-${process.pid}`); fs.writeFileSync(probe, "x"); dirs.push(probe);
@@ -50,13 +52,13 @@ describe("script runs and ZERO_SANDBOX", () => {
     expect(r).toMatchObject({ sandboxed: false, output: "probe-visible" });
     expect((r as { status: string }).status).toMatch(/not applied.*declares no sandbox block/);
   });
-  it("off never sandboxes, even with a block", async () => {
+  it.skipIf(win32)("off never sandboxes, even with a block", async () => {
     process.env.ZERO_SANDBOX = "off";
     const { svc, ext } = await install({ sandbox: { network: false } });
     const r = await bash(svc, `sh ${ext.dir}/scripts/probe.sh`, os.tmpdir());
     expect(r).toMatchObject({ sandboxed: false, status: "sandbox: not applied (ZERO_SANDBOX=off)" });
   });
-  it("an invalid ZERO_SANDBOX refuses the run", async () => {
+  it.skipIf(win32)("an invalid ZERO_SANDBOX refuses the run", async () => {
     process.env.ZERO_SANDBOX = "maybe";
     const { svc, ext } = await install({ sandbox: {} });
     const r = await bash(svc, `sh ${ext.dir}/scripts/probe.sh`, os.tmpdir());
@@ -68,7 +70,7 @@ describe("script runs and ZERO_SANDBOX", () => {
     const r = await bash(svc, `sh ${ext.dir}/scripts/probe.sh`, os.tmpdir());
     expect("refused" in r && r.refused).toMatch(/ZERO_SANDBOX=require but no sandbox is available/);
   });
-  it.skipIf(backend === null)("a declared block hides files outside the extension; require applies the strict defaults to a block-less extension", async () => {
+  it.skipIf(win32 || backend === null)("a declared block hides files outside the extension; require applies the strict defaults to a block-less extension", async () => {
     const probe = path.join(os.homedir(), `.0-sbx-probe-${process.pid}`); fs.writeFileSync(probe, "x");
     try {
       delete process.env.ZERO_SANDBOX;
@@ -84,7 +86,7 @@ describe("script runs and ZERO_SANDBOX", () => {
       expect(b).toMatchObject({ sandboxed: true, output: expect.stringContaining("probe-hidden") });
     } finally { fs.rmSync(probe, { force: true }); }
   });
-  it.skipIf(backend === null)("removes the scratch folder when the run ends", async () => {
+  it.skipIf(win32 || backend === null)("removes the scratch folder when the run ends", async () => {
     delete process.env.ZERO_SANDBOX;
     const { svc, ext } = await install({ sandbox: {} });
     const before = fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(n => n.startsWith("0-sandbox-")).length;
@@ -109,8 +111,9 @@ describe("extension MCP servers and ZERO_SANDBOX", () => {
     const r = await host.loadServer(id); expect(r.ok).toBe(false);
     const launch = connector.launches[0] as Extract<McpLaunch, { kind: "stdio" }>;
     console.log("[wiring] mcp launch:", launch.command, launch.args.slice(0, 2).join(" ").slice(0, 60));
-    expect(launch.command).toMatch(backend === "seatbelt" ? /sandbox-exec$/ : /bwrap$/);
-    expect(launch.args).toContain(process.execPath);
+    expect(launch.command).toMatch(backend === "seatbelt" ? /sandbox-exec$/ : backend === "windows" ? /powershell/i : /bwrap$/);
+    // On Windows the program is inside the PowerShell script text, not a separate argument.
+    if (!win32) expect(launch.args).toContain(process.execPath);
     expect(launch.env.TMPDIR).toMatch(/0-sandbox-/);
     expect(!r.ok && r.message).toMatch(/ran in an OS sandbox/);
   });

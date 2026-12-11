@@ -1,5 +1,7 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Download } from "lucide-react";
+import { Download, Printer } from "lucide-react";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,14 +19,25 @@ import { displayTime } from "@/lib/display-time";
 import { cn } from "@/lib/utils";
 import { useRedteamCompare, useRedteamConfig, useRedteamRun, useRedteamRuns } from "./api";
 import { RedteamFrame, StatTiles, VerdictBadge } from "./components";
-import { ReportSummary, ReportView } from "./report-view";
+import { RedteamJobsStrip } from "./jobs";
+import { CompareMatrix, PRINT_CSS, PrintReport, ReportOverview, ReportSummary, ReportView, type Focus, type RenderCellExtra } from "./report-view";
 import { defaultBaseline, exportFormats, withConfig } from "./model";
 import type { Change, RunKind, RunMeta, RunView, Verdict } from "./types";
 
-type Tab = "results" | "frameworks" | "compare";
+type Tab = "overview" | "results" | "frameworks" | "compare";
 
-/** `/redteam/runs/:id`: one saved run as a report: summary, categories and the result matrix; then framework coverage (attacks) and compare. */
-export function RedteamRunPage() {
+export interface RedteamRunPageProps {
+  /** Slot: buttons in the page header next to Print and Export (Run / Re-run). */
+  headerActions?: ReactNode | ((run: RunView) => ReactNode);
+  /** Slot: per-result panels in the matrix cell sheet (triage). */
+  renderCellExtra?: RenderCellExtra;
+}
+
+/**
+ * `/redteam/runs/:id`: one saved run as a report. Attack: overview (risk, attack methods, categories, vulnerabilities and
+ * mitigations), the matrix, frameworks and compare. Eval: the matrix, an overview and compare. Print renders PrintReport only.
+ */
+export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPageProps = {}) {
   const { id = "" } = useParams();
   const config = useRedteamConfig();
   const query = useRedteamRun(id, config);
@@ -37,25 +50,59 @@ export function RedteamRunPage() {
   }
   const run = query.data;
   const eval_ = run.kind === "eval";
-  const tabs: [Tab, string][] = [["results", eval_ ? "Matrix" : "Results"], ...(eval_ ? [] : [["frameworks", "Frameworks"] as [Tab, string]]), ["compare", "Compare"]];
+  const tabs: [Tab, string][] = eval_ ? [["results", "Matrix"], ["overview", "Overview"], ["compare", "Compare"]] : [["overview", "Overview"], ["results", "Matrix"], ["frameworks", "Frameworks"], ["compare", "Compare"]];
+  const first = tabs[0]![0];
   const asked = search.get("tab") as Tab | null;
-  const tab: Tab = tabs.some(([value]) => value === asked) ? asked! : "results";
-  const setTab = (next: Tab) => setSearch(previous => { const params = new URLSearchParams(previous); if (next === "results") params.delete("tab"); else params.set("tab", next); return params; }, { replace: true });
+  const tab: Tab = tabs.some(([value]) => value === asked) ? asked! : first;
+  const focus: Focus = { ...(search.get("category") ? { category: search.get("category")! } : {}), ...(search.get("test") ? { test: search.get("test")! } : {}) };
+  const update = (tabValue: Tab, next?: Focus) => setSearch(previous => {
+    const params = new URLSearchParams(previous);
+    if (tabValue === first) params.delete("tab"); else params.set("tab", tabValue);
+    if (next) for (const key of ["category", "test"] as const) { if (next[key]) params.set(key, next[key]!); else params.delete(key); }
+    return params;
+  }, { replace: true });
+  const title = displayTime(run.createdAt);
   return <RedteamFrame>
-    <PageHeader title={displayTime(run.createdAt)}
-      summary={<span className="break-words">{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}</span>}
-      actions={<ExportMenu run={run} config={config} />} />
+    <PageHeader title={title}
+      summary={<span className="break-words">{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}
+        {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
+      actions={<div className="flex flex-wrap items-start justify-end gap-2">
+        {typeof headerActions === "function" ? headerActions(run) : headerActions}
+        <PrintButton run={run} title={title} />
+        <ExportMenu run={run} config={config} />
+      </div>} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
+      <RedteamJobsStrip config={config} sameConfig runningOnly />
       <ReportSummary run={run} />
       {run.warnings.length ? <p role="status" className="text-sm text-warning-foreground">{run.warnings.join(" ")}</p> : null}
-      <Tabs value={tab} onValueChange={value => setTab(value as Tab)}>
+      <Tabs value={tab} onValueChange={value => update(value as Tab)}>
         <TabsList aria-label="Run views">{tabs.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
-        <TabsContent value="results" className="pt-3"><ReportView key={run.id} run={run} /></TabsContent>
+        <TabsContent value="overview" className="pt-3"><ReportOverview run={run} onFocus={next => update("results", next)} /></TabsContent>
+        <TabsContent value="results" className="pt-3"><ReportView key={`${run.id}|${focus.category ?? ""}|${focus.test ?? ""}`} run={run} focus={focus} onFocus={next => update("results", next)} {...(renderCellExtra ? { renderExtra: renderCellExtra } : {})} /></TabsContent>
         {eval_ ? null : <TabsContent value="frameworks" className="pt-3"><FrameworksTab run={run} /></TabsContent>}
         <TabsContent value="compare" className="pt-3"><CompareTab run={run} config={config} /></TabsContent>
       </Tabs>
     </div>
   </RedteamFrame>;
+}
+
+/**
+ * Print (button or the browser's own print): the report is rendered into <body> just before printing and removed after; the
+ * print stylesheet hides everything else, so the paper or PDF holds only the report.
+ */
+function PrintButton({ run, title }: { run: RunView; title: string }) {
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    const before = () => flushSync(() => setPrinting(true));
+    const after = () => setPrinting(false);
+    window.addEventListener("beforeprint", before); window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+  }, []);
+  return <>
+    <Button type="button" variant="outline" size="sm" onClick={() => window.print()}><Printer className="size-4" />Print</Button>
+    <style>{PRINT_CSS}</style>
+    {printing ? createPortal(<div className="rt-print"><PrintReport run={run} title={title} /></div>, document.body) : null}
+  </>;
 }
 
 function ExportMenu({ run, config }: { run: RunMeta; config: string | undefined }) {
@@ -97,11 +144,13 @@ function FrameworksTab({ run }: { run: RunView }) {
 
 function CompareTab({ run, config }: { run: RunView; config: string | undefined }) {
   const runs = useRedteamRuns(config);
+  const [view, setView] = useState<"matrix" | "list">("matrix");
   const [search, setSearch] = useSearchParams();
   const same = (runs.data?.runs ?? []).filter(item => item.kind === run.kind && item.id !== run.id);
   const asked = search.get("against") ?? undefined;
   const baseline = asked && same.some(item => item.id === asked) ? asked : defaultBaseline(runs.data?.runs ?? [], run);
   const comparison = useRedteamCompare(baseline, run.id, config);
+  const before = useRedteamRun(baseline ?? "", config, Boolean(baseline));
   if (runs.isLoading) return <LoadingState label="Loading runs" />;
   if (runs.error) return <ErrorState error={runs.error} onRetry={() => void runs.refetch()} />;
   if (!same.length) return <EmptyState variant="inline" title={`Compare needs a second ${run.kind} run.`} />;
@@ -111,6 +160,9 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
     <div className="flex flex-wrap items-center gap-3">
       <span className="text-sm text-muted-foreground-1">Baseline</span>
       <Select aria-label="Baseline run" className="w-72" value={baseline ?? ""} onValueChange={choose} options={same.map(item => ({ value: item.id, label: `${displayTime(item.createdAt)} (${item.id.slice(-8)})` }))} />
+      <div role="group" aria-label="View" className="ml-auto inline-flex rounded-md bg-secondary p-0.5">
+        {([["matrix", "Matrix"], ["list", "List"]] as const).map(([value, label]) => <Button key={value} type="button" size="sm" variant="segmented" aria-pressed={view === value} data-selected={view === value ? "" : undefined} onClick={() => setView(value)}>{label}</Button>)}
+      </div>
     </div>
     {comparison.error ? <ErrorState error={comparison.error} onRetry={() => void comparison.refetch()} />
       : !data ? <LoadingState label="Comparing runs" />
@@ -123,12 +175,17 @@ function CompareTab({ run, config }: { run: RunView; config: string | undefined 
           { label: "Removed", value: data.removed.length },
           { label: "Unchanged", value: data.unchanged },
         ]} />
-        {!data.regressions.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No changes.</p> : null}
-        <ChangeTable title="Regressions" changes={data.regressions} kind={run.kind} tone="danger" />
-        <ChangeTable title="Fixes" changes={data.fixes} kind={run.kind} tone="success" />
-        <ChangeTable title="Other changes" changes={data.otherChanges} kind={run.kind} />
-        <ChangeTable title="New tests" changes={data.added} kind={run.kind} />
-        <ChangeTable title="Removed tests" changes={data.removed} kind={run.kind} />
+        {view === "matrix" ? before.error ? <ErrorState error={before.error} onRetry={() => void before.refetch()} />
+          : !before.data ? <LoadingState label="Loading baseline" />
+          : <CompareMatrix key={before.data.id} before={before.data} after={run} />
+          : <>
+            {!data.regressions.length && !data.fixes.length && !data.otherChanges.length ? <p className="text-sm text-muted-foreground-1">No changes.</p> : null}
+            <ChangeTable title="Regressions" changes={data.regressions} kind={run.kind} tone="danger" />
+            <ChangeTable title="Fixes" changes={data.fixes} kind={run.kind} tone="success" />
+            <ChangeTable title="Other changes" changes={data.otherChanges} kind={run.kind} />
+            <ChangeTable title="New tests" changes={data.added} kind={run.kind} />
+            <ChangeTable title="Removed tests" changes={data.removed} kind={run.kind} />
+          </>}
         <p className="text-xs text-muted-foreground-2"><Link className="underline-offset-2 hover:underline" to={withConfig(`/redteam/runs/${data.a.id}`, config)}>Open the baseline run</Link></p>
       </>}
   </div>;

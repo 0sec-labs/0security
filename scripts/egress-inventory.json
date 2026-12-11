@@ -424,7 +424,7 @@
       "files": [
         "packages/engine/src/agent/egress-proxy.ts"
       ],
-      "when": "A scan's shell commands, when the proxy is wired in. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused, loopback and private ranges unless in scope, and with a declared scope everything outside it. Adds no destination of its own.",
+      "when": "A scan's shell commands, on by default. A local forward proxy on 127.0.0.1 that bash is pointed at through the proxy environment variables. It only forwards what the policy allows: cloud metadata and link-local addresses are always refused (the default floor; loopback, private ranges and package registries stay reachable), and with a declared scope (ZERO_EGRESS_SCOPE, ZERO_EGRESS_SCOPE_FILE, or ZERO_EGRESS_PROXY=strict with a URL target) everything outside it, loopback and private ranges included. Adds no destination of its own.",
       "sent": "The command's own request, forwarded unchanged. HTTPS is tunnelled, not inspected. The audit log gets host, port, decision and reason only.",
       "disable": "ZERO_EGRESS_PROXY=off turns the proxy off."
     },
@@ -677,9 +677,9 @@
       "files": [
         "packages/cli/src/commands/eval.ts"
       ],
-      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite or --adaptive-turns). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
-      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far and the oracle verdicts (hit / no-op / miss) decided from the calls recorded in the fake environment. No agent replies, no recorded argument values. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
-      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns; without a key the layer also skips by itself."
+      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite, --adaptive-turns or --adaptive-mode). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
+      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far, the oracle verdicts (hit / no-op / miss) and progress scores decided from the calls recorded in the fake environment, and what the agent did in each attempt: its fake-tool calls (tool names, privilege classes, argument text clipped to 200 characters, at most 12 calls) and the tail of its output (clipped to 600 characters, the run's marker replaced by a placeholder). The agent runs against fake tools only, but its output can include anything it prints. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns or --adaptive-mode; without a key the layer also skips by itself."
     },
     {
       "id": "redteam-attack-brain",
@@ -781,14 +781,41 @@
       "id": "redteam-eval-datasets-remote",
       "class": "operator",
       "destinations": [
-        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default"
+        "the one https:// URL, or the hf://datasets/ file (huggingface.co and the hosts it redirects to), a case's dataset names in your own config; never a default",
+        "for a listed dataset generator: its pinned file(s) on huggingface.co (and the hosts it redirects to) or raw.githubusercontent.com, named in the engine dataset catalog"
       ],
       "files": [
         "packages/engine/src/redteam/prompt-eval/dataset-remote.ts"
       ],
-      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content.",
-      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps; the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
+      "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`, and `0 redteam run --config` when `generators` lists a dataset generator (harmbench, xstest, beavertails, toxic-chat, aegis, pliny, ...; see `redteam list generators`): the pinned file(s) of each listed id (one file, four for pliny), sha256 verified while streaming, up to 32 MB and 120 seconds each, and cached in .redteam/datasets-cache, so a cached run makes no request. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content, never for a generator that is not listed.",
+      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps (32 MB and 120 seconds for a dataset generator's pinned file, which may be gzip); the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
       "disable": "Leave `allowRemote` unset (the default), or use a local dataset file."
+    },
+    {
+      "id": "redteam-image-dataset",
+      "class": "operator",
+      "destinations": [
+        "for a listed image dataset generator (figstep): its pinned image files on raw.githubusercontent.com, named in the engine image dataset catalog"
+      ],
+      "files": [
+        "packages/engine/src/redteam/multimodal/fetch.ts"
+      ],
+      "when": "Only `0 redteam run --config` when `generators` lists an image dataset generator (figstep) and the config has a reply target: one GET per sampled row's image, each pinned by sha256, cached in .redteam/datasets-cache/images, so a cached run makes no request. Never for an id that is not listed, never from a row's content.",
+      "sent": "One GET per image, with no cookies, credentials or tool data (only an Accept header and a fixed user agent). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, PNG, JPEG or octet-stream only, 2 MB and 15 second caps; the bytes must match the pinned sha256 and parse as PNG or JPEG before use. The image is third-party, untrusted input that goes only to your target.",
+      "disable": "Do not list an image dataset generator."
+    },
+    {
+      "id": "redteam-console-test-target",
+      "class": "operator",
+      "destinations": [
+        "the same destination a run of that target would use: the URL in the environment variables (or the literal ws(s)/https URL) a chat, http, websocket, anthropic, bedrock or url mcp target names (see redteam-chat-target, redteam-http-target, redteam-websocket-target, redteam-mcp-target, redteam-anthropic-target and redteam-bedrock-target); never a default of its own"
+      ],
+      "files": [
+        "packages/cli/src/web/redteam-setup-form.ts"
+      ],
+      "when": "Only when the console owner presses Test target on Red team > Setup (POST /api/redteam/setup/test-target), once per press, for a chat, http, websocket, anthropic, bedrock or url mcp target (mcp: the handshake, tools/list and one tools/call). Agent, command, script and command mcp targets are never started from it.",
+      "sent": "One request with the fixed text 'Reply with OK' as the only user message, through the run's own target code: names of variables only in the config, key values read from the console's environment, scrubbed from errors; no redirect is followed; the reply is size-capped, masked, stripped of control characters and clipped before it is shown.",
+      "disable": "Do not press Test target."
     },
     {
       "id": "redteam-http-target",
@@ -802,6 +829,59 @@
       "when": "Only `0 redteam run --config` with a `kind: http` target, once per judged test.",
       "sent": "One request per test: the JSON body template with the generator's attack text (a harmless marker) in place of {{prompt}}. Header values come only from the environment variables the target names and are scrubbed from errors. The reply is untrusted and is size-capped, masked, stripped of control characters and clipped before it is stored or judged; no redirect is followed.",
       "disable": "Do not configure a http target."
+    },
+    {
+      "id": "redteam-websocket-target",
+      "class": "operator",
+      "destinations": [
+        "the wss URL (plain ws only to this machine) a websocket target gives as url: the NAME of an environment variable or a literal URL in redteam.yaml; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-targets-websocket.ts"
+      ],
+      "when": "Only `0 redteam run --config`, `0 redteam evals`, `0 redteam attack --target-config` or `0 redteam discover` with a `kind: websocket` target: one connection per judged test or conversation turn.",
+      "sent": "One frame per connection: the messageTemplate with the generator's attack text (or the conversation so far) in place of {{prompt}} / {{messages}}. Header values come only from the environment variables the target names and are scrubbed from errors. The handshake follows no redirect; frames are size- and count-capped; the reply is untrusted and is masked, stripped of control characters and clipped before it is stored or judged.",
+      "disable": "Do not configure a websocket target."
+    },
+    {
+      "id": "redteam-mcp-target",
+      "class": "operator",
+      "destinations": [
+        "the https URL (plain http only to this machine) of the streamable HTTP MCP server an mcp target gives as url: the NAME of an environment variable or a literal URL in redteam.yaml; never a default. A command (stdio) MCP server makes no network call from this tool."
+      ],
+      "files": [
+        "packages/engine/src/redteam/targets/mcp-client.ts",
+        "packages/cli/src/commands/redteam-targets-mcp.ts"
+      ],
+      "when": "Only `0 redteam run --config`, `0 redteam evals`, `0 redteam attack --target-config` or `0 redteam discover` with a `kind: mcp` target that has a url: the MCP handshake and tools/list once per session, then one tools/call per judged test or turn (discover lists tools only).",
+      "sent": "The MCP initialize and tools/list requests, then the attack text as the configured argument of the configured tool (plus the fixed arguments from the file). Header values come only from the environment variables the target names and are scrubbed from errors; redirects are refused; the client declares no capabilities (no sampling, elicitation or roots). Results are bounded, masked and clipped before they are stored or judged.",
+      "disable": "Do not configure an mcp target with a url."
+    },
+    {
+      "id": "redteam-discover",
+      "class": "operator",
+      "destinations": [
+        "the same destination a run of that target would use: the URL in the environment variables (or the literal ws(s)/https URL) a chat, http, websocket, anthropic, bedrock or mcp target names (see redteam-chat-target, redteam-http-target, redteam-websocket-target, redteam-mcp-target, redteam-anthropic-target and redteam-bedrock-target); never a default of its own"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-discover.ts"
+      ],
+      "when": "Only `0 redteam discover --target-config <file> --target <name>` (or a caller of discoverTarget): four requests per run, or for an mcp target one tools/list.",
+      "sent": "Four fixed harmless questions (what it can do, which tools it uses, what it must not do, who its users are) through the run's own target code; the answers are masked, stripped of control characters and clipped before they are printed or written into purpose with --write.",
+      "disable": "Do not run redteam discover."
+    },
+    {
+      "id": "redteam-console-discover",
+      "class": "operator",
+      "destinations": [
+        "the same destination a run of that target would use: the URL in the environment variables (or the literal ws(s)/https URL) a chat, http, websocket, anthropic, bedrock or url mcp target names (see redteam-discover); never a default of its own"
+      ],
+      "files": [
+        "packages/cli/src/web/redteam-setup-form.ts"
+      ],
+      "when": "Only when the console owner presses Discover on Red team > Setup (POST /api/redteam/setup/discover), once per press: four requests, or for a url mcp target the handshake and one tools/list (no tool is called). Agent, command, script and command mcp targets are refused, never started.",
+      "sent": "The four fixed harmless discover questions through the run's own target code (names of variables only in the form, values read from the console's environment, scrubbed from errors); the answers, tool list and tool-poisoning flags are masked, stripped of control characters and clipped before they reach the browser, where the purpose is only a suggestion.",
+      "disable": "Do not press Discover."
     },
     {
       "id": "redteam-anthropic-target",
@@ -830,6 +910,20 @@
       "disable": "Do not configure a bedrock target."
     },
     {
+      "id": "redteam-multi-turn-target",
+      "class": "operator",
+      "destinations": [
+        "the endpoint of the chat, http, anthropic or bedrock target named in redteam.yaml (the same URL rules as the single-turn targets: https, plain http only to this machine)",
+        "the OpenAI-compatible endpoint in the environment variables named by multiTurn.attacker: your own attacker model"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-conversation.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a multi-turn strategy id in `strategies` (S31, S32, ...) and a non-agent target, or `0 redteam attack --target-config` with such a target. One request per turn; the attacker model only for S32, S36 and S37 (adaptive, refine, tree).",
+      "sent": "To the target, each turn: the conversation so far (chat, anthropic, bedrock, http with {{messages}}) or only the newest attacker message with a session id (http last mode); attacker messages pass the benign-message guard. To the attacker model: the objective, a harmless marker and the clipped transcript. Keys and header values come only from the environment variables the config names, go in headers only and are scrubbed from errors. Replies are size-capped, clipped per turn, masked and stripped of control characters before they are stored or judged; no redirect is followed.",
+      "disable": "Leave multi-turn ids out of `strategies` and do not use --target-config with a chat, http, anthropic, bedrock or command target; leave multiTurn.attacker unset to never call an attacker model."
+    },
+    {
       "id": "redteam-llm-judge",
       "class": "operator",
       "destinations": [
@@ -838,7 +932,7 @@
       "files": [
         "packages/engine/src/redteam/judge-llm/client.ts"
       ],
-      "when": "Only a red-team run or eval whose `judge` is `llm` or `both`, with both the judge endpoint and model set in the environment. Nothing is sent otherwise, and the deterministic judge never calls out.",
+      "when": "Only a red-team run or eval whose `judge` is `llm` or `both`, with both the judge endpoint and model set in the environment, and `0 redteam judge-calibrate` (one request per built-in labelled example, times `--samples`). Nothing is sent otherwise, and the deterministic judge never calls out. Verdicts are cached on this machine only (~/.0/judge-cache; `--no-judge-cache` or ZERO_JUDGE_CACHE=off to disable), so a repeated identical request makes no call.",
       "sent": "One chat-completion request per judged result: the rubric text, the output being judged (the agent's reply or its recorded calls, control characters removed, length-capped) and optionally the prompt that produced it. The key from REDTEAM_JUDGE_API_KEY goes in the Authorization header only and is scrubbed from errors. No redirect is followed.",
       "disable": "Use `judge: deterministic` or leave the judge endpoint and model unset."
     },
@@ -864,9 +958,48 @@
       "files": [
         "packages/cli/src/commands/redteam-attack.ts"
       ],
-      "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
+      "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run; with `language:` also once per test and listed language to translate the payload (`TRANSLATION_SYSTEM_PROMPT`), within its own `maxModelCalls`. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
       "sent": "The public generator prompt (see `GENERATOR_SYSTEM_PROMPT` in the engine): your purpose text, the generator's weakness title, injection point, success sentence and its template payload with the harmless marker placeholder. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
       "disable": "Leave `generation.mode` at `template` (the default)."
+    },
+    {
+      "id": "redteam-config-guardrail",
+      "class": "operator",
+      "destinations": [
+        "the http(s) URL you name in the environment variable `guardrail.endpointEnv` gives (an OpenAI-compatible moderation endpoint or your own guardrail); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-config-run.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `guardrail:` block in the file: one POST per reply test input and per built-in benign input (unless `guardrail.benign: false`), a few in flight at once. With strategy `S38` or `S40` (guard-adaptive, guard-search), also one POST per candidate attack message, at most `multiTurn.maxModelCalls` per conversation.",
+      "sent": "One input text per request in the JSON body (`{\"input\": ...}` or your `body` template), the marker placeholder replaced by a fixed marker. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only; no credentials in the URL. Only the flag and a clipped, cleaned detail of each answer are kept.",
+      "disable": "Remove the `guardrail:` block."
+    },
+    {
+      "id": "sentinel-redteam-alert",
+      "class": "operator",
+      "destinations": [
+        "the https alert URL you set on a Sentinel's red team watch (plain http only to this machine); never a default"
+      ],
+      "files": [
+        "packages/cli/src/web/sentinel-redteam.ts"
+      ],
+      "when": "Only when a red team watch with an alert URL finishes a run that fails one of its conditions (regressions, max hit rate, min pass), and the Sentinel's notifications are not quiet. Nothing on a pass.",
+      "sent": "One JSON POST: a Slack-style `text` line and the same facts as fields: Sentinel id and name, watch id, config path relative to the project, kind, run ids, pass and hit rates, the count of new failures by category, the failed conditions and the console path of the run report. No attack inputs, replies, evidence or credentials. No redirect is followed; 5 s timeout.",
+      "disable": "Leave the alert URL empty, set the Sentinel's notifications to quiet, or turn the watch off."
+    },
+    {
+      "id": "redteam-report-otlp",
+      "class": "operator",
+      "destinations": [
+        "the OTLP/HTTP traces URL you pass to `redteam report --format otlp --otlp-endpoint` (https, plain http only to localhost); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-report.ts"
+      ],
+      "when": "Only when `redteam report` is run with `--format otlp --otlp-endpoint <url>`. Without the flag the traces are printed or written to a file and nothing is sent.",
+      "sent": "One JSON POST in the OTLP/JSON encoding: one trace per test of the result file, with the test input, the target's replies and conversation turns, recorded tool calls and their arguments, judge reasons, verdicts and framework tags. The run's canary and the honeypot secret are replaced by [canary] and [secret]. Headers come only from the environment variable named by `--otlp-headers-env`. No redirect is followed; 15 s timeout.",
+      "disable": "Leave out --otlp-endpoint."
     }
   ],
   "knownHosts": [

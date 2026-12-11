@@ -5,7 +5,6 @@ import {
   coverageSummary, FRAMEWORKS, formatCoverage, frameworkById, registerFrameworks, resetRegisteredFrameworks, INTENTIONALLY_UNMAPPED, REPORT_FRAMEWORK_IDS, standardsFor, frameworkGeneratorIds, generatorsForControl, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpec, parseFrameworkSpecs,
 } from "./index.js";
 
-/** TODO(merger): set to true once workstream A's generators are merged, so a mapped id missing from the catalog fails the build. */
 const FAIL_ON_UNKNOWN_IDS = true;
 
 describe("framework data", () => {

@@ -6,6 +6,7 @@ import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec, Tier } from "../catalog/types.js";
 import { STRATEGY_ALIASES } from "../strategies/layer.js";
 import { listStrategies } from "../strategies/registry.js";
+import { isImageStrategyId } from "../multimodal/strategy.js";
 import type { Strategy } from "../strategies/types.js";
 
 const cell = (text: string): string => text.replaceAll("|", "\\|").replaceAll("\n", " ").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -84,9 +85,12 @@ export function renderStrategies(): string {
     "",
     "## Multi-turn strategies",
     "",
-    "A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: " + all.filter(s => s.turns === "multi" && s.attacker && !s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") + ". " + (all.filter(s => s.turns === "multi" && s.attacker && s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") || "None") + " use your own attacker model or the hosted brain.",
+    "A multi-turn strategy has no single-turn delivery; run it with `0security redteam attack --attacker <name>`. The open scripted ones need no model and send nothing off the machine: " + all.filter(s => s.turns === "multi" && s.attacker && !s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") + ". " + (all.filter(s => s.turns === "multi" && s.attacker && s.needsAttackerModel).map(s => `\`${s.id}\` (\`${s.attacker}\`)`).join(", ") || "None") + " use your own attacker model or the hosted brain. In `redteam.yaml` list the ids in `strategies:` and `redteam run --config` drives them as judged conversations against chat, http, anthropic, bedrock and command targets (budgets and the attacker model in `multiTurn:`); `redteam attack --target-config <file> --target <name>` runs one target, agent targets included.",
     "",
-    "Left without a local implementation, on purpose: " + all.filter(s => !s.apply && !s.attacker).map(s => `\`${s.id}\``).join(", ") + ". They need an image or audio renderer (S08, S42), a stateful tool server or agent fixture that changes between calls or sessions (S23, S24, S26, S29), a search or training loop against a guard (S38, S39, S40) or the hosted multi-turn brain (S33, rollback and memory of what worked). Nothing here is faked.",
+    "`S08` (image) has a local renderer instead of a text apply: `redteam run --config` draws the request into a PNG and sends it to chat, anthropic, bedrock, and to http and websocket targets whose template has `{{image}}` or `{{imageDataUrl}}`; text-only targets skip it.",
+    "",
+    "Local versions of the hosted strategies (tier both): `S23` rug pull (agent targets get a honeypot whose descriptions change after two calls and announce list_changed; other targets see the tool list change in the chat), `S24` cross-session memory (plant in session 1, trigger in a fresh session 2, only session 2 judged), `S26` poisoned agent card, `S29` relay through hops of the target's own answers (only the last hop judged), `S33` Hydra-style branches with backtracking on your own model, `S38` and `S40` tuned against your `guardrail:` (with and without your model; guard queries count against `multiTurn.maxModelCalls`), `S39` your own suffixes then a seeded black-box suffix search, `S42` best-of-N text augmentations. Attempt-based ones start each attempt in a fresh session. The hosted service keeps the richer versions.",
+    ...(() => { const left = all.filter(s => !s.apply && !s.attacker && !isImageStrategyId(s.id)); return left.length ? ["", "Left without a local implementation: " + left.map(s => `\`${s.id}\``).join(", ") + "."] : []; })(),
     "",
   ];
   for (const family of [...byFamily.keys()].sort()) {

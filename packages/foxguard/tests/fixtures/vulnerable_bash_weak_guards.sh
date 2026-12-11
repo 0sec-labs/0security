@@ -83,3 +83,10 @@ resolved_then_overwritten() {
   [[ "$p" == /tmp/scratch/* ]] || return 1
   rm -rf -- "$p" # FLAG bash/taint-path-traversal
 }
+
+resolved_stdout_redirected() {
+  local p
+  p=$(realpath -- "$1" 2>&1)
+  [[ "$p" == /tmp/scratch/* ]] || return 1
+  rm -rf -- "$p" # FLAG bash/taint-path-traversal
+}

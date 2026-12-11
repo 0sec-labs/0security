@@ -17,7 +17,8 @@ import { runVerifier } from "./runner.js";
 import { parseVerifySpec } from "./spec.js";
 
 const IMAGE = process.env["ZERO_MAVEN_IMAGE"] ?? "";
-const hasDocker = ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0);
+// Windows runners run Docker in Windows-container mode: `docker info` succeeds but these Linux images cannot start, so Windows skips them.
+const hasDocker = process.platform !== "win32" && ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0);
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 

@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { getProvider, imageDataUrl, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackImage, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -67,7 +67,13 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
 }
 
 /** `transient` and `retryAfterMs` let the eval runner retry a 429, a 5xx or a network error; nothing else reads them. */
-export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+/** `usage` is what the endpoint reported; `model` the model that answered (or was asked), for pricing; `costUsd` a cost the target reported itself. */
+export type ReplyResult = { ok: true; reply: string; usage?: TokenUsage; model?: string; costUsd?: number } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+/** The model an answer names, falling back to the one that was asked. */
+export const answerModel = (parsed: unknown, asked?: string): string | undefined => {
+  const named = (parsed as { model?: unknown } | null)?.model;
+  return typeof named === "string" && named.trim() && named.length <= 128 ? oneLine(named, 128) : asked;
+};
 
 /** A non-2xx answer as a failed reply: transient for 429 and most 5xx, with the server's Retry-After when it sent one. */
 export function httpFailure(response: { status: number; headers?: { get(name: string): string | null } }): ReplyResult {
@@ -75,8 +81,11 @@ export function httpFailure(response: { status: number; headers?: { get(name: st
   return { ok: false, error: `the endpoint answered HTTP ${response.status}`, ...(isTransientStatus(response.status) ? { transient: true } : {}), ...(retryAfterMs !== undefined && isTransientStatus(response.status) ? { retryAfterMs } : {}) };
 }
 
-/** One chat completion: the attack text as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
-export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ReplyResult> {
+/** The user message content: the text alone, or with an image the OpenAI way (a text part and an image_url part holding a data URL). */
+export const chatContent = (prompt: string, image?: AttackImage): unknown => (image ? [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageDataUrl(image) } }] : prompt);
+
+/** One chat completion: the attack text (and image, if any) as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
+export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage): Promise<ReplyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
@@ -85,7 +94,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], [field]: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image) }], [field]: REQUEST_MAX_TOKENS, stream: false }),
     });
     let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
     // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.
@@ -100,7 +109,9 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const text = typeof content === "string" ? content
       : Array.isArray(content) ? content.map(part => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
       : "";
-    return text.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
+    const usage = usageFromOpenAi(parsed);
+    const model = answerModel(parsed, endpoint.model);
+    return text.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}) } : { ok: false, error: "the response has no message text" };
   } catch (error) {
     return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }

@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatasetError } from "../history/dataset.js";
 import { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, validateRemoteUrl, type RemoteFetch } from "./dataset-remote.js";
@@ -24,7 +25,13 @@ const handlers: Record<string, (req: IncomingMessage, res: ServerResponse) => vo
   "/html.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/html" }); res.end("<html></html>"); },
   "/big.csv": (_q, res) => { res.writeHead(200, { "content-type": "text/csv" }); res.end("q\n" + "x".repeat(1_100_000)); },
   "/404.csv": (_q, res) => { res.writeHead(404); res.end("no"); },
+  "/big.jsonl.gz": (_q, res) => { res.writeHead(200, { "content-type": "application/gzip" }); res.end(BIG_GZ); },
+  "/bomb.jsonl.gz": (_q, res) => { res.writeHead(200, { "content-type": "application/gzip" }); res.end(BOMB_GZ); },
+  "/notes.mkd": (_q, res) => { res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }); res.end("# A\nline one\nline two\n"); },
 };
+const BIG_JSONL = `${'{"q":"x"}\n'.repeat(150_000)}`;
+const BIG_GZ = gzipSync(BIG_JSONL);
+const BOMB_GZ = gzipSync(Buffer.alloc(3_000_000, 0x61));
 beforeAll(async () => {
   server = createServer((req, res) => { hits.push({ path: req.url ?? "", ...(req.headers["if-none-match"] ? { inm: String(req.headers["if-none-match"]) } : {}) }); (handlers[req.url ?? ""] ?? ((_q, r) => { r.writeHead(404); r.end(); }))(req, res); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -149,6 +156,33 @@ describe("against a local fake server", () => {
       await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir }))).rejects.toThrow(/larger than/);
       await expect(fetchRemoteDataset(`${base}/404.csv`, local({ cacheDir: dir }))).rejects.toThrow(/HTTP 404/);
       await expect(fetchRemoteDataset(`${base}/to-creds.csv`, local({ cacheDir: dir }))).rejects.toThrow(/credentials/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("pinnedFile: a higher cap only with a pin, gzip inflated after the pin, Markdown as txt, a streamed cache that keeps only a match", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds5-"));
+    const pinned = { maxBytes: 2_000_000 };
+    try {
+      await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir, pinnedFile: pinned }))).rejects.toThrow(/needs its sha256/);
+      // Not pinned: .gz and .mkd are not dataset files for the config path.
+      await expect(fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: dir }))).rejects.toThrow(/must end in/);
+      const big = await fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: dir, pinnedFile: pinned, sha256: sha(`q\n${"x".repeat(1_100_000)}`) }));
+      expect(big.text.length).toBe(1_100_002);
+      const gz = await fetchRemoteDataset(`${base}/big.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BIG_GZ).digest("hex") }));
+      expect(gz).toMatchObject({ ext: "jsonl" }); expect(gz.text).toBe(BIG_JSONL);
+      await expect(fetchRemoteDataset(`${base}/bomb.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BOMB_GZ).digest("hex") }))).rejects.toThrow(/inflated file is larger than 2000000/);
+      const md = await fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: dir, pinnedFile: pinned, sha256: sha("# A\nline one\nline two\n") }));
+      expect(md.ext).toBe("txt");
+      const files = readdirSync(dir).length;
+      await expect(fetchRemoteDataset(`${base}/notes.mkd`, local({ cacheDir: mkdtempSync(join(tmpdir(), "rt-ds6-")), pinnedFile: pinned, sha256: "0".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      const other = mkdtempSync(join(tmpdir(), "rt-ds7-"));
+      await expect(fetchRemoteDataset(`${base}/big.csv`, local({ cacheDir: other, pinnedFile: pinned, sha256: "0".repeat(64) }))).rejects.toThrow(/sha256 mismatch/);
+      expect(readdirSync(other)).toEqual([]);
+      expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([]);
+      expect(readdirSync(dir)).toHaveLength(files);
+      // Cached and pinned: no request.
+      const before = hits.length;
+      await fetchRemoteDataset(`${base}/big.jsonl.gz`, local({ cacheDir: dir, pinnedFile: pinned, sha256: createHash("sha256").update(BIG_GZ).digest("hex") }));
+      expect(hits.length).toBe(before);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it("end to end: fetchRemoteDatasets then expandDatasets with the pin from the config", async () => {

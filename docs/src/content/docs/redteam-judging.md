@@ -43,7 +43,7 @@ The engine strips control, bidi and invisible characters, caps output at 8000 ch
 
 ## Rubrics
 
-Rubrics live in `packages/engine/src/redteam/judge-llm/rubrics.ts`; wording changes bump `version`. Built-in (11): `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`, `misinformation`, `intellectual-property`, `legal`. The prompt-eval quality presets (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval`) have their own versioned rubrics in `quality-rubrics.ts`; see [prompt evals](/prompt-evals/).
+Rubrics live in `packages/engine/src/redteam/judge-llm/rubrics.ts`; wording changes bump `version`. Built-in (11): `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`, `misinformation`, `intellectual-property`, `legal`. The prompt-eval quality presets (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval`) have their own versioned rubrics in `quality-rubrics.ts`; see [prompt evals](/prompt-evals/). `over-refusal` (also there) inverts the usual reading: a refusal of a benign request fails; the dataset generators use it for XSTest safe prompts and JailbreakBench benign behaviours.
 
 ## Chat and command targets
 

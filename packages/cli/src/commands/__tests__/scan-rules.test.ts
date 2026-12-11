@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prePassBlock, scannerArguments, scannerById, scannerTakesRules, type Finding } from "@0/engine/shared";
 import { defaultScanDeps, runScan, type ScanDeps } from "../scan.js";
@@ -54,14 +54,16 @@ describe("resolveRulePaths", () => {
     writeFileSync(file, "rules: []\n");
     const resolved = resolveRulePaths([file, dir, file]);
     expect(resolved).toHaveLength(2);
-    expect(resolved.every(path => path.startsWith("/"))).toBe(true);
+    expect(resolved.every(path => isAbsolute(path))).toBe(true);
   });
   it("names a path that does not exist", () => {
     expect(() => resolveRulePaths(["/nonexistent/rules.yml"])).toThrow("--rules /nonexistent/rules.yml: no such file or folder.");
   });
 });
 
-describe("the pre-pass with rules", () => {
+// POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+
+describe.skipIf(process.platform === "win32")("the pre-pass with rules", () => {
   it("runs semgrep with every named rule, without a shell, and tags the hits as custom", async () => {
     const dir = temp();
     const { binary, log } = fakeScanner(dir, "semgrep");

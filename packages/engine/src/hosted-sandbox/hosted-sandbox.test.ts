@@ -63,8 +63,10 @@ describe("opt-in gate", () => {
     try { expect(loadHostedSandboxConfig(home)).toBeUndefined(); } finally { process.chdir(previous); }
     saveHostedSandboxConfig(config, home);
     expect(loadHostedSandboxConfig(home)?.provider).toBe("e2b");
-    chmodSync(hostedSandboxConfigPath(home), 0o644);
-    expect(() => loadHostedSandboxConfig(home)).toThrow(/private regular file/);
+    if (process.platform !== "win32") { // Windows has no POSIX modes, so a file cannot be made group-readable
+      chmodSync(hostedSandboxConfigPath(home), 0o644);
+      expect(() => loadHostedSandboxConfig(home)).toThrow(/private regular file/);
+    }
   });
 
   it("refuses a repository-style API URL that is not HTTPS or loopback", () => {
@@ -254,7 +256,7 @@ describe("bounded work on an untrusted workspace", () => {
     await expect(collectHostedWorkspace(make(Buffer.from([0xff, 0xfe, 0x41])))).rejects.toThrow(/not valid UTF-8/);
     const unreadable = make("a");
     chmodSync(join(unreadable, ".gitignore"), 0o000);
-    if (process.getuid?.() !== 0) await expect(collectHostedWorkspace(unreadable)).rejects.toThrow(/cannot be read/);
+    if (process.platform !== "win32" && process.getuid?.() !== 0) await expect(collectHostedWorkspace(unreadable)).rejects.toThrow(/cannot be read/);
     const directory = temp();
     mkdirSync(join(directory, ".gitignore"));
     await expect(collectHostedWorkspace(directory)).rejects.toThrow(/not a regular file/);

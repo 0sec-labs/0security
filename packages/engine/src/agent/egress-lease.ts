@@ -5,7 +5,7 @@
  * network policies match. The first Bash call starts the listener, and the
  * last lease to release stops it.
  *
- * It runs when requested by the operator or when a scope is declared. The
+ * It runs by default outside tests. The
  * host can supply a scope in the tool context, or the operator can supply
  * ZERO_EGRESS_SCOPE and ZERO_EGRESS_SCOPE_FILE.
  */
@@ -26,7 +26,7 @@ const shared = new WeakMap<object, Map<string, SharedProxy>>();
 
 export function egressProxyWanted(host: Pick<EgressLeaseHost, "egressScope">, env: NodeJS.ProcessEnv = process.env): boolean {
   const flag = (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase();
-  return resolveEgressProxyConfig({ env }).enabled && (flag === "floor" || flag === "strict"
+  return resolveEgressProxyConfig({ env }).enabled && (!env.VITEST || flag === "floor" || flag === "strict"
     || Boolean(host.egressScope?.length || env.ZERO_EGRESS_SCOPE?.trim() || env.ZERO_EGRESS_SCOPE_FILE?.trim()));
 }
 

@@ -17,7 +17,7 @@ describe("run metrics file", () => {
     const lines = readFileSync(metricsPath(h), "utf8").trim().split("\n");
     expect(lines).toHaveLength(2);
     expect(JSON.parse(lines[0]!)).toMatchObject({ version: 1, ci: "unknown", command: "fix" });
-    expect(statSync(metricsPath(h)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(metricsPath(h)).mode & 0o777).toBe(0o600);
     expect(readRunMetrics(h).map(r => r.command)).toEqual(["fix", "scan"]);
   });
 

@@ -244,6 +244,12 @@ export interface ToolContext {
   workerPolicy?: WorkerPolicy;
   target: string;
   scanId: string;
+  /**
+   * The provider and model this thread is running on right now. The bash tool exports them to the shell it starts, so a
+   * `0` command the model runs inside the thread (a nested `0 scan`) uses the same connection instead of auto-detecting
+   * another one from the credentials in the home directory.
+   */
+  readonly modelPin?: { provider?: string; model?: string };
   /** Shared audit-owned worker lifetimes; child executors borrow this tree. */
   workerTree?: import("./worker-tree.js").AuditWorkerTree;
   /** Audit-level sink for detached results whose parent invocation has ended. */

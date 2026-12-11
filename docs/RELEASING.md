@@ -5,6 +5,7 @@ A release is a `v<major>.<minor>.<patch>` tag on `main`. Pushing the tag runs `.
 ## Cadence
 
 - One minor release per week, on **Thursday**, cut from `main` by early afternoon (UTC) so a failed build can be fixed the same day. Skip a week rather than ship an empty one.
+- The Git tag stays `vX.Y.Z` (tags cannot contain spaces and the installer, npm and CI pins match `v*`); the GitHub Release title is `0security vX.Y.Z`, set by the release workflow. Releases made before v0.50 keep their `vX.Y.Z` titles.
 - Each minor release has a name: the `title` of its `releases.ts` entry, a short phrase that says what the week was about ("Proof for findings, AI-security checks, and one product").
 - A patch release (`x.y.Z`) is only for a fix that cannot wait for Thursday: a crash on start, a wrong scan result, a security fix, a broken install or update path. Everything else waits. Never cut more than one patch per day; if you need a second, the first one was not ready.
 - Do not tag in bursts. Merge to `main` all week; the tag is the end of the week, not a by-product of each merge.

@@ -210,7 +210,7 @@ describe("findings push against a fake ingest server", () => {
     // The spooled file holds the body and labels and never the key.
     const spooled = readFileSync(join(dir, "spool", spoolFiles()[0]!), "utf8");
     expect(spooled).not.toContain(SECRET_MARK);
-    expect((statSync(join(dir, "spool", spoolFiles()[0]!)).mode & 0o777).toString(8)).toBe("600");
+    if (process.platform !== "win32") expect((statSync(join(dir, "spool", spoolFiles()[0]!)).mode & 0o777).toString(8)).toBe("600");
 
     fake.mode = "ok";
     fake.requests.length = 0;
@@ -263,7 +263,9 @@ describe("findings push against a fake ingest server", () => {
     expect(spoolFiles()).toHaveLength(0);
   });
 
-  it("never follows a link planted in the spool folder, and refuses a spool folder others can write to", async () => {
+  // POSIX-only by design: the test plants a group-writable spool folder, and Windows has no group or world permission bits.
+
+  it.skipIf(process.platform === "win32")("never follows a link planted in the spool folder, and refuses a spool folder others can write to", async () => {
     fake.mode = "down";
     const victim = join(dir, "victim.txt");
     writeFileSync(victim, "keep me");

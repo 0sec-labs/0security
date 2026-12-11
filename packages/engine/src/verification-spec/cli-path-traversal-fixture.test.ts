@@ -187,7 +187,8 @@ describe("runCliPathTraversalReplayFixture", () => {
     }
   });
 
-  it("finishes when a command ignores SIGTERM past the timeout", async () => {
+  // Skipped on Windows: Windows has no SIGTERM to ignore; a kill is always forced.
+  it.skipIf(process.platform === "win32")("finishes when a command ignores SIGTERM past the timeout", async () => {
     // A 200ms timeout races Node startup under the parallel core suite, before
     // this child can install its SIGTERM handler. Keep the exercise focused on
     // the SIGKILL fallback rather than scheduler load.

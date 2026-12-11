@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -30,9 +31,9 @@ const ENV = { PATH: "/bin", A_URL: "https://a.test/v1", A_MODEL: "a-1", B_URL: "
 function memHistoryFs(): HistoryFs & { files: Map<string, string> } {
   const files = new Map<string, string>(); const dirs = new Set<string>();
   return {
-    files, mkdirp: dir => { dirs.add(dir); }, readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; }, writeFile: (p, t) => { files.set(p, t); },
-    rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); }, remove: p => { files.delete(p); }, exists: p => dirs.has(p) || files.has(p),
+    files, mkdirp: dir => { dirs.add(vkey(dir)); }, readdir: dir => [...files.keys()].filter(p => p.startsWith(`${vkey(dir)}/`)).map(p => p.slice(vkey(dir).length + 1)),
+    readText: p => { const t = files.get(vkey(p)); if (t === undefined) throw new Error("ENOENT"); return t; }, writeFile: (p, t) => { files.set(vkey(p), t); },
+    rename: (a, b) => { files.set(vkey(b), files.get(vkey(a))!); files.delete(vkey(a)); }, remove: p => { files.delete(vkey(p)); }, exists: p => dirs.has(vkey(p)) || files.has(vkey(p)),
   };
 }
 function harness(text: string, env: NodeJS.ProcessEnv = ENV, isDir = true) {
@@ -40,8 +41,8 @@ function harness(text: string, env: NodeJS.ProcessEnv = ENV, isDir = true) {
   const out: string[] = []; const err: string[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env, cli: { command: "x", args: [] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => isDir, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, isDir: () => isDir, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {}, runAgent: async () => { throw new Error("no agent"); },
   };
   return { deps, store, out, err };
@@ -90,7 +91,7 @@ describe("redteam evals --filter-failing and --filter-pattern", () => {
     const history = memHistoryFs();
     await run(harness(config()), f, {}, history);
     const [path, text] = [...history.files.entries()].find(([p]) => p.endsWith(".json"))!;
-    history.files.set(path, text.replace('"kind":"eval"', '"kind":"attack"').replace('"kind": "eval"', '"kind": "attack"'));
+    history.files.set(vkey(path), text.replace('"kind":"eval"', '"kind":"attack"').replace('"kind": "eval"', '"kind": "attack"'));
     await expect(run(harness(config()), f, { filterFailing: "latest" }, history)).rejects.toThrow(/--filter-failing/);
   });
   it("--filter-pattern keeps the matching case ids; a bad, unsafe or empty-match pattern is a usage error", async () => {
