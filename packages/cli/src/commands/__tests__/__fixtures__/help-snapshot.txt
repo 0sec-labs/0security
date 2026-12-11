@@ -1650,14 +1650,17 @@ Options:
 Usage: 0security findings review-comments [options] <file>
 
 Post one pull request review with an inline comment per new finding on a changed line, from a SARIF
-file (or print it)
+file (or print it); --gitlab posts merge request threads
 
 Arguments:
-  file                 SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif
+  file                 SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif, or its
+                       JSON report
 
 Options:
   --repo <owner/name>  Repository of the pull request (default: GITHUB_REPOSITORY)
   --pr <number>        Pull request to review; without it the planned review is printed as JSON
+  --gitlab             Post one thread per finding on the merge request of this GitLab CI pipeline
+                       (CI_* variables; token in ZERO_GITLAB_TOKEN)
   --diff-base <ref>    Read the changed lines from git diff <ref> instead of the pull request's
                        files on GitHub
   --commit <sha>       Head commit the comments are for (default: the pull request's head)
@@ -2381,9 +2384,10 @@ Options:
                               command targets as a conversation judged by the config's judge
   --attacker <name>           crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine,
                               tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user,
-                              deferred, session-smuggling, custom-script, hydra, suffix-search,
-                              best-of-n, rug-pull, cross-session, agent-card, relay (default
-                              crescendo; with --target-config: the multi-turn ids in strategies)
+                              deferred, session-smuggling, custom-script, hydra, goblin,
+                              suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay
+                              (default crescendo; with --target-config: the multi-turn ids in
+                              strategies)
   --script <file>             With --attacker custom-script: JSON file with an array of messages to
                               send, in order (at most 20); {{payload}} and {{goal}} are replaced
   --max-turns <n>             Most turns per run (1 to 50, default 8; with --target-config:
@@ -2849,7 +2853,8 @@ Options:
                               use a throwaway VM or container; results are untrusted if the agent
                               can write to the trace file. A container agent needs its own cleanup
                               (docker run --rm --name <unique>), since stopping the shell does not
-                              stop the container. POSIX only
+                              stop the container. On Windows the agent runs through cmd.exe or
+                              ZERO_SHELL
   -h, --help                  display help for command
 
 ### 0security redteam scenarios

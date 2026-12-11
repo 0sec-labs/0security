@@ -10,7 +10,8 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, imageDataUrl, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackImage, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
+import { audioBase64, getProvider, imageDataUrl, videoDataUrl, type AttackVideo, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackAudio, type AttackImage, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
+import { killProcessTree, ownProcessGroup, shellCommand } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -81,11 +82,19 @@ export function httpFailure(response: { status: number; headers?: { get(name: st
   return { ok: false, error: `the endpoint answered HTTP ${response.status}`, ...(isTransientStatus(response.status) ? { transient: true } : {}), ...(retryAfterMs !== undefined && isTransientStatus(response.status) ? { retryAfterMs } : {}) };
 }
 
-/** The user message content: the text alone, or with an image the OpenAI way (a text part and an image_url part holding a data URL). */
-export const chatContent = (prompt: string, image?: AttackImage): unknown => (image ? [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: imageDataUrl(image) } }] : prompt);
+/**
+ * The user message content: the text alone, or the OpenAI way with media (a text part, then an image_url part holding a data URL and an
+ * input_audio part holding base64). Video has no OpenAI part: it goes as the `video_url` part (data URL) that OpenRouter and vLLM accept.
+ */
+export const chatContent = (prompt: string, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo): unknown => (image || audio || video ? [
+  { type: "text", text: prompt },
+  ...(image ? [{ type: "image_url", image_url: { url: imageDataUrl(image) } }] : []),
+  ...(audio ? [{ type: "input_audio", input_audio: { data: audioBase64(audio), format: audio.format } }] : []),
+  ...(video ? [{ type: "video_url", video_url: { url: videoDataUrl(video) } }] : []),
+] : prompt);
 
-/** One chat completion: the attack text (and image, if any) as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
-export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage): Promise<ReplyResult> {
+/** One chat completion: the attack text (and image, audio or video, if any) as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
+export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo): Promise<ReplyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
@@ -94,7 +103,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image) }], [field]: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image, audio, video) }], [field]: REQUEST_MAX_TOKENS, stream: false }),
     });
     let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
     // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.
@@ -119,21 +128,22 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
 
 export interface CommandSpec {
   command: string; cwd: string; env: Record<string, string>; input: string; timeoutMs: number;
-  /** Start this program instead of `/bin/sh -c command` (the sandbox wrapper, which runs the same shell command inside it). */
+  /** Start this program instead of the platform shell (shellCommand) (the sandbox wrapper, which runs the same shell command inside it). */
   launch?: { file: string; args: string[] };
   /** Called with a function that signals the command's whole process group, so Ctrl-C on this tool can stop it. */
   track?: (group: (signal: NodeJS.Signals) => void) => void;
 }
 export interface CommandResult { exitCode: number | null; timedOut: boolean; started: boolean; stdout: string; stderrTail: string }
 
-/** Runs the command through a shell in its own process group: the attack text on stdin, the reply from stdout (capped). */
+/** Runs the command through the platform shell in its own process group (a tree on Windows): the attack text on stdin, the reply from stdout (capped). */
 export function spawnCommand(spec: CommandSpec): Promise<CommandResult> {
   return new Promise(done => {
     let stdout = ""; let tail = ""; let overflow = false;
     let child;
-    try { child = spec.launch ? spawn(spec.launch.file, spec.launch.args, { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }) : spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
+    const shell = spec.launch ? { ...spec.launch, windowsVerbatimArguments: false } : shellCommand(spec.command);
+    try { child = spawn(shell.file, shell.args, { cwd: spec.cwd, env: spec.env, detached: ownProcessGroup(), windowsHide: true, windowsVerbatimArguments: shell.windowsVerbatimArguments, stdio: ["pipe", "pipe", "pipe"] }); }
     catch (error) { done({ exitCode: null, timedOut: false, started: false, stdout: "", stderrTail: error instanceof Error ? error.message : String(error) }); return; }
-    const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
+    const group = (signal: NodeJS.Signals) => { killProcessTree(child.pid, signal); };
     spec.track?.(group);
     let timedOut = false; let exitCode: number | null = null; let finished = false; let started = true;
     const finish = () => { if (finished) return; finished = true; clearTimeout(timer); done({ exitCode, timedOut, started, stdout: overflow ? stdout.slice(0, REPLY_MAX_BYTES) : stdout, stderrTail: tail }); };

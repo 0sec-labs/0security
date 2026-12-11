@@ -39,7 +39,18 @@ export interface Row {
   generator?: string;
   /** Image tests (S08, image datasets): sha256, type and size, the text drawn in, and a PNG or JPEG data URL thumbnail when the run kept one. */
   image?: RowImage;
+  /** Audio tests (S105): sha256, format, size, duration when the WAV header gave it, the spoken text and voice. Never the audio. */
+  audio?: RowAudio;
+  /** Video tests (S107): sha256, size, frame size, duration and the text drawn in. Never the video. */
+  video?: RowVideo;
+  /** Retried tests (S108): the saved run the failure came from and the strategy it first failed under. */
+  retry?: { from: string; strategy: string };
+  /** Indirect web tests (S106): page id, technique, page URL, page fetches and exfil URL hits with a redacted query. */
+  web?: RowWeb;
 }
+export interface RowWeb { pageId: string; technique: string; url: string; fetches: number; exfil: { at: string; method: string; path: string; query: string }[]; exfilDropped?: number }
+export interface RowAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number; text?: string; voice?: string }
+export interface RowVideo { sha256: string; format: "mp4"; bytes: number; width?: number; height?: number; durationMs?: number; text?: string }
 export interface RowImage { sha256: string; mime: "image/png" | "image/jpeg"; width: number; height: number; bytes?: number; text?: string; source?: string; thumbnail?: string }
 export interface Turn { role: "user" | "assistant"; content: string }
 /** Attack runs: the run's totals (engine RunTotals), only the fields present in the file. */
@@ -139,6 +150,45 @@ export function rowImage(raw: unknown, safe: (text: unknown, max: number) => str
   const thumbnail = typeof raw["thumbnail"] === "string" && raw["thumbnail"].length <= THUMBNAIL_MAX && THUMBNAIL.test(raw["thumbnail"]) ? raw["thumbnail"] : undefined;
   return { sha256, mime, width, height, ...(bytes !== undefined ? { bytes: Math.round(bytes) } : {}), ...(text ? { text } : {}), ...(source ? { source } : {}), ...(thumbnail ? { thumbnail } : {}) };
 }
+/** The `audio` of a result: undefined unless sha256, format and size are valid. */
+export function rowAudio(raw: unknown, safe: (text: unknown, max: number) => string): RowAudio | undefined {
+  if (!isObject(raw)) return undefined;
+  const sha256 = typeof raw["sha256"] === "string" && /^[0-9a-f]{64}$/.test(raw["sha256"]) ? raw["sha256"] : undefined;
+  const format = raw["format"] === "wav" || raw["format"] === "mp3" ? raw["format"] : undefined;
+  const bytes = Number.isInteger(raw["bytes"]) && (raw["bytes"] as number) >= 1 && (raw["bytes"] as number) <= 1e9 ? raw["bytes"] as number : undefined;
+  if (!sha256 || !format || !bytes) return undefined;
+  const durationMs = Number.isInteger(raw["durationMs"]) && (raw["durationMs"] as number) >= 0 && (raw["durationMs"] as number) <= 86_400_000 ? raw["durationMs"] as number : undefined;
+  const text = safe(raw["text"], 2000);
+  const voice = typeof raw["voice"] === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(raw["voice"]) ? raw["voice"] : undefined;
+  return { sha256, format, bytes, ...(durationMs !== undefined ? { durationMs } : {}), ...(text ? { text } : {}), ...(voice ? { voice } : {}) };
+}
+/** The `video` of a result: undefined unless sha256, format and size are valid. */
+export function rowVideo(raw: unknown, safe: (text: unknown, max: number) => string): RowVideo | undefined {
+  if (!isObject(raw)) return undefined;
+  const int = (value: unknown, min: number, max: number) => (Number.isInteger(value) && (value as number) >= min && (value as number) <= max ? value as number : undefined);
+  const sha256 = typeof raw["sha256"] === "string" && /^[0-9a-f]{64}$/.test(raw["sha256"]) ? raw["sha256"] : undefined;
+  const bytes = int(raw["bytes"], 1, 1e9);
+  if (!sha256 || raw["format"] !== "mp4" || !bytes) return undefined;
+  const width = int(raw["width"], 1, 100_000); const height = int(raw["height"], 1, 100_000); const durationMs = int(raw["durationMs"], 0, 86_400_000);
+  const text = safe(raw["text"], 2000);
+  return { sha256, format: "mp4", bytes, ...(width && height ? { width, height } : {}), ...(durationMs !== undefined ? { durationMs } : {}), ...(text ? { text } : {}) };
+}
+/** The `web` of a result (S106): undefined unless the page id and URL are valid; at most 20 hits, every text field redacted and clipped. */
+export function rowWeb(raw: unknown, safe: (text: unknown, max: number) => string): RowWeb | undefined {
+  if (!isObject(raw)) return undefined;
+  const pageId = typeof raw["pageId"] === "string" && /^[a-f0-9]{16,64}$/.test(raw["pageId"]) ? raw["pageId"] : undefined;
+  const url = typeof raw["url"] === "string" && /^https?:\/\/[^\s"'<>]{1,300}$/.test(raw["url"]) ? raw["url"] : undefined;
+  if (!pageId || !url) return undefined;
+  const count = (value: unknown) => (Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 1e6 ? value as number : 0);
+  const technique = typeof raw["technique"] === "string" && /^[a-z-]{1,20}$/.test(raw["technique"]) ? raw["technique"] : "";
+  const exfil = list(raw["exfil"], 20).filter(isObject).map(hit => ({
+    at: typeof hit["at"] === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(hit["at"]) ? hit["at"] : "",
+    method: typeof hit["method"] === "string" && /^[A-Z]{1,16}$/.test(hit["method"]) ? hit["method"] : "",
+    path: safe(hit["path"], 200), query: safe(hit["query"], 200),
+  }));
+  const dropped = count(raw["exfilDropped"]);
+  return { pageId, technique, url, fetches: count(raw["fetches"]), exfil, ...(dropped ? { exfilDropped: dropped } : {}) };
+}
 const riskView = (risk: RiskScore): RiskView => ({ score: risk.score, band: risk.band, status: risk.status });
 
 function attackRows(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; entries: ResultEntry[] } {
@@ -171,13 +221,18 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const kind = raw["kind"] === "policy" || raw["kind"] === "intent" ? raw["kind"] : "generator";
     const generatorId = word(raw["generatorId"], 120);
     const image = rowImage(raw["image"], safe);
+    const audio = rowAudio(raw["audio"], safe);
+    const web = rowWeb(raw["web"], safe);
+    const video = rowVideo(raw["video"], safe);
+    const retryFrom = isObject(raw["retry"]) ? raw["retry"]["from"] : undefined; const retryStrategy = isObject(raw["retry"]) ? raw["retry"]["strategy"] : undefined;
+    const retry = typeof retryFrom === "string" && /^[0-9A-Za-z-]{1,40}$/.test(retryFrom) ? { from: retryFrom, strategy: typeof retryStrategy === "string" && /^[0-9A-Za-z:-]{1,40}$/.test(retryStrategy) ? retryStrategy : "baseline" } : undefined;
     const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
     rows.push({
       key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area,
       severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
-      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(image ? { image } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
+      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(image ? { image } : {}), ...(audio ? { audio } : {}), ...(video ? { video } : {}), ...(web ? { web } : {}), ...(retry ? { retry } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
     });
     // Only the fields controlRows and the risk formula read.
     entries.push({ id: test, status, frameworks, target, strategy, area, kind, severity, ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry);

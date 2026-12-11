@@ -55,11 +55,23 @@ export interface SetupFormState {
   /** Null: no `multiTurn` key, the engine's defaults apply. */
   multiTurn: MultiTurn | null;
   pricing: Record<string, unknown> | null;
+  image?: Record<string, unknown> | null;
+  /** `web:` (S106 page server: host, port, publicUrl) kept as loaded; the builder has no fields for it. */
+  web?: Record<string, unknown> | null;
+  /** `retry:` (S108) maxTests and sinceDays, kept as loaded. */
+  retry?: Record<string, unknown> | null;
+  /** `datasets:` allowUnpinned and per-dataset filters. Older servers leave it out. */
+  datasets?: Record<string, unknown> | null;
   /** ISO 639-1 codes every test is also sent in; needs generation mode model. */
   language: string[];
   /** Null: no `guardrail` key. */
   guardrail: Guardrail | null;
+  /** Null: no `audio` key. Older servers leave it out. */
+  audio?: Audio | null;
 }
+
+/** `audio:` (S105) the speech endpoint's variable names, voice, format and the text sent with the clip. Blank is the engine default. */
+export interface Audio { endpointEnv: string; modelEnv: string; apiKeyEnv: string; voice: string; format: "" | "wav" | "mp3"; prompt: string }
 
 export type GuardrailKind = "openai-moderation" | "http";
 /** `guardrail:` a moderation or guardrail endpoint checked with the attack inputs and a benign set. body, responsePath and blockedValues are http only. */
@@ -83,7 +95,7 @@ export interface StrategyOption {
 export interface ProviderOption { id: string; label: string; baseUrl: string | null; endpointEnv: string | null; modelEnv: string; apiKeyEnv: string | null; loopback: boolean }
 export interface PresetOption { id: string; name: string; generators: string[] }
 /** A public benchmark set listed under `generators`; fetched (pinned, hash checked) on the first run. */
-export interface DatasetOption { id: string; name: string; license: string; homepage: string; rows: number; weakness: string; licenseNote?: string }
+export interface DatasetOption { id: string; name: string; license: string; homepage: string; rows: number; weakness: string; licenseNote?: string; /** Read at the latest revision; picking it sets datasets.allowUnpinned. */ unpinned?: boolean }
 /** `GET /api/redteam/setup/options`. */
 export interface BuilderOptions {
   areas: string[];

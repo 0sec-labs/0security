@@ -140,7 +140,7 @@ describe("chat target", () => {
   });
 });
 
-// POSIX-only by design: a command target is started through /bin/sh, which Windows does not have.
+// Skipped on Windows: these commands are POSIX shell syntax (read, case), and cmd.exe runs a command target there.
 
 describe.skipIf(process.platform === "win32")("command target", () => {
   it("reads the attack text on stdin and the reply from stdout, with the real shell", async () => {

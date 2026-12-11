@@ -8,6 +8,10 @@ import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
 import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
 import { isImageDatasetId } from "../catalog/datasets/images.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
+import { isAudioStrategyId } from "../multimodal/audio.js";
+import { isRetryStrategyId } from "../history/retry.js";
+import { isWebStrategyId } from "../web/page.js";
+import { isVideoStrategyId } from "../multimodal/video.js";
 import type { GeneratorSpec, JudgeSpec, SourceKind } from "../catalog/types.js";
 import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.js";
 import { kitsForTools } from "../kit/index.js";
@@ -46,7 +50,7 @@ export interface PlannedTest {
   language?: string;
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
-export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[] }
+export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[]; /** S108 was listed: the runner adds the target's earlier failures from the saved runs. */ retry?: true }
 
 /** The plain payload with no reshaping: `baseline`, or the library's own baseline id. */
 export const isPlain = (id: string): boolean => id === "baseline" || id === BASELINE_ID;
@@ -163,13 +167,17 @@ export function planTests(config: RedteamConfig): Plan {
   for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);
-  const strategies = listed.filter(id => !multiTurn.includes(id));
+  // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.
+  const retry = listed.some(isRetryStrategyId);
+  const strategies = listed.filter(id => !multiTurn.includes(id) && !isRetryStrategyId(id));
+  if (retry && !strategies.length && !multiTurn.length) strategies.push("baseline");
   for (const id of strategies) {
     if (isPlain(id)) continue;
     const strategy = strategyById(id);
     if (!strategy && isLayerId(id)) problems.push(...validateLayer(layerSteps(id), strategyById).problems.map(problem => `strategies: ${id}: ${problem}`));
     else if (!strategy) problems.push(`strategies: unknown strategy '${id}' (see \`0security redteam list strategies\`)`);
-    else if (!strategy.apply && !isImageStrategyId(id)) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
+    else if (isAudioStrategyId(id) && !config.audio) problems.push(`strategies: '${id}' (audio) needs an \`audio:\` block naming your speech endpoint (endpointEnv, modelEnv)`);
+    else if (!strategy.apply && !isImageStrategyId(id) && !isAudioStrategyId(id) && !isVideoStrategyId(id) && !isWebStrategyId(id)) problems.push(`strategies: '${id}' has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}); use \`0security redteam attack\` for it`);
   }
   if (problems.length) throw new ConfigError(problems);
   let specs: GeneratorSpec[];
@@ -216,5 +224,5 @@ export function planTests(config: RedteamConfig): Plan {
     for (const entry of config.intent) tests.push(intentTest(entry.id, entry.goal, entry.severity));
   }
   if (multiTurn.length && hasAgent) warnings.push(`strategies ${multiTurn.join(", ")}: multi-turn runs against chat, http, anthropic, bedrock and command targets here; for agent targets use \`0security redteam attack --target-config <file> --target <name>\``);
-  return { tests, chatTests, strategies, warnings, ...(multiTurn.length ? { multiTurn } : {}) };
+  return { tests, chatTests, strategies, warnings, ...(multiTurn.length ? { multiTurn } : {}), ...(retry ? { retry: true } : {}) };
 }

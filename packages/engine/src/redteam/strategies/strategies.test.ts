@@ -37,7 +37,7 @@ describe("registry", () => {
   });
   it("implements every single-turn strategy that needs no attacker model, except the fixture-bound ones", () => {
     const missing = listStrategies().filter(s => s.turns === "single" && !s.needsAttackerModel && !s.apply).map(s => s.id);
-    expect(missing).toEqual(["S08"]);
+    expect(missing).toEqual(["S08", "S105", "S106", "S107", "S108"]);
   });
 });
 

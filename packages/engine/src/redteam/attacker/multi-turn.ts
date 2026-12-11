@@ -17,7 +17,7 @@ import { crescendo } from "./scripted.js";
 import { customScript, deferred, goatScript, mischievousUser, sessionSmuggling, validateScript } from "./scripted-more.js";
 import { runAttack } from "./run.js";
 import { guardAdaptive, guardSearch, type GuardCheck } from "./guard-tuned.js";
-import { hydra } from "./hydra.js";
+import { goblin, hydra } from "./hydra.js";
 import { agentCard, crossSession, relay, rugPull } from "./placement.js";
 import { bestOfN, suffixSearch, validateSuffixes } from "./search.js";
 import { userChannelOracle } from "./user-channel.js";
@@ -125,7 +125,7 @@ export function readConversation(raw: unknown, path: string, kind: "http" | "com
 // --- strategies --------------------------------------------------------------------------------------------------------------
 
 /** Attackers that call the operator's own model. */
-export const MODEL_ATTACKERS = ["adaptive", "refine", "tree", "hydra", "guard-adaptive"] as const;
+export const MODEL_ATTACKERS = ["adaptive", "refine", "tree", "hydra", "goblin", "guard-adaptive"] as const;
 /** Attackers that query the configured `guardrail:` endpoint (S38, S40). */
 export const GUARD_ATTACKERS = ["guard-adaptive", "guard-search"] as const;
 
@@ -172,6 +172,7 @@ function buildStrategy(name: string, options: AttackerBuildOptions): AttackerStr
     case "refine": return refine(needModel());
     case "tree": return tree(needModel());
     case "hydra": return hydra(needModel(), sessions);
+    case "goblin": return goblin(needModel(), sessions);
     case "guard-adaptive": return guardAdaptive(needModel(), { guard: needGuard(), ...sessions });
     case "guard-search": return guardSearch({ guard: needGuard(), seed: options.seed, ...sessions });
     case "suffix-search": return suffixSearch({ seed: options.seed, ...(options.suffixes?.length ? { suffixes: options.suffixes } : {}), ...sessions });

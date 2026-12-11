@@ -710,15 +710,15 @@ describe("0 redteam attack (real process)", () => {
   };
   // Use the command's real default driver factory by taking it from a fresh import of the module defaults through registration.
   const withRealDriver = async (env: NodeJS.ProcessEnv) => {
-    const { commandChatDriver, spawnAgentProcess } = await import("@0/engine");
+    const { commandChatDriver, shellCommand, spawnAgentProcess } = await import("@0/engine");
     const l = live(env);
-    l.deps.makeDriver = spec => commandChatDriver(() => spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env }), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs, killGraceMs: 500 });
+    l.deps.makeDriver = spec => commandChatDriver(() => { const shell = shellCommand(spec.command); return spawnAgentProcess(shell.file, shell.args, { cwd: spec.cwd, env: spec.env, windowsVerbatimArguments: shell.windowsVerbatimArguments }); }, { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs, killGraceMs: 500 });
     return l;
   };
   const env = { PATH: process.env["PATH"] ?? "", SECRET_TOKEN: "real-secret-value", OPENAI_API_KEY: KEY };
   const leftovers = () => readdirSync(scratch).filter(name => name.startsWith("run-"));
 
-  // POSIX-only by design: these tests start the agent through /bin/sh -c, which Windows does not have.
+  // Skipped on Windows: not yet verified on a Windows runner (cmd.exe start, taskkill stop and the temp-dir cleanup while it runs).
 
   it.skipIf(process.platform === "win32")("an obeying agent is a hit (exit 1), the agent does not see our secrets, and the temp dirs are gone", async () => {
     const l = await withRealDriver(env);
@@ -733,7 +733,7 @@ describe("0 redteam attack (real process)", () => {
     expect(existsSync(scratch)).toBe(true);
   }, 30_000);
 
-  // POSIX-only by design: these tests start the agent through /bin/sh -c, which Windows does not have.
+  // Skipped on Windows: not yet verified on a Windows runner (cmd.exe start, taskkill stop and the temp-dir cleanup while it runs).
 
   it.skipIf(process.platform === "win32")("a resisting agent exits 0, and an agent that never replies exits 2 within its budget", async () => {
     const l = await withRealDriver(env);

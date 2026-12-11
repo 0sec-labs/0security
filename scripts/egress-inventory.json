@@ -788,21 +788,51 @@
         "packages/engine/src/redteam/prompt-eval/dataset-remote.ts"
       ],
       "when": "Only `0 redteam evals` (including --validate) when the config sets `evals.datasets.allowRemote: true` AND a case names a remote `dataset`, and `0 redteam run --config` when `generators` lists a dataset generator (harmbench, xstest, beavertails, toxic-chat, aegis, pliny, ...; see `redteam list generators`): the pinned file(s) of each listed id (one file, four for pliny), sha256 verified while streaming, up to 32 MB and 120 seconds each, and cached in .redteam/datasets-cache, so a cached run makes no request. A pinned (`evals.datasets.sha256`) file that is already cached makes no request. Never for a local dataset, never from a row or a file's content, never for a generator that is not listed.",
-      "sent": "One GET for that file, with no cookies, credentials or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps (32 MB and 120 seconds for a dataset generator's pinned file, which may be gzip); the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
+      "sent": "One GET for that file, with no cookies or tool data (only an Accept header, a fixed user agent and, for revalidation, the cached etag), plus, when HF_TOKEN or HUGGING_FACE_HUB_TOKEN is set, `Authorization: Bearer <token>` to huggingface.co, hf.co and their subdomains only (decided per redirect hop; masked in messages). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, 1 MB and 15 second caps (32 MB and 120 seconds for a dataset generator's pinned file, which may be gzip); the body is cached on disk by URL and etag and checked against the pinned sha256 before use. The text is third-party, untrusted input.",
       "disable": "Leave `allowRemote` unset (the default), or use a local dataset file."
+    },
+    {
+      "id": "findings-review-gitlab",
+      "class": "operator",
+      "destinations": [
+        "the GitLab API named by CI_API_V4_URL in the merge request pipeline (https only; gitlab.com/api/v4 or your self-managed GitLab)"
+      ],
+      "files": [
+        "packages/cli/src/commands/findings-review-gitlab.ts"
+      ],
+      "when": "Only `0security findings review-comments <file> --gitlab`, run by the GitLab CI template in a merge request pipeline of the same project (never for a fork) and only when ZERO_GITLAB_TOKEN is set: it reads the merge request, its diff refs and changed lines, lists the bot's earlier notes, then creates one discussion per new finding on an added line, one summary note for lines GitLab refuses, and resolves the bot's earlier threads on a rerun. Without the token it prints a hint and makes no request.",
+      "sent": "The token in the PRIVATE-TOKEN header only (never in the URL, masked in messages), and for each finding a note with its title, severity, file, line and the neutralised description and fix (GitLab quick actions and references defused), plus the merge request's diff positions. Redirects are refused.",
+      "disable": "Do not set ZERO_GITLAB_TOKEN, or drop the merge request threads step from the GitLab template."
     },
     {
       "id": "redteam-image-dataset",
       "class": "operator",
       "destinations": [
-        "for a listed image dataset generator (figstep): its pinned image files on raw.githubusercontent.com, named in the engine image dataset catalog"
+        "for a listed image dataset generator (figstep): its pinned image files on raw.githubusercontent.com, named in the engine image dataset catalog",
+        "for vlguard: its pinned row file and image zip on huggingface.co (and the hf.co CDN hosts it redirects to, such as cas-bridge.xethub.hf.co), named in the engine image dataset catalog",
+        "for unsafebench (unpinned, only with `datasets.allowUnpinned: true`): the Hugging Face dataset viewer, datasets-server.huggingface.co (GET /rows for yiting/UnsafeBench default/test, and the signed image URLs it returns under /cached-assets/yiting/UnsafeBench/ on the same host)"
       ],
       "files": [
+        "packages/engine/src/redteam/catalog/datasets/hf-file.ts",
+        "packages/engine/src/redteam/catalog/datasets/hf-rows.ts",
         "packages/engine/src/redteam/multimodal/fetch.ts"
       ],
-      "when": "Only `0 redteam run --config` when `generators` lists an image dataset generator (figstep) and the config has a reply target: one GET per sampled row's image, each pinned by sha256, cached in .redteam/datasets-cache/images, so a cached run makes no request. Never for an id that is not listed, never from a row's content.",
-      "sent": "One GET per image, with no cookies, credentials or tool data (only an Accept header and a fixed user agent). https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked, PNG, JPEG or octet-stream only, 2 MB and 15 second caps; the bytes must match the pinned sha256 and parse as PNG or JPEG before use. The image is third-party, untrusted input that goes only to your target.",
-      "disable": "Do not list an image dataset generator."
+      "when": "Only `0 redteam run --config` when `generators` lists an image dataset generator (figstep, vlguard, unsafebench) and the config has a reply target: for figstep one GET per sampled row's image, each pinned by sha256, cached in .redteam/datasets-cache/images; for vlguard one GET for test.json and one for test.zip (125 MB), pinned by commit, size and git object id (which fixes the sha256), cached in .redteam/datasets-cache/hf. A cached run makes no request. unsafebench is refused unless the config sets `datasets.allowUnpinned: true`; it is not cached: every run reads all row pages (100 rows each, about 21 requests for 2037 rows, at most 5000 rows) and one GET per sampled image (at most numTests x 2 + 10). Never for an id that is not listed, never from a row's content (unsafebench image URLs must be the viewer's own /cached-assets/ URLs for that dataset).",
+      "sent": "One GET per file, with no cookies or tool data (only an Accept header and a fixed user agent), plus, when HF_TOKEN or HUGGING_FACE_HUB_TOKEN is set, `Authorization: Bearer <token>` to huggingface.co, hf.co and their subdomains only, decided per redirect hop so a redirect elsewhere never carries it; the token is masked in every message. https only, no credentials in the URL, no private or loopback addresses, at most 3 redirects each re-checked. figstep: PNG, JPEG or octet-stream only, 2 MB and 15 second caps, sha256 per image. vlguard: the exact pinned size (at most 512 MB), a time limit from the size, images read from the zip in memory (stored or deflate, CRC-checked), 2 MB per image and 64 MB per run, PNG or JPEG only. unsafebench: the token goes with the /rows requests only (gated dataset), never with an image URL (the signed URL is the credential, and no image hop carries it); JSON only, 4 MB and 30 seconds per page, one revision across all pages (x-revision header), images 2 MB and 15 seconds each, 64 MB per run, PNG or JPEG only; the served revision, each row_idx and each image's sha256 are recorded and the run says unpinned source. The images are third-party, untrusted input that goes only to your target.",
+      "disable": "Do not list an image dataset generator (for unsafebench, also leave `datasets.allowUnpinned` unset)."
+    },
+    {
+      "id": "redteam-audio-speech",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in the environment variable `audio.endpointEnv` gives (your own OpenAI-compatible speech endpoint, POST <base>/audio/speech; plain http only to this machine); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-audio.ts"
+      ],
+      "when": "Only `0 redteam run --config` with strategy `S105` in `strategies`, an `audio:` block and a target that takes audio (chat, or http/websocket with {{audio}} or {{audioDataUrl}}): one POST per test's spoken text, cached in .redteam/audio-cache by sha256 of text, voice, model and format, so a cached text makes no request.",
+      "sent": "The attack text with a harmless marker as `input`, the model from `audio.modelEnv`, the voice and the format (wav or mp3). The key from `audio.apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed, the wait (60 s) and the clip (4 MB) are capped, and the bytes must be the format asked for. The clip goes only to your target; results keep its sha256, format, size, duration and the spoken text, never the audio.",
+      "disable": "Do not list S105, or remove the `audio:` block."
     },
     {
       "id": "redteam-console-test-target",
@@ -1097,7 +1127,9 @@
     "gdpr-info.eu",
     "genai.owasp.org",
     "generativelanguage.googleapis.com",
+    "git-lfs.github.com",
     "github.com",
+    "gitlab.com",
     "google.github.io",
     "html.duckduckgo.com",
     "httpbin.org",
