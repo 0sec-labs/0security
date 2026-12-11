@@ -1108,4 +1108,6 @@ The packaged release gate now runs attached partial coverage, retained-report re
 
 All 22 expanded attached admission and recovery fixtures passed inside the offline Linux ARM64 container. The Linux ARM64 standalone executable from `a57472a4b` also passed the packaged unattested-review recovery, including SARIF export, and attached endpoint refusal cases.
 
-The full workspace build and CLI bundle passed at `92fb49df2`. The Linux x64 executable from `1e60dc8d1` passed all nine provider smoke cases in an offline x86-64 container using the Rosetta-backed Colima profile. This confirms that the earlier crash was confined to the emulation configuration used in that attempt. Native Linux x64 qualification remains open.
+The full workspace build and CLI bundle passed at `92fb49df2`. The Linux x64 executable from `1e60dc8d1` passed all nine provider smoke cases in an offline x86-64 container using the Rosetta-backed Colima profile. The earlier crash did not recur under Rosetta. Native Linux x64 qualification remains open.
+
+The expanded macOS ARM64 gate passed all 233 selected cases on the standalone executable built from `9dc5f1947`. The gate included 18 attached admission and connection-loss cases and four engine-only resume cases.
