@@ -70,7 +70,7 @@
     ],
     "gpt-6-luna": [
       0.5,
-      2.0
+      2
     ],
     "DeepSeek-V4-Flash": [
       0.3,
@@ -94,6 +94,5 @@
     "user-v2",
     "hybrid-adaptive"
   ],
-  "cliRoot": "/tmp/rtdc-v1",
   "cliRootNote": "model client (openAiCompatibleModel) loaded from the e57aed1af checkout; unchanged up to 806e6839d"
 }
