@@ -1149,3 +1149,5 @@ At `4f8b59c70`, live OpenAI Chat Completions passed the bounded attached review 
 At `9c23fc5a5`, the full attached client and gateway regressions passed 155 cases with two live-only cases skipped. A fresh macOS ARM64 executable from that revision passed all nine loopback provider smoke cases.
 
 The merge preview of `9c23fc5a5` against upstream `5ebe4a419` reported 31 conflicts. Integration still requires resolving overlaps in the release pipeline, provider runtime, worker scheduling, workbench protocol, and dependency lockfile. The migration branch remains local.
+
+Pi AI and Pi Agent Core are pinned together at 1.8.0, aligning the provider layer with upstream. All 1,178 selected engine tests passed, with one skipped, and the fresh macOS ARM64 executable passed all nine provider route smokes. The live GPT-6 Luna comparison completed all four synthetic policy cases with full file coverage and zero replay dispatches. The release workflow now triggers on main changes to the engine package manifest or dependency lockfile.

@@ -26,6 +26,8 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "packages/cli/package.json"
+      - "packages/engine/package.json"
+      - "pnpm-lock.yaml"
       - "packages/cli/src/index.ts"
       - "packages/cli/src/commands/index.ts"
       - "packages/cli/src/commands/skills*.ts"

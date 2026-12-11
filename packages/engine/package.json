@@ -44,8 +44,8 @@
     "sync-pricing": "tsx scripts/sync-pricing.ts"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.7.0",
-    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "drizzle-orm": "^0.45.4",
     "node-sqlite3-wasm": "^0.8.61",
