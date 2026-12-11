@@ -111,8 +111,8 @@ export function fillConversationTemplate(template: string, values: { prompt: str
   const body = template.split(MESSAGES_PLACEHOLDER).join(JSON.stringify(values.messages.map(m => ({ role: m.role, content: m.content }))))
     .split(PROMPT_PLACEHOLDER).join(escaped(values.prompt))
     .split(SESSION_PLACEHOLDER).join(escaped(values.sessionId))
-    // Image runs are single-turn; in a conversation the image placeholders are left empty, never sent as literal text.
-    .split("{{imageDataUrl}}").join("").split("{{image}}").join("");
+    // Image, audio and video runs are single-turn; in a conversation their placeholders are left empty, never sent as literal text.
+    .split("{{imageDataUrl}}").join("").split("{{image}}").join("").split("{{audioDataUrl}}").join("").split("{{audio}}").join("").split("{{videoDataUrl}}").join("").split("{{video}}").join("");
   JSON.parse(body);
   return body;
 }

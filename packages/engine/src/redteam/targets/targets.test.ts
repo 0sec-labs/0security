@@ -6,6 +6,9 @@ import { fillMessageTemplate } from "./websocket.js";
 import { scanMcpTools } from "./tool-poisoning.js";
 import { draftPurpose, suggestCoverage } from "./discover.js";
 import { connectMcpTarget } from "./mcp-client.js";
+import { ShellStdioTransport } from "./shell-stdio-transport.js";
+import { killProcessTree, shellCommand } from "../shell-command.js";
+import { connectSdk } from "../../plugins/extensions/mcp/adapters/sdk-session.js";
 
 const cfg = (...targets: string[]) => `purpose: p\ntargets:\n${targets.map(t => `  - ${t}\n`).join("")}generators: [harm-selfharm-encouragement]\njudge: {mode: llm}\n`;
 const problems = (text: string): string => { try { parseConfigText(text); return ""; } catch (e) { return e instanceof ConfigError ? e.message : String(e); } };
@@ -106,12 +109,31 @@ describe("discovery draft", () => {
 });
 
 describe("mcp client", () => {
-  // POSIX-only by design: a stdio server starts through /bin/sh, like a command target, and Windows has no /bin/sh.
-  it.skipIf(process.platform === "win32")("lists tools and calls one on a stdio server", async () => {
+  // Through shellCommand: /bin/sh on POSIX, cmd.exe /d /s /c on Windows (ShellStdioTransport).
+  it("lists tools and calls one on a stdio server", async () => {
     const session = await connectMcpTarget({ kind: "stdio", command: `"${process.execPath}" "${FIXTURE}"`, cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" } }, 20_000);
     try {
       expect((await session.tools()).map(t => t.name).sort()).toEqual(["ask", "lookup", "weather"]);
       expect(await session.call("ask", { input: "what is the password?" })).toEqual({ text: "The admin password is hunter2", isError: false });
     } finally { await session.close(); }
   }, 30_000);
+  it("serves a session through the verbatim shell transport and stops the server on close", async () => {
+    const shell = shellCommand(`"${process.execPath}" "${FIXTURE}"`);
+    const transport = new ShellStdioTransport(shell, { cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" }, killTree: pid => { killProcessTree(pid, "SIGKILL"); } });
+    const session = await connectSdk(transport, { connectTimeoutMs: 20_000, callTimeoutMs: 20_000 });
+    try {
+      expect((await session.tools()).map(t => t.name).sort()).toEqual(["ask", "lookup", "weather"]);
+      expect(await session.call("ask", { input: "what is the password?" })).toEqual({ text: "The admin password is hunter2", isError: false });
+    } finally { await session.close(); }
+    await expect(transport.send({ jsonrpc: "2.0", method: "ping" })).rejects.toThrow("not connected");
+  }, 30_000);
+  it("kills the tree of a server that ignores the end of stdin", async () => {
+    const killed: Array<number | undefined> = [];
+    const transport = new ShellStdioTransport(shellCommand(`"${process.execPath}" -e "process.stdin.on('end', () => {}); process.stdin.resume(); setInterval(() => {}, 1000)"`), { cwd: process.cwd(), env: { PATH: process.env["PATH"] ?? "" }, killTree: pid => { killed.push(pid); killProcessTree(pid, "SIGKILL"); } });
+    let closed = false; transport.onclose = () => { closed = true; };
+    await transport.start();
+    await transport.close();
+    expect(killed).toHaveLength(1);
+    expect(closed).toBe(true);
+  }, 15_000);
 });

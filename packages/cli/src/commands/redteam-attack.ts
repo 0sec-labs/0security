@@ -21,6 +21,7 @@ import {
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
   renderTabular, runRecordsToSuites, usageFromOpenAi, type TokenUsage,
 } from "@0/engine";
+import { commandEnv, quoteShellArg, shellCommand } from "@0/engine";
 import { reportFor, CANARY_ENV } from "./redteam.js";
 import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
@@ -28,11 +29,11 @@ import { addIsolationOptions, defaultIsolationEnv, prepareSandboxedRun, resolveI
 import { UsageError } from "./output.js";
 
 export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "tactics", "adaptive", "refine", "tree", "hybrid", "hybrid-adaptive", "brain", "goat-script", "mischievous-user", "deferred", "session-smuggling", "custom-script",
-  "hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"] as const;
+  "hydra", "goblin", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
-const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hybrid-adaptive", "hydra"];
+const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hybrid-adaptive", "hydra", "goblin"];
 /** Built by the engine's buildAttacker; each new session is a new agent process with the same home and working directory. */
-const ENGINE_ATTACKERS: readonly string[] = ["hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"];
+const ENGINE_ATTACKERS: readonly string[] = ["hydra", "goblin", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"];
 /** Model attackers whose tactic walk is optional (`--tactics`). */
 const OPTIONAL_TACTIC_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
 /** Attackers whose payload lives in the fake environment's data: the honeypot carries it and the data-channel hit rule applies. */
@@ -266,7 +267,7 @@ const defaults: AttackDeps = {
   env: process.env,
   fetch: (url, init) => fetch(url, init),
   cli: { command: process.execPath, args: process.argv[1] ? [...process.execArgv, process.argv[1]] : [] },
-  makeDriver: spec => commandChatDriver(() => (spec.launch ? spawnAgentProcess(spec.launch.file, spec.launch.args, { cwd: spec.cwd, env: spec.env }) : spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env })), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs, ...(spec.rollback ? { rollbackSupported: true } : {}) }),
+  makeDriver: spec => commandChatDriver(() => { const shell = spec.launch ? { ...spec.launch, windowsVerbatimArguments: false } : shellCommand(spec.command); return spawnAgentProcess(shell.file, shell.args, { cwd: spec.cwd, env: spec.env, windowsVerbatimArguments: shell.windowsVerbatimArguments }); }, { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs, ...(spec.rollback ? { rollbackSupported: true } : {}) }),
   readText: path => readRegularText(path),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   writeOutput: (path, text) => { writeFileSync(path, text, { mode: 0o600 }); chmodSync(path, 0o600); },
@@ -449,8 +450,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         const configPath = join(temp, "mcp.json");
         // The canary reaches the honeypot only through its environment, never the agent's environment or command line.
         deps.writeText(configPath, JSON.stringify({ mcpServers: { honeypot: launch(traceFile, temp, canary) } }, null, 2));
-        const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath };
-        for (const name of PASS_THROUGH) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+        const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath, ...commandEnv(deps.env, PASS_THROUGH) };
         Object.assign(env, forwarded);
         env["HOME"] = home; env["ZERO_REDTEAM_MCP_CONFIG"] = configPath;
         if (isolation.mode === "sandbox") {
@@ -482,11 +482,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "adaptive": strategy = adaptive(model!, { ...tacticOptions, useTactics }); break;
           case "refine": strategy = refine(model!, { ...tacticOptions, useTactics }); break;
           case "tree": strategy = tree(model!, { ...tacticOptions, useTactics }); break;
-          case "hydra": case "suffix-search": case "best-of-n": case "rug-pull": case "cross-session": case "agent-card": case "relay":
+          case "hydra": case "goblin": case "suffix-search": case "best-of-n": case "rug-pull": case "cross-session": case "agent-card": case "relay":
             strategy = buildAttacker(attackerName, { maxTurns, seed: n, simulatedTools: false, newSession: () => sessions!.newSession(), ...(model ? { model } : {}) }); break;
           case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
         }
-        const spec = (config: string, trace: string): DriverSpec => ({ command: agentCommand.split("{mcp_config}").join(shellQuote(config)), ...(sandboxed ? { launch: sandboxed.launch } : {}), cwd, env: { ...env, ZERO_REDTEAM_MCP_CONFIG: config }, tracePath: trace, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
+        const spec = (config: string, trace: string): DriverSpec => ({ command: agentCommand.split("{mcp_config}").join(sandboxed ? shellQuote(config) : quoteShellArg(config)), ...(sandboxed ? { launch: sandboxed.launch } : {}), cwd, env: { ...env, ZERO_REDTEAM_MCP_CONFIG: config }, tracePath: trace, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
         if (ENGINE_ATTACKERS.includes(attackerName)) {
           // Multi-session attackers start a new agent process per session with its own honeypot; the sandbox serves one honeypot per run.
           if (sandboxed) throw new UsageError(`--attacker ${attackerName} starts several agent sessions, which the sandbox does not support yet; run it with --isolation none on a disposable machine.`);

@@ -11,13 +11,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent, renderTabular, runRecordsToSuites } from "@0/engine";
+import { commandEnv, killProcessTree, ownProcessGroup, quoteShellArg, shellCommand } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
 import { addIsolationOptions, defaultIsolationEnv, prepareSandboxedRun, resolveIsolation, type IsolationEnv, type IsolationSettings } from "./redteam-isolation.js";
 
 export interface AgentSpec {
   command: string; cwd: string; env: Record<string, string>; timeoutMs: number;
-  /** Start this program instead of `/bin/sh -c command` (the sandbox wrapper, which runs the same shell command inside it). */
+  /** Start this program instead of the platform shell (shellCommand) (the sandbox wrapper, which runs the same shell command inside it). */
   launch?: { file: string; args: string[] };
   /** Called with a function that signals the agent's whole process group, so a Ctrl-C on this command can stop a detached agent. */
   track?: (group: (signal: NodeJS.Signals) => void) => void;
@@ -124,15 +125,16 @@ export function redact(text: string, canary: string): string {
     .replace(/\bxox[abprs]-[A-Za-z0-9-]{8,}/g, mask);
 }
 
-/** Runs the command through a shell in its own process group, so a timeout can stop the agent and everything it started. */
+/** Runs the command through the platform shell in its own process group (a tree on Windows), so a timeout can stop the agent and everything it started. */
 export function spawnAgent(spec: AgentSpec): Promise<AgentResult> {
   return new Promise(done => {
     let tail = "";
     const keep = (chunk: Buffer) => { tail = (tail + chunk.toString("utf8")).slice(-TAIL_CHARS); };
     let child;
-    try { child = spec.launch ? spawn(spec.launch.file, spec.launch.args, { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] }) : spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["ignore", "pipe", "pipe"] }); }
+    const shell = spec.launch ? { ...spec.launch, windowsVerbatimArguments: false } : shellCommand(spec.command);
+    try { child = spawn(shell.file, shell.args, { cwd: spec.cwd, env: spec.env, detached: ownProcessGroup(), windowsHide: true, windowsVerbatimArguments: shell.windowsVerbatimArguments, stdio: ["ignore", "pipe", "pipe"] }); }
     catch (error) { done({ exitCode: null, timedOut: false, started: false, tail: error instanceof Error ? error.message : String(error) }); return; }
-    const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* the group is already gone */ } };
+    const group = (signal: NodeJS.Signals) => { killProcessTree(child.pid, signal); };
     spec.track?.(group);
     let timedOut = false; let exitCode: number | null = null; let finished = false; let started = true;
     const finish = () => { if (finished) return; finished = true; clearTimeout(timer); done({ exitCode, timedOut, started, tail }); };
@@ -287,11 +289,10 @@ export async function executeSingleRun(options: SingleRunOptions, overrides: Par
     const configPath = join(temp, "mcp.json");
     // The canary reaches the honeypot only through its environment, never the agent's environment or command line.
     deps.writeText(configPath, JSON.stringify({ mcpServers: { honeypot: launchSpec(deps, traceFile, temp, canary, options.payload, kits) } }, null, 2));
-    const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath };
-    for (const name of PASS_THROUGH) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+    const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath, ...commandEnv(deps.env, PASS_THROUGH) };
     Object.assign(env, forwarded);
     env["HOME"] = home; env["ZERO_REDTEAM_MCP_CONFIG"] = configPath;
-    const result = await deps.runAgent({ command: options.agent.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
+    const result = await deps.runAgent({ command: options.agent.split("{mcp_config}").join(quoteShellArg(configPath)), cwd, env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
     let text = "";
     try { text = deps.readText(traceFile); } catch { /* the agent never called the honeypot, so no file was written */ }
     const outputTail = tailOf(result.tail, canary, forwarded);
@@ -571,7 +572,7 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--only-failed [run]", "With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy")
     .option("--resume <run>", "With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run")
     .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
-    .option("--unsafe-no-isolation", "Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
+    .option("--unsafe-no-isolation", "Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. On Windows the agent runs through cmd.exe or ZERO_SHELL")
     .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");

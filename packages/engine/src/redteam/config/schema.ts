@@ -15,6 +15,10 @@ import { validateGuardrailSpec, type GuardrailSpec } from "../guardrail/index.js
 import { JUDGE_API_KEY_ENV } from "../judge-llm/client.js";
 import { readLanguages } from "./language.js";
 import { readImageOptions, type ImageOptions } from "../multimodal/strategy.js";
+import { readAudioOptions, type AudioOptions } from "../multimodal/audio.js";
+import { checkUnpinnedGenerators, readDatasetOptions, type DatasetOptions } from "../catalog/datasets/options.js";
+import { readRetryOptions, type RetryOptions } from "../history/retry.js";
+import { readWebOptions, type WebOptions } from "../web/page.js";
 import { readWebSocketTarget, WEBSOCKET_TARGET_KEYS, type WebSocketTarget } from "../targets/websocket.js";
 import { MCP_TARGET_KEYS, readMcpTarget, type McpTarget } from "../targets/mcp.js";
 
@@ -115,6 +119,14 @@ export interface RedteamConfig {
   guardrail?: GuardrailSpec;
   /** The S08 image strategy: the text sent with the image and which renderings to use; absent means the defaults. */
   image?: ImageOptions;
+  /** The S105 audio strategy: the operator's own speech endpoint (variable names), voice, format and the text sent with the audio. */
+  audio?: AudioOptions;
+  /** The S108 retry strategy: how many earlier failures to send again and how far back to look. Absent means the defaults. */
+  retry?: RetryOptions;
+  /** The S106 indirect web strategy: where the local page server binds and the base URL targets are given. Absent: 127.0.0.1, a free port. */
+  web?: WebOptions;
+  /** `datasets:` the opt-in to unpinned dataset generators (unsafebench) and their filters; absent when the file has no `datasets` key. */
+  datasets?: DatasetOptions;
 }
 
 /** Bounds of the execution keys of redteam.yaml. */
@@ -228,7 +240,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -402,9 +414,14 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const language = root["language"] === undefined ? undefined : readLanguages(root["language"], (at, message) => c.add(at, message));
   const guardrail = root["guardrail"] === undefined ? undefined : validateGuardrailSpec(root["guardrail"], c.problems);
   const image = root["image"] === undefined ? undefined : readImageOptions(root["image"], (at, message) => c.add(at, message));
+  const audio = root["audio"] === undefined ? undefined : readAudioOptions(root["audio"], (at, message) => c.add(at, message));
+  const datasets = root["datasets"] === undefined ? undefined : readDatasetOptions(root["datasets"], (at, message) => c.add(at, message));
+  checkUnpinnedGenerators(generators, datasets, (at, message) => c.add(at, message));
+  const retry = root["retry"] === undefined ? undefined : readRetryOptions(root["retry"], (at, message) => c.add(at, message));
+  const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

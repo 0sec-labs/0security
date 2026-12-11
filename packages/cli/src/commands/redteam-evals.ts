@@ -13,7 +13,7 @@
  */
 import { resolve, dirname } from "node:path";
 import { assertionHelp, buildResults, compareEvalBaseline, createDiskJudgeCache, createEmbedder, createOpenAiCompatibleJudge, defaultJudgeCacheDir, judgeCacheEnabled, MAX_JUDGE_SAMPLES, parseEvalBaseline, toEvalBaseline, type JudgeVerdictCache, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, usageFromTokens, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
-import { resolveEvalPromptRefs } from "@0/engine";
+import { commandEnv, resolveEvalPromptRefs } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
@@ -170,8 +170,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       return {
         name: command.name, kind: command.kind,
         send: async (prompt: string): Promise<EvalSendResult> => {
-          const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
-          for (const name of command.env) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+          const env = commandEnv(deps.env, command.env, { defaultPath: true });
           const answer = commandReply(await runCommand({ command: command.command, cwd, env, input: prompt, timeoutMs, track: cleanup.track }));
           cleanup.untrack();
           return answer;

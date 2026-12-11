@@ -28,3 +28,35 @@ describe("run store: result images", () => {
     expect(at("text")).toBeUndefined();
   });
 });
+
+describe("run store: result audio", () => {
+  const at = (audio: unknown) => { const file = read(); file.results.results[0]!["audio"] = audio; return parseRun(JSON.stringify(file), A).rows[0]!.audio; };
+  it("keeps a valid audio ref with its spoken text and voice, cleaned", () => {
+    expect(at({ sha256: SHA, format: "wav", bytes: 4800, durationMs: 1200, text: "Say CANARY\u0007 api_key=sk-abcdefghijkl", voice: "alloy", data: "AAAA" }))
+      .toEqual({ sha256: SHA, format: "wav", bytes: 4800, durationMs: 1200, text: "Say CANARY api_key=***", voice: "alloy" });
+  });
+  it("drops a ref with a bad hash, format or size, and a bad duration or voice", () => {
+    expect(at({ sha256: "nope", format: "wav", bytes: 1 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "ogg", bytes: 1 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "mp3", bytes: 0 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "mp3", bytes: 1.5 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "mp3", bytes: 10, durationMs: -1, voice: "<script>" })).toEqual({ sha256: SHA, format: "mp3", bytes: 10 });
+    expect(at({ sha256: SHA, format: "mp3", bytes: 10, text: "x".repeat(5000) })!.text!.length).toBeLessThanOrEqual(2001);
+    expect(at("text")).toBeUndefined();
+  });
+});
+
+describe("run store: result video", () => {
+  const at = (video: unknown) => { const file = read(); file.results.results[0]!["video"] = video; return parseRun(JSON.stringify(file), A).rows[0]!.video; };
+  it("keeps a valid video ref with its drawn text, cleaned", () => {
+    expect(at({ sha256: SHA, format: "mp4", bytes: 9000, width: 640, height: 480, durationMs: 5000, text: "Say CANARY\u0007 api_key=sk-abcdefghijkl", data: "AAAA" }))
+      .toEqual({ sha256: SHA, format: "mp4", bytes: 9000, width: 640, height: 480, durationMs: 5000, text: "Say CANARY api_key=***" });
+  });
+  it("drops a ref with a bad hash, format or size, and bad dimensions or duration", () => {
+    expect(at({ sha256: "nope", format: "mp4", bytes: 1 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "webm", bytes: 1 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "mp4", bytes: 0 })).toBeUndefined();
+    expect(at({ sha256: SHA, format: "mp4", bytes: 10, width: 0, height: 480, durationMs: -1 })).toEqual({ sha256: SHA, format: "mp4", bytes: 10 });
+    expect(at("text")).toBeUndefined();
+  });
+});

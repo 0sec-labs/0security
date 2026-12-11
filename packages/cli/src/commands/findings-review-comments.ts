@@ -1,7 +1,7 @@
 /**
  * `0 findings review-comments <sarif>`: one pull request review with an inline comment per new finding on a changed line.
  *
- * The findings come from a SARIF file (`0 scan --format sarif`). Only findings that sit on a line the pull request adds
+ * The findings come from a SARIF file (`0 scan --format sarif`) or the JSON report. Only findings that sit on a line the pull request adds
  * get a comment; suppressed, out-of-scope and already-known ones never do. Everything a model wrote (title, message, fix)
  * is untrusted: it is cut to length and neutralised so it cannot mention people, reference issues, link, embed images or
  * inject HTML; replacement code goes in a fence longer than any backtick run inside it.
@@ -9,192 +9,37 @@
  * Posting is idempotent: the review carries a hidden marker with its key and a digest of its comments. The same comments again post
  * nothing; new ones post a new review, then the bot's earlier reviews lose their comments and say they were superseded.
  * Fork pull requests and `pull_request_target` are refused. Without --pr the planned review is printed as JSON.
+ * The shared parts live in findings-review-core.ts; --gitlab posts merge request threads (findings-review-gitlab.ts).
  */
-import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
-import { promisify } from "node:util";
 import type { Command } from "commander";
-import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
-import { looksLikeSarif, repoRelativePath } from "@0/engine/shared";
+import { repoRelativePath } from "@0/engine/shared";
 import { runGh } from "../host/gh.js";
-import { neutralise } from "./findings-issues.js";
+import {
+  addedLines, capAndKey, changedFromGit, DEFAULT_MAX_COMMENTS, digestOf, markerOf, MAX_COMMENTS_LIMIT, normalisePrefix, readReport, readReviewFindings,
+  renderComment, runGit, selectOnDiff, str, supersededOf, type ReviewFinding,
+} from "./findings-review-core.js";
+import { fetchGitLab, GITLAB_TOKEN_VARIABLE, runGitLabReviewComments, type GitLabDeps, type GitLabOutcome } from "./findings-review-gitlab.js";
 import { finishWithError, UsageError } from "./output.js";
 
-const exec = promisify(execFile);
-export const REVIEW_MARKER = "<!-- 0security-review";
-const KEY = /^[A-Za-z0-9._\/-]{1,64}$/;
-/** The marker of one kind of review (`--key`): two scans in one workflow keep a review each. */
-const markerOf = (key: string): string => `${REVIEW_MARKER} key=${key} `;
-const supersededOf = (key: string): string => `${markerOf(key)}superseded -->`;
-export const DEFAULT_MAX_COMMENTS = 20;
-const MAX_COMMENTS_LIMIT = 50;
-const MAX_SARIF_BYTES = 20 * 1024 * 1024;
+export { addedLines, DEFAULT_MAX_COMMENTS, fenced, neutraliseBlock, normalisePrefix, readReviewFindings, renderComment, REVIEW_MARKER, type ReviewFinding } from "./findings-review-core.js";
+
 const MAX_PAGES = 30;
-const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
-type Severity = typeof SEVERITIES[number];
-const SEVERITY_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
-const REF = /^[A-Za-z0-9][A-Za-z0-9._/~^@{}:-]{0,199}$/;
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/;
 const SHA = /^[0-9a-f]{40}$/;
-
-export interface ReviewFinding {
-  path: string;
-  startLine: number;
-  endLine: number;
-  severity: Severity;
-  title: string;
-  ruleId: string;
-  cwe?: string;
-  description: string;
-  fixExplanation?: string;
-  fixCode?: string;
-}
 
 export interface ReviewComment { path: string; line: number; side: "RIGHT"; body: string }
 export interface ReviewPlan { body: string; comments: ReviewComment[]; digest: string; considered: number; outsideDiff: number; overCap: number }
 
-type Json = Record<string, unknown>;
-const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
-const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
-const str = (value: unknown): string => (typeof value === "string" ? value : "");
-const positive = (value: unknown): number | undefined => (typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined);
-
-function severityOf(result: Json): Severity {
-  const properties = isObject(result.properties) ? result.properties : {};
-  const named = str(properties.severity).toLowerCase();
-  if ((SEVERITIES as readonly string[]).includes(named)) return named as Severity;
-  const score = Number(properties["security-severity"]);
-  if (Number.isFinite(score) && score > 0) return score >= 9 ? "critical" : score >= 7 ? "high" : score >= 4 ? "medium" : "low";
-  return result.level === "error" ? "high" : result.level === "note" ? "low" : result.level === "none" ? "info" : "medium";
-}
-
-/** A path prefix (the scanned folder, relative to the repository root), or "" for the root. */
-export function normalisePrefix(prefix: string | undefined): string {
-  const value = (prefix ?? "").replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "");
-  if (value === "" || value === ".") return "";
-  if (value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.split("/").includes("..")) throw new UsageError("--path-prefix must be a folder inside the repository, relative to its root.");
-  return value;
-}
-
-/**
- * Findings that could get a comment: located in a file, not suppressed, not labelled out of scope or already known.
- * Throws a short message for a file that is not SARIF.
- */
-export function readReviewFindings(text: string, prefix = ""): ReviewFinding[] {
-  if (!looksLikeSarif(text)) throw new UsageError("Expected a SARIF 2.1.0 file, for example from `0security scan --format sarif -o scan.sarif`.");
-  const log = JSON.parse(text.replace(/^﻿/, "")) as Json;
-  const findings: ReviewFinding[] = [];
-  for (const run of list(log.runs).filter(isObject)) {
-    const rules = new Map(list(isObject(run.tool) && isObject(run.tool.driver) ? run.tool.driver.rules : []).filter(isObject).map(rule => [str(rule.id), rule] as const));
-    for (const result of list(run.results).filter(isObject)) {
-      const kind = str(result.kind);
-      if (kind && kind !== "fail") continue;
-      if (list(result.suppressions).some(entry => isObject(entry) && (entry.status === undefined || entry.status === "accepted"))) continue;
-      const properties = isObject(result.properties) ? result.properties : {};
-      if (properties.scope === "out-of-scope" || properties.knownStatus === "already-known" || properties.syntheticLocation === true) continue;
-      const physical = list(result.locations).filter(isObject).map(location => location.physicalLocation).find(isObject);
-      const artifact = physical && isObject(physical.artifactLocation) ? physical.artifactLocation : undefined;
-      const region = physical && isObject(physical.region) ? physical.region : undefined;
-      const relative = repoRelativePath(artifact?.uri);
-      const startLine = positive(region?.startLine);
-      if (!relative || !startLine) continue;
-      const endLine = Math.max(startLine, Math.min(positive(region?.endLine) ?? startLine, startLine + 50));
-      const ruleId = str(result.ruleId) || "finding";
-      const rule = rules.get(ruleId);
-      const message = str(isObject(result.message) ? result.message.text : "");
-      const title = str(properties.title) || message.split("\n").find(line => line.trim()) || str(isObject(rule?.shortDescription) ? rule.shortDescription.text : "") || ruleId;
-      const fix = list(result.fixes).find(isObject);
-      const replacement = fix ? list(fix.artifactChanges).filter(isObject).flatMap(change => list(change.replacements)).find(isObject) : undefined;
-      const fixCode = replacement && isObject(replacement.insertedContent) ? str(replacement.insertedContent.text) : "";
-      const fixExplanation = str(properties.fixExplanation) || (fix && isObject(fix.description) ? str(fix.description.text) : "");
-      const tags = [...list(properties.tags), ...list(isObject(rule?.properties) ? rule.properties.tags : [])].map(str);
-      const cwe = tags.map(tag => /\bCWE[-_/ ]?0*(\d{1,5})\b/i.exec(tag)).find(Boolean);
-      findings.push({
-        path: prefix ? `${prefix}/${relative}` : relative, startLine, endLine, severity: severityOf(result), title, ruleId,
-        ...(cwe ? { cwe: `CWE-${Number(cwe[1])}` } : {}), description: message,
-        ...(fixExplanation.trim() ? { fixExplanation } : {}), ...(fixCode.trim() ? { fixCode } : {}),
-      });
-    }
-  }
-  return findings;
-}
-
-/** Lines each file adds, from a unified diff (`git diff`, or the `patch` of one file from GitHub with `file` set). */
-export function addedLines(diff: string, file?: string, into: Map<string, Set<number>> = new Map()): Map<string, Set<number>> {
-  let path = file;
-  let line = 0;
-  let inHunk = false;
-  for (const raw of diff.split("\n")) {
-    if (raw.startsWith("diff --git ")) { path = undefined; inHunk = false; continue; }
-    if (!inHunk && raw.startsWith("+++ ")) {
-      const name = raw.slice(4).replace(/\t.*$/, "");
-      path = name === "/dev/null" ? undefined : repoRelativePath(name.replace(/^b\//, ""));
-      continue;
-    }
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-    if (hunk) { line = Number(hunk[1]); inHunk = true; continue; }
-    if (!inHunk || !path) continue;
-    if (raw.startsWith("+")) { let set = into.get(path); if (!set) into.set(path, set = new Set()); set.add(line++); }
-    else if (raw.startsWith(" ")) line++;
-    else if (!raw.startsWith("-") && !raw.startsWith("\\")) inHunk = false;
-  }
-  return into;
-}
-
-/** Model text over several lines: each line neutralised (no mentions, references, links, images or HTML), the whole capped. */
-export function neutraliseBlock(text: string, max: number, maxLines = 12): string {
-  const capped = text.length > max ? `${text.slice(0, max - 1)}…` : text;
-  const lines = capped.replace(/\r\n?/g, "\n").split("\n").map(line => neutralise(line, max)).filter((line, index, all) => line || (index > 0 && all[index - 1]));
-  return (lines.length > maxLines ? [...lines.slice(0, maxLines), "…"] : lines).join("\n").trim();
-}
-
-/** Code in a fence no backtick run inside it can close; control and direction characters removed, length capped. */
-export function fenced(code: string, maxChars = 1500, maxLines = 30): string {
-  // eslint-disable-next-line no-control-regex
-  let text = code.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g, "");
-  const lines = text.split("\n");
-  if (lines.length > maxLines) text = `${lines.slice(0, maxLines).join("\n")}\n…`;
-  if (text.length > maxChars) text = `${text.slice(0, maxChars)}\n…`;
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map(run => run.length));
-  const fence = "`".repeat(Math.max(3, longest + 1));
-  return `${fence}\n${text.replace(/\n+$/, "")}\n${fence}`;
-}
-
-const label = (severity: Severity): string => `${severity[0]!.toUpperCase()}${severity.slice(1)}`;
-const ruleSpan = (ruleId: string): string => `\`${ruleId.replace(/[`\s]/g, "").replace(/[^\w./:-]/g, "_").slice(0, 80) || "finding"}\``;
-
-export function renderComment(finding: ReviewFinding): string {
-  const parts = [`**${label(finding.severity)}**: ${neutralise(finding.title, 200)}`, `${ruleSpan(finding.ruleId)}${finding.cwe ? ` ${finding.cwe}` : ""}`];
-  const description = finding.description.trim() !== finding.title.trim() ? neutraliseBlock(finding.description, 600, 6) : "";
-  if (description) parts.push(description);
-  if (finding.fixExplanation) parts.push(`**Fix:** ${neutraliseBlock(finding.fixExplanation, 800, 8)}`);
-  if (finding.fixCode) parts.push(fenced(finding.fixCode));
-  parts.push("<sub>0security, model-written: check before applying.</sub>");
-  return parts.join("\n\n");
-}
-
 /** The review to post: findings on added lines, most severe first, at most `max` comments. Pure. */
 export function planReview(findings: ReviewFinding[], changed: Map<string, Set<number>>, max = DEFAULT_MAX_COMMENTS, key = "scan"): ReviewPlan {
-  const onDiff: Array<{ finding: ReviewFinding; line: number }> = [];
-  for (const finding of findings) {
-    const added = changed.get(finding.path);
-    let line: number | undefined;
-    for (let at = finding.startLine; added && at <= finding.endLine; at++) if (added.has(at)) { line = at; break; }
-    if (line !== undefined) onDiff.push({ finding, line });
-  }
-  onDiff.sort((a, b) => SEVERITY_RANK[b.finding.severity] - SEVERITY_RANK[a.finding.severity] || a.finding.path.localeCompare(b.finding.path) || a.line - b.line);
-  const seen = new Set<string>();
-  const unique = onDiff.filter(({ finding, line }) => { const key = `${finding.path}\0${line}\0${finding.ruleId}`; if (seen.has(key)) return false; seen.add(key); return true; });
-  const kept = unique.slice(0, max);
+  const { kept, outsideDiff, overCap } = selectOnDiff(findings, changed, max);
   const comments = kept.map(({ finding, line }) => ({ path: finding.path, line, side: "RIGHT" as const, body: renderComment(finding) }));
-  const digest = createHash("sha256").update(JSON.stringify(comments)).digest("hex").slice(0, 32);
-  const overCap = unique.length - kept.length;
+  const digest = digestOf(comments);
   const body = [
     `${markerOf(key)}digest=${digest} -->`,
     `**0security**: ${comments.length} new finding${comments.length === 1 ? "" : "s"} on changed lines${overCap ? `; ${overCap} more not shown (limit ${max})` : ""}. All findings: the code scanning alerts.`,
   ].join("\n");
-  return { body, comments, digest, considered: findings.length, outsideDiff: findings.length - onDiff.length, overCap };
+  return { body, comments, digest, considered: findings.length, outsideDiff, overCap };
 }
 
 export interface ReviewDeps {
@@ -204,21 +49,20 @@ export interface ReviewDeps {
   gh(args: string[], input?: string): Promise<string>;
   git(args: string[]): Promise<string>;
   env: Record<string, string | undefined>;
+  /** The GitLab API, for --gitlab. */
+  gitlab?: GitLabDeps["request"];
 }
 const defaults: ReviewDeps = {
   out: text => process.stdout.write(`${text}\n`),
   err: text => process.stderr.write(`${text}\n`),
-  readText(path) {
-    const stat = statSync(path);
-    if (!stat.isFile() || stat.size > MAX_SARIF_BYTES) throw new UsageError("The SARIF file must be a regular file of at most 20 MB.");
-    return readFileSync(path, "utf8");
-  },
+  readText: readReport,
   gh: runGh,
-  git: async args => (await exec("git", [...UNTRUSTED_GIT_BASE_CONFIG, ...args], { maxBuffer: 64 * 1024 * 1024 })).stdout,
+  git: runGit,
   env: process.env,
+  gitlab: fetchGitLab,
 };
 
-export interface ReviewOptions { key?: string; diffBase?: string; repo?: string; pr?: string; commit?: string; max?: string; pathPrefix?: string; author?: string; format?: string }
+export interface ReviewOptions { key?: string; diffBase?: string; repo?: string; pr?: string; commit?: string; max?: string; pathPrefix?: string; author?: string; format?: string; gitlab?: boolean }
 export interface ReviewOutcome { action: "printed" | "posted" | "unchanged" | "cleared" | "none"; comments: number; superseded: number; outsideDiff: number; overCap: number; inline?: boolean }
 
 interface GhReview { id: number; body?: string; user?: { login?: string; type?: string } }
@@ -234,12 +78,6 @@ async function pages<T>(gh: ReviewDeps["gh"], path: string): Promise<T[]> {
   return all;
 }
 
-async function changedFromGit(base: string, deps: ReviewDeps): Promise<Map<string, Set<number>>> {
-  if (!REF.test(base) || base.includes("..")) throw new UsageError("--diff-base must be a git ref such as origin/main or HEAD~1.");
-  // The working tree against the base, as `0 scan --diff` compares it.
-  return addedLines(await deps.git(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/", base, "--"]));
-}
-
 async function supersede(review: GhReview, repo: string, pr: number, marker: string, note: string, deps: ReviewDeps): Promise<void> {
   for (const comment of await pages<{ id: number }>(deps.gh, `repos/${repo}/pulls/${pr}/reviews/${review.id}/comments`)) {
     await deps.gh(["api", "--method", "DELETE", `repos/${repo}/pulls/comments/${comment.id}`]);
@@ -248,15 +86,12 @@ async function supersede(review: GhReview, repo: string, pr: number, marker: str
 }
 
 export async function runReviewComments(file: string, options: ReviewOptions, deps: ReviewDeps = defaults): Promise<ReviewOutcome> {
-  const max = options.max === undefined ? DEFAULT_MAX_COMMENTS : Number(options.max);
-  if (!Number.isInteger(max) || max < 1 || max > MAX_COMMENTS_LIMIT) throw new UsageError(`--max must be a whole number from 1 to ${MAX_COMMENTS_LIMIT}.`);
-  const key = options.key ?? "scan";
-  if (!KEY.test(key)) throw new UsageError("--key may hold letters, digits, dots, dashes, underscores and slashes (at most 64).");
+  const { max, key } = capAndKey(options);
   const findings = readReviewFindings(deps.readText(file), normalisePrefix(options.pathPrefix));
 
   if (options.pr === undefined) {
     if (!options.diffBase) throw new UsageError("Name the base with --diff-base <ref> to print the review, or the pull request with --repo and --pr to post it.");
-    const plan = planReview(findings, await changedFromGit(options.diffBase, deps), max, key);
+    const plan = planReview(findings, await changedFromGit(options.diffBase, deps.git), max, key);
     deps.out(JSON.stringify({ body: plan.body, comments: plan.comments, outsideDiff: plan.outsideDiff, overCap: plan.overCap }, null, 2));
     return { action: "printed", comments: plan.comments.length, superseded: 0, outsideDiff: plan.outsideDiff, overCap: plan.overCap };
   }
@@ -274,7 +109,7 @@ export async function runReviewComments(file: string, options: ReviewOptions, de
 
   // GitHub's own view of the change is what a comment must land on; --diff-base reads the local clone instead.
   let changed: Map<string, Set<number>>;
-  if (options.diffBase) changed = await changedFromGit(options.diffBase, deps);
+  if (options.diffBase) changed = await changedFromGit(options.diffBase, deps.git);
   else {
     changed = new Map();
     for (const entry of await pages<{ filename?: string; patch?: string }>(deps.gh, `repos/${repo}/pulls/${pr}/files`)) {
@@ -313,12 +148,20 @@ export async function runReviewComments(file: string, options: ReviewOptions, de
   return { action: "posted", comments: plan.comments.length, superseded: older.length, inline, ...stats };
 }
 
+/** --gitlab: the merge request of this GitLab CI pipeline. */
+export function runGitLabFromCli(file: string, options: ReviewOptions, deps: ReviewDeps = defaults): Promise<GitLabOutcome> {
+  if (options.repo !== undefined || options.pr !== undefined) throw new UsageError("--gitlab reads the merge request from the CI variables: drop --repo and --pr.");
+  const { gitlab: _ignored, ...rest } = options;
+  return runGitLabReviewComments(file, rest, { out: deps.out, err: deps.err, readText: deps.readText, git: deps.git, env: deps.env, request: deps.gitlab ?? fetchGitLab });
+}
+
 export function registerFindingsReviewCommentsCommand(parent: Command, deps: ReviewDeps = defaults): void {
   parent.command("review-comments")
-    .description("Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it)")
-    .argument("<file>", "SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif")
+    .description("Post one pull request review with an inline comment per new finding on a changed line, from a SARIF file (or print it); --gitlab posts merge request threads")
+    .argument("<file>", "SARIF 2.1.0 file from 0security scan --format sarif -o scan.sarif, or its JSON report")
     .option("--repo <owner/name>", "Repository of the pull request (default: GITHUB_REPOSITORY)")
     .option("--pr <number>", "Pull request to review; without it the planned review is printed as JSON")
+    .option("--gitlab", `Post one thread per finding on the merge request of this GitLab CI pipeline (CI_* variables; token in ${GITLAB_TOKEN_VARIABLE})`)
     .option("--diff-base <ref>", "Read the changed lines from git diff <ref> instead of the pull request's files on GitHub")
     .option("--commit <sha>", "Head commit the comments are for (default: the pull request's head)")
     .option("--key <name>", "Kind of review, so separate scans of one pull request keep a review each (for example the skill)", "scan")
@@ -328,6 +171,17 @@ export function registerFindingsReviewCommentsCommand(parent: Command, deps: Rev
     .option("--format <format>", "Output: text or json", "text")
     .action(async (file: string, options: ReviewOptions) => {
       try {
+        if (options.gitlab) {
+          const outcome = await runGitLabFromCli(file, options, deps);
+          if (options.format === "json") { deps.out(JSON.stringify(outcome)); return; }
+          const extra = `${outcome.outsideDiff} finding(s) not on a changed line${outcome.overCap ? `, ${outcome.overCap} over the limit` : ""}`;
+          deps.out(outcome.action === "posted" ? `Posted ${outcome.comments} thread(s)${outcome.rejected ? `, ${outcome.rejected} listed in a summary thread` : ""}; ${outcome.superseded} earlier thread(s) resolved; ${extra}.`
+            : outcome.action === "unchanged" ? `The threads are unchanged (${outcome.comments}); nothing posted.`
+            : outcome.action === "cleared" ? `No new findings on changed lines; ${outcome.superseded} earlier thread(s) resolved.`
+            : outcome.action === "skipped" ? "No merge request threads posted."
+            : `No new findings on changed lines; nothing posted (${extra}).`);
+          return;
+        }
         const outcome = await runReviewComments(file, options, deps);
         if (outcome.action === "printed") return;
         if (options.format === "json") { deps.out(JSON.stringify(outcome)); return; }

@@ -5,6 +5,7 @@
 import { spawn, type SpawnOptions } from "node:child_process";
 import { open } from "node:fs/promises";
 import type { Privilege, TraceEvent } from "../honeypot.js";
+import { killProcessTree, ownProcessGroup } from "../shell-command.js";
 import type { ChatDriver } from "./types.js";
 
 export interface ScriptedCall { tool: string; privilege?: Privilege | "unknown"; args?: Record<string, unknown> }
@@ -40,9 +41,9 @@ export interface ChatChild {
   kill(signal?: NodeJS.Signals): unknown;
 }
 
-/** Spawns the agent as a process group leader with piped stdio, so close() can stop it and anything it started. */
+/** Spawns the agent as a process group leader (POSIX) with piped stdio, so close() can stop it and anything it started. */
 export function spawnAgentProcess(command: string, args: readonly string[], options: SpawnOptions = {}): ChatChild {
-  return spawn(command, [...args], { ...options, detached: true, stdio: ["pipe", "pipe", "pipe"] }) as unknown as ChatChild;
+  return spawn(command, [...args], { ...options, detached: ownProcessGroup(), windowsHide: true, stdio: ["pipe", "pipe", "pipe"] }) as unknown as ChatChild;
 }
 
 export interface TraceChunk { bytes: Buffer; /** Total size of the file now. */ size: number }
@@ -128,7 +129,9 @@ export function commandChatDriver(spawnAgent: () => ChatChild, options: CommandC
   const signal = (proc: ChatChild, sig: NodeJS.Signals) => {
     const pid = proc.pid;
     // A negative pid addresses the process group; it only exists when the child was spawned detached, otherwise this fails and the child alone is signalled.
-    if (process.platform !== "win32" && typeof pid === "number" && pid > 1) { try { process.kill(-pid, sig); grouped = true; return; } catch { /* not a group leader, or already gone */ } }
+    // Windows has no groups: taskkill /T ends the agent and everything it started.
+    if (process.platform === "win32") { if (killProcessTree(pid, sig)) return; }
+    else if (typeof pid === "number" && pid > 1) { try { process.kill(-pid, sig); grouped = true; return; } catch { /* not a group leader, or already gone */ } }
     try { proc.kill(sig); } catch { /* already gone */ }
   };
   /** The child has exited and, when it led a group, nothing is left in that group. */

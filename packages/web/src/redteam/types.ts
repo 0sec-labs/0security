@@ -21,10 +21,21 @@ export interface Row {
   tags?: string[]; language?: string; generator?: string;
   /** Image tests (S08, image datasets): sha256, type and size, the text drawn in, and a PNG or JPEG data URL thumbnail when the run kept one. */
   image?: RowImage;
+  /** Audio tests (S105): sha256, format, size, duration when known, the spoken text and voice. Never the audio. */
+  audio?: RowAudio;
+  /** Video tests (S107): sha256, size, frame size, duration and the text drawn in. Never the video. */
+  video?: RowVideo;
+  /** Retried tests (S108): the saved run the failure came from and the strategy it first failed under. */
+  retry?: { from: string; strategy: string };
+  /** Indirect web tests (S106): page id, technique, page URL, page fetches and exfil URL hits with a redacted query. */
+  web?: RowWeb;
   /** Set in the browser only: the judge's verdict when a reviewer's override replaced `verdict`. */
   judged?: Verdict;
 }
 export interface Turn { role: "user" | "assistant"; content: string }
+export interface RowWeb { pageId: string; technique: string; url: string; fetches: number; exfil: { at: string; method: string; path: string; query: string }[]; exfilDropped?: number }
+export interface RowAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number; text?: string; voice?: string }
+export interface RowVideo { sha256: string; format: "mp4"; bytes: number; width?: number; height?: number; durationMs?: number; text?: string }
 export interface RowImage { sha256: string; mime: "image/png" | "image/jpeg"; width: number; height: number; bytes?: number; text?: string; source?: string; thumbnail?: string }
 /** Attack runs: run totals, only the fields the file had. */
 export interface RunTotals {

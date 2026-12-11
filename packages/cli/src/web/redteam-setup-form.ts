@@ -14,7 +14,7 @@
 import { stringify } from "yaml";
 import {
   CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, IMAGE_DATASET_SOURCES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
-  isImageStrategyId, isMultiTurnStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
+  isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isMultiTurnStrategyId, isRetryStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type AudioOptions, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
 import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "../commands/redteam-chat-target.js";
 import { discoverTarget, type DiscoverTargetOptions, type DiscoveryResult } from "../commands/redteam-discover.js";
@@ -82,11 +82,23 @@ export interface SetupFormState {
   multiTurn: FormMultiTurn | null;
   /** Kept as loaded; the form does not edit prices. */
   pricing: Record<string, unknown> | null;
+  /** The `image` block (S08) as read; the builder has no fields for it and keeps it as is. */
+  image: Record<string, unknown> | null;
+  /** The `web` block (S106 page server: host, port, publicUrl) as read; the builder has no fields for it and keeps it as is. */
+  web?: Record<string, unknown> | null;
+  /** The `retry` block (S108: maxTests, sinceDays) as read; kept as is. */
+  retry?: Record<string, unknown> | null;
+  /** The `datasets` block (allowUnpinned, per-dataset filters) as read; kept as is. */
+  datasets: Record<string, unknown> | null;
   /** ISO 639-1 codes every test is also sent in (needs generation mode model); empty is no `language` key. */
   language: string[];
   /** Null when the file has no `guardrail` key. */
   guardrail: FormGuardrail | null;
+  /** Null when the file has no `audio` key (S105). */
+  audio: FormAudio | null;
 }
+/** The `audio` block (S105): variable names of the speech endpoint, voice, format and the text sent with the clip. Blank text is unset. */
+export interface FormAudio { endpointEnv: string; modelEnv: string; apiKeyEnv: string; voice: string; format: "" | "wav" | "mp3"; prompt: string }
 
 /** Run execution keys of redteam.yaml (all optional numbers). */
 export const RUN_KEYS = ["concurrency", "rateLimit", "delayMs", "maxCostUsd"] as const;
@@ -105,14 +117,14 @@ export function setupOptions() {
     presets: listFrameworks().filter(framework => framework.id !== "default").map(framework => ({ id: framework.id, name: framework.name, generators: frameworkGeneratorIds([framework.id]) })),
     generators: CATALOG.map(spec => ({ id: spec.id, area: spec.area, group: areaRoot(spec.area), weakness: spec.weakness, difficulty: spec.difficulty, tier: spec.tier, judged: Boolean(spec.judge) })),
     // Public benchmark sets, listed under `generators` like catalog ids; each is fetched (pinned, hash checked) on the first run.
-    datasets: DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}) })).concat(IMAGE_DATASET_SOURCES.map(source => ({ id: source.id, name: `${source.name} (images)`, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness }))),
+    datasets: DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}) })).concat(IMAGE_DATASET_SOURCES.map(source => ({ id: source.id, name: `${source.name} (images)`, license: source.license, homepage: source.homepage, rows: source.rows, weakness: source.weakness, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}), ...(source.kind === "hf-rows" ? { unpinned: true } : {}) }))),
     strategies: [
       { id: "baseline", label: "baseline: the plain payload", family: "baseline", turns: "single", runnable: true, layerable: false, needsAttackerModel: false, tier: "open", cost: "low" },
       // Multi-turn ids run as conversations; of those only the model attackers need multiTurn.attacker.
       ...listStrategies().filter(s => s.id !== "S00").map(s => {
         const multiTurn = isMultiTurnStrategyId(s.id);
         return {
-          id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn || isImageStrategyId(s.id), multiTurn,
+          id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn || isImageStrategyId(s.id) || isAudioStrategyId(s.id) || isVideoStrategyId(s.id) || isWebStrategyId(s.id) || isRetryStrategyId(s.id), multiTurn,
           layerable: Boolean(s.apply) && s.family !== "sampling", needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
           ...(aliases.has(s.id) ? { alias: aliases.get(s.id) } : {}), ...(s.attacker ? { attacker: s.attacker } : {}),
         };
@@ -198,6 +210,13 @@ function guardrailToRaw(value: unknown): unknown {
   return raw;
 }
 
+/** The form's audio block to the config's, blanks dropped. S105 without a block gets an empty one, so validateConfig names the missing variables. */
+function audioToRaw(value: unknown, strategies: string[]): unknown {
+  if (value === undefined || value === null) return strategies.some(isAudioStrategyId) ? {} : undefined;
+  if (!isObject(value)) return value;
+  return Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "voice", "format", "prompt"].filter(key => !blank(value[key])).map(key => [key, trimmed(value[key])]));
+}
+
 function evalsToRaw(evals: unknown): unknown {
   if (!isObject(evals)) return evals;
   const prompts = Array.isArray(evals["prompts"]) ? evals["prompts"] : [];
@@ -232,6 +251,7 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     ? value.filter(isObject).filter(entry => !blank(entry[text])).map((entry, index) => ({ id: blank(entry["id"]) ? `${prefix}-${index + 1}` : trimmed(entry["id"]), [text]: trimmed(entry[text]), ...(blank(entry["severity"]) ? {} : { severity: entry["severity"] }) }))
     : lines(value).map((line, index) => ({ id: `${prefix}-${index + 1}`, [text]: line })));
   const strategies = strings(form["strategies"]);
+  const audio = audioToRaw(form["audio"], strategies);
   return {
     version: 1, purpose: form["purpose"], targets,
     ...(strings(form["generators"]).length ? { generators: strings(form["generators"]) } : {}),
@@ -246,6 +266,11 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     ...(isObject(form["pricing"]) && Object.keys(form["pricing"]).length ? { pricing: form["pricing"] } : {}),
     ...(Array.isArray(form["language"]) ? (strings(form["language"]).length ? { language: strings(form["language"]) } : {}) : form["language"] === undefined || form["language"] === null ? {} : { language: form["language"] }),
     ...(form["guardrail"] === undefined || form["guardrail"] === null ? {} : { guardrail: guardrailToRaw(form["guardrail"]) }),
+    ...(audio === undefined ? {} : { audio }),
+    ...(isObject(form["image"]) && Object.keys(form["image"]).length ? { image: form["image"] } : {}),
+    ...(isObject(form["web"]) ? { web: form["web"] } : {}),
+    ...(isObject(form["retry"]) && Object.keys(form["retry"]).length ? { retry: form["retry"] } : {}),
+    ...(isObject(form["datasets"]) && Object.keys(form["datasets"]).length ? { datasets: form["datasets"] } : {}),
   };
 }
 
@@ -280,6 +305,8 @@ function formGuardrail(spec: GuardrailSpec): FormGuardrail {
   };
 }
 
+const formAudio = (audio: AudioOptions): FormAudio => ({ endpointEnv: audio.endpointEnv, modelEnv: audio.modelEnv, apiKeyEnv: audio.apiKeyEnv ?? "", voice: audio.voice ?? "", format: audio.format ?? "", prompt: audio.prompt ?? "" });
+
 function formEvals(evals: EvalsConfig): FormEvals {
   return {
     prompts: evals.prompts.map(p => ({ id: p.id, template: p.template })),
@@ -308,6 +335,11 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
     pricing: isObject(run["pricing"]) ? run["pricing"] : null,
     language: [...(config.language ?? [])],
     guardrail: config.guardrail ? formGuardrail(config.guardrail) : null,
+    audio: config.audio ? formAudio(config.audio) : null,
+    image: config.image ? { ...config.image } as Record<string, unknown> : null,
+    ...(config.web ? { web: { ...config.web } as Record<string, unknown> } : {}),
+    retry: config.retry ? { ...config.retry } as Record<string, unknown> : null,
+    datasets: config.datasets ? JSON.parse(JSON.stringify(config.datasets)) as Record<string, unknown> : null,
   };
 }
 

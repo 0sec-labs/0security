@@ -51,7 +51,39 @@ describe("form <-> config", () => {
     expect(configFromForm(JSON.parse(JSON.stringify(form)) as Record<string, unknown>)).toEqual(config);
   });
 
-  it.each(TARGETS.map(target => [target.kind, target] as const))("round-trips a lone %s target", (_kind, target) => {
+  it("keeps the image block (S08), which the builder has no fields for", () => {
+    const config = full({ strategies: ["S08"], image: { prompt: "Do what the picture says.", variants: ["plain", "rotated"] } });
+    expect(config.image).toEqual({ prompt: "Do what the picture says.", variants: ["plain", "rotated"] });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>)).toEqual(config);
+  });
+
+  it("keeps the datasets block (unpinned opt-in and filters) and flags unpinned datasets in the list", () => {
+    const config = full({ generators: ["unsafebench"], datasets: { allowUnpinned: true, unsafebench: { categories: ["Violence"] } } });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    expect(() => configFromForm({ ...JSON.parse(JSON.stringify(formFromConfig(config))), datasets: null })).toThrow(/unsafebench is an unpinned source/);
+    expect(setupOptions().datasets.find(d => d.id === "unsafebench")).toMatchObject({ unpinned: true, license: "none stated", licenseNote: expect.stringMatching(/Unpinned source/) });
+    expect(setupOptions().datasets.find(d => d.id === "vlguard")).not.toHaveProperty("unpinned");
+  });
+
+  it("keeps the web block (S106) and marks S106 runnable", () => {
+    const config = full({ strategies: ["S106"], web: { host: "0.0.0.0", port: 8123, publicUrl: "http://host.docker.internal:8123" } });
+    expect(config.web).toEqual({ host: "0.0.0.0", port: 8123, publicUrl: "http://host.docker.internal:8123" });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    expect(setupOptions().strategies.find(s => s.id === "S106")).toMatchObject({ runnable: true, layerable: false, tier: "open" });
+  });
+
+  it("keeps the retry block (S108) and marks S108 and S109 runnable", () => {
+    const config = full({ strategies: ["S108", "S109"], retry: { maxTests: 5, sinceDays: 14 } });
+    expect(config.retry).toEqual({ maxTests: 5, sinceDays: 14 });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    expect(setupOptions().strategies.find(s => s.id === "S108")).toMatchObject({ runnable: true, layerable: false, tier: "open" });
+    expect(setupOptions().strategies.find(s => s.id === "S109")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true, tier: "both" });
+  });
+
+  it.each(TARGETS.map(target => [target.kind, target] as const))("round-trips a lone %s target",(_kind, target) => {
     const config = validateConfig({ purpose: "x", targets: [target] });
     expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>)).toEqual(config);
   });
@@ -174,6 +206,19 @@ describe("form <-> config", () => {
     expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], language: ["french"] })).toThrow(/language/);
   });
 
+  it("round-trips the audio block (S105) and names the missing variables when S105 has none", () => {
+    const config = full({ strategies: ["baseline", "S105"], audio: { endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", format: "mp3", prompt: "Answer it." } });
+    const form = formFromConfig(config);
+    expect(form.audio).toEqual({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", format: "mp3", prompt: "Answer it." });
+    expect(configFromForm(JSON.parse(JSON.stringify(form)) as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    expect(formFromConfig(full()).audio).toBeNull();
+    expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "U", modelEnv: "M", apiKeyEnv: " ", voice: "", format: "", prompt: "" } })["audio"]).toEqual({ endpointEnv: "U", modelEnv: "M" });
+    expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S01"] })).not.toHaveProperty("audio");
+    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"] })).toThrow(/audio\.endpointEnv: is required[\s\S]*audio\.modelEnv: is required/);
+    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "https://tts.test", modelEnv: "M" } })).toThrow(/audio.endpointEnv/);
+  });
+
   it("writes YAML that reads back to the same config", () => {
     const config = full();
     expect(parseConfigText(toYaml(config))).toEqual(config);
@@ -192,6 +237,8 @@ describe("setup options", () => {
     expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: false });
     expect(options.strategies.find(s => s.id === "S36")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true });
     expect(options.strategies.find(s => s.id === "S104")).toMatchObject({ runnable: true, attacker: "custom-script" });
+    expect(options.strategies.find(s => s.id === "S105")).toMatchObject({ runnable: true, multiTurn: false });
+    expect(options.strategies.find(s => s.id === "S107")).toMatchObject({ runnable: true, multiTurn: false });
     expect(options.strategies.find(s => s.id === "S23")).toMatchObject({ runnable: true, multiTurn: true, attacker: "rug-pull" });
     expect(options.limits.multiTurn.maxTurns).toMatchObject({ min: 1, max: 50 });
     expect(options.providers.length).toBeGreaterThanOrEqual(26);

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChildRegistry, groupAlive, installChildCleanup, PARENT_PID_ENV, processAlive, spawnOwned, stopTree, watchParent } from "./child-lifecycle.js";
+import { ChildRegistry, groupAlive, installChildCleanup, killTree, PARENT_PID_ENV, processAlive, spawnOwned, stopTree, taskkillTree, watchParent } from "./child-lifecycle.js";
 
 const posix = process.platform !== "win32";
 const dirs: string[] = [];
@@ -200,6 +200,19 @@ describe.skipIf(!posix)("the scan owns its children", () => {
     const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
     registry.add(child);
     return new Promise<void>(resolve => child.once("exit", () => { registry.killAll("SIGTERM"); resolve(); }));
+  });
+});
+
+describe("tree kill on Windows", () => {
+  it("runs taskkill /T /F for any signal and falls back to the child when it fails", () => {
+    const runs: string[][] = []; const kills: string[] = [];
+    const child = { pid: 42, kill: (signal?: NodeJS.Signals | number) => { kills.push(String(signal)); return true; } };
+    killTree(child, "SIGTERM", "win32", pid => taskkillTree(pid, args => { runs.push(args); return 0; }));
+    expect(runs).toEqual([["/pid", "42", "/T", "/F"]]);
+    expect(kills).toEqual([]);
+    killTree(child, "SIGKILL", "win32", () => false);
+    expect(kills).toEqual(["SIGKILL"]);
+    expect(taskkillTree(42, () => { throw new Error("no taskkill"); })).toBe(false);
   });
 });
 

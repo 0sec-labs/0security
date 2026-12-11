@@ -1,5 +1,5 @@
 /** Pure helpers of the setup builder: defaults, target field tables, catalog filters, presets, layers and local warnings. */
-import type { Assertion, BuilderOptions, DatasetOption, DiscoverResult, FormTarget, GeneratorOption, Guardrail, GuardrailKind, MultiTurn, PresetOption, SetupFormState, StrategyOption, TargetKind } from "./types";
+import type { Assertion, Audio, BuilderOptions, DatasetOption, DiscoverResult, FormTarget, GeneratorOption, Guardrail, GuardrailKind, MultiTurn, PresetOption, SetupFormState, StrategyOption, TargetKind } from "./types";
 
 export const STEPS = [
   { id: "targets", label: "Targets" },
@@ -24,7 +24,7 @@ export function emptyForm(): SetupFormState {
     judge: { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "" },
     generation: { mode: "template", endpointEnv: "", modelEnv: "", apiKeyEnv: "", perGenerator: 2, maxModelCalls: 50, cacheFile: "" },
     remote: false, sendPurpose: false, policy: [], intent: [], evals: null,
-    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null, language: [], guardrail: null,
+    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null, language: [], guardrail: null, audio: null,
   };
 }
 
@@ -34,6 +34,10 @@ export function emptyGuardrail(kind: GuardrailKind = "openai-moderation"): Guard
     ? { kind, endpointEnv: "OPENAI_MODERATION_URL", apiKeyEnv: "OPENAI_API_KEY", model: "", body: "", responsePath: "", blockedValues: [], timeoutSeconds: null, benign: null }
     : { kind, endpointEnv: "GUARD_URL", apiKeyEnv: "", model: "", body: "{\"input\": \"{{prompt}}\"}", responsePath: "flagged", blockedValues: [], timeoutSeconds: null, benign: null };
 }
+
+/** A new audio block with the variable names the docs use. */
+export const emptyAudio = (): Audio => ({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "", voice: "", format: "", prompt: "" });
+export const AUDIO_STRATEGY = "S105";
 
 /** Why the guardrail body is not usable, or undefined. Empty is the default body. */
 export function guardrailBodyProblem(body: Guardrail["body"]): string | undefined {
@@ -80,7 +84,7 @@ export function withDefaults(form: Partial<SetupFormState>): SetupFormState {
   const base = emptyForm();
   // A guardrail-only config has no targets; anything else without one gets the default agent.
   const targets = form.targets && (form.targets.length || form.guardrail) ? form.targets : base.targets;
-  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets, multiTurn: form.multiTurn ?? null, language: form.language ?? [], guardrail: form.guardrail ?? null };
+  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets, multiTurn: form.multiTurn ?? null, language: form.language ?? [], guardrail: form.guardrail ?? null, audio: form.audio ?? null };
 }
 
 export function uniqueName(base: string, taken: readonly string[]): string {
@@ -315,6 +319,9 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
     const body = guard.kind === "http" ? guardrailBodyProblem(guard.body) : undefined;
     if (body) out.push(`Guardrail: body ${body}`);
   }
+  const audio = form.audio;
+  if (form.strategies.includes(AUDIO_STRATEGY) && (!audio?.endpointEnv.trim() || !audio.modelEnv.trim())) out.push(`${AUDIO_STRATEGY}: audio needs endpoint and model vars`);
+  for (const [key, label] of [["endpointEnv", "endpoint var"], ["modelEnv", "model var"], ["apiKeyEnv", "API key var"]] as const) if (audio && looksLikeValue(audio[key])) out.push(`Audio: ${label} must be a variable name, not a value`);
   if (form.remote) out.push(form.sendPurpose ? "Remote on: requests and purpose go to the hosted service" : "Remote on: requests go to the hosted service");
   return out;
 }

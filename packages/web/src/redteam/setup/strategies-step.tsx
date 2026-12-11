@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { AudioSection } from "./audio-section";
 import { Check, RemoveButton, removeAt, Section } from "./fields";
 import { TierBadge } from "./generators-step";
 import { groupStrategies, layerId, toggle } from "./model";
@@ -67,5 +68,6 @@ export function StrategiesStep({ form, options, set }: { form: SetupFormState; o
       </div> : null}
       <LayerBuilder options={layerable} onAdd={id => pick(id, true)} />
     </Section>
+    <AudioSection form={form} set={set} />
   </div>;
 }

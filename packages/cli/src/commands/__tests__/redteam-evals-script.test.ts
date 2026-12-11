@@ -56,7 +56,7 @@ describe("redteam evals with scripts", () => {
     const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: script, file: check.py}"));
     await expect(h.run()).rejects.toThrow(/--unsafe-no-isolation/);
   });
-  // POSIX-only by design: a command target is started through /bin/sh, which Windows does not have.
+  // Skipped on Windows: not yet verified on a Windows runner (the command target runs through cmd.exe there).
   it.skipIf(process.platform === "win32")("demands the flag for a command target too, like run --config", async () => {
     const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: contains, value: hi}"));
     await expect(h.run()).rejects.toThrow(/command target cmd starts a process on this machine.*--unsafe-no-isolation/);

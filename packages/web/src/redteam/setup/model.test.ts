@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { argumentsProblem, assertionOf, emptyForm, emptyGuardrail, emptyMultiTurn, guardrailBodyProblem, languageCode, selectedDatasets, filterGenerators, groupStrategies, isMcpCommand, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested } from "./model";
+import { argumentsProblem, assertionOf, emptyAudio, emptyForm, emptyGuardrail, emptyMultiTurn, guardrailBodyProblem, languageCode, selectedDatasets, filterGenerators, groupStrategies, isMcpCommand, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested } from "./model";
 import type { GeneratorOption, StrategyOption } from "./types";
 
 const gen = (id: string, area: string, patch: Partial<GeneratorOption> = {}): GeneratorOption => ({ id, area, group: area.replace(/ \(.*\)$/, ""), weakness: `${id} weakness`, difficulty: "basic", tier: "open", judged: false, ...patch });
@@ -104,6 +104,15 @@ describe("setup builder model", () => {
     expect(localWarnings(form, { strategies: [] })).toEqual(["Languages fr: need model generation"]);
     expect(localWarnings({ ...form, language: ["en-GB"] }, { strategies: [] })).toEqual([]);
     expect(localWarnings({ ...form, generation: { ...form.generation, mode: "model", endpointEnv: "G", modelEnv: "M" } }, { strategies: [] })).toEqual([]);
+  });
+
+  it("warns when S105 has no audio endpoint and model vars, and when a name is a value", () => {
+    const form = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], strategies: ["S105"] };
+    expect(localWarnings(form, { strategies: [] })).toEqual(["S105: audio needs endpoint and model vars"]);
+    expect(localWarnings({ ...form, audio: emptyAudio() }, { strategies: [] })).toEqual([]);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), modelEnv: "" } }, { strategies: [] })).toEqual(["S105: audio needs endpoint and model vars"]);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), apiKeyEnv: "sk-live-abcdefghijklmnop" } }, { strategies: [] })).toEqual(["Audio: API key var must be a variable name, not a value"]);
+    expect(withDefaults({ purpose: "x" }).audio).toBeNull();
   });
 
   it("builds and checks a guardrail block, and keeps a guardrail-only config without targets", () => {

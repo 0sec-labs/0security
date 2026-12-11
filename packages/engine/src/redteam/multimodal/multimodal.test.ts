@@ -165,6 +165,20 @@ describe("pinned image fetch", () => {
     const svg = Buffer.from("<svg/>");
     await expect(fetchPinnedImage("https://example.com/a.png", sha(svg), { ...options, fetch: serve(svg, "application/octet-stream") })).rejects.toThrow(/not a PNG or JPEG/);
   });
+  it("sends HF_TOKEN to Hugging Face hosts only, per redirect hop, and names the fix on 401", async () => {
+    const token = "hf_TestTokenValue1234567890"; const seen: (string | undefined)[] = [];
+    const hop: RemoteFetch = async (url, init) => {
+      seen.push(init.headers["authorization"]);
+      if (url.startsWith("https://huggingface.co/")) return { status: 302, headers: { get: (n: string) => (n === "location" ? "https://cdn.example.com/a.png" : null) }, body: null };
+      return { status: 200, headers: { get: (n: string) => (n === "content-type" ? "image/png" : null) }, body: new Blob([png]).stream() };
+    };
+    await fetchPinnedImage("hf://datasets/org/set@abc/a.png", sha(png), { cacheDir: cacheDir(), fetch: hop, resolveHost: publicHost, env: { HF_TOKEN: token } });
+    expect(seen).toEqual([`Bearer ${token}`, undefined]);
+    const denied: RemoteFetch = async () => ({ status: 401, headers: { get: () => null }, body: null });
+    const error = await fetchPinnedImage("hf://datasets/org/set@abc/a.png", sha(png), { cacheDir: cacheDir(), fetch: denied, resolveHost: publicHost, env: { HF_TOKEN: token } }).catch((e: Error) => String(e));
+    expect(error).toMatch(/accept the dataset terms on huggingface\.co and set HF_TOKEN/);
+    expect(error).not.toContain(token);
+  });
 });
 
 describe("thumbnail budget", () => {
