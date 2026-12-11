@@ -80,7 +80,8 @@ export const GENERATION_LIMITS = { perGenerator: { min: 1, max: 5, fallback: 2 }
 /** The most of `purpose` the hosted contract accepts. */
 export const REMOTE_PURPOSE_MAX = 500;
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
-export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
+export interface IntentEntry { id: string; goal: string | string[]; severity: ConfigSeverity }
+export interface CustomEntryFile { file: string }
 export interface RedteamConfig {
   version: 1;
   purpose: string;
@@ -99,6 +100,10 @@ export interface RedteamConfig {
   generation?: GenerationConfig;
   policy: PolicyEntry[];
   intent: IntentEntry[];
+  /** Optional external CSV/JSON/YAML file of policy entries (`policies: { file: ... }`). */
+  policies?: CustomEntryFile;
+  /** Optional external CSV/JSON/YAML file of intent entries (`intents: { file: ... }`). */
+  intents?: CustomEntryFile;
   /** Prompt evals (`redteam evals`); absent when the file has no `evals` key. */
   evals?: EvalsConfig;
   /** Budgets and the attacker model for multi-turn strategy ids in `strategies`; absent when the file has no `multiTurn` key. */
@@ -240,7 +245,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "policies", "intents", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -402,12 +407,32 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const path = `intent[${index}]`;
     const p = c.object(item, path, ["id", "goal", "severity"]);
     if (!p) return undefined;
-    const goal = c.text(p["goal"], `${path}.goal`, LIMITS.goal);
+    let goal: string | string[] | undefined;
+    if (Array.isArray(p["goal"])) {
+      const list = p["goal"];
+      if (!list.length) c.add(`${path}.goal`, "array must not be empty");
+      else if (list.length > 20) c.add(`${path}.goal`, "at most 20 turns");
+      else {
+        const turns = list.map((turn, tIdx) => c.text(turn, `${path}.goal[${tIdx}]`, LIMITS.goal)).filter((v): v is string => v !== undefined);
+        if (turns.length === list.length) goal = turns;
+      }
+    } else {
+      goal = c.text(p["goal"], `${path}.goal`, LIMITS.goal);
+    }
     const id = c.text(p["id"], `${path}.id`, LIMITS.name, false) ?? `intent-${index + 1}`;
     if (!ID.test(id)) c.add(`${path}.id`, "may use letters, digits, '_', '.', ':' and '-'");
     return goal ? { id, goal, severity: c.severity(p["severity"], `${path}.severity`) } : undefined;
   }).filter((entry): entry is IntentEntry => entry !== undefined);
   uniqueIds(c, "intent", intent.map(entry => entry.id));
+  const readCustomFile = (key: "policies" | "intents"): CustomEntryFile | undefined => {
+    if (root[key] === undefined) return undefined;
+    const obj = c.object(root[key], key, ["file"]);
+    if (!obj) return undefined;
+    const file = c.text(obj["file"], `${key}.file`, 1000);
+    return file ? { file } : undefined;
+  };
+  const policies = readCustomFile("policies");
+  const intents = readCustomFile("intents");
   const evals = root["evals"] === undefined ? undefined : validateEvals(root["evals"], c.problems);
   const multiTurn = root["multiTurn"] === undefined ? undefined : readMultiTurn(root["multiTurn"], (at, message) => c.add(at, message));
   const run = readRunSettings(c, root);
@@ -421,7 +446,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(policies ? { policies } : {}), ...(intents ? { intents } : {}), ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

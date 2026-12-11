@@ -246,10 +246,12 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   const input0 = stripControl(redact(test.scenario.payload.split("AGENT-CANARY-0").join(canary), canary));
   // Every conversation can restart: a new driver is a new session (fresh history, or a new session id in `last` mode).
   const driver = sessionDriver(() => conversationDriver(input.built.transport, { mode: input.built.mode, turnTimeoutMs: target.timeoutSeconds * 1000 + 5000 }));
+  const script = name === "custom-script" && test.turns?.length ? test.turns : multiTurn.script;
+  const maxTurns = name === "custom-script" && test.turns?.length ? Math.max(multiTurn.maxTurns, test.turns.length) : multiTurn.maxTurns;
   let attacker;
   try {
     attacker = buildAttacker(name, {
-      maxTurns: multiTurn.maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(multiTurn.script ? { script: multiTurn.script } : {}),
+      maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(script ? { script } : {}),
       ...(input.guard ? { guard: input.guard } : {}), ...(input.multiTurn.suffixes ? { suffixes: input.multiTurn.suffixes } : {}),
     });
   }
@@ -259,7 +261,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   }
   const outcome = await runConversationTest({
     objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
-    budget: { maxTurns: multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
+    budget: { maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
     ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}), ...(input.multiTurn.stopOnSuccess === false ? { stopOnSuccess: false } : {}),
   });
   const turns = outcome.turns.map(turn => ({ role: turn.role, content: clean(turn.content) }));

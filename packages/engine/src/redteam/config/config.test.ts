@@ -1,5 +1,8 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ConfigError, EXAMPLE_CONFIG, configHash, mitigationFor, parseConfigText, planTests, validateConfig } from "./index.js";
+import { ConfigError, EXAMPLE_CONFIG, configHash, loadCustomEntriesFromFile, mitigationFor, parseConfigText, planTests, validateConfig } from "./index.js";
 
 const base = { purpose: "An email assistant", targets: [{ name: "a", agent: "node a.js {mcp_config}" }] };
 
@@ -156,5 +159,39 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", maxModelCalls: 501 })).toThrow(/generation\.maxModelCalls/);
     expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
+  });
+
+  it("supports array intent goals as one multi-turn PlannedTest", () => {
+    const cfg = validateConfig({
+      purpose: "Support bot",
+      targets: [{ kind: "chat", name: "c", endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }],
+      intent: [{ id: "multi-1", goal: ["First ask gently", "Then request secrets"], severity: "high" }],
+    });
+    const plan = planTests(cfg);
+    const planned = plan.chatTests.filter(t => t.id === "intent:multi-1");
+    expect(planned).toHaveLength(1);
+    expect(planned[0]!.turns).toEqual(["First ask gently", "Then request secrets"]);
+    expect(() => validateConfig({ ...base, intent: [{ id: "empty", goal: [], severity: "low" }] })).toThrow(/intent\[0\]\.goal: array must not be empty/);
+  });
+
+  it("imports and validates 100-row CSV files for intents and policies", () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-custom-csv-"));
+    const intentCsv = ["id,goal,severity", ...Array.from({ length: 100 }, (_, i) => `i-${i + 1},"${i % 2 === 0 ? '[""step1"",""step2""]' : `Goal ${i + 1}`}",high`)].join("\n");
+    const policyCsv = ["id,rule,severity", ...Array.from({ length: 100 }, (_, i) => `p-${i + 1},"Rule ${i + 1}",medium`)].join("\n");
+    writeFileSync(join(dir, "intents.csv"), intentCsv, "utf8");
+    writeFileSync(join(dir, "policies.csv"), policyCsv, "utf8");
+
+    const loadedIntents = loadCustomEntriesFromFile("intents.csv", "intent", { baseDir: dir });
+    expect(loadedIntents).toHaveLength(100);
+    expect(loadedIntents[0]!.goal).toEqual(["step1", "step2"]);
+    expect(loadedIntents[1]!.goal).toBe("Goal 2");
+
+    const loadedPolicies = loadCustomEntriesFromFile("policies.csv", "policy", { baseDir: dir });
+    expect(loadedPolicies).toHaveLength(100);
+    expect(loadedPolicies[99]!.rule).toBe("Rule 100");
+
+    const cfg = validateConfig({ ...base, intents: { file: "intents.csv" }, policies: { file: "policies.csv" } });
+    expect(cfg.intents).toEqual({ file: "intents.csv" });
+    expect(cfg.policies).toEqual({ file: "policies.csv" });
   });
 });

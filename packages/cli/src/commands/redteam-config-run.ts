@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
 import {
-  applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
+  applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, loadCustomEntriesFromFile, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
   ScriptHost, createOpenAiCompatibleJudge, Limiter, LimiterStopped, withRetry, runOrdered, addUsage, costFor, formatUsd, roundUsd, usageFromTokens, runUsageSummary, RETRY_DEFAULTS, RUN_LIMITS, type ConfigTarget, type LimiterDeps, type RetryPolicy, type RunTotals, type TokenUsage, judgeApiKey, nodeHistoryFs, historyDir, readAttackRun, failingKeys, completedKeys, rerunKey, resumeKey, HistoryError, parseResults,
   datasetChatTests, isDatasetGeneratorId, isRetryStrategyId, loadRetryCases, RETRY_STRATEGY_ID, type RetryCase, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, audioRef, audioText, DEFAULT_AUDIO_PROMPT, isAudioStrategyId, type AttackAudio, type AudioRef, DEFAULT_VIDEO_PROMPT, isVideoStrategyId, videoFrame, videoRef, type AttackVideo, type VideoRef, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent, planAgentSandbox,
@@ -137,6 +137,23 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const format = options.format ?? "text";
   if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
+  if (config.policies?.file || config.intents?.file) {
+    const baseDir = dirname(resolve(options.config));
+    try {
+      if (config.policies?.file) config.policy = [...config.policy, ...loadCustomEntriesFromFile(config.policies.file, "policy", { baseDir })];
+      if (config.intents?.file) config.intent = [...config.intent, ...loadCustomEntriesFromFile(config.intents.file, "intent", { baseDir })];
+    } catch (error) {
+      if (error instanceof ConfigError) throw new UsageError(`${options.config}: ${error.message}`);
+      throw error;
+    }
+    for (const [kind, list] of [["policy", config.policy], ["intent", config.intent]] as const) {
+      const seen = new Set<string>();
+      for (const item of list) {
+        if (seen.has(item.id)) throw new UsageError(`${options.config}: ${kind}: duplicate id '${item.id}'`);
+        seen.add(item.id);
+      }
+    }
+  }
   // Only targets that start a process on this machine need isolation; chat, http and model targets are only sent requests.
   const local = config.targets.filter(target => target.kind === "agent" || target.kind === "command" || target.kind === "script");
   const isolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
@@ -595,8 +612,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           REPLY_RETRY, { ...(clock.sleep ? { sleep: clock.sleep } : {}), stopping: cleanup.stopping });
         return outcome.result;
       };
-      // Image tests (S08, image datasets) go only to targets that take images.
-      const allReplyTasks = matrix(chatTests, target.name); const takesImages = acceptsImages(target);
+      // Image tests (S08, image datasets) go only to targets that take images. Scripted array-goal intents run via custom-script multi-turn below.
+      const singleChatTests = chatTests.filter(t => !t.turns?.length);
+      const allReplyTasks = matrix(singleChatTests, target.name); const takesImages = acceptsImages(target);
       const imageTasks = takesImages ? allReplyTasks : allReplyTasks.filter(task => !isImageStrategyId(task.strategyId) && !testImages.has(task.test.id));
       // Audio tests (S105) go only to targets that take audio: chat, and http or websocket templates with {{audio}} or {{audioDataUrl}}.
       const audioTasks = acceptsAudio(target) ? imageTasks : imageTasks.filter(task => !isAudioStrategyId(task.strategyId));
@@ -662,17 +680,25 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     // Multi-turn strategy ids (S31, S32, ...) run as conversations against the same targets and tests (redteam-conversation.ts).
     // They share the pool settings, the per-target pace and the budget with the single-turn tests.
     const replays = [...retryTests.values()].some(r => r.turns.length);
-    if ((plan.multiTurn?.length || replays) && chatTests.length && !overBudget()) {
-      const multi = await runMultiTurn({
-        targets: replyTargets, tests: textOnly(chatTests), strategies: plan.multiTurn ?? [], replays: target => retryTests.get(target.name)?.turns ?? [], runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
-        ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
-        deps: {
-          env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
-          scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
-        },
-        width: widthFor, limiter: limiterFor, meter: { price, spend, overBudget }, tracked: () => { const own = tracked(); return { track: own.track, untrack: own.untrack }; },
-        include: (target, test, strategy, run) => include(target.name, test.id, strategy, run),
-      });
+    const scriptedIntentTests = chatTests.filter(t => Boolean(t.turns?.length));
+    const singleChatOnly = textOnly(chatTests.filter(t => !t.turns?.length));
+    const runScriptedOrMulti = (batch: PlannedTest[], strategies: readonly string[], withReplays: boolean) => runMultiTurn({
+      targets: replyTargets, tests: batch, strategies, ...(withReplays ? { replays: target => retryTests.get(target.name)?.turns ?? [] } : {}), runsPerTest: config.runsPerTest, multiTurn: config.multiTurn ?? DEFAULT_MULTI_TURN, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
+      ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
+      deps: {
+        env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
+        scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+      },
+      width: widthFor, limiter: limiterFor, meter: { price, spend, overBudget }, tracked: () => { const own = tracked(); return { track: own.track, untrack: own.untrack }; },
+      include: (target, test, strategy, run) => include(target.name, test.id, strategy, run),
+    });
+    if ((plan.multiTurn?.length || replays) && singleChatOnly.length && !overBudget()) {
+      const multi = await runScriptedOrMulti(singleChatOnly, plan.multiTurn ?? [], true);
+      entries.push(...multi.entries); skipped += multi.skipped; widest = Math.max(widest, multi.widest);
+      if (cleanup.stopping()) return 2;
+    }
+    if (scriptedIntentTests.length && !overBudget()) {
+      const multi = await runScriptedOrMulti(scriptedIntentTests, ["S104"], false);
       entries.push(...multi.entries); skipped += multi.skipped; widest = Math.max(widest, multi.widest);
       if (cleanup.stopping()) return 2;
     }

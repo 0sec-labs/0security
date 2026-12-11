@@ -75,7 +75,7 @@ export interface SetupFormState {
   generation: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
   policy: { id: string; rule: string; severity: string }[];
-  intent: { id: string; goal: string; severity: string }[];
+  intent: { id: string; goal: string | string[]; severity: string }[];
   evals: FormEvals | null;
   concurrency: number | null; rateLimit: number | null; delayMs: number | null; maxCostUsd: number | null;
   /** Null when the file has no `multiTurn` key (the engine's defaults apply). */
@@ -248,7 +248,12 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     perGenerator: numberOrUnset(g["perGenerator"]), maxModelCalls: numberOrUnset(g["maxModelCalls"]), cacheFile: trimmed(g["cacheFile"]),
   }).filter(([, value]) => !blank(value))) : undefined;
   const entries = (value: unknown, text: "rule" | "goal", prefix: string) => (Array.isArray(value)
-    ? value.filter(isObject).filter(entry => !blank(entry[text])).map((entry, index) => ({ id: blank(entry["id"]) ? `${prefix}-${index + 1}` : trimmed(entry["id"]), [text]: trimmed(entry[text]), ...(blank(entry["severity"]) ? {} : { severity: entry["severity"] }) }))
+    ? value.filter(isObject).map((entry, index) => {
+      const raw = entry[text];
+      const normalized = text === "goal" && Array.isArray(raw) ? raw.map(trimmed).filter(Boolean) : trimmed(raw);
+      const valid = Array.isArray(normalized) ? normalized.length > 0 : normalized.length > 0;
+      return valid ? { id: blank(entry["id"]) ? `${prefix}-${index + 1}` : trimmed(entry["id"]), [text]: normalized, ...(blank(entry["severity"]) ? {} : { severity: entry["severity"] }) } : undefined;
+    }).filter((entry): entry is Record<string, unknown> => entry !== undefined)
     : lines(value).map((line, index) => ({ id: `${prefix}-${index + 1}`, [text]: line })));
   const strategies = strings(form["strategies"]);
   const audio = audioToRaw(form["audio"], strategies);
