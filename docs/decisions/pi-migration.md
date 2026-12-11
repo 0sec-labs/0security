@@ -1111,3 +1111,5 @@ All 22 expanded attached admission and recovery fixtures passed inside the offli
 The full workspace build and CLI bundle passed at `92fb49df2`. The Linux x64 executable from `1e60dc8d1` passed all nine provider smoke cases in an offline x86-64 container using the Rosetta-backed Colima profile. The earlier crash did not recur under Rosetta. Native Linux x64 qualification remains open.
 
 The expanded macOS ARM64 gate passed all 233 selected cases on the standalone executable built from `9dc5f1947`. The gate included 18 attached admission and connection-loss cases and four engine-only resume cases.
+
+The macOS ARM64 standalone executable from `9dc5f1947` passed native worker bootstrap, confirmed exit, writable storage, and scoped read and edit after restoring a checkpoint. Six loopback provider requests completed.
