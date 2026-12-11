@@ -1127,3 +1127,5 @@ The Linux x64 baseline artifact from `48f23dde0` also passed private native work
 The local deployment qualification passed at `11613c9d0` using the built Node CLI and a disposable SQLite database. A live server stayed up during backup, the backup passed SQLite integrity verification, and a new server started against the restored database. Authentication, origin and host checks passed before and after the restore, and authenticated HTTP export returned the saved synthetic finding.
 
 The local backup and restore qualification now stores a synthetic partial Pi report through the normal scan storage API. After the online backup and server restart, the authenticated export recovered the exact source revision, reviewed and unopened file counts, partial status, original spend, and saved finding. The qualification passed.
+
+The Linux x64 baseline artifact from `48f23dde0` passed 11 packaged verification and 32 packaged remediation cases in the offline Rosetta container. Together with the 15 packaged PR scans, all 58 selected CLI artifact cases passed. The verification cases also exercised interruption of the packaged process and retained source-pinned reports.
