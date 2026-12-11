@@ -1107,3 +1107,5 @@ New standalone attached Pi reviews with settled usage retain a local report boun
 The packaged release gate now runs attached partial coverage, retained-report recovery after a dropped connection, and engine-only single- and multi-pass recovery fixtures on every supported native runner. All 22 selected attached admission and recovery fixtures passed locally before the full gate run.
 
 All 22 expanded attached admission and recovery fixtures passed inside the offline Linux ARM64 container. The Linux ARM64 standalone executable from `a57472a4b` also passed the packaged unattested-review recovery, including SARIF export, and attached endpoint refusal cases.
+
+The full workspace build and CLI bundle passed at `92fb49df2`. The Linux x64 executable from `1e60dc8d1` passed all nine provider smoke cases in an offline x86-64 container using the Rosetta-backed Colima profile. This confirms that the earlier crash was confined to the emulation configuration used in that attempt. Native Linux x64 qualification remains open.
