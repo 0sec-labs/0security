@@ -9,6 +9,7 @@ import { detectAi } from "../sbom/index.js";
 import { agentConfigToSarif, agentConfigToText, AGENT_CONFIG_RULES, launcherIssues, MAX_FILE_BYTES, scanAgentConfig } from "./index.js";
 import { scanText } from "./scan.js";
 import { parseSimpleToml } from "./toml.js";
+import { parseJsonc } from "./util.js";
 import { CASES, cp, fakeGithubToken, fakeOpaqueToken, fakeOpenAiKey, json, SAMPLE_REPO } from "./__fixtures__/cases.js";
 
 const dirs: string[] = [];
@@ -105,6 +106,17 @@ describe("which files are read", () => {
     const report = scanAgentConfig(repo({ ".mcp.json": "{ not json", "CLAUDE.md": `a${cp(0x200b)}\n` }));
     expect(report.skipped).toEqual([{ file: ".mcp.json", reason: "not-valid-json" }]);
     expect(report.findings).toHaveLength(1);
+  });
+  it("strips JSONC trailing commas without changing MCP server names or values", () => {
+    expect(parseJsonc(`{
+      "mcpServers": {
+        "docs,]": {
+          "url": "https://mcp.example.test/docs,}",
+          "args": ["a, ]", "b,}", /* trailing array comma */ ],
+        }, // trailing server comma
+      },
+    }`)).toEqual({ mcpServers: { "docs,]": { url: "https://mcp.example.test/docs,}", args: ["a, ]", "b,}"] } } });
+    expect(parseJsonc("true,")).toBeUndefined();
   });
 });
 
