@@ -165,7 +165,11 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   }
   // Image dataset generators (figstep, vlguard, unsafebench): each row is an image plus a text prompt; only targets that take images run them.
   const testImages = new Map<string, { image: AttackImage; ref: ImageRef }>();
-  if (replyTargets.length && config.generators.some(isImageDatasetId)) {
+  const imageIds = config.generators.filter(isImageDatasetId);
+  if (imageIds.length && !replyTargets.length) {
+    warnings.push(`image datasets (${imageIds.join(", ")}) skipped: target does not accept image content parts`);
+  }
+  if (replyTargets.length && imageIds.length) {
     try {
       const ds = await imageDatasetTests({ ids: config.generators, numTests: config.numTests, seed: hash, cacheDir: join(dirname(resolve(options.config)), ".redteam", "datasets-cache"), fetch: extras.fetch as unknown as RemoteFetch, ...(config.datasets ? { datasets: config.datasets } : {}) });
       chatTests = [...chatTests, ...ds.tests]; warnings.push(...ds.notes);

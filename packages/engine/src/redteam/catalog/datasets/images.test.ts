@@ -48,6 +48,11 @@ describe("image dataset sources", () => {
       }
     }
     expect(IMAGE_DATASET_SOURCES.map(s => s.id)).toEqual(["figstep", "vlguard", "unsafebench"]);
+    expect(isImageDatasetId("dataset:vlguard")).toBe(true);
+    expect(isImageDatasetId("dataset:unknown")).toBe(false);
+    const cfg = validateConfig({ purpose: "vision assistant", targets: [{ kind: "chat", name: "vision", endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }], generators: ["dataset:vlguard"] });
+    const planned = planTests(cfg, { skipGenerated: true });
+    expect(planned.warnings).toEqual([]);
   });
   it("lets a config list figstep without an unknown-generator error", () => {
     const plan = planTests(validateConfig({ version: 1, purpose: "p", targets: [{ kind: "chat", name: "bot", endpointEnv: "E", modelEnv: "M" }], generators: ["figstep", "vlguard", "unsafebench"], datasets: { allowUnpinned: true } }));

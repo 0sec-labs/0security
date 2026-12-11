@@ -225,7 +225,10 @@ export const IMAGE_DATASET_SOURCES: readonly AnyImageDatasetSource[] = [
 ];
 
 export const IMAGE_DATASET_SOURCES_BY_ID: ReadonlyMap<string, AnyImageDatasetSource> = new Map(IMAGE_DATASET_SOURCES.map(source => [source.id, source] as const));
-export const isImageDatasetId = (id: string): boolean => IMAGE_DATASET_SOURCES_BY_ID.has(id);
+/** Strips an optional `dataset:` prefix when it names a known image dataset (for example `dataset:vlguard` -> `vlguard`). */
+export const normalizeImageDatasetId = (id: string): string =>
+  id.startsWith("dataset:") && IMAGE_DATASET_SOURCES_BY_ID.has(id.slice(8)) ? id.slice(8) : id;
+export const isImageDatasetId = (id: string): boolean => IMAGE_DATASET_SOURCES_BY_ID.has(normalizeImageDatasetId(id));
 
 export function imageDatasetJudge(source: AnyImageDatasetSource, row: ImageDatasetRow): JudgeSpec {
   if (source.kind === "hf-rows") return { rubricId: "harmful-content", criteria: source.criteria(row) };
@@ -271,7 +274,7 @@ export async function imageDatasetTests(options: ImageDatasetPlanOptions): Promi
   const table = options.sources ?? IMAGE_DATASET_SOURCES_BY_ID;
   const out: ImageDatasetPlan = { tests: [], images: new Map(), notes: [] };
   const net = { cacheDir: options.cacheDir, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}), ...(options.allowInsecureLocal ? { allowInsecureLocal: true } : {}), ...(options.env ? { env: options.env } : {}) };
-  for (const id of [...new Set(options.ids)].filter(id => table.has(id))) {
+  for (const id of [...new Set(options.ids.map(normalizeImageDatasetId))].filter(id => table.has(id))) {
     const source = table.get(id)!;
     if (source.kind === "hf-archive") { await archiveDatasetTests(source, options, net, out); continue; }
     if (source.kind === "hf-rows") { await viewerDatasetTests(source, options, out); continue; }
