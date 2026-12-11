@@ -1652,7 +1652,7 @@ describe("bounded committed-source scan", () => {
     f.deps.diffFiles = async () => ["app.js"];
     f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
       expect(beforeDispatch?.(0.05)).toBe(true);
-      return { findings: [], reviewed: [], costUsd, tokens: 25, coverageIncomplete: true,
+      return { findings: [], reviewed: [], costUsd, tokens: 25, coverageIncomplete: true as const,
         error: "Pi did not attest to reviewing all supplied source files." };
     });
 

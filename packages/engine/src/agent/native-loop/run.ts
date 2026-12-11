@@ -594,13 +594,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         continue;
       }
     }
-    // A cost-bounded run cannot continue on a turn that ended without priced
-    // usage — but a transient provider failure (timeout, 429/5xx) is retried
-    // below before giving up. Killing the run on the first blip marks the
-    // ledger unpriced and aborts the whole workflow; the unknown billing
-    // outcome of one in-flight request stays within the ledger's documented
-    // one-in-flight-turn overshoot tolerance. Terminal failures (retries
-    // exhausted, or non-transient) mark unpriced in the error handler below.
+    // Let the error handler account for transient failures without usage.
+    // Pi owns provider retry admission for defensive workers. Discovery
+    // still handles its existing loop-level retries below.
     const transientUsagelessError = typeof result.error === "string" && isTransientLlmError(result.error);
     const costUnknownModel = ScanCostLedger.isCostUnknown(pricingModel());
     if (config.requirePricedUsage && !result.usage && costUnknownModel) config.costLedger?.markUnpricedUsage(pricingModel());

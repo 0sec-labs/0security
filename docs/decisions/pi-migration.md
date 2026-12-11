@@ -42,6 +42,16 @@ bash scripts/smoke-packaged-pi.sh dist-bin/0-pi-qualification
 
 The provider smoke uses loopback fixtures. The packaged suite also checks defensive scheduling, scans, verification, remediation, and attached admission with synthetic provider responses. On Apple Silicon macOS it adds workbench checks. Record the built revision, OS and CPU, and whether the runner used emulation. A cross-build verifies compilation and still needs execution on the target platform.
 
+### Local deployment backup and restore
+
+After building the workspace, run the local deployment qualification against the built CLI.
+
+```sh
+node scripts/qualification-enterprise-local.mjs --receipt /tmp/0security-pi-restore.json
+```
+
+The check starts a loopback server, takes an online SQLite backup, and verifies the retained Pi report through authenticated export after restarting against the restored database. It uses a disposable database and synthetic findings.
+
 ### Hosted native runners
 
 Once the integration revision is available on the remote, dispatch the release workflow in dry-run mode with the branch that contains the migration workflow and the exact commit to build.
