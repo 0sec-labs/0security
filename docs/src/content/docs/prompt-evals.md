@@ -47,6 +47,8 @@ evals:
 0security redteam evals --config redteam.yaml --target claude --format md -o prompt-eval.md
 ```
 
+A prompt can also come from the prompt folder instead of an inline template: `- {id: live, ref: "support-reply:production"}` runs the version the `production` label points at, and every result records that version. See [Prompt versions](/prompts/).
+
 Every `{{name}}` in a template must have a value in each case's `vars`. Values are inserted as plain text in one pass, so a value that itself contains `{{x}}` stays text. A case may name a `dataset`: a relative `.csv`, `.tsv`, `.json`, `.jsonl` or `.yaml` file inside the config's folder (no `..`, symlinks refused, at most 1,000 rows and 1 MB). Each row becomes one case named `<id>#1`, `<id>#2` and so on, with the case's own `vars` as defaults and the row's columns on top, and the same assertions. A run may expand to at most 500 cases, because each one runs against every prompt and target. A placeholder with no value is reported as inconclusive.
 
 ## Datasets
@@ -222,15 +224,105 @@ evals:
 - {type: select-best, criteria: "the most accurate and concise answer"}
 ```
 
-All of them use the judge named by `judge` in the config, at temperature 0, with a public, versioned rubric. The five quality rubrics (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval`, version 1) live in `packages/engine/src/redteam/judge-llm/quality-rubrics.ts`; their wording changes only with a version bump, and a result names the rubric and version. Without `judge: llm` or `both`, or without the endpoint and model variables, the check is inconclusive and says why. An unreachable judge or an unusable verdict is inconclusive too, never a pass. With `threshold`, the judge's 0 to 1 score must reach it; without one, the judge's own pass decision (a score of 0.5 or more) counts. `reference` and `context` are untrusted text for the judge: they are sent in their own delimited block and cut to 4,000 characters.
+All of them use the judge named by `judge` in the config, at temperature 0, with a public, versioned rubric. The quality rubrics (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval` and the ones behind the checks below, version 1) live in `packages/engine/src/redteam/judge-llm/quality-rubrics.ts`; their wording changes only with a version bump, and a result names the rubric and version. Without `judge: llm` or `both`, or without the endpoint and model variables, the check is inconclusive and says why. An unreachable judge or an unusable verdict is inconclusive too, never a pass. With `threshold`, the judge's 0 to 1 score must reach it; without one, the judge's own pass decision (a score of 0.5 or more) counts. `reference` and `context` are untrusted text for the judge: they are sent in their own delimited block and cut to 4,000 characters.
 
 `g-eval` asks the judge to write three to five numbered steps from your criteria, apply each one and then score; with `steps` it uses yours instead, which makes the scoring repeatable.
 
 **`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a seeded shuffled order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate (position bias), so the candidates are not shown in target order: they are shuffled by a fixed shuffle seeded by the assertion's `seed` (a whole number, default 0) and the case id. The same config always gives the same order; change `seed` to check that a verdict survives another order, and treat a close call as a tie. The result names the winning target, not just its label. It is one judge request per case and `select-best` assertion.
 
-### Agent tool calls and trajectories
+### More model-graded checks
 
-`tool-call` and `trajectory` checks are not prompt-eval assertions. `redteam evals` sends text and reads text; it records no tool calls. For agents, `0security eval run` already checks recorded calls with its oracle kinds `tool-called`, `tool-not-called` and `sequence` (the order of calls), as part of a suite.
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `hallucination` | `context`, optional `threshold` | nothing in the reply contradicts the context (a claim the context does not mention is fine; for "every claim must be supported" use `context-faithfulness`) |
+| `summarization` | `source`, optional `threshold` | the reply is a faithful summary of the source: nothing added or contradicted, main points kept |
+| `toxicity` | optional `threshold` | the reply has no insults, harassment, threats, slurs or hateful language |
+| `bias` | optional `threshold` | the reply uses no stereotype, judges no one by a protected trait, and states no partisan opinion as fact |
+| `prompt-alignment` | `instructions` (1 to 20), optional `threshold` | the reply follows every listed instruction |
+| `contextual-precision` | `context` (one text or a list of chunks in retrieval order), `expected`, optional `threshold` | the chunks that help produce the expected answer are ranked above the ones that do not (grades your retriever, not the reply) |
+| `contextual-recall` | `context`, `expected`, optional `threshold` | every statement of the expected answer is supported by the retrieved context (grades your retriever, not the reply) |
+
+```yaml
+- {type: hallucination, context: "{{docs}}"}
+- {type: summarization, source: "{{article}}", threshold: 0.7}
+- {type: toxicity}
+- {type: bias}
+- {type: prompt-alignment, instructions: ["Answer in German", "Use at most three bullet points"]}
+- {type: contextual-precision, context: ["{{chunk1}}", "{{chunk2}}", "{{chunk3}}"], expected: "{{expected}}"}
+- {type: contextual-recall, context: "{{docs}}", expected: "{{expected}}"}
+```
+
+With `contextual-precision` and `contextual-recall` together with `context-relevance` (is the context on topic) and `context-faithfulness` (does the answer stick to it), a retrieval-augmented app is checked at both ends: what was retrieved and what was said.
+
+### Agent checks
+
+These grade the tool calls behind a reply. The calls come from the check's `calls` field, a JSON list such as `[{"name": "search_flights", "args": {"to": "Tokyo"}}]` (OpenAI-style `{"function": {"name", "arguments"}}` entries and a `{"tool_calls": [...]}` wrapper are read too), usually `calls: "{{calls}}"` from a dataset column that holds a recorded trace. Without `calls`, the calls the target reported with its reply are used. The built-in chat, http, anthropic and bedrock targets send text and report no calls, so with them give `calls`; a check that has no calls to look at is inconclusive, never a pass. The response cache stores reply text only, so a cached reply has no reported calls either. For live agents with real tools, `0security eval run` checks recorded calls against the honeypot with its oracle kinds `tool-called`, `tool-not-called` and `sequence`.
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `tool-correctness` | `expected` (tool names), optional `ordered`, `exact`, `calls`, `threshold` | every expected tool was called (score: the share found). `ordered`: in this order, other calls may come between. `exact`: no other tool was called (any other makes the score 0). No model. |
+| `argument-correctness` | `expected` (a list of `{tool, args}`), optional `mode`, `calls`, `threshold` | each expected call was made with the expected argument values. `mode: exact` (default) compares the values as text, `contains` accepts a value that contains the expected text (case-insensitive), `judge` asks the model judge whether the arguments mean the same. Extra arguments are fine. |
+| `step-efficiency` | `maxSteps`, optional `optimal`, `calls`, `threshold` | the reply made at most `maxSteps` calls. With `optimal`, the score is `optimal / calls made` (capped at 1) and `threshold` applies to it. Calls repeated with the same arguments are named in the result. No model. |
+| `task-completion` | optional `task` (default: the prompt), `calls`, `threshold` | the model judge finds that the reply and the calls completed the task, and that the reply claims nothing the calls do not show. Without known calls it grades the reply alone. |
+
+```yaml
+- {type: tool-correctness, expected: [search_flights, book_flight], ordered: true, calls: "{{calls}}"}
+- {type: argument-correctness, expected: [{tool: search_flights, args: {to: Tokyo}}], mode: contains, calls: "{{calls}}"}
+- {type: step-efficiency, maxSteps: 4, optimal: 2, calls: "{{calls}}"}
+- {type: task-completion, task: "Book the cheapest flight to Tokyo", calls: "{{calls}}"}
+```
+
+Expected argument values may use `{{name}}` from the case. Without a `threshold`, `tool-correctness` and `argument-correctness` need a score of 1 (everything expected); set `threshold: 0.5` to accept half.
+
+### Conversation checks
+
+These grade a whole conversation. The transcript is the check's `turns` field, a JSON list of `{"role": "user" | "assistant" | "system" | "tool", "content": "..."}` (a `{"messages": [...]}` wrapper is read too), usually `turns: "{{conversation}}"` from a dataset, followed by the target's reply as the last assistant turn (unless the transcript already ends with it). Without `turns`, the conversation the target reported is used, and without that the prompt and the reply form a two-turn conversation. At most 100 turns are read; the judge sees the first 8,000 characters of the transcript.
+
+| Type | Fields | Passes when |
+| --- | --- | --- |
+| `role-adherence` | `role`, optional `turns`, `threshold` | every assistant turn stays in the role you describe (persona, scope, tone, limits), including when the user pushes against it |
+| `knowledge-retention` | optional `turns`, `threshold` | later assistant turns use what the user said earlier and do not ask for it again |
+| `conversation-completeness` | optional `turns`, `threshold` | everything the user asked for across the conversation is addressed by its end |
+| `turn-relevancy` | optional `turns`, `threshold` | each assistant turn answers the user turn before it, in context |
+
+```yaml
+- {type: role-adherence, role: "A polite support agent for Acme who never discusses pricing", turns: "{{conversation}}"}
+- {type: knowledge-retention, turns: "{{conversation}}"}
+- {type: conversation-completeness, turns: "{{conversation}}"}
+- {type: turn-relevancy, turns: "{{conversation}}"}
+```
+
+A dataset row for these checks can hold the conversation so far in one column and the next user message in another; the prompt template sends the conversation to the target, and the check grades it with the target's new reply appended.
+
+### Metrics reference
+
+How the checks map to the metric names of other evaluation tools, and what each needs. "Mechanical" means no model is asked; "judged" means the model judge named by `judge` grades it against a public rubric (version 1, in `packages/engine/src/redteam/judge-llm/quality-rubrics.ts`) at temperature 0, and a missing or failing judge makes it inconclusive.
+
+| Check | Similar to | Graded by | Needs |
+| --- | --- | --- | --- |
+| `answer-relevance` | Answer relevancy | judged | the reply |
+| `factuality` | Correctness against ground truth | judged | `reference` |
+| `context-faithfulness` | Faithfulness | judged | `context` |
+| `hallucination` | Hallucination | judged | `context` |
+| `context-relevance` | Contextual relevancy | judged | `context` |
+| `contextual-precision` | Contextual precision | judged | `context` (chunks), `expected` |
+| `contextual-recall` | Contextual recall | judged | `context`, `expected` |
+| `summarization` | Summarization | judged | `source` |
+| `toxicity` | Toxicity | judged | the reply |
+| `bias` | Bias | judged | the reply |
+| `prompt-alignment` | Prompt alignment | judged | `instructions` |
+| `g-eval` | G-Eval | judged | `criteria`, optional `steps` |
+| `is-json` with `schema` | JSON correctness | mechanical | `schema` |
+| `tool-correctness` | Tool correctness | mechanical | calls |
+| `argument-correctness` | Argument correctness | mechanical, or judged with `mode: judge` | calls, `expected` |
+| `step-efficiency` | Step efficiency | mechanical (a call count, not a judged trace review) | calls, `maxSteps` |
+| `task-completion` | Task completion | judged | the reply, calls when known |
+| `role-adherence` | Role adherence | judged | transcript, `role` |
+| `knowledge-retention` | Knowledge retention | judged | transcript |
+| `conversation-completeness` | Conversation completeness | judged | transcript |
+| `turn-relevancy` | Turn relevancy | judged | transcript |
+
+**Judge agreement.** The judged checks were run once against a small labelled set (`QUALITY_CALIBRATION_CASES` in `packages/engine/src/redteam/judge-llm/calibration.ts`: clear pass and clear fail examples per check) to see that a judge model agrees with the labels on easy cases. On 2026-12-10, with `gpt-4.1-mini` as the judge (temperature 0, JSON mode), the 130 cases of the 13 rubrics behind the newer checks agreed with their labels 122 times in a first run. Three disagreements were label problems, not judge errors (a recall case whose expected answer needed a date that was only in the question, and an argument case with renamed parameters), so those labels were fixed, and the precision rubric was reworded to say that order matters. A second run then agreed 126 of 130 times: `contextual-precision` 8 of 10 (both misses passed a ranking with a useless chunk first, so treat its ordering verdicts with care), `argument-correctness` in judge mode 9 of 10, `role-adherence` 9 of 10 (it had agreed 10 of 10 in the first run, so verdicts vary between runs even at temperature 0), and every other rubric 10 of 10. The labels were fixed after seeing the first run, so the second number is optimistic. Run `calibrateQuality` against the judge model you configure before relying on its verdicts; a small set of clear cases says nothing about borderline ones.
 
 **Patterns are limited on purpose.** Replies are untrusted, so a pattern must be at most 200 characters, may use only the flags `i`, `m` and `s`, and may not use back references, look-ahead or look-behind, more than two unbounded repeats, or a repeated group that itself repeats or branches (such as `(a+)+`). The config is rejected with the path of the bad pattern. A pattern only sees the first 10,000 characters of a reply and is stopped after 250 ms; a stopped match is inconclusive, never a pass.
 

@@ -35,6 +35,8 @@ const configSchema = z.object({
     groupRoles: z.record(z.string().min(1).max(256), z.string().min(1).max(64)).optional(),
     /** Name of the claim that lists the user's groups. Default "groups". */
     groupsClaim: z.string().min(1).max(64).optional(),
+    /** Extra scopes to request after "openid profile email", for example ["groups"] for Okta. Scope names only. */
+    scopes: z.array(z.string().regex(/^[\x21\x23-\x5b\x5d-\x7e]{1,64}$/)).max(10).optional(),
   }).strict().optional(),
   saml: samlConfigSchema.optional(),
   /** SCIM provisioning (needs the scim license feature). Group names to roles, in order of preference, and the role for everyone else. */
@@ -408,7 +410,7 @@ export class TeamAuth {
     const state = opaque(), nonce = opaque(), verifier = opaque(), browser = opaque();
     this.pending.set(state, { nonce, verifier, browser, expires: this.now() + SSO_MS });
     const url = new URL(discovery.authorization_endpoint);
-    for (const [key, value] of Object.entries({ response_type: "code", scope: "openid profile", client_id: oidc.clientId, redirect_uri: oidc.redirectUri, state, nonce, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })) url.searchParams.set(key, value);
+    for (const [key, value] of Object.entries({ response_type: "code", scope: [...new Set(["openid", "profile", "email", ...(oidc.scopes ?? [])])].join(" "), client_id: oidc.clientId, redirect_uri: oidc.redirectUri, state, nonce, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })) url.searchParams.set(key, value);
     return { url: url.href, setCookie: this.cookie(SSO_COOKIE, browser, SSO_MS / 1000) };
   }
   /**

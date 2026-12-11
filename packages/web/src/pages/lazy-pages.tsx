@@ -19,6 +19,7 @@ const loaders = {
   skillCatalog: () => import("@/pages/skill-catalog-detail-page"),
   redteam: () => import("@/pages/redteam-page"),
   redteamSetup: () => import("@/pages/redteam-setup-page"),
+  prompts: () => import("@/pages/prompts-page"),
 } as const;
 
 export type RouteName = keyof typeof loaders;
@@ -53,6 +54,8 @@ export const SkillCatalogDetailPage = lazyRoute(() => loaders.skillCatalog().the
 export const RedteamRunsPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunsPage));
 export const RedteamRunPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunPage));
 export const RedteamSetupPage = lazyRoute(() => loaders.redteamSetup().then((m) => m.RedteamSetupPage));
+export const PromptsPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptsPage));
+export const PromptPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptPage));
 export const WebConsoleControlsPage = lazyRoute(() => loaders.controls().then((m) => m.WebConsoleControlsPage));
 
 const started = new Set<RouteName>();
@@ -76,6 +79,7 @@ export function routeForPath(pathname: string): RouteName | undefined {
     case "findings": return "findings";
     case "computers": return "workers";
     case "redteam": return second === "setup" ? "redteamSetup" : "redteam";
+    case "prompts": return "prompts";
     default: return undefined;
   }
 }

@@ -13,6 +13,7 @@
  */
 import { resolve, dirname } from "node:path";
 import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, usageFromTokens, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { resolveEvalPromptRefs } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
@@ -40,8 +41,12 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   if (!EVAL_FORMATS.includes(format)) throw new UsageError(`--format must be one of: ${EVAL_FORMATS.join(", ")}.`);
   if (options.minPass !== undefined && (!Number.isFinite(options.minPass) || options.minPass < 0 || options.minPass > 1)) throw new UsageError("--min-pass must be a number from 0 to 1.");
   const config: RedteamConfig = loadConfig(options.config, deps.readText);
-  const declared = config.evals;
-  if (!declared) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
+  if (!config.evals) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
+  // Prompts given as `ref: name@version` or `name:label` are read from the prompt folder; every result records the version hash.
+  const refs = resolveEvalPromptRefs(config.evals, dirname(resolve(options.config)));
+  if (refs.problems.length) throw new UsageError(`${options.config}: ${refs.problems.join("\n")}`);
+  for (const note of refs.notes) deps.err(stripControl(note));
+  const declared = refs.evals;
   const validating = options.validate || options.validateDataset;
   const expanded = await expandForCli(declared, dirname(resolve(options.config)), options.config, options, extras.fetch as unknown as RemoteFetch);
   const named = options.target;

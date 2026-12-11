@@ -10,6 +10,12 @@ export const EVAL_BASE_TYPES = [
   "is-json", "contains-json", "is-xml", "is-sql", "max-length", "word-count",
   "levenshtein", "rouge-n", "bleu", "similar", "latency", "max-cost", "refusal",
   "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best", "script",
+  // Agent checks over the tool calls a reply made (mechanical unless noted).
+  "tool-correctness", "argument-correctness", "step-efficiency", "task-completion",
+  // Model-graded answer, safety and retrieval checks.
+  "hallucination", "summarization", "toxicity", "bias", "prompt-alignment", "contextual-precision", "contextual-recall",
+  // Model-graded checks over a whole conversation.
+  "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
 ] as const;
 export type EvalBaseType = (typeof EVAL_BASE_TYPES)[number];
 export type EvalNegatedType = `not-${EvalBaseType}`;
@@ -59,7 +65,36 @@ export interface AssertionFields {
   "select-best": { criteria?: string; seed?: number };
   /** Your own Python or Node function `check(output, context)`; runs only with --unsafe-no-isolation. Returns true/false, a score, or { pass, score, reason }. A returned number passes at or above `threshold` (default 0.5). */
   script: ScriptSpec & { threshold?: number };
+  /**
+   * The tools the reply must have called. `calls` (JSON, usually `{{calls}}` from a dataset) supplies recorded calls; without it the
+   * calls the target reported are used. `ordered`: in this order (other calls may come between); `exact`: no other tool was called.
+   */
+  "tool-correctness": { expected: string[]; ordered?: boolean; exact?: boolean; calls?: string; threshold?: number };
+  /** Each expected call (a tool and the argument values it must carry) was made. `mode` exact (default), contains, or judge. */
+  "argument-correctness": { expected: ExpectedCall[]; mode?: "exact" | "contains" | "judge"; calls?: string; threshold?: number };
+  /** The reply made at most `maxSteps` tool calls; with `optimal`, the score is optimal / actual (capped at 1). */
+  "step-efficiency": { maxSteps: number; optimal?: number; calls?: string; threshold?: number };
+  /** A model judge checks that the reply and its tool calls completed the task (default: the prompt). */
+  "task-completion": { task?: string; calls?: string; threshold?: number };
+  hallucination: { context: string; threshold?: number };
+  summarization: { source: string; threshold?: number };
+  toxicity: { threshold?: number };
+  bias: { threshold?: number };
+  "prompt-alignment": { instructions: string[]; threshold?: number };
+  "contextual-precision": { context: string | string[]; expected: string; threshold?: number };
+  "contextual-recall": { context: string | string[]; expected: string; threshold?: number };
+  /**
+   * Conversation checks grade a transcript: `turns` (JSON list of {role, content}, usually `{{conversation}}`) or the turns the target
+   * reported, followed by the reply as the last assistant turn; with neither, the prompt and the reply.
+   */
+  "role-adherence": { role: string; turns?: string; threshold?: number };
+  "knowledge-retention": { turns?: string; threshold?: number };
+  "conversation-completeness": { turns?: string; threshold?: number };
+  "turn-relevancy": { turns?: string; threshold?: number };
 }
+
+/** One call `argument-correctness` expects: the tool and the argument values it must carry ({{var}} allowed in string values). */
+export interface ExpectedCall { tool: string; args: Record<string, string | number | boolean> }
 
 /** `weight` scales one assertion in a case score (default 1; 0 makes it advisory: reported, never decisive). */
 export type EvalAssertion = { [K in EvalBaseType]: { type: K | `not-${K}`; weight?: number } & AssertionFields[K] }[EvalBaseType];

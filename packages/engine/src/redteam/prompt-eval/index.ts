@@ -21,3 +21,5 @@ export { CONCURRENCY_MAX, type EvalExecutionConfig } from "../runner/options.js"
 export { renderEvalHtml } from "./report-html.js";
 export { applyTransform, parseTransform, TRANSFORM_LIMITS, type TransformResult, type TransformStep } from "./transform.js";
 export { filterCasesByPattern, failingFromResults, type FailingSelection, type PatternFilter } from "./filter.js";
+export { AGENT_MECHANICAL_TYPES, CALLS_MAX, TURNS_MAX, parseCalls, parseTurns, renderCalls, renderTranscript, type ConversationTurn, type RecordedCall as EvalToolCall } from "./assertions/agentic.js";
+export { CONVERSATION_TYPES, JUDGED_TYPES } from "./assertions/judged.js";
