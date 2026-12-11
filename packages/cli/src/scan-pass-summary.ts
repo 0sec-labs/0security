@@ -37,5 +37,5 @@ export function summarizeScanPasses(
   usageReceipt.threads.total += unreportedPasses;
   usageReceipt.threads.unmeasured += unreportedPasses;
   const tokens = usageReceipt.tokensComplete ? measuredTokens(results) : undefined;
-  return { pinnedPasses, completedPasses, budgetExhausted, timedOut, lead, failed, firstError, failure, usageReceipt, tokens };
+  return { completedPasses, budgetExhausted, timedOut, lead, failed, firstError, failure, usageReceipt, tokens };
 }

@@ -67,7 +67,7 @@ import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBat
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { supportsAttachedPrDeletionBatches } from "./scan-pi-attached-batch.js";
 import { captureEmptyMirroredPr, eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
-import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { emptyDiffScanOutcome, resumeStandalonePiReview, saveAttachedPiReviewGroup, tryPiSourceReview } from "./scan-pi-flow.js";
+import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { emptyDiffScanOutcome, resumeStandalonePiReview, saveAttachedPiReview, tryPiSourceReview } from "./scan-pi-flow.js";
 import { stoppedBeforeDispatch, waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { concurrencyText } from "../scan-eta.js";
@@ -1068,7 +1068,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const merged = mergePasses(results.map(result => result.stored.findings), resolved.roots, { dedupe: options.dedupe !== false });
     const changedError = await unexpectedChanges(deps, resolved.folder, before);
     if (changedError) deps.err(changedError);
-    const { pinnedPasses, completedPasses, budgetExhausted, timedOut, lead, failed, firstError, failure, usageReceipt, tokens } =
+    const { completedPasses, budgetExhausted, timedOut, lead, failed, firstError, failure, usageReceipt, tokens } =
       summarizeScanPasses(results, total, scanModelLabel(options), unreportedPasses, changedError);
     const { costUsd: cost, costComplete: costKnown } = usageReceipt;
     // A scan that found nothing and never named most of the source files has not shown the code is clean: say which files it did not open.
@@ -1093,7 +1093,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     };
 
     const stored = { ...results[0]!.stored, findings: merged };
-    if (pinnedPasses.length && results.every(result => result.attachedPi)) saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored, deps.err);
+    if (results.every(result => result.attachedPi)) saveAttachedPiReview(resolved, options, outcome, merged, stored, deps.err);
     await writeReport(outcome, merged, stored, `0-scan-${results[0]!.threadId}`, options, deps);
     noteKnown(outcome, merged, deps);
     const usage = (results.length === 1 ? usageLine(results[0]!.done.usage) : `Usage: ${results.length} passes, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}`) + childLine(children);

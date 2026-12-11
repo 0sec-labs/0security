@@ -1326,6 +1326,21 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
       ? { status: (mode === "deletion-only diff" || emptyPartial) ? "partial" : "complete", ...(emptyPartial ? { fileCoverage: emptyCoverage } : {}), threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" || emptyPartial ? { partialPr: true } : {}) } }
       : { status: partial || unattested ? "partial" : "complete", threadId: reportId, tokens: 15, ...(partial ? { fileCoverage: { inScope: 2, opened: 1, unopened: ["other.yaml"] } } : {}), ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
+    if (unattested || mode === "full") {
+      const original = JSON.parse(String(f.out[0]));
+      const requestsBeforeResume = f.requests.length;
+      process.exitCode = undefined;
+      await runScan(target, options({ computer: "attached", dbPath, batches: "auto", resume: original.threadId }), f.deps);
+      expect(f.out).toHaveLength(2);
+      const resumed = JSON.parse(String(f.out[1]));
+      expect(resumed).toMatchObject({
+        status: original.status, threadId: original.threadId, sourceReview: original.sourceReview, fileCoverage: original.fileCoverage,
+        costUsd: 0, tokens: 0, spentUsd: original.costUsd, usage: { threads: { total: 0, unmeasured: 0 } },
+      });
+      expect(resumed.passes).toBeUndefined();
+      expect(process.exitCode ?? 0).toBe(unattested ? 3 : 0);
+      expect(f.requests).toHaveLength(requestsBeforeResume);
+    }
   });
 
 

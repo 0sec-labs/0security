@@ -416,11 +416,12 @@ function attachedPiGroupKey(options: ScanOptions): string | undefined {
   return createHash("sha256").update(JSON.stringify([options.engineUrl, options.computer, options.computersConfig])).digest("hex");
 }
 
-export function saveAttachedPiReviewGroup(
+export function saveAttachedPiReview(
   resolved: ResolvedTarget, options: ScanOptions, outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, err: ScanDeps["err"],
 ): void {
   const engineKey = attachedPiGroupKey(options);
-  if (!engineKey || !outcome.passes || !outcome.threadIds || !outcome.usage
+  if (!engineKey || !outcome.usage || !outcome.sourceReview || outcome.threadId === "none"
+    || (!outcome.passes && !outcome.usage.costComplete)
     || resolveOsecDbPath(options.dbPath) === ":memory:") return;
   try {
     const ledger = new CoverageLedger(options.dbPath);
@@ -429,11 +430,11 @@ export function saveAttachedPiReviewGroup(
       retainSignedSeverityDecision(report, outcome, merged, options);
       ledger.saveAttachedPiGroup(outcome.threadId, resolved.folder, engineKey, {
         report, jsonFindings: shapeFindings(outcome, merged).shaped,
-        threadIds: [...outcome.threadIds], passes: outcome.passes, model: outcome.usage.model,
+        threadIds: [...(outcome.threadIds ?? [outcome.threadId])], passes: outcome.passes, model: outcome.usage.model,
         spentUsd: outcome.usage.spentUsd, timedOut: outcome.timedOut === true,
       });
     } finally { ledger.close(); }
-  } catch { err("Could not save the combined attached Pi report locally. The engine receipts remain available."); }
+  } catch { err("Could not save the attached Pi report locally. The engine receipts remain available."); }
 }
 
 /** Recover standalone receipts without revisiting source or asking a model to repeat the request. */
@@ -452,14 +453,14 @@ export function resumeStandalonePiReview(resolved: ResolvedTarget, options: Scan
     if (saved && (!engineKey || !latest || !scan || saved.group.report.startedAt > scan.createdAt)) {
       const { report, threadIds, passes, model, spentUsd, timedOut } = saved.group;
       const outcome: ScanOutcome = {
-        target: resolved.reportTarget, roots: resolved.roots, threadId: saved.id, threadIds, passes,
+        target: resolved.reportTarget, roots: resolved.roots, threadId: saved.id, ...(passes ? { threadIds, passes } : {}),
         startedAt: report.startedAt, completedAt: report.completedAt, budgetUsd: Number(options.budget),
         costUsd: 0, tokens: 0, failed: report.scanStatus === "failed", interrupted: report.scanStatus === "interrupted",
         budgetExhausted: report.costCeilingExceeded === true, timedOut, allowPartial: options.allowPartial,
         sourceReview: report.sourceReview, fileCoverage: report.fileCoverage, error: report.error, savedKnownSummary: report.known,
-        failure: report.scanFailure, retainedPolicyFailure: report.retainedPolicyFailure, summary: "Recovered the combined Pi review from its saved report.",
+        failure: report.scanFailure, retainedPolicyFailure: report.retainedPolicyFailure, summary: "Recovered the Pi review from its saved report.",
         usage: { costUsd: 0, costComplete: true, inputTokens: 0, outputTokens: 0, tokensComplete: true,
-          spentUsd, model, threads: { total: 0, unmeasured: 0 }, batches: { total: passes.requested, reviewed: passes.completed } },
+          spentUsd, model, threads: { total: 0, unmeasured: 0 }, batches: { total: passes?.requested ?? 1, reviewed: passes?.completed ?? Number(report.scanStatus === "complete") } },
       };
       return { outcome, merged: saved.group.jsonFindings ?? report.findings, report };
     }

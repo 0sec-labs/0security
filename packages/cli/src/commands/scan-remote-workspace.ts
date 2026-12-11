@@ -25,7 +25,7 @@ import { resolveTriageModel } from "../triage-model.js";
 import { loadGlobalSettings, loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
 import { REMOTE_MULTIPASS_BUDGET_CAPABILITY, REMOTE_MULTIPASS_CAPABILITY, REMOTE_REVISION_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
-import { resumeStandalonePiReview, saveAttachedPiReviewGroup } from "./scan-pi-flow.js";
+import { resumeStandalonePiReview, saveAttachedPiReview } from "./scan-pi-flow.js";
 import type { PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -218,7 +218,7 @@ export async function scanRemoteWorkspace(
       ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}),
     };
     const stored = { ...lead.stored, findings: merged };
-    if (multipass && sourceReview) saveAttachedPiReviewGroup(resolved, options, outcome, merged, stored, deps.err);
+    if (sourceReview) saveAttachedPiReview(resolved, options, outcome, merged, stored, deps.err);
     await writeReport(outcome, merged, stored, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
     const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);
     if (code !== 0) process.exitCode = code;

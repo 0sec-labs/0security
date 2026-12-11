@@ -148,7 +148,7 @@ export interface StandalonePiGroup {
   report: ScanReport;
   jsonFindings?: ScanReport["findings"];
   threadIds: string[];
-  passes: { requested: number; completed: number; failed: number };
+  passes?: { requested: number; completed: number; failed: number };
   model: string;
   spentUsd: number | null;
   timedOut: boolean;
