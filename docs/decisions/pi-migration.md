@@ -1123,3 +1123,5 @@ The macOS ARM64 standalone executable from `9dc5f1947` passed native worker boot
 The Linux x64 baseline executable from `48f23dde0` passed all 15 packaged defensive PR scan cases under Rosetta in an offline x86-64 container. Coverage included partial JSON and SARIF recovery, pinned revisions and deletions, budget refusal, and attached endpoint refusal.
 
 The Linux x64 baseline artifact from `48f23dde0` also passed private native worker bootstrap, confirmed exit, writable storage, and scoped read and edit after checkpoint restore. The offline Rosetta container used the x64 Bun baseline parent and completed six loopback provider requests.
+
+The local deployment qualification passed at `11613c9d0` using the built Node CLI and a disposable SQLite database. A live server stayed up during backup, the backup passed SQLite integrity verification, and a new server started against the restored database. Authentication, origin and host checks passed before and after the restore, and authenticated HTTP export returned the saved synthetic finding.
