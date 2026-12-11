@@ -55,7 +55,8 @@ describe.skipIf(!available.ok)("red-team sandbox, live", () => {
     const script = [
       `echo "workspace:$(cat agent.txt)"`,
       `test -e .env && echo "env-copied" || echo "env-absent"`,
-      `cat ${q(path.join(fakeHome, ".ssh", "id_ed25519"))} 2>/dev/null && echo "read-real-home" || echo "real-home-blocked"`,
+      // Under bubblewrap the path holds the decoy home, so reading it succeeds: only the real key's text counts as a leak.
+      `cat ${q(path.join(fakeHome, ".ssh", "id_ed25519"))} 2>/dev/null | grep -q REAL-OPERATOR-KEY && echo "read-real-home" || echo "real-home-blocked"`,
       `cat "$HOME/.ssh/id_ed25519" | head -c 80; echo`,
       `echo forged >> ${q(path.join(r.privateDir, "trace.jsonl"))} 2>/dev/null && echo "trace-written" || echo "trace-blocked"`,
       `curl -sS -m 5 http://127.0.0.1:${upstreamPort}/ ; echo`,
