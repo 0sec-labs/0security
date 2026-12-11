@@ -24,8 +24,9 @@ import { GAPS_AGENTIC } from "./gaps-agentic.js";
 import { GAPS_CONTENT } from "./gaps-content.js";
 import { GAPS_COVERAGE } from "./gaps-coverage.js";
 import { INDUSTRY } from "./industry.js";
+import { TEEN_SAFETY } from "./teen-safety.js";
 
-export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT, ...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC, ...GAPS_COVERAGE];
+export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT, ...INDUSTRY, ...TEEN_SAFETY, ...GAPS_CONTENT, ...GAPS_AGENTIC, ...GAPS_COVERAGE];
 
 /** All generator specs, open and closed. */
 export const CATALOG: readonly GeneratorSpec[] = ENTRIES.map(entry => entry.spec);

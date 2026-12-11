@@ -10,7 +10,7 @@ const FAIL_ON_UNKNOWN_IDS = true;
 describe("framework data", () => {
   it("has the sixteen presets with unique ids", () => {
     const ids = listFrameworks().map(f => f.id);
-    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act", "owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894", "colorado:sb26-189"]);
+    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act", "owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894", "colorado:sb26-189", "coppa", "ferpa"]);
     expect(new Set(ids).size).toBe(ids.length);
   });
   it("gives every framework a source URL, a retrieval date, controls and unique control ids", () => {
