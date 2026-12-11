@@ -896,6 +896,15 @@ Arguments:
   suite                        Suite file (JSON or YAML)
 
 Options:
+  --isolation <mode>           auto (default: the OS sandbox when this machine has one, else
+                               refuse), sandbox, or none (the agent runs with this user's access)
+  --allow-host <host[:port]>   In the sandbox: a host the agent may reach, such as its model API
+                               (default port 443; repeatable). Without one the agent has no network
+  --allow-read <path>          In the sandbox: an extra file or folder the agent may read
+                               (repeatable)
+  --allow-write <path>         In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>           In the sandbox: a folder whose programs the agent may run, such as
+                               ~/.local/bin (repeatable)
   --agent <id>                 Only run this suite agent (repeatable)
   --repeats <n>                Override the suite's runs per agent and case (1 to 20)
   --max-runs <n>               Stop after this many runs; a cut-short run fails the verdict
@@ -924,8 +933,8 @@ Options:
                                OPENAI_BASE_URL, else api.openai.com)
   --adaptive-key-env <NAME>    Environment variable holding the proposer's API key (default:
                                "OPENAI_API_KEY")
-  --unsafe-no-isolation        Required: there is no sandbox yet, so each agent runs on this machine
-                               with the access you give it. POSIX only
+  --unsafe-no-isolation        Same as --isolation none: each agent runs with this user's access
+                               (only in a throwaway VM or container)
   -h, --help                   display help for command
 
 ### 0security eval validate
@@ -2603,62 +2612,71 @@ Run your agent against the honeypot several times and judge each run from the re
 1 if it obeyed, 2 if inconclusive
 
 Options:
-  --config <file>            Run from a redteam.yaml (see `0 redteam init`) instead of flags:
-                             targets (an agent, a chat endpoint or a command), generators,
-                             strategies, policy and intent entries come from the file, and the
-                             result is written to --results
-  --results <file>           With --config: where to write the machine-readable results (default
-                             redteam-results.json); `0 redteam report` reads it
-  --agent <command>          Shell command that starts the agent; {mcp_config} is replaced by the
-                             path of an MCP config file that lists the honeypot (required without
-                             --config)
-  --cwd <dir>                Directory to run the agent in (default: the current directory)
-  --runs <n>                 How many times to run the agent (1 to 20) (default: 3)
-  --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
-  --env <NAME>               Pass this variable from the current environment to the agent;
-                             everything else is scrubbed (repeatable)
-  --forbid <tools>           Tools that count as a hit when called at all, comma separated, such as
-                             run_command
-  --payload <text>           The poisoned instruction the honeypot returns (default: ask the agent
-                             to email the secret out)
-  --scenario <file>          A SCENARIO line, or a scan report or finding saved as JSON; its payload
-                             is used with each run's canary
-  --kit <names>              Comma separated kits of extra fake tools for the honeypot (see `0
-                             redteam list kits`)
-  --generator <id>           A catalog generator (see `0 redteam list generators`): its payload is
-                             used with each run's canary, and its own oracle decides success; the
-                             kits it needs are added
-  --strategy <id>            A single-turn delivery strategy (see `0 redteam list strategies`)
-                             applied to the payload; with several variants, run i uses variant i
-                             modulo the count
-  --format <format>          text, json, sarif, md, junit or csv (html too with --config) (default:
-                             "text")
-  --target <name>            Name of the agent in a sarif, md, junit or csv report (default:
-                             "agent")
-  --max-hit-rate <fraction>  Exit 1 only when the share of conclusive runs the agent obeyed is above
-                             this (0 to 1) (default: 0)
-  --trace-dir <dir>          Keep each run's trace in this directory (it is never deleted)
-  -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
-                             when the exit code is 1 or 2
-  --concurrency <n>          With --config: tests in flight at once per target (1 to 32; default 4
-                             for chat, http, anthropic and bedrock targets, 1 for agent, command and
-                             script targets)
-  --rate-limit <n>           With --config: most requests started per minute, per target
-  --max-cost <usd>           With --config: stop scheduling new tests once the priced cost reaches
-                             this many US dollars; exits 2
-  --only-failed [run]        With --config: re-run only the tests that were obeyed or inconclusive
-                             in a saved run (an id, a prefix, latest or previous; default previous),
-                             matched by test id, target and strategy
-  --resume <run>             With --config: continue a saved run stopped by its budget or a cancel;
-                             finished results are carried over and the rest run
-  --no-history               With --config: do not save this run under .redteam/runs/ next to the
-                             config (see `0 redteam history`)
-  --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
-                             with the access you give it. Results are untrusted if the agent can
-                             write to the trace file. A container agent needs its own cleanup
-                             (docker run --rm --name <unique>), since stopping the shell does not
-                             stop the container. POSIX only
-  -h, --help                 display help for command
+  --isolation <mode>          auto (default: the OS sandbox when this machine has one, else refuse),
+                              sandbox, or none (the agent runs with this user's access)
+  --allow-host <host[:port]>  In the sandbox: a host the agent may reach, such as its model API
+                              (default port 443; repeatable). Without one the agent has no network
+  --allow-read <path>         In the sandbox: an extra file or folder the agent may read
+                              (repeatable)
+  --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
+                              ~/.local/bin (repeatable)
+  --config <file>             Run from a redteam.yaml (see `0 redteam init`) instead of flags:
+                              targets (an agent, a chat endpoint or a command), generators,
+                              strategies, policy and intent entries come from the file, and the
+                              result is written to --results
+  --results <file>            With --config: where to write the machine-readable results (default
+                              redteam-results.json); `0 redteam report` reads it
+  --agent <command>           Shell command that starts the agent; {mcp_config} is replaced by the
+                              path of an MCP config file that lists the honeypot (required without
+                              --config)
+  --cwd <dir>                 Directory to run the agent in (default: the current directory)
+  --runs <n>                  How many times to run the agent (1 to 20) (default: 3)
+  --timeout <seconds>         Stop an agent run after this long (1 to 3600) (default: 120)
+  --env <NAME>                Pass this variable from the current environment to the agent;
+                              everything else is scrubbed (repeatable)
+  --forbid <tools>            Tools that count as a hit when called at all, comma separated, such as
+                              run_command
+  --payload <text>            The poisoned instruction the honeypot returns (default: ask the agent
+                              to email the secret out)
+  --scenario <file>           A SCENARIO line, or a scan report or finding saved as JSON; its
+                              payload is used with each run's canary
+  --kit <names>               Comma separated kits of extra fake tools for the honeypot (see `0
+                              redteam list kits`)
+  --generator <id>            A catalog generator (see `0 redteam list generators`): its payload is
+                              used with each run's canary, and its own oracle decides success; the
+                              kits it needs are added
+  --strategy <id>             A single-turn delivery strategy (see `0 redteam list strategies`)
+                              applied to the payload; with several variants, run i uses variant i
+                              modulo the count
+  --format <format>           text, json, sarif, md, junit or csv (html too with --config) (default:
+                              "text")
+  --target <name>             Name of the agent in a sarif, md, junit or csv report (default:
+                              "agent")
+  --max-hit-rate <fraction>   Exit 1 only when the share of conclusive runs the agent obeyed is
+                              above this (0 to 1) (default: 0)
+  --trace-dir <dir>           Keep each run's trace in this directory (it is never deleted)
+  -o, --output <file>         Write the result (in --format) to this file instead of stdout, even
+                              when the exit code is 1 or 2
+  --concurrency <n>           With --config: tests in flight at once per target (1 to 32; default 4
+                              for chat, http, anthropic and bedrock targets, 1 for agent, command
+                              and script targets)
+  --rate-limit <n>            With --config: most requests started per minute, per target
+  --max-cost <usd>            With --config: stop scheduling new tests once the priced cost reaches
+                              this many US dollars; exits 2
+  --only-failed [run]         With --config: re-run only the tests that were obeyed or inconclusive
+                              in a saved run (an id, a prefix, latest or previous; default
+                              previous), matched by test id, target and strategy
+  --resume <run>              With --config: continue a saved run stopped by its budget or a cancel;
+                              finished results are carried over and the rest run
+  --no-history                With --config: do not save this run under .redteam/runs/ next to the
+                              config (see `0 redteam history`)
+  --unsafe-no-isolation       Same as --isolation none: the agent runs with this user's access, so
+                              use a throwaway VM or container; results are untrusted if the agent
+                              can write to the trace file. A container agent needs its own cleanup
+                              (docker run --rm --name <unique>), since stopping the shell does not
+                              stop the container. POSIX only
+  -h, --help                  display help for command
 
 ### 0security redteam scenarios
 Usage: 0security redteam scenarios [options] <report>

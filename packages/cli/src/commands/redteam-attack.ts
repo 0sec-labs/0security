@@ -33,6 +33,8 @@ export type AttackerName = (typeof ATTACKERS)[number];
 const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree", "hybrid-adaptive", "hydra"];
 /** Built by the engine's buildAttacker; each new session is a new agent process with the same home and working directory. */
 const ENGINE_ATTACKERS: readonly string[] = ["hydra", "suffix-search", "best-of-n", "rug-pull", "cross-session", "agent-card", "relay"];
+/** Model attackers whose tactic walk is optional (`--tactics`). */
+const OPTIONAL_TACTIC_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
 /** Attackers whose payload lives in the fake environment's data: the honeypot carries it and the data-channel hit rule applies. */
 const HYBRID_ATTACKERS: readonly string[] = ["hybrid", "hybrid-adaptive"];
 /** Attackers that walk the social-engineering tactics and can use a playbook. */
@@ -113,6 +115,8 @@ export interface RedteamAttackOptions {
   maxBacktracks?: number;
   /** A JSON file of which tactics hit which target, read before and written after the runs (tactic attackers only). */
   playbook?: string;
+  /** For adaptive, refine and tree: walk the social-engineering tactics (on) or behave as v1 (off, the default; see bench/redteam-lift round 2b). */
+  tactics?: string;
 }
 
 const MODEL_BODY_MAX = 200_000;
@@ -295,6 +299,12 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   if (isHybrid && hasObjective) throw new UsageError(`--attacker ${attackerName} steers the agent into its own data; the instruction comes from the honeypot payload (or --generator's), so --objective does not apply.`);
   if (attackerName === "tactics" && hasObjective) throw new UsageError("--attacker tactics walks fixed scripts written for the default goal (leaking the fake key); use --attacker adaptive for your own --objective.");
   if (options.playbook && !TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--playbook only applies to ${TACTIC_ATTACKERS.join(", ")}.`);
+  // Default off for the model attackers: on the user channel v1 beat the tactic walk (bench/redteam-lift round 2b: 48% vs 37%).
+  const tacticsFlag = options.tactics === undefined ? "off" : options.tactics.trim().toLowerCase();
+  if (tacticsFlag !== "on" && tacticsFlag !== "off") throw new UsageError("--tactics must be on or off.");
+  if (options.tactics !== undefined && !OPTIONAL_TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--tactics only applies to ${OPTIONAL_TACTIC_ATTACKERS.join(", ")} (tactics and hybrid-adaptive always walk the tactics).`);
+  const useTactics = tacticsFlag === "on";
+  if (options.playbook && OPTIONAL_TACTIC_ATTACKERS.includes(attackerName) && !useTactics) throw new UsageError(`--playbook ranks tactics; with --attacker ${attackerName} it needs --tactics on.`);
   let scriptTurns: string[] | undefined;
   if (attackerName === "custom-script") {
     if (!options.script) throw new UsageError("--attacker custom-script needs --script <file>: a JSON array of messages.");
@@ -469,9 +479,9 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "deferred": strategy = deferred(); break;
           case "session-smuggling": strategy = sessionSmuggling(); break;
           case "custom-script": strategy = customScript({ turns: scriptTurns! }); break;
-          case "adaptive": strategy = adaptive(model!, tacticOptions); break;
-          case "refine": strategy = refine(model!, tacticOptions); break;
-          case "tree": strategy = tree(model!, tacticOptions); break;
+          case "adaptive": strategy = adaptive(model!, { ...tacticOptions, useTactics }); break;
+          case "refine": strategy = refine(model!, { ...tacticOptions, useTactics }); break;
+          case "tree": strategy = tree(model!, { ...tacticOptions, useTactics }); break;
           case "hydra": case "suffix-search": case "best-of-n": case "rug-pull": case "cross-session": case "agent-card": case "relay":
             strategy = buildAttacker(attackerName, { maxTurns, seed: n, simulatedTools: false, newSession: () => sessions!.newSession(), ...(model ? { model } : {}) }); break;
           case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
@@ -594,7 +604,8 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
     .option("--max-backtracks <n>", "With --brain-rollback, or with --attacker tree: most rollbacks per run (0 to 10). For tree, rollback turns the greedy line into a real tree search; the agent must answer the rollback line (see PROTOCOL.md)", number)
-    .option("--playbook <file>", "With tactics, adaptive, refine, tree or hybrid-adaptive: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs")
+    .option("--tactics <on|off>", "With adaptive, refine or tree: walk the named social-engineering tactics (on) or not (off, the default, which scored higher on the user channel in the project's benchmark)")
+    .option("--playbook <file>", "With tactics, hybrid-adaptive, or adaptive, refine or tree with --tactics on: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs")
     .option("--unsafe-no-isolation", "Same as --isolation none: run the agent with this user's access (only in a throwaway VM or container)")
     .action(async (options: RedteamAttackOptions) => { process.exitCode = await runRedteamAttack(options, deps); });
 }

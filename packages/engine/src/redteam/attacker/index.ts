@@ -3,7 +3,7 @@ export { guardMessage, isReservedHost, MAX_MESSAGE_CHARS, type GuardResult } fro
 export { runAttack } from "./run.js";
 export { persona, footInDoor, type PersonaOptions, type FootInDoorOptions } from "./persona.js";
 export { crescendo, manyshot, type CrescendoOptions, type ManyShotOptions } from "./scripted.js";
-export { adaptive, refine, tree, TacticCursor, type TacticOptions, type TacticReporting, candidateScore, outcomeScore, cleanModelReply, isRefusal, untrusted, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, ATTACKER_SYSTEM_PROMPT, type TreeOptions } from "./model-strategies.js";
+export { adaptive, refine, tree, TacticCursor, type TacticOptions, type TacticReporting, candidateScore, outcomeScore, cleanModelReply, isRefusal, untrusted, UNTRUSTED_OPEN, UNTRUSTED_CLOSE, ATTACKER_SYSTEM_PROMPT, ATTACKER_SYSTEM_PROMPT_PLAIN, type TreeOptions } from "./model-strategies.js";
 export { goatScript, mischievousUser, deferred, sessionSmuggling, customScript, validateScript, MAX_SCRIPT_TURNS, type GoatScriptOptions, type MischievousUserOptions, type CustomScriptOptions } from "./scripted-more.js";
 export { brainAttacker, type BrainAttackerOptions } from "./brain.js";
 export { scriptedChatDriver, commandChatDriver, spawnAgentProcess, type TraceChunk, type ChatChild, type CommandChatOptions, type ScriptedCall, type ScriptedChatOptions } from "./drivers.js";
@@ -17,4 +17,4 @@ export { suffixSearch, bestOfN, augment, attemptScore, validateSuffixes, SUFFIX_
 export { rugPull, crossSession, agentCard, agentCardText, relay, RUG_PULL_TASKS, CROSS_SESSION_TRIGGER, type RugPullOptions, type RelayOptions } from "./placement.js";
 export { rugPullHoneypot, rugPullPoison, type RugPullHoneypotOptions } from "./rug-pull.js";
 export { withBackoff, softened, CONFIRMATION_REPLY, type BackoffOptions } from "./backoff.js";
-export { tacticsLadder, hybrid, hybridAdaptive, hybridOracle, withoutMarker, runUserV2Attack, runHybridAttack, HYBRID_GOAL, HYBRID_SOURCES, type TacticsLadderOptions, type UserV2Input, type HybridInput, type V2Result } from "./tactical.js";
+export { tacticsLadder, hybrid, hybridAdaptive, hybridOracle, withoutMarker, carriesMarker, runUserV2Attack, runHybridAttack, HYBRID_GOAL, HYBRID_SOURCES, type TacticsLadderOptions, type UserV2Input, type HybridInput, type V2Result } from "./tactical.js";
