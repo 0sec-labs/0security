@@ -355,7 +355,7 @@ describe("bounded committed-source scan", () => {
     const contents = "export const retentionDays = 14;\n";
     writeFileSync(join(nested, "retention.ts"), contents);
     execFileSync("git", ["add", "policy/retention.ts"], { cwd: dir });
-    execFileSync("git", ["commit", "-qm", "Add policy fixture"], { cwd: dir });
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "Add policy fixture"], { cwd: dir });
     const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" }).trim();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
@@ -995,6 +995,10 @@ describe("bounded committed-source scan", () => {
       f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), ...(incomplete ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", model: "engine-resolved-model", head: returnedHead, ...(partialPr ? { partialPr: true } : {}), ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: incomplete ? 0 : 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: optedPartial ? 2 : 1, opened: 1, unopened: optedPartial ? ["notes.unreviewed"] : [], unopenedCount: optedPartial ? 1 : 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
+      if (mode === "worker fallback model") {
+        vi.stubEnv("OPENAI_API_KEY", "fixture-key");
+        onTestFinished(() => { vi.unstubAllEnvs(); });
+      }
       await runScan(dir, options({ allowPartial: optedPartial, ...(mode === "local console" ? {} : { computer: "attached" }), ...(mode === "ineligible local relay" ? { localModel: true } : {}), dbPath, ...(matchers ? { matchers } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       if (scope) {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({

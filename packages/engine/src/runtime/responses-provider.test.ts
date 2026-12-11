@@ -77,7 +77,10 @@ describe("provider Responses selection", () => {
   it.each(providers)("honors $prefix selection for explicit, model-routed and credential-routed requests", async ({ provider, prefix, model, base }) => {
     process.env[`${prefix}_API_KEY`] = "fixture-key";
     process.env[`${prefix}_WIRE_API`] = "responses";
-    if (provider === "azure") process.env.AZURE_OPENAI_BASE_URL = base;
+    if (provider === "azure") {
+      process.env.AZURE_OPENAI_BASE_URL = base;
+      process.env.AZURE_OPENAI_MODEL = model;
+    }
     fetchMock.mockImplementation(async () => responsesReply());
 
     for (const config of [{ provider, model }, { model }, {}]) {
@@ -138,6 +141,7 @@ describe("provider Responses selection", () => {
     mkdirSync(join(home, ".codex"));
     writeFileSync(join(home, ".codex", "config.toml"), '[model_providers.azure]\nbase_url = "https://azure.example.test/openai/v1"\nwire_api = "responses"\n');
     process.env.AZURE_OPENAI_API_KEY = "fixture";
+    process.env.AZURE_OPENAI_MODEL = "fixture-deployment";
     fetchMock.mockImplementation(async () => responsesReply());
     expectToolResult(await request());
     process.env.AZURE_OPENAI_WIRE_API = "chat_completions";

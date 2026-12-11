@@ -139,7 +139,7 @@ describe("0security policy", () => {
     it("scan: the unlicensed message is clear when the endpoint is configured", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1 }));
       licenseRefusal = "Policy distribution needs an enterprise license.";
-      await expect(applyCentralPolicyToScan(".", scanOptions(), { ...apply, license: () => licenseRefusal }, env())).rejects.toThrow(/needs an enterprise license[\s\S]*unset them/);
+      await expect(applyCentralPolicyToScan(".", scanOptions(), { ...apply, license: () => licenseRefusal }, env())).rejects.toThrow(/needs an enterprise license[\s\S]*policy-distribution entitlement/);
     });
 
     it("fix: caps --timeout at budgets.maxTimeoutSeconds", async () => {

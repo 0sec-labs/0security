@@ -27,7 +27,7 @@ import { classifyToolRisk } from "./destructive-classifier.js";
 import { buildAuthHeaders } from "./prompts.js";
 import { formatTruncated } from "./output-truncation.js";
 import { agentChildEnv, type osecDB } from "../storage/index.js";
-import { sanitizedEnv } from "../shared/sanitized-env.js";
+import { modelPinEnv, sanitizedEnv } from "../shared/sanitized-env.js";
 import { packToolNames, resolvePacks } from "./toolset.js";
 import { listSkillSummaries, getSkillById, matchTriggers, loadSkillRegistry } from "./skills/index.js";
 import type { SkillDefinition } from "./skills/index.js";
@@ -540,7 +540,7 @@ export class ToolExecutor {
     }
     const env = agentChildEnv(extensionRun
       ? extensionRun.env
-      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...this._cliBridge?.env, ...egressEnv }) as Record<string, string>;
+      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...modelPinEnv(this.ctx.modelPin), ...this._cliBridge?.env, ...egressEnv }) as Record<string, string>;
 
     // The command the OPERATOR asked for (the value may have been rewritten by
     // auth-header injection above; the card shows the model's original intent).

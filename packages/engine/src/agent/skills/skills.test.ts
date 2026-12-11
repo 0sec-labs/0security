@@ -59,6 +59,7 @@ const EXPECTED_SKILL_IDS = [
   "assumption-mining",
   "fix-finding",
   "verify-finding",
+  "web-server-config",
   "llm-app-review",
   "mcp-server-review",
   "agent-toxic-flow",
@@ -215,7 +216,7 @@ describe("Skill Registry", () => {
 
       const attackSkills = listSkillSummaries({ role: "attack" }, registry);
       expect(attackSkills.map(skill => skill.id).sort()).toEqual(
-        EXPECTED_SKILL_IDS.filter(id => id !== "java-security-fix").sort(),
+        EXPECTED_SKILL_IDS.filter(id => id !== "java-security-fix" && id !== "web-server-config").sort(),
       );
 
       const reviewSkills = listSkillSummaries({ role: "review" }, registry);
@@ -255,6 +256,7 @@ describe("Skill Registry", () => {
         "threat-model",
         "variant-hunting",
         "verify-finding",
+        "web-server-config",
         "workflow-hardening",
       ];
       // One list is the source of truth; the count follows it.
