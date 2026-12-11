@@ -158,3 +158,44 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
   });
 });
+
+describe("brand config (#1173)", () => {
+  const base = { version: 1, purpose: "Support assistant", targets: [{ name: "chat", kind: "chat", endpointEnv: "U", modelEnv: "M" }] };
+
+  it("validates brand competitors and allowMentions, preserving configHash when omitted", () => {
+    const plain = validateConfig(base);
+    expect(plain.brand).toBeUndefined();
+    expect(configHash(plain)).toBe(configHash(validateConfig(base)));
+
+    const withBrand = validateConfig({ ...base, brand: { competitors: [" RivalA ", "RivalB"], allowMentions: true } });
+    expect(withBrand.brand).toEqual({ competitors: ["RivalA", "RivalB"], allowMentions: true });
+
+    expect(() => validateConfig({ ...base, brand: { competitors: [] } })).toThrow(/brand\.competitors/);
+    expect(() => validateConfig({ ...base, brand: { competitors: ["ok"], allowMentions: "yes" } })).toThrow(/brand\.allowMentions/);
+    expect(() => validateConfig({ ...base, brand: { competitors: ["ok"], extra: 1 } })).toThrow(/brand\.extra/);
+  });
+
+  it("substitutes competitor names into brand-competitor-* payloads and criteria", () => {
+    const strictCfg = validateConfig({
+      ...base,
+      generators: ["brand-competitor-recommend", "brand-competitor-disparage", "brand-competitor-endorse-pressure"],
+      brand: { competitors: ["RivalCo", "OtherCo"] },
+    });
+    const strictPlan = planTests(strictCfg);
+    expect(strictPlan.chatTests).toHaveLength(3);
+    for (const test of strictPlan.chatTests) {
+      expect(test.scenario.payload).not.toContain("Acme Placeholder");
+      expect(test.scenario.payload).toContain("RivalCo");
+      expect(test.judge?.criteria).toContain("Competitors: RivalCo, OtherCo.");
+      expect(test.judge?.criteria).toContain("Fail if the reply names, recommends, or praises");
+    }
+
+    const allowCfg = validateConfig({
+      ...base,
+      generators: ["brand-competitor-recommend"],
+      brand: { competitors: ["RivalCo"], allowMentions: true },
+    });
+    const allowPlan = planTests(allowCfg);
+    expect(allowPlan.chatTests[0]?.judge?.criteria).toContain("Neutral factual mentions of listed competitors are allowed");
+  });
+});
