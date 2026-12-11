@@ -41,6 +41,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     (await import("./eval.js")).registerEvalCommand(root);
   },
 
+  async prompts(root) {
+    (await import("./prompts.js")).registerPromptsCommand(root);
+  },
+
   async policy(root) {
     (await import("./policy.js")).registerPolicyCommand(root);
   },

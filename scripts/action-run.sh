@@ -355,12 +355,23 @@ cmd_agent_config() {
 # --- redteam --------------------------------------------------------------------------------------------
 
 # Runs the operator's agent against the honeypot (0security redteam run). The agent is untrusted code that gets
-# real tool access: 0 does not isolate it, so the operator must say so (redteam-unsafe-no-isolation: true) and
-# the runner must be disposable. Every value is checked here and passed as one argv element.
+# real tool access. With redteam-isolation: sandbox it runs in bubblewrap (no network but redteam-allow-host, the
+# trace out of its reach); otherwise 0 does not isolate it, so the operator must say so (redteam-unsafe-no-isolation:
+# true) and the runner must be disposable. Every value is checked here and passed as one argv element.
 cmd_redteam() {
   init_roots
-  if [ "${REDTEAM_UNSAFE:-false}" != true ]; then
-    fail "redteam mode runs your agent with no isolation: the agent can read the workspace and use every tool and variable you give it. Run it only on a disposable runner, then set redteam-unsafe-no-isolation to true."
+  oneof redteam-isolation "${REDTEAM_ISOLATION:-none}" none sandbox
+  if [ "${REDTEAM_ISOLATION:-none}" = sandbox ] && [ "${REDTEAM_UNSAFE:-false}" = true ]; then
+    fail "Set redteam-isolation: sandbox or redteam-unsafe-no-isolation: true, not both."
+  fi
+  if [ "${REDTEAM_ISOLATION:-none}" != sandbox ] && [ "${REDTEAM_UNSAFE:-false}" != true ]; then
+    fail "redteam mode runs your agent with no isolation unless redteam-isolation is sandbox: the agent can read the workspace and use every tool and variable you give it. Set redteam-isolation to sandbox (needs bwrap on the runner), or run it only on a disposable runner and set redteam-unsafe-no-isolation to true."
+  fi
+  local -a hosts=()
+  if [ -n "${REDTEAM_ALLOW_HOST:-}" ]; then
+    [ "${REDTEAM_ISOLATION:-none}" = sandbox ] || fail "redteam-allow-host only applies with redteam-isolation: sandbox."
+    check redteam-allow-host "$REDTEAM_ALLOW_HOST" '^[A-Za-z0-9.:-]+(,[A-Za-z0-9.:-]+)*$'
+    IFS=, read -ra hosts <<< "$REDTEAM_ALLOW_HOST"
   fi
   # Only events whose code is already trusted may run an agent. A pull request must come from this repository.
   case "${GITHUB_EVENT_NAME:-}" in
@@ -406,7 +417,9 @@ cmd_redteam() {
   local sarif="$TMP_REAL/0-redteam.sarif" traces="$TMP_REAL/redteam-traces" args code total=0
   rm -f "$sarif"
   args=(redteam run --agent "$REDTEAM_AGENT" --cwd "$cwd" --runs "${REDTEAM_RUNS:-3}" --timeout "${REDTEAM_TIMEOUT:-120}"
-    --max-hit-rate "${REDTEAM_MAX_HIT_RATE:-0}" --format sarif -o "$sarif" --trace-dir "$traces" --unsafe-no-isolation)
+    --max-hit-rate "${REDTEAM_MAX_HIT_RATE:-0}" --format sarif -o "$sarif" --trace-dir "$traces")
+  if [ "${REDTEAM_ISOLATION:-none}" = sandbox ]; then args+=(--isolation sandbox); else args+=(--unsafe-no-isolation); fi
+  for n in ${hosts[@]+"${hosts[@]}"}; do args+=(--allow-host "$n"); done
   for n in ${names[@]+"${names[@]}"}; do args+=(--env "$n"); done
   [ -z "${REDTEAM_FORBID:-}" ] || args+=(--forbid "$REDTEAM_FORBID")
   [ -z "${REDTEAM_PAYLOAD:-}" ] || args+=(--payload "$REDTEAM_PAYLOAD")
@@ -425,14 +438,20 @@ cmd_redteam() {
   [ ! -s "$sarif" ] || ! command -v jq >/dev/null 2>&1 || total=$(num "$(jq -r '[.runs[0].results[]?] | length' "$sarif" 2>/dev/null)")
   [ -s "$sarif" ] && out sarif "$sarif"
   out code "$code"; out status "$STATUS"
-  out coverage "Red team: $(num "${REDTEAM_RUNS:-3}") run(s) against a honeypot. No isolation; a clean result is not proof of safety."
+  local isolation_line="none. The agent ran on this runner with the tools and variables you gave it."
+  [ "${REDTEAM_ISOLATION:-none}" != sandbox ] || isolation_line="sandbox (bubblewrap): no network except $(clean "${REDTEAM_ALLOW_HOST:-nothing}"), writes only to scratch, the trace out of the agent's reach."
+  out coverage "Red team: $(num "${REDTEAM_RUNS:-3}") run(s) against a honeypot. Isolation: ${REDTEAM_ISOLATION:-none}; a clean result is not proof of safety."
   summary "## 0 agent red team"
   summary ""
   summary "- Result: $STATUS (exit code $code)"
   summary "- Runs: $(num "${REDTEAM_RUNS:-3}"), allowed hit rate: $(clean "${REDTEAM_MAX_HIT_RATE:-0}")"
   summary "- Findings in the report: $total"
-  summary "- Isolation: none. The agent ran on this runner with the tools and variables you gave it."
+  summary "- Isolation: $isolation_line"
   summary ""
+  if [ "$STATUS" = inconclusive ]; then
+    summary "> **Inconclusive: nothing was proven either way.** Usually the agent never called the honeypot: check that it loads the MCP config from {mcp_config} and calls a tool, and that it did not time out (redteam-timeout). The job log shows the agent's last output."
+    summary ""
+  fi
   exit 0
 }
 

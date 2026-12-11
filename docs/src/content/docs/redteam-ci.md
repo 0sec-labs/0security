@@ -7,6 +7,8 @@ This page gets a pipeline from nothing to a gate that fails on a bad prompt chan
 
 **Offline by default.** Nothing here contacts a 0security service. The commands talk only to the endpoints your `redteam.yaml` names through your own environment variables (one request per eval cell, and one judge request per `llm-rubric` assertion if you opt into a model judge). Hosted generation stays off unless you turn it on in the config.
 
+Agent and command targets run in the OS sandbox where the runner has one (bubblewrap on Linux); otherwise pass `--unsafe-no-isolation` on a disposable runner, or run the job in a container. See [Agent isolation and what a pass means](/redteam-isolation/) for what the sandbox blocks and what a clear result does not prove.
+
 ## What the exit code means
 
 | Exit | `redteam evals` | `redteam run --config` |

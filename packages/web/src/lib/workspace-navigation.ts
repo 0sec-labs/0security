@@ -85,6 +85,8 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/redteam", variant: "full" },
   { path: "/redteam/runs/:id", variant: "full" },
   { path: "/redteam/setup", variant: "form" },
+  { path: "/prompts", variant: "full" },
+  { path: "/prompts/:name", variant: "full" },
   { path: "/settings", variant: "form" },
   { path: "/connections", variant: "list" },
   { path: "/models", variant: "list" },

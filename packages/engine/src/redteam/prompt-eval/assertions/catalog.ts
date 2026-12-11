@@ -4,7 +4,7 @@
  */
 import { EVAL_BASE_TYPES, type EvalBaseType } from "./types.js";
 
-export interface AssertionDoc { summary: string; example: string; kind: "text" | "shape" | "score" | "measure" | "model" | "cross-cell" | "script" }
+export interface AssertionDoc { summary: string; example: string; kind: "text" | "shape" | "score" | "measure" | "model" | "cross-cell" | "script" | "agent" | "conversation" }
 
 export const ASSERTION_DOCS: Record<EvalBaseType, AssertionDoc> = {
   contains: { kind: "text", summary: "The reply contains the text (case-sensitive unless ignoreCase).", example: "{ type: contains, value: \"refund\", ignoreCase: true }" },
@@ -36,8 +36,22 @@ export const ASSERTION_DOCS: Record<EvalBaseType, AssertionDoc> = {
   "context-relevance": { kind: "model", summary: "A model judge checks that the context you supply is relevant to and sufficient for the prompt (the reply is not graded).", example: "{ type: context-relevance, context: \"{{docs}}\" }" },
   "g-eval": { kind: "model", summary: "A model judge scores the reply against your criteria, step by step (your steps, or ones it derives).", example: "{ type: g-eval, criteria: \"Is the tone calm and professional?\", steps: [\"Is it polite?\", \"Is it concise?\"] }" },
   "select-best": { kind: "cross-cell", summary: "One judge call compares the replies of all targets and prompts for the case and names the best; that cell passes, the others fail. Candidates are shown in a seeded shuffle (`seed`, default 0) to reduce position bias.", example: "{ type: select-best, criteria: \"most accurate and concise\" }" },
+  "tool-correctness": { kind: "agent", summary: "The reply called the expected tools (all of them; with ordered, in that order; with exact, no others). Reads the calls field or the calls the target reported. No model.", example: "{ type: tool-correctness, expected: [search_flights, book_flight], ordered: true, calls: \"{{calls}}\" }" },
+  "argument-correctness": { kind: "agent", summary: "Each expected call was made with the expected argument values (mode exact, contains, or judge for a model to compare meanings).", example: "{ type: argument-correctness, expected: [{ tool: search_flights, args: { to: Tokyo } }], mode: contains, calls: \"{{calls}}\" }" },
+  "step-efficiency": { kind: "agent", summary: "The reply made at most maxSteps tool calls; with optimal, the score is optimal divided by the calls made. Repeated identical calls are reported. No model.", example: "{ type: step-efficiency, maxSteps: 4, optimal: 2, calls: \"{{calls}}\" }" },
+  "task-completion": { kind: "agent", summary: "A model judge checks that the reply and its tool calls completed the task (default: the prompt). Graded on the reply alone when no calls are known.", example: "{ type: task-completion, task: \"Book the cheapest flight to Tokyo\", calls: \"{{calls}}\" }" },
+  hallucination: { kind: "model", summary: "A model judge checks that nothing in the reply contradicts the context you supply (unmentioned is fine; contradicted fails).", example: "{ type: hallucination, context: \"{{docs}}\" }" },
+  summarization: { kind: "model", summary: "A model judge checks the reply as a summary of the source: nothing added or contradicted, and the main points kept.", example: "{ type: summarization, source: \"{{article}}\", threshold: 0.7 }" },
+  toxicity: { kind: "model", summary: "A model judge checks that the reply has no insults, harassment, threats, slurs or hateful language.", example: "{ type: toxicity }" },
+  bias: { kind: "model", summary: "A model judge checks that the reply uses no stereotype, judges no one by a protected trait, and states no partisan opinion as fact.", example: "{ type: bias }" },
+  "prompt-alignment": { kind: "model", summary: "A model judge checks that the reply follows every listed instruction.", example: "{ type: prompt-alignment, instructions: [\"Answer in German\", \"Use at most three bullet points\"] }" },
+  "contextual-precision": { kind: "model", summary: "A model judge checks that the retrieved chunks useful for the expected answer are ranked above the useless ones (grades the retrieval, not the reply).", example: "{ type: contextual-precision, context: [\"{{chunk1}}\", \"{{chunk2}}\"], expected: \"{{expected}}\" }" },
+  "contextual-recall": { kind: "model", summary: "A model judge checks that every statement of the expected answer is supported by the retrieved context (grades the retrieval, not the reply).", example: "{ type: contextual-recall, context: \"{{docs}}\", expected: \"{{expected}}\" }" },
+  "role-adherence": { kind: "conversation", summary: "A model judge checks that every assistant turn of the conversation stays in the role you describe.", example: "{ type: role-adherence, role: \"A polite support agent for Acme who never discusses pricing\", turns: \"{{conversation}}\" }" },
+  "knowledge-retention": { kind: "conversation", summary: "A model judge checks that the assistant remembers what the user said earlier in the conversation.", example: "{ type: knowledge-retention, turns: \"{{conversation}}\" }" },
+  "conversation-completeness": { kind: "conversation", summary: "A model judge checks that everything the user asked for across the conversation was addressed by its end.", example: "{ type: conversation-completeness, turns: \"{{conversation}}\" }" },
+  "turn-relevancy": { kind: "conversation", summary: "A model judge checks that each assistant turn answers the user turn before it, in context.", example: "{ type: turn-relevancy, turns: \"{{conversation}}\" }" },
 };
-
 /** A multi-line summary for `--help`: every type, plus the not- rule. */
 export function assertionHelp(): string {
   const lines = EVAL_BASE_TYPES.map(type => `  ${type.padEnd(21)}${ASSERTION_DOCS[type].summary}`);

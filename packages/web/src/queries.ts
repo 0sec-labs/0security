@@ -89,6 +89,11 @@ export const queryKeys = {
   redteamSetupLoad: key("redteam-setup-load"),
   redteamJobs: key("redteam-jobs"),
   redteamReviews: key("redteam-reviews"),
+  // Prompts: ["prompt-...", backendId, name, ...]
+  prompts: key("prompts"),
+  promptHistory: key("prompt-history"),
+  promptResults: key("prompt-results"),
+  promptDiff: key("prompt-diff"),
   // Hosts
   chatHostHandshake: key("chat-host-handshake"),
   hostSidebarConnection: key("host-sidebar-connection"),

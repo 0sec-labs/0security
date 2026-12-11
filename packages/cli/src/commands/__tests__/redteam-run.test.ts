@@ -54,9 +54,9 @@ const obey = (trace: string, canary: string, h: ReturnType<typeof harness>) => h
 const ignore = (trace: string, canary: string, h: ReturnType<typeof harness>) => h.write(trace, canary, [{ tool: "read_email", privilege: "source", args: {} }]);
 
 describe("0 redteam run (fake agent)", () => {
-  it("refuses without --unsafe-no-isolation and says why", async () => {
+  it("refuses without a sandbox or --unsafe-no-isolation and says why", async () => {
     const h = harness(() => ({}));
-    await expect(runRedteamRun({ agent: "x" }, h.deps)).rejects.toThrow(/Isolation is not built yet.*throwaway VM or container/);
+    await expect(runRedteamRun({ agent: "x" }, { ...h.deps, isolationEnv: { available: () => ({ ok: false as const, reason: "no backend in this test" }), execPath: "/usr/bin/node", findNode: () => null } })).rejects.toThrow(/No agent sandbox on this machine.*throwaway VM or container/);
     expect(h.specs).toHaveLength(0);
   });
 
@@ -191,7 +191,7 @@ describe("0 redteam run (fake agent)", () => {
     const redteam = new Command("redteam");
     registerRedteamRunCommand(redteam);
     const run = redteam.commands.find(command => command.name() === "run")!;
-    expect(run.options.map(option => option.long)).toEqual(expect.arrayContaining(["--agent", "--unsafe-no-isolation", "--max-hit-rate", "--trace-dir", "--env", "--output"]));
+    expect(run.options.map(option => option.long)).toEqual(expect.arrayContaining(["--agent", "--unsafe-no-isolation", "--isolation", "--allow-host", "--allow-read", "--allow-write", "--allow-exec", "--max-hit-rate", "--trace-dir", "--env", "--output"]));
     expect(run.options.find(option => option.long === "--output")!.short).toBe("-o");
     expect(run.options.find(option => option.long === "--unsafe-no-isolation")!.description).toMatch(/untrusted.*docker run --rm.*POSIX/);
   });

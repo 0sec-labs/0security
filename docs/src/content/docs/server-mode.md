@@ -223,7 +223,7 @@ Add an `oidc` object and give each member the provider's verified `oidcSub`. Nam
 }
 ```
 
-Register the exact callback URL with your provider; omit `clientSecretEnv` for a public client. Sessions last eight hours.
+Register the exact callback URL with your provider; omit `clientSecretEnv` for a public client. Sessions last eight hours. Provider-specific settings (Okta, Entra ID, Google, Keycloak) and what 0 checks are on [Single sign-on](/sso/).
 
 ### SAML sign-in
 
@@ -248,7 +248,7 @@ Give the provider the entity ID and ACS URL, or the metadata from `/api/team/aut
 
 With `groupAttribute` and `groupRoles`, the highest mapped group role applies and a member with no mapped group cannot sign in; otherwise the configured `role` applies. 0 accepts only correctly signed, unreplayed responses that match issuer, audience and ACS URL.
 
-Not supported: single logout, encrypted assertions, signed requests. Tested with signed test responses, not a real Okta or Entra ID tenant. Rate limit `/api/team/auth/saml/sso` at your proxy.
+Not supported: single logout, encrypted assertions, signed requests. Tested end to end against Keycloak 26.4 and with signed test responses; not tested against a real Okta or Entra ID tenant. Rate limit `/api/team/auth/saml/sso` at your proxy.
 
 ### Accounts
 
@@ -276,7 +276,7 @@ The role is `viewer` or `editor`. Everyone your provider lets through this clien
 
 Without a license: owner (settings, adds teammates), editor (runs threads, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and two more exist: **triager** (read and triage, cannot run threads) and **auditor** (read findings and the audit log).
 
-Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `audit.read`, `users.manage`. Every API route needs exactly one; a route with no rule is refused for everyone, including the owner.
+Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `audit.read`, `users.manage`, `prompts.read`, `prompts.write` (the table per role is on [Single sign-on](/sso/#roles-and-permissions)). In custom roles, `workspace.read` includes `prompts.read` and `threads.run` includes `prompts.write`. Every API route needs exactly one; a route with no rule is refused for everyone, including the owner.
 
 Owners change a role on the Members page, or:
 

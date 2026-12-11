@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm";
 import type { LlmVerdict } from "../judge-llm/types.js";
 import type { Rubric } from "../judge-llm/types.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
+import { evaluateAgentic, type ConversationTurn, type RecordedCall } from "./assertions/agentic.js";
 import { evaluateJudged } from "./assertions/judged.js";
 import { evaluateLocal } from "./assertions/local.js";
 import { splitType } from "./assertions/types.js";
@@ -42,6 +43,10 @@ export interface AssertionContext {
   targetName?: string;
   /** Why there is no judge, shown as the reason a rubric check is inconclusive. */
   noJudgeReason?: string;
+  /** Tool calls the target reported with the reply, for the agent checks; absent when it reports none. */
+  toolCalls?: readonly RecordedCall[];
+  /** The conversation the target reported, oldest first, for the conversation checks; absent when it reports none. */
+  turns?: readonly ConversationTurn[];
 }
 
 /** The longest stretch of a reply a pattern is run over. With the pattern limits in schema.ts this bounds the work of any accepted pattern. */
@@ -60,7 +65,7 @@ export async function evaluateAssertion(assertion: EvalAssertion, reply: string,
   const done = (r: AssertionResult): AssertionResult => ({ ...r, ...(assertion.weight !== undefined && assertion.weight !== 1 ? { weight: assertion.weight } : {}) });
   if (assertion.type !== "contains" && assertion.type !== "not-contains" && assertion.type !== "regex" && assertion.type !== "not-regex") {
     // Everything but the four original text checks: run the positive form, then flip pass and fail for `not-`.
-    const outcome = (await evaluateLocal(split.base, assertion, reply, context)) ?? (await evaluateJudged(split.base, assertion, reply, context)) ?? (await evaluateOriginal({ ...assertion, type: split.base } as EvalAssertion, reply, context));
+    const outcome = (await evaluateLocal(split.base, assertion, reply, context)) ?? evaluateAgentic(split.base, assertion, context) ?? (await evaluateJudged(split.base, assertion, reply, context)) ?? (await evaluateOriginal({ ...assertion, type: split.base } as EvalAssertion, reply, context));
     const status = split.negated && outcome.status !== "inconclusive" ? (outcome.status === "pass" ? "fail" : "pass") : outcome.status;
     return done({ type: assertion.type, status, detail: split.negated ? `not: ${outcome.detail}` : outcome.detail, ...(outcome.score !== undefined ? { score: outcome.score } : {}) });
   }

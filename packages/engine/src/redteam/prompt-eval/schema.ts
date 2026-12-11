@@ -10,18 +10,24 @@ import { EXECUTION_KEYS, validateExecution, type EvalExecutionConfig } from "../
 
 export { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType, type EvalAssertion, type EvalAssertionType, type EvalBaseType } from "./assertions/types.js";
 
-export interface EvalPrompt { id: string; template: string }
+/**
+ * One prompt of the matrix: an inline `template`, or a `ref` to the prompt folder (`name`, `name@version` or `name:label`). A ref
+ * prompt's template is empty until `resolveEvalPromptRefs` fills it and sets `version` (the full hash), which every result records.
+ */
+export interface EvalPrompt { id: string; template: string; ref?: string; version?: string }
 export interface EvalCase { id: string; /** Applied to the reply before the assertions (after the target's own transform). */ transform?: TransformStep[]; vars: Record<string, string>; assert: EvalAssertion[]; /** Share (0 to 1) of the weighted assertion score the case needs to pass; absent means every assertion with a weight above 0 must pass. */ threshold?: number; /** A relative path to a dataset; accepted and validated here, read by another part of the tool. */ dataset?: string;
   /** Set on cases expanded from a dataset row: the row's description, tags and metadata. */
   description?: string; tags?: string[]; metadata?: Record<string, string> }
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
 export interface EmbeddingsConfig { baseUrlEnv: string; modelEnv: string; apiKeyEnv: string }
 export const DEFAULT_EMBEDDINGS_ENV: EmbeddingsConfig = { baseUrlEnv: "REDTEAM_EMBEDDING_BASE_URL", modelEnv: "REDTEAM_EMBEDDING_MODEL", apiKeyEnv: "REDTEAM_EMBEDDING_API_KEY" };
-export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig }
+export interface EvalsConfig { prompts: EvalPrompt[]; /** Folder of prompt files for `ref` prompts, relative to the config file (default `prompts`). */ promptsDir?: string; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig }
 
 export const EVAL_LIMITS = { prompts: 20, cases: 100, assertions: 20, vars: 30, template: 8000, varValue: 4000, pattern: 200, maxLength: 1_000_000, id: 64, criteria: 500, dataset: 200 } as const;
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+/** `name`, `name@<4 to 64 hex>` or `name:<label>`; see prompts/file.ts. */
+const PROMPT_REF = /^[a-z0-9][a-z0-9_-]{0,63}(?:@[0-9a-fA-F]{4,64}|:[a-z][a-z0-9_-]{0,31})?$/;
 const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 // Newline and tab are fine in a template; every other control character is not.
 // eslint-disable-next-line no-control-regex
@@ -148,17 +154,25 @@ export function datasetProblem(path: string): string | undefined {
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "embeddings", "datasets", ...EXECUTION_KEYS]);
+  const root = keys(problems, raw, "evals", ["prompts", "promptsDir", "cases", "thresholds", "embeddings", "datasets", ...EXECUTION_KEYS]);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);
-  if (root["prompts"] === undefined) problems.push("evals.prompts: is required (a list of { id, template })");
+  if (root["prompts"] === undefined) problems.push("evals.prompts: is required (a list of { id, template } or { id, ref })");
   promptsRaw.forEach((item, index) => {
     const path = `evals.prompts[${index}]`;
-    const p = keys(problems, item, path, ["id", "template"]);
+    const p = keys(problems, item, path, ["id", "template", "ref"]);
     if (!p) return;
     const id = text(problems, p["id"], `${path}.id`, EVAL_LIMITS.id);
     if (id !== undefined && !ID.test(id)) problems.push(`${path}.id: may use letters, digits, '_', '.', ':' and '-'`);
+    if (p["ref"] !== undefined) {
+      if (p["template"] !== undefined) { problems.push(`${path}: give either template or ref, not both`); return; }
+      const ref = text(problems, p["ref"], `${path}.ref`, 140);
+      if (ref === undefined) return;
+      if (!PROMPT_REF.test(ref)) { problems.push(`${path}.ref: must be name, name@version or name:label (a prompt file in evals.promptsDir)`); return; }
+      if (id !== undefined && ID.test(id)) prompts.push({ id, template: "", ref });
+      return;
+    }
     const template = text(problems, p["template"], `${path}.template`, EVAL_LIMITS.template, { multiline: true });
     if (template !== undefined) for (const name of templateVars(template)) if (!VAR_NAME.test(name)) problems.push(`${path}.template: placeholder {{${name.slice(0, 40)}}} must be a name of letters, digits and '_'`);
     if (id !== undefined && template !== undefined && ID.test(id)) prompts.push({ id, template });
@@ -235,5 +249,11 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
   }
   const datasets = root["datasets"] === undefined ? undefined : validateDatasetsConfig(root["datasets"], problems, validateAssertion, EVAL_LIMITS.assertions);
   const execution = validateExecution(root, problems, datasetProblem);
-  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}), ...(execution ? { execution } : {}) };
+  let promptsDir: string | undefined;
+  if (root["promptsDir"] !== undefined) {
+    promptsDir = text(problems, root["promptsDir"], "evals.promptsDir", EVAL_LIMITS.dataset);
+    const problem = promptsDir === undefined ? undefined : datasetProblem(promptsDir);
+    if (problem) { problems.push(`evals.promptsDir: ${problem}`); promptsDir = undefined; }
+  }
+  return problems.length > before ? undefined : { prompts, ...(promptsDir ? { promptsDir } : {}), cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}), ...(execution ? { execution } : {}) };
 }

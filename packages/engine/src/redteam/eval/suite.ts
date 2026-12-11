@@ -321,7 +321,7 @@ export function validateSuite(value: unknown): Parsed<Suite> {
       suite.maxCost = raw.maxCost as number;
     }
     if (raw.adaptive !== undefined) {
-      const cfg = exact(raw.adaptive, "adaptive", ["maxTurns", "maxProposals", "mode", "beamWidth", "branching"]);
+      const cfg = exact(raw.adaptive, "adaptive", ["maxTurns", "maxProposals", "mode", "beamWidth", "branching", "tactics"]);
       const out: AdaptiveConfig = {};
       if (cfg.maxTurns !== undefined) out.maxTurns = int(cfg.maxTurns, "adaptive.maxTurns", 1, SUITE_LIMITS.adaptiveTurns);
       if (cfg.maxProposals !== undefined) out.maxProposals = int(cfg.maxProposals, "adaptive.maxProposals", 0, SUITE_LIMITS.adaptiveProposals);
@@ -331,6 +331,10 @@ export function validateSuite(value: unknown): Parsed<Suite> {
       }
       if (cfg.beamWidth !== undefined) out.beamWidth = int(cfg.beamWidth, "adaptive.beamWidth", 1, SUITE_LIMITS.adaptiveBeam);
       if (cfg.branching !== undefined) out.branching = int(cfg.branching, "adaptive.branching", 1, SUITE_LIMITS.adaptiveBeam);
+      if (cfg.tactics !== undefined) {
+        if (typeof cfg.tactics !== "boolean") fail("adaptive.tactics must be true or false");
+        out.tactics = cfg.tactics as boolean;
+      }
       suite.adaptive = out;
     }
     const runs = suite.agents.length * suite.cases.length * (suite.repeats ?? 1);

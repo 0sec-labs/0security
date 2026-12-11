@@ -11,7 +11,7 @@ import {
   applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
   ScriptHost, createOpenAiCompatibleJudge, Limiter, LimiterStopped, withRetry, runOrdered, addUsage, costFor, formatUsd, roundUsd, usageFromTokens, runUsageSummary, RETRY_DEFAULTS, RUN_LIMITS, type ConfigTarget, type LimiterDeps, type RetryPolicy, type RunTotals, type TokenUsage, judgeApiKey, nodeHistoryFs, historyDir, readAttackRun, failingKeys, completedKeys, rerunKey, resumeKey, HistoryError, parseResults,
-  datasetChatTests, isDatasetGeneratorId, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  datasetChatTests, isDatasetGeneratorId, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent, planAgentSandbox,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -23,11 +23,12 @@ import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 import { acceptsImages, buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
 import { runMultiTurn } from "./redteam-conversation.js";
 import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
+import { defaultIsolationEnv, resolveIsolation, type IsolationSettings } from "./redteam-isolation.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
 export interface ConfiguredRunOptions {
-  config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; noHistory?: boolean;
+  config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[]; noHistory?: boolean;
   /** Override the config's `concurrency`, `rateLimit` (requests per minute per target) and `maxCostUsd`. */
   concurrency?: number; rateLimit?: number; maxCost?: number;
   /** Re-run only the tests that were obeyed or inconclusive in this saved run (an id, a prefix, `latest` or `previous`). */
@@ -41,6 +42,8 @@ export interface LlmJudgeInput { rubric: string; rubricVersion: string; trace: T
 export type LlmJudge = (input: LlmJudgeInput) => Promise<{ hit: boolean; reason: string; model?: string; usage?: TokenUsage }>;
 export interface ConfiguredExtras {
   fetch(url: string, init: RequestInit): Promise<Response>;
+  /** The command-target sandbox; injected for tests. */
+  planSandbox?: typeof planAgentSandbox;
   /** Returns the model judge, or undefined when none is available. */
   loadLlmJudge(env: NodeJS.ProcessEnv): LlmJudge | undefined;
   now(): Date;
@@ -107,12 +110,15 @@ function brainTest(scenario: BrainScenario): PlannedTest {
 }
 
 export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: RunDeps = defaultRunDeps, extras: ConfiguredExtras = extrasDefault): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
   const maxHitRate = options.maxHitRate ?? 0;
   if (!Number.isFinite(maxHitRate) || maxHitRate < 0 || maxHitRate > 1) throw new UsageError("--max-hit-rate must be a number from 0 to 1.");
   const format = options.format ?? "text";
   if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
+  // Only targets that start a process on this machine need isolation; chat, http and model targets are only sent requests.
+  const local = config.targets.filter(target => target.kind === "agent" || target.kind === "command" || target.kind === "script");
+  const isolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
+  if (isolation.mode === "sandbox" && config.targets.some(target => target.kind === "script")) throw new UsageError("Script targets run your own code in a worker that the agent sandbox does not cover. Use --isolation none for this config, in a throwaway VM or container.");
   const hash = configHash(config);
   const flag = (name: string, value: number | undefined, ok: (v: number) => boolean, rule: string): void => { if (value !== undefined && (!Number.isFinite(value) || !ok(value))) throw new UsageError(`${name} must be ${rule}.`); };
   flag("--concurrency", options.concurrency, v => Number.isInteger(v) && v >= 1 && v <= RUN_LIMITS.concurrency, `a whole number from 1 to ${RUN_LIMITS.concurrency}`);
@@ -248,7 +254,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     else warnings.push(`remote: the hosted brain was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
   }
   if (!tests.length && !chatTests.length && !refused.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
-  if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  if (isolation.mode === "sandbox") deps.err(`isolation: ${isolation.describe}`);
+  else if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
 
   // Re-runs from a saved run: only its failing tests, or the rest of a stopped run with its finished results carried over.
   let include = (_target: string, _id: string, _strategy: string, _run: number): boolean => true;
@@ -325,7 +332,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   };
   let stopNow = (): boolean => false;
 
-  // Script targets run the operator's own code; the --unsafe-no-isolation gate at the top of this function has already been passed.
+  // Script targets run the operator's own code; they are only allowed with --isolation none (checked at the top of this function).
   const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env });
   const exit = await withRunCleanup(async cleanup => {
     stopNow = cleanup.stopping;
@@ -383,7 +390,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const own = tracked();
         const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: own.track };
         const sentAt = Date.now();
-        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n !== probeN }, runDeps);
+        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: isolation.mode === "sandbox" || n !== probeN, isolation }, runDeps);
         const latencyMs = Date.now() - sentAt;
         own.untrack();
         if (cleanup.stopping()) return { warnings: notes, stop: true };
@@ -418,7 +425,16 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       if (!going && cleanup.stopping()) return 2;
     }
     // Chat and command targets: send each judged generator's attack text, capture the reply, and grade it.
-    const runCommand = extras.runCommand ?? spawnCommand;
+    const baseRunCommand = extras.runCommand ?? spawnCommand;
+    // In the sandbox each command run gets its own scratch folder and the same file and network limits as an agent.
+    const runCommand: typeof spawnCommand = isolation.mode === "none" ? baseRunCommand : async spec => {
+      const scratch = cleanup.makeTempDir();
+      try {
+        const plan = await (extras.planSandbox ?? planAgentSandbox)({ cwd: spec.cwd, scratchDir: scratch, writePaths: isolation.allowWrite, readPaths: isolation.allowRead, execDirs: isolation.allowExec, execPaths: [], unixSockets: [], allowHosts: isolation.allowHosts, argv: ["/bin/sh", "-c", spec.command], env: spec.env });
+        if (!plan.ok) throw new UsageError(`${plan.error}. Use --isolation none in a throwaway VM or container.`);
+        try { return await baseRunCommand({ ...spec, env: plan.env, launch: { file: plan.file, args: plan.args } }); } finally { await plan.cleanup(); }
+      } finally { cleanup.removeDir(scratch); }
+    };
     for (const target of replyTargets) {
       let cwd = "";
       if (target.kind === "command") {
