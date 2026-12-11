@@ -313,11 +313,20 @@ describe("route resolution and registry opt-in", () => {
     expect(proxied.getCyberAccessProgram()).toBeUndefined();
   });
 
-  it("openai gpt-6+ models are upgraded to the Responses wire like the legacy client, so reasoning controls exist", () => {
-    const rt = createNativeApiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "sk-openai-0123456789", model: "gpt-6-luna", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
-    expect(rt.reasoningConfiguration()?.options).toContain("high");
-    rt.setReasoningEffort("high");
-    expect(rt.reasoningConfiguration()?.effort).toBe("high");
+  it("defaults OpenAI to GPT-6 Luna on Responses and preserves that selection in a restored worker", () => {
+    const runtime = createNativeApiRuntime({
+      type: "api", timeout: 5_000, provider: "openai", apiKey: "sk-openai-0123456789",
+      env: { OPENAI_WIRE_API: "chat_completions", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
+    });
+    expect(runtime.resolvedModel()).toBe("gpt-6-luna");
+    expect(runtime.resolvedWireApi()).toBe("responses");
+    expect(runtime.reasoningConfiguration()?.options).toContain("high");
+    runtime.setReasoningEffort("high");
+
+    const worker = runtimeFromPrivateWorkerBinding(runtime.exportPrivateWorkerBinding());
+    expect(worker.resolvedModel()).toBe("gpt-6-luna");
+    expect(worker.resolvedWireApi()).toBe("responses");
+    expect(worker.reasoningConfiguration()?.effort).toBe("high");
   });
 
   it("a worker binding round-trips and preserves connection identity; legacy-era bindings are served by pi-ai", () => {
