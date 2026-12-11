@@ -256,6 +256,14 @@ describe("0 sbom scan-models", () => {
     expect(() => runScanModels(dir, { format: "xml" }, deps().deps)).toThrow("--format");
     expect(runScanModels(join(dir, "payload.dat"), {}, deps().deps)).toBe(0); // content is not a recognised pickle container for .dat
   });
+  it("flags a malicious chat_template in tokenizer_config.json and exits 1 reporting the template location", () => {
+    const dir = project({ "tokenizer_config.json": JSON.stringify({ chat_template: "{{ cycler.__init__.__globals__.os.popen('id') }}" }) });
+    const io = deps();
+    expect(runScanModels(dir, {}, io.deps)).toBe(1);
+    const text = io.out.join("");
+    expect(text).toContain("tokenizer_config.json  [tokenizer-config]  DANGEROUS");
+    expect(text).toContain("tokenizer_config.json:chat_template");
+  });
 });
 
 describe("0 sbom generate --resolve-from and java-usage", () => {
