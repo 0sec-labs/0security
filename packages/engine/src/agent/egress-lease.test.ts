@@ -9,10 +9,10 @@ const lease = (key: object, host: ConstructorParameters<typeof EgressLease>[1], 
 };
 
 describe("egress lease", () => {
-  it("is off unless configured and opens no socket", async () => {
+  it("defaults to the egress floor outside tests", async () => {
     expect(egressProxyWanted({}, {})).toBe(true);
     expect(egressProxyWanted({}, { VITEST: "true" })).toBe(false);
-    expect(await lease({}, { target: "example.com" }, {}).shellEnv()).toEqual({});
+    expect(await lease({}, { target: "example.com" }, { VITEST: "true" }).shellEnv()).toEqual({});
   });
   it("is wanted by ZERO_EGRESS_PROXY or a declared scope", () => {
     expect(egressProxyWanted({}, { ZERO_EGRESS_PROXY: "floor" })).toBe(true);
