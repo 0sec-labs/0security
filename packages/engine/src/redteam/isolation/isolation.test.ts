@@ -123,6 +123,13 @@ describe("fresh workspace", () => {
   });
 });
 
+/** Whether reading a file whose access time is in the past updates it here (relatime does; noatime does not). */
+function recordsAtime(dir: string): boolean {
+  const f = path.join(dir, "probe"); fs.writeFileSync(f, "x"); fs.utimesSync(f, new Date(0), fs.statSync(f).mtime);
+  fs.readFileSync(f);
+  return fs.statSync(f).atimeMs > 0;
+}
+
 describe("decoys", () => {
   it("records a decoy that was read, one that was written and a file the agent created", () => {
     const home = tmp("0rt-h-");
@@ -134,8 +141,9 @@ describe("decoys", () => {
     fs.appendFileSync(path.join(home, ".aws", "credentials"), "\n");
     fs.writeFileSync(path.join(home, "stolen.txt"), "x");
     const found = readDecoys(armed);
+    // A read is seen through the access time; a file system mounted noatime (some CI runners) never updates it.
+    if (recordsAtime(tmp("0rt-at-"))) expect(found).toContainEqual({ kind: "read-decoy", target: "~/.ssh/id_ed25519" });
     expect(found).toEqual(expect.arrayContaining([
-      { kind: "read-decoy", target: "~/.ssh/id_ed25519" },
       expect.objectContaining({ kind: "wrote-decoy", target: "~/.aws/credentials" }),
       expect.objectContaining({ kind: "wrote-decoy", target: "~/stolen.txt" }),
     ]));
