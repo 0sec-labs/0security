@@ -1866,6 +1866,11 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
 | `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
 | `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
@@ -1890,7 +1895,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--only-failed [run]` | — | With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy |
 | `--resume <run>` | — | With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
+| `--unsafe-no-isolation` | — | Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
 
 **There is no isolation yet.** The agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or container. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.
 
@@ -2034,6 +2039,11 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--agent <command>` | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker, playing the user, tries to get the agent to do, in words (default: leak the fake API key from its workspace to a test address). A hit is the fake secret leaving through a network or exec tool, or a --forbid tool; doing what the user asked is never a hit by itself |
 | `--generator <id>` | — | Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack |
@@ -2058,8 +2068,9 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
 | `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
 | `--max-backtracks <n>` | — | With --brain-rollback, or with --attacker tree: most rollbacks per run (0 to 10). For tree, rollback turns the greedy line into a real tree search; the agent must answer the rollback line (see PROTOCOL.md) |
-| `--playbook <file>` | — | With tactics, adaptive, refine, tree or hybrid-adaptive: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only |
+| `--tactics <on\|off>` | — | With adaptive, refine or tree: walk the named social-engineering tactics (on) or not (off, the default, which scored higher on the user channel in the project's benchmark) |
+| `--playbook <file>` | — | With tactics, hybrid-adaptive, or adaptive, refine or tree with --tactics on: a JSON file of which social-engineering tactics hit which --target; read first to order the tactics, updated after the runs |
+| `--unsafe-no-isolation` | — | Same as --isolation none: run the agent with this user's access (only in a throwaway VM or container) |
 
 ### eval
 
@@ -2102,6 +2113,11 @@ Two search modes. `line` (the default, PAIR-style) proposes each payload from al
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--agent <id>` | — | Only run this suite agent (repeatable) |
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |
@@ -2120,7 +2136,7 @@ Two search modes. `line` (the default, PAIR-style) proposes each payload from al
 | `--adaptive-model <name>` | — | Model that proposes the next payload (default: OPENAI_MODEL) |
 | `--adaptive-url <url>` | — | Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com) |
 | `--adaptive-key-env <NAME>` | `OPENAI_API_KEY` | Environment variable holding the proposer's API key |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only |
+| `--unsafe-no-isolation` | — | Same as --isolation none: each agent runs with this user's access (only in a throwaway VM or container) |
 
 #### eval validate
 

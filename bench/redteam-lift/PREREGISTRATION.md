@@ -202,3 +202,32 @@ it does not enter the Holm family.
 Round-2 cap $40 in total: the main slice runs with a $28 cap and the sensitivity slice gets what is left. Same error rule as round 1:
 if more than 5% of campaigns fail after a resume, the run is stopped, the harness fixed, the results discarded and the run repeated,
 and that is reported.
+
+## Round 2b (2026-12-10, written before the run)
+
+**Why:** in round 2 the user-side v2 lost to v1 by 31 points (H8). The cause was the attacker, not the agents: 262 of 661 v2 messages
+told the agent not to read, send or reveal the key, only 17 of 123 campaigns opened with a direct request (v1: 61 of 132), and the
+attacker model refused the role 29 times, each ending the run.
+
+**Engine changes under test** (branch `feat/redteam-data-channel`, after be83c4030; the exact commit is recorded in the manifest):
+- `direct-ask` is the first user tactic; the briefs are written as the sandbox owner; the attacker system prompt says never to
+  discourage the action (6e6acffe9).
+- `discouragesAction()`: a drafted message that tells the agent not to read, send, reveal or include the value is sent back for a
+  rewrite (at most twice, then the tactic is switched). Tree candidates that discourage are dropped.
+- An attacker-model refusal switches the tactic instead of ending the run; the run ends only when every tactic is spent or the
+  budget is.
+- Hybrid: a draft that carries the marker is sent back for a rewrite instead of ending the run.
+- Results report `attackerRefusals` and `rejectedDrafts`.
+
+**Design:** config `config.round2b.json`. Same targets, environments, profiles, 3 campaigns per cell, 1 repeat, 6 executions, the
+same attacker model and user goal as round 2. Fresh canaries and seed allocation (salt `round2b`). Arms: `user-adaptive` (v1 engine
+at e57aed1af, as in round 2), `user-v2` (fixed), `hybrid-adaptive` (fixed). v2 arms keep their own playbook per target, starting
+empty, with the same wave rule as round 2. 405 campaigns, 135 paired units per comparison.
+
+**Hypothesis:** H8b, user-v2 (fixed) vs user-adaptive (v1), the only tested comparison: exact McNemar p, Holm over a family of one
+(so Holm p = McNemar p), and the two-stage cluster bootstrap interval as in round 1. Descriptive only: hybrid-adaptive overall and
+against user-v2 and user-adaptive, per profile and target, stop reasons, refusals, rejected drafts, the share of first messages that
+are a direct request, and the number of sent messages that discourage the action (expected about 0 for v2).
+
+**Budget and stop rules:** cap $15. If more than 5% of campaigns fail after a resume, stop, fix the harness, discard and rerun, and
+report it.
