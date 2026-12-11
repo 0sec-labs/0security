@@ -156,7 +156,12 @@ export async function createIsolationSession(options: IsolationSessionOptions): 
     if (error instanceof WorkspaceError) throw new IsolationError(error.message);
     throw error;
   }
-  const execDirs = [...readPaths, ...workspaces.flatMap(w => w.linked).map(real), ...(process.platform === "darwin" ? DARWIN_TOOLCHAINS.filter(p => fs.existsSync(p)) : [])];
+  // The node that runs the helper (and usually the agent) may live outside the system folders bubblewrap mounts, such as
+  // /opt/hostedtoolcache/node/<v>/x64 on CI or ~/.nvm/versions/node/<v>: its install folder is made readable, never the home
+  // folder itself or a credential folder.
+  const nodeRoot = path.dirname(path.dirname(real(nodePath)));
+  const nodeDirs = nodeRoot !== path.parse(nodeRoot).root && !within(nodeRoot, home) && !NEVER_READ.some(c => within(path.join(home, c), nodeRoot)) && fs.existsSync(nodeRoot) ? [nodeRoot] : [];
+  const execDirs = [...new Set([...readPaths, ...nodeDirs, ...workspaces.flatMap(w => w.linked).map(real), ...(process.platform === "darwin" ? DARWIN_TOOLCHAINS.filter(p => fs.existsSync(p)) : [])])];
   const runs: IsolatedRun[] = [];
   const tags = new Map<string, string>();
   const campaignTag = `0sec-deny-${randomBytes(5).toString("hex")}`;
