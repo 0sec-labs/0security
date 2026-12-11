@@ -1334,9 +1334,10 @@ describe("bounded committed-source scan", () => {
       expect(f.out).toHaveLength(2);
       const resumed = JSON.parse(String(f.out[1]));
       expect(resumed).toMatchObject({
-        status: original.status, threadId: original.threadId, sourceReview: original.sourceReview, fileCoverage: original.fileCoverage,
+        status: original.status, threadId: original.threadId, sourceReview: original.sourceReview,
         costUsd: 0, tokens: 0, spentUsd: original.costUsd, usage: { threads: { total: 0, unmeasured: 0 } },
       });
+      expect(resumed.fileCoverage).toEqual(original.fileCoverage);
       expect(resumed.passes).toBeUndefined();
       expect(process.exitCode ?? 0).toBe(unattested ? 3 : 0);
       expect(f.requests).toHaveLength(requestsBeforeResume);
