@@ -2,23 +2,26 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { detectSandbox, planSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
-import { windowsSandboxArgs, WINDOWS_MAX_COMMAND_LINE, WINDOWS_QUOTER_SCRIPT } from "../../../sandbox/windows.js";
+import { appContainerGrants, windowsSandboxArgs, WINDOWS_MAX_COMMAND_LINE, WINDOWS_QUOTER_SCRIPT } from "../../../sandbox/windows.js";
 import { describeSandbox, type ResolvedSandbox } from "../../../sandbox/policy.js";
 
+/** A policy over fresh, small folders: the AppContainer launcher grants its SID on them, so never point it at the whole temp folder. */
 function makePolicy(overrides: Partial<ResolvedSandbox> = {}): ResolvedSandbox {
+  const extensionDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "0-win-ext-")));
+  const scratchDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "0-win-scratch-")));
   return {
-    extensionDir: os.tmpdir(),
-    scratchDir: os.tmpdir(),
+    extensionDir,
+    scratchDir,
     workspace: null,
     readPaths: [],
     writePaths: [],
-    homeVisible: false,
     network: false,
+    allowHosts: null,
     process: false,
     programs: [],
-    interpreters: [],
+    execAllow: [process.execPath],
     limits: {},
     ...overrides,
   };
@@ -99,7 +102,7 @@ describe("windows sandbox backend", () => {
     expect(rejected.reason).toMatch(/Windows/);
   });
 
-  it("refuses ZERO_SANDBOX=require unconditionally on Windows and surfaces escape hatches for gateway-only egress", () => {
+  it("allows ZERO_SANDBOX=require on Windows now that files and network are enforced, and refuses a host allowlist", () => {
     const winStatus = detectSandbox({
       platform: "win32",
       pathEnv: "",
@@ -111,8 +114,8 @@ describe("windows sandbox backend", () => {
       { argv: [process.execPath, "index.js"], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: true, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
       { env: { ZERO_SANDBOX: "require" }, status: winStatus },
     );
-    expect(reqNetTrue.kind).toBe("refused");
-    if (reqNetTrue.kind === "refused") expect(reqNetTrue.error).toContain("ZERO_SANDBOX=require");
+    expect(reqNetTrue.kind).toBe("sandboxed");
+    if (reqNetTrue.kind === "sandboxed") { expect(reqNetTrue.status).toContain("AppContainer"); reqNetTrue.cleanup(); }
 
     const gatewayDefault = planSandbox(
       { argv: [process.execPath, "index.js"], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: true, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
@@ -120,7 +123,7 @@ describe("windows sandbox backend", () => {
     );
     expect(gatewayDefault.kind).toBe("refused");
     if (gatewayDefault.kind === "refused") {
-      expect(gatewayDefault.error).toContain("Windows Job Object");
+      expect(gatewayDefault.error).toContain("Windows AppContainer only supports network on or off");
       expect(gatewayDefault.error).toContain("ZERO_EGRESS_ALLOW");
       expect(gatewayDefault.error).toContain("ZERO_EGRESS_DEFAULT=off");
       expect(gatewayDefault.error).not.toContain("()");
@@ -132,8 +135,8 @@ describe("windows sandbox backend", () => {
     );
     expect(autoNetFalse.kind).toBe("sandboxed");
     if (autoNetFalse.kind === "sandboxed") {
-      expect(autoNetFalse.status).toContain("no network or fs ACLs");
-      expect(autoNetFalse.status).toContain("WARNING: network:false is NOT enforced");
+      expect(autoNetFalse.status).toContain("AppContainer + Job Object, network off");
+      expect(autoNetFalse.status).not.toContain("WARNING");
     }
   });
 
@@ -193,9 +196,36 @@ describe("windows sandbox backend", () => {
     if (plan.kind === "refused") expect(plan.error).toContain("30000");
   });
 
-  it("warns that network:false is not enforced in auto mode on Windows, and stays quiet when network is declared on", () => {
-    expect(describeSandbox("windows", makePolicy({ network: false }))).toContain("WARNING: network:false is NOT enforced");
-    expect(describeSandbox("windows", makePolicy({ network: true }))).not.toContain("WARNING");
+  it("describes the enforced network state instead of warning", () => {
+    expect(describeSandbox("windows", makePolicy({ network: false }))).toContain("network off");
+    expect(describeSandbox("windows", makePolicy({ network: true }))).toContain("network ON (no loopback)");
+  });
+
+  it("grants the AppContainer only the extension folder, declared paths, scratch and program folders", () => {
+    const policy = makePolicy({
+      extensionDir: "C:\\ext", scratchDir: "C:\\tmp\\scratch", readPaths: ["C:\\ext\\data"], writePaths: ["C:\\ext\\out"], home: "C:\\Users\\op",
+      execAllow: ["C:\\tools\\node\\node.exe", "C:\\Windows\\System32\\cmd.exe", "C:\\Users\\op\\node.exe", "D:\\node.exe", "/usr/bin/env"],
+    });
+    expect(appContainerGrants(policy, "C:\\Windows")).toEqual([
+      { path: "C:\\ext", access: "read", required: true },
+      { path: "C:\\ext\\data", access: "read", required: true },
+      { path: "C:\\tmp\\scratch", access: "write", required: true },
+      { path: "C:\\ext\\out", access: "write", required: true },
+      { path: "C:\\tools\\node", access: "read", required: false },
+      // The home folder and a drive root are never granted whole: only the program file.
+      { path: "C:\\Users\\op\\node.exe", access: "read", required: false },
+      { path: "D:\\node.exe", access: "read", required: false },
+    ]);
+  });
+
+  it("passes the grants as base64 JSON in $args[3] and turns the network capability on only when declared", () => {
+    const off = windowsSandboxArgs(makePolicy({ network: false }), ["node", "index.js"]);
+    const on = windowsSandboxArgs(makePolicy({ network: true }), ["node", "index.js"]);
+    expect(off[5]).toContain("$network = $false");
+    expect(on[5]).toContain("$network = $true");
+    expect(off[5]).toContain("CreateAppContainerProfile");
+    expect(off[5]).toContain("DeleteAppContainerProfile");
+    expect(JSON.parse(Buffer.from(off[9] ?? "", "base64").toString("utf8"))[0]).toMatchObject({ access: "read", required: true });
   });
 
   it("end-to-end: adversarial argv survives base64 round-trip and quoting", () => {
@@ -233,17 +263,19 @@ describe("windows sandbox backend", () => {
     const cwdB64 = args[8] ?? "";
     expect(Buffer.from(cwdB64, "base64").toString("utf8")).toBe(cwd);
     expect(script).toContain("$cwd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[2]))");
-    expect(script).toContain("$cwd, [ref]$si, [ref]$pi)");
+    expect(script).toContain("StartInContainer($sbCmd, $cwd, $sid, $network, [ref]$si, [ref]$pi)");
   });
 
   it.skipIf(process.platform !== "win32")("actually parses and runs a process suspended-then-assigned on Windows", () => {
-    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.exit(42)"]);
+    const policy = makePolicy();
+    const cmd = sandboxedCommand("windows", policy, [process.execPath, "-e", "process.exit(42)"], policy.extensionDir);
     const { res, detail } = runLive(cmd);
     expect(res.status, detail).toBe(42);
   }, LIVE_TIMEOUT_MS + 30_000);
 
   it.skipIf(process.platform !== "win32")("stdio pipe: child inherits stdin/stdout/stderr from the PowerShell host", () => {
-    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(require('node:fs').readFileSync(0, 'utf8'))"]);
+    const policy = makePolicy();
+    const cmd = sandboxedCommand("windows", policy, [process.execPath, "-e", "process.stdout.write(require('node:fs').readFileSync(0, 'utf8'))"], policy.extensionDir);
     const { res, detail } = runLive(cmd, "stdio-piped");
     expect(res.status, detail).toBe(0);
     expect(res.stdout).toBe("stdio-piped");
@@ -252,7 +284,7 @@ describe("windows sandbox backend", () => {
   it.skipIf(process.platform !== "win32")("cwd: child starts in the declared working directory", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "0-win-cwd-"));
     try {
-      const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(process.cwd())"], cwd);
+      const cmd = sandboxedCommand("windows", makePolicy({ extensionDir: fs.realpathSync(cwd) }), [process.execPath, "-e", "process.stdout.write(process.cwd())"], cwd);
       const { res, detail } = runLive(cmd);
       expect(res.status, detail).toBe(0);
       expect(res.stdout).toBe(cwd);
@@ -276,9 +308,103 @@ describe("windows sandbox backend", () => {
       '$(Get-ChildItem)',
       'x'.repeat(5000),
     ];
-    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...adversarial]);
+    const policy = makePolicy();
+    const cmd = sandboxedCommand("windows", policy, [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...adversarial], policy.extensionDir);
     const { res, detail } = runLive(cmd);
     expect(res.status, detail).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual(adversarial);
   }, LIVE_TIMEOUT_MS + 30_000);
+});
+
+/**
+ * Issue #962: the real launcher on a Windows runner, through planSandbox, with node's own --permission layer off so
+ * every denial below comes from the AppContainer. Each probe prints one JSON line the test reads.
+ */
+describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (live)", () => {
+  const probe = (code: string) => `const fs=require('node:fs');const r={};try{${code}}catch(e){r.error=e.code||String(e)}process.stdout.write(JSON.stringify(r))`;
+
+  function runPlanned(opts: { network?: boolean; writePaths?: string[]; code: string; ext: string }) {
+    const plan = planSandbox(
+      { argv: [process.execPath, "-e", opts.code], env: { ...process.env } as Record<string, string>, workspace: null, extensionDir: opts.ext, interpreters: [], label: "live probe", cwd: opts.ext,
+        decl: { network: opts.network ?? false, process: false, programs: [], readPaths: [], writePaths: opts.writePaths ?? [] } },
+      { env: { ZERO_SANDBOX: "require", ZERO_SANDBOX_NODE_PERMISSION: "off", SystemRoot: process.env.SystemRoot } },
+    );
+    if (plan.kind !== "sandboxed") throw new Error(`expected a sandboxed plan, got ${JSON.stringify(plan)}`);
+    try {
+      const t0 = Date.now();
+      const res = spawnSync(plan.file, plan.args, { cwd: plan.cwd, env: plan.env, encoding: "utf8", timeout: LIVE_TIMEOUT_MS });
+      const detail = `status=${res.status} elapsedMs=${Date.now() - t0}\nstderr=${res.stderr}\nstdout=${res.stdout}`;
+      console.log(`[windows-appcontainer live] ${plan.status} ${detail.split("\n")[0]}`);
+      expect(res.status, detail).toBe(0);
+      return { out: JSON.parse(res.stdout) as Record<string, unknown>, status: plan.status };
+    } finally { plan.cleanup(); }
+  }
+
+  const dirs: string[] = [];
+  const fresh = (prefix: string): string => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); dirs.push(d); return d; };
+  afterAll(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+  it("plans the AppContainer backend under ZERO_SANDBOX=require", () => {
+    const ext = fresh("0-ac-ext-");
+    const { status } = runPlanned({ ext, code: probe("r.ok=1") });
+    expect(status).toContain("AppContainer + Job Object, network off");
+  }, LIVE_TIMEOUT_MS + 30_000);
+
+  it("reads its own folder but not a sibling folder the user can read", () => {
+    const ext = fresh("0-ac-ext-");
+    fs.writeFileSync(path.join(ext, "own.txt"), "own");
+    const secretDir = fresh("0-ac-secret-");
+    const secret = path.join(secretDir, "secret.txt");
+    fs.writeFileSync(secret, "top secret");
+    const own = runPlanned({ ext, code: probe(`r.read=fs.readFileSync(${JSON.stringify(path.join(ext, "own.txt"))},'utf8')`) });
+    expect(own.out).toEqual({ read: "own" });
+    const denied = runPlanned({ ext, code: probe(`r.read=fs.readFileSync(${JSON.stringify(secret)},'utf8')`) });
+    expect(denied.out.read).toBeUndefined();
+    expect(denied.out.error).toMatch(/EPERM|EACCES/);
+    // The user's home is not readable either.
+    const home = runPlanned({ ext, code: probe(`r.list=fs.readdirSync(${JSON.stringify(os.homedir())})`) });
+    expect(home.out.error).toMatch(/EPERM|EACCES/);
+  }, 3 * LIVE_TIMEOUT_MS + 30_000);
+
+  it("writes to scratch and a declared write path, but not next to them", () => {
+    const ext = fresh("0-ac-ext-");
+    fs.mkdirSync(path.join(ext, "out"));
+    const outside = fresh("0-ac-outside-");
+    const target = path.join(outside, "escaped.txt");
+    const res = runPlanned({ ext, writePaths: ["out"], code: probe([
+      "const os=require('node:os'),p=require('node:path');",
+      "fs.writeFileSync(p.join(os.tmpdir(),'s.txt'),'s');r.scratch=fs.readFileSync(p.join(os.tmpdir(),'s.txt'),'utf8');",
+      `fs.writeFileSync(${JSON.stringify(path.join(ext, "out", "o.txt"))},'o');r.declared=1;`,
+      `try{fs.writeFileSync(${JSON.stringify(target)},'x');r.escaped=1}catch(e){r.outside=e.code}`,
+      `try{fs.writeFileSync(${JSON.stringify(path.join(ext, "own-write.txt"))},'x');r.extWrite=1}catch(e){r.extWriteDenied=e.code}`,
+    ].join("")) });
+    expect(res.out).toMatchObject({ scratch: "s", declared: 1 });
+    expect(res.out.escaped).toBeUndefined();
+    expect(String(res.out.outside)).toMatch(/EPERM|EACCES/);
+    expect(String(res.out.extWriteDenied)).toMatch(/EPERM|EACCES/);
+    expect(fs.existsSync(target)).toBe(false);
+    expect(fs.readFileSync(path.join(ext, "out", "o.txt"), "utf8")).toBe("o");
+  }, LIVE_TIMEOUT_MS + 30_000);
+
+  it("removes its ACL grants when the run ends", () => {
+    const ext = fresh("0-ac-ext-");
+    runPlanned({ ext, code: probe("r.ok=1") });
+    const acl = spawnSync("icacls", [ext], { encoding: "utf8" });
+    expect(acl.status, acl.stderr).toBe(0);
+    expect(acl.stdout).not.toMatch(/S-1-15-2-/);
+  }, LIVE_TIMEOUT_MS + 30_000);
+
+  // 1.1.1.1:443 by address, so DNS is not part of the check. The network: true run is the control that proves the
+  // runner has a route out, so a refusal under network: false comes from the sandbox.
+  const connect = "const r={};const s=require('node:net').connect({host:'1.1.1.1',port:443,timeout:8000});"
+    + "const done=()=>process.stdout.write(JSON.stringify(r));"
+    + "s.on('connect',()=>{r.connected=1;s.destroy();done()});s.on('timeout',()=>{r.error='ETIMEDOUT';s.destroy();done()});s.on('error',e=>{r.error=e.code||String(e);done()});";
+
+  it("cannot open an outbound connection with network: false, and can with network: true", () => {
+    const ext = fresh("0-ac-ext-");
+    expect(runPlanned({ ext, network: true, code: connect }).out).toEqual({ connected: 1 });
+    const off = runPlanned({ ext, network: false, code: connect }).out;
+    expect(off.connected).toBeUndefined();
+    expect(off.error).toBeTruthy();
+  }, 2 * LIVE_TIMEOUT_MS + 30_000);
 });
