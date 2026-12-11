@@ -62,7 +62,7 @@ printf '%s\n' "$code" > "$out/scan.exit"
 printf '%s\n' "$commit" > "$out/scan.commit"
 
 if [ "${ZEROCI_EXIT_WITH_RESULT:-}" = "1" ]; then
-  if [ "$code" -eq 3 ]; then printf '%s\n' "The scan stopped at its budget; the findings are partial." >&2; code=0; fi
+  if [ "$code" -eq 3 ]; then printf '%s\n' "The scan did not complete. The findings are partial." >&2; code=0; fi
   exit "$code"
 fi
 exit 0

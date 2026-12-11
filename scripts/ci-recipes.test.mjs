@@ -85,7 +85,9 @@ test("scan keeps the scan's exit code in a file and still exits 0, unless asked 
     const base = { PATH: `${c.bin}:${process.env.PATH}`, FAKE_LOG: c.log, ZEROCI_BASE_BRANCH: "main", ZEROCI_OUT_DIR: out, FAKE_SCAN_EXIT: code };
     assert.equal(run(scan, base, c.work).status, 0);
     assert.equal(readFileSync(join(out, "scan.exit"), "utf8").trim(), code);
-    assert.equal(run(scan, { ...base, ZEROCI_EXIT_WITH_RESULT: "1" }, c.work).status, Number(passed), `exit ${code}`);
+    const result = run(scan, { ...base, ZEROCI_EXIT_WITH_RESULT: "1" }, c.work);
+    assert.equal(result.status, Number(passed), `exit ${code}`);
+    if (code === "3") assert.match(result.stderr, /The scan did not complete\. The findings are partial\./);
   }
 });
 
@@ -176,6 +178,7 @@ test("publish exits with the scan's result, and 3 (partial) passes", () => {
     const run1 = published({ ...good, "scan.exit": `${code}\n` }, { BITBUCKET_TOKEN: "t".repeat(20) });
     assert.equal(run1.result.status, want, `scan exit ${code}`);
     assert.match(run1.log, /findings upload/, `scan exit ${code} still publishes`);
+    if (code === "3") assert.match(run1.result.stderr, /The scan did not complete\. The findings are partial\./);
   }
 });
 

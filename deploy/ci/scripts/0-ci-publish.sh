@@ -62,7 +62,7 @@ if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ]; then
   fi
 fi
 
-if [ "$code" -eq 3 ]; then printf '%s\n' "The scan stopped at its budget; the findings are partial." >&2; code=0; fi
+if [ "$code" -eq 3 ]; then printf '%s\n' "The scan did not complete. The findings are partial." >&2; code=0; fi
 # A push that did not deliver counts only when the pipeline asked for strict; the CLI itself exits 0 otherwise.
 if [ "${ZEROCI_FINDINGS_STRICT:-}" = "1" ] && [ "$push_code" -ne 0 ]; then exit "$push_code"; fi
 exit "$code"
