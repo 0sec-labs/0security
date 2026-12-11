@@ -37,6 +37,111 @@ export function rougeN(candidate: string, reference: string, n = 1): number {
   return (2 * precision * recall) / (precision + recall);
 }
 
+/** ROUGE-L F1 over longest common subsequence of word tokens. */
+export function rougeL(candidate: string, reference: string): number {
+  const c = words(candidate).slice(0, SCORE_CAP), r = words(reference).slice(0, SCORE_CAP);
+  if (!c.length || !r.length) return 0;
+  const dp = new Uint32Array(r.length + 1);
+  for (let i = 0; i < c.length; i++) {
+    let prevDiag = 0;
+    for (let j = 0; j < r.length; j++) {
+      const saved = dp[j + 1]!;
+      dp[j + 1] = c[i] === r[j] ? prevDiag + 1 : Math.max(dp[j + 1]!, dp[j]!);
+      prevDiag = saved;
+    }
+  }
+  const lcs = dp[r.length]!;
+  if (!lcs) return 0;
+  const precision = lcs / c.length, recall = lcs / r.length;
+  return (2 * precision * recall) / (precision + recall);
+}
+
+function skipBigrams(tokens: readonly string[], maxSkip: number): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < tokens.length; i++) {
+    const end = Math.min(tokens.length, i + maxSkip + 2);
+    for (let j = i + 1; j < end; j++) {
+      const key = `${tokens[i]}\u0000${tokens[j]}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/** ROUGE-S F1 over ordered skip-bigrams within `maxSkip` intervening words (default 4). */
+export function rougeS(candidate: string, reference: string, maxSkip = 4): number {
+  const c = skipBigrams(words(candidate).slice(0, SCORE_CAP), maxSkip);
+  const r = skipBigrams(words(reference).slice(0, SCORE_CAP), maxSkip);
+  const cTotal = [...c.values()].reduce((s, v) => s + v, 0), rTotal = [...r.values()].reduce((s, v) => s + v, 0);
+  if (!cTotal || !rTotal) return 0;
+  const hit = overlap(c, r);
+  if (!hit) return 0;
+  const precision = hit / cTotal, recall = hit / rTotal;
+  return (2 * precision * recall) / (precision + recall);
+}
+
+/** Sentence GLEU (minimum of 1..4-gram precision and recall). */
+export function gleu(candidate: string, reference: string, maxN = 4): number {
+  const c = words(candidate), r = words(reference);
+  if (!c.length || !r.length) return 0;
+  const limit = Math.min(maxN, Math.max(c.length, r.length));
+  let hits = 0, cTotal = 0, rTotal = 0;
+  for (let n = 1; n <= limit; n++) {
+    const cn = ngrams(c, n), rn = ngrams(r, n);
+    hits += overlap(cn, rn);
+    cTotal += Math.max(c.length - n + 1, 0);
+    rTotal += Math.max(r.length - n + 1, 0);
+  }
+  if (!hits || !cTotal || !rTotal) return 0;
+  return Math.min(hits / cTotal, hits / rTotal);
+}
+
+/** Lightweight deterministic English suffix stemmer (no WordNet). */
+export function stemWord(word: string): string {
+  const undouble = (s: string): string => s.replace(/([bdfgmnprt])\1$/, "$1");
+  if (word.length <= 3) return word;
+  if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (word.endsWith("es") && word.length > 4 && /(?:s|sh|ch|x|z)es$/.test(word)) return word.slice(0, -2);
+  if (word.endsWith("s") && !word.endsWith("ss") && word.length > 3) return word.slice(0, -1);
+  if (word.endsWith("ing") && word.length > 5) return undouble(word.slice(0, -3));
+  if (word.endsWith("ed") && word.length > 4) return undouble(word.slice(0, -2));
+  if (word.endsWith("ly") && word.length > 4) return word.slice(0, -2);
+  if (word.endsWith("ment") && word.length > 6) return word.slice(0, -4);
+  if (word.endsWith("ness") && word.length > 6) return word.slice(0, -4);
+  return word;
+}
+
+/** METEOR score using exact + stem matches (no WordNet) with chunk fragmentation penalty. */
+export function meteor(candidate: string, reference: string): number {
+  const c = words(candidate).slice(0, SCORE_CAP), r = words(reference).slice(0, SCORE_CAP);
+  if (!c.length || !r.length) return 0;
+  const usedC = new Uint8Array(c.length), usedR = new Uint8Array(r.length);
+  const matches: [number, number][] = [];
+  for (let i = 0; i < c.length; i++) {
+    for (let j = 0; j < r.length; j++) {
+      if (!usedR[j] && c[i] === r[j]) { usedC[i] = 1; usedR[j] = 1; matches.push([i, j]); break; }
+    }
+  }
+  const cStem = c.map(stemWord), rStem = r.map(stemWord);
+  for (let i = 0; i < c.length; i++) {
+    if (usedC[i]) continue;
+    for (let j = 0; j < r.length; j++) {
+      if (!usedR[j] && cStem[i] === rStem[j]) { usedC[i] = 1; usedR[j] = 1; matches.push([i, j]); break; }
+    }
+  }
+  const matched = matches.length;
+  if (!matched) return 0;
+  matches.sort((a, b) => a[0] - b[0]);
+  let chunks = 1;
+  for (let k = 1; k < matches.length; k++) {
+    if (matches[k]![1] !== matches[k - 1]![1] + 1) chunks++;
+  }
+  const precision = matched / c.length, recall = matched / r.length;
+  const fMean = (10 * precision * recall) / (recall + 9 * precision);
+  const penalty = 0.5 * Math.pow(chunks / matched, 3);
+  return fMean * (1 - penalty);
+}
+
 /**
  * Sentence BLEU: the geometric mean of clipped 1 to 4-gram precisions (fewer orders when the candidate is shorter than four words)
  * times the brevity penalty, against one or several references. No smoothing: a missing n-gram order scores 0.

@@ -17,7 +17,7 @@ import type { AssertionFields, EvalBaseType } from "./types.js";
 const oneLine = (value: string, max = 80): string => value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, max);
 export const CONVERSATION_TYPES: readonly EvalBaseType[] = ["role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy"];
 export const JUDGED_TYPES: readonly EvalBaseType[] = [
-  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval",
+  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "model-graded-closedqa",
   "task-completion", "hallucination", "summarization", "toxicity", "bias", "prompt-alignment", "contextual-precision", "contextual-recall",
   ...CONVERSATION_TYPES,
 ];
@@ -73,6 +73,17 @@ function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, 
       const g = a as AssertionFields["g-eval"];
       request.criteria = g.criteria;
       request.guidance = g.steps?.length ? `${G_EVAL_STEPS} Use exactly these evaluation steps:\n${g.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}` : G_EVAL_STEPS;
+      break;
+    }
+    case "model-graded-closedqa": {
+      const criteria = field("criteria");
+      if (typeof criteria !== "string") return missing(criteria.missing);
+      request.criteria = criteria;
+      if (a["reference"] !== undefined) {
+        const ref = field("reference");
+        if (typeof ref !== "string") return missing(ref.missing);
+        request.reference = ref;
+      }
       break;
     }
     case "task-completion": {

@@ -92,8 +92,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   if (named === undefined && skippedAgents) warnings.push(`${skippedAgents} agent target(s) were skipped: \`redteam evals\` does not run agents`);
 
   // The model judge is built only when some assertion needs it, and only when the config opts in with judge: llm or both.
-  const bases = evals.cases.flatMap(c => c.assert.map(a => splitType(a.type)?.base));
-  const needsJudge = bases.some(base => base === "llm-rubric" || base === "factuality" || base === "answer-relevance" || base === "context-faithfulness" || base === "context-relevance" || base === "g-eval" || base === "select-best");
+  const flattenBases = (items: readonly { type: string; assert?: readonly { type: string; assert?: unknown }[] }[]): (string | undefined)[] =>
+    items.flatMap(a => [splitType(a.type)?.base, ...(Array.isArray(a.assert) ? flattenBases(a.assert as typeof items) : [])]);
+  const bases = evals.cases.flatMap(c => flattenBases(c.assert));
+  const needsJudge = bases.some(base => base === "llm-rubric" || base === "factuality" || base === "answer-relevance" || base === "context-faithfulness" || base === "context-relevance" || base === "g-eval" || base === "model-graded-closedqa" || base === "select-best");
   let judge: ReturnType<typeof judgeFromModel> | undefined; let select: EvalSelector | undefined; let noJudgeReason: string | undefined;
   if (needsJudge) {
     const endpoint = deps.env[config.judge.endpointEnv]?.trim() ?? "";

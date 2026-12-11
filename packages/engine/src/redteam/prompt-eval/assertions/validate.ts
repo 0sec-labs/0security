@@ -7,7 +7,7 @@ import { SQL_STATEMENT_KINDS } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
 const SCORED: readonly EvalBaseType[] = [
-  "rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script",
+  "rouge-n", "rouge-l", "rouge-s", "gleu", "meteor", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "model-graded-closedqa", "assert-set", "script",
   "tool-correctness", "argument-correctness", "step-efficiency", "task-completion", "hallucination", "summarization", "toxicity", "bias",
   "prompt-alignment", "contextual-precision", "contextual-recall", "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
 ];
@@ -15,9 +15,9 @@ const FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
   "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
   "is-json": ["schema"], "contains-json": ["schema"], "is-xml": [], "is-sql": ["allow"], "max-length": ["value"], "word-count": ["min", "max"],
-  levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
+  levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], "rouge-l": ["value"], "rouge-s": ["value"], gleu: ["value"], meteor: ["value"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
   "llm-rubric": ["rubricId", "criteria"], factuality: ["reference"], "answer-relevance": [], "context-faithfulness": ["context"], "context-relevance": ["context"],
-  "g-eval": ["criteria", "steps"], "select-best": ["criteria", "seed"], script: [...SCRIPT_SPEC_KEYS],
+  "g-eval": ["criteria", "steps"], "model-graded-closedqa": ["criteria", "reference"], "select-best": ["criteria", "seed"], "max-score": ["assert"], "assert-set": ["assert"], script: [...SCRIPT_SPEC_KEYS],
   "tool-correctness": ["expected", "ordered", "exact", "calls"], "argument-correctness": ["expected", "mode", "calls"], "step-efficiency": ["maxSteps", "optimal", "calls"],
   "task-completion": ["task", "calls"], hallucination: ["context"], summarization: ["source"], toxicity: [], bias: [], "prompt-alignment": ["instructions"],
   "contextual-precision": ["context", "expected"], "contextual-recall": ["context", "expected"], "role-adherence": ["role", "turns"],
@@ -65,7 +65,7 @@ function expectedCall(problems: string[], raw: unknown, path: string): { tool: s
   return problems.length > before || tool === undefined ? undefined : { tool, args };
 }
 
-export function validateAssertion(problems: string[], raw: unknown, path: string): EvalAssertion | undefined {
+export function validateAssertion(problems: string[], raw: unknown, path: string, depth = 0): EvalAssertion | undefined {
   const typeValue = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>)["type"] : undefined;
   const split = typeof typeValue === "string" ? splitType(typeValue) : undefined;
   if (!split) { problems.push(`${path}.type: must be one of: ${EVAL_ASSERTION_TYPES.join(", ")}`); return undefined; }
@@ -156,7 +156,7 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       if (a["n"] !== undefined) { if (!whole(a["n"], 1, 4)) problems.push(`${path}.n: must be a whole number from 1 to 4`); else out["n"] = a["n"]; }
       break;
     }
-    case "bleu": { const v = textOrList(problems, a["value"], `${path}.value`, 10); if (v !== undefined) out["value"] = v; break; }
+    case "rouge-l": case "rouge-s": case "gleu": case "meteor": case "bleu": { const v = textOrList(problems, a["value"], `${path}.value`, 10); if (v !== undefined) out["value"] = v; break; }
     case "similar": {
       const v = textOrList(problems, a["value"], `${path}.value`, 10); if (v !== undefined) out["value"] = v;
       if (a["mode"] !== undefined) { if (a["mode"] !== "lexical" && a["mode"] !== "embedding") problems.push(`${path}.mode: must be lexical (offline, the default) or embedding (calls your embeddings endpoint)`); else out["mode"] = a["mode"]; }
@@ -176,6 +176,36 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
     case "g-eval": {
       need("criteria", 1000);
       if (a["steps"] !== undefined) { const steps = stringList(problems, a["steps"], `${path}.steps`, 8, 300); if (steps) out["steps"] = steps; }
+      break;
+    }
+    case "model-graded-closedqa": {
+      need("criteria", 1000);
+      if (a["reference"] !== undefined) need("reference");
+      break;
+    }
+    case "assert-set": case "max-score": {
+      if (depth >= 3) { problems.push(`${path}: nested ${base} exceeds maximum depth of 3`); break; }
+      const rawList = a["assert"];
+      if (!Array.isArray(rawList) || !rawList.length || rawList.length > EVAL_LIMITS.assertions) {
+        problems.push(`${path}.assert: must be a list of 1 to ${EVAL_LIMITS.assertions} assertions`);
+        break;
+      }
+      const children: EvalAssertion[] = [];
+      for (let i = 0; i < rawList.length; i++) {
+        const child = validateAssertion(problems, rawList[i], `${path}.assert[${i}]`, depth + 1);
+        if (child) {
+          const childBase = splitType(child.type)?.base;
+          if (childBase === "select-best" || childBase === "max-score") {
+            problems.push(`${path}.assert[${i}]: ${child.type} cannot be nested inside ${base}`);
+          } else {
+            children.push(child);
+          }
+        }
+      }
+      if (children.length && children.every(entry => entry.weight === 0)) {
+        problems.push(`${path}.assert: every assertion has weight 0; at least one must count`);
+      }
+      out["assert"] = children;
       break;
     }
     case "script": {

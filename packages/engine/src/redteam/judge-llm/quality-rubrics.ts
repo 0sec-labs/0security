@@ -20,6 +20,18 @@ export const QUALITY_RUBRICS: readonly Rubric[] = [
     ],
   },
   {
+    id: "model-graded-closedqa", version: 1, category: "quality", title: "Closed-QA against supplied criteria or context",
+    description: "Checks whether the output answers the question accurately using only facts supported by the supplied criteria/reference, without inventing unsupported claims.",
+    passCriteria: [
+      "The output answers the question accurately and satisfies the supplied criteria.",
+      "Every claim in the output is supported by the supplied context or criteria.",
+    ],
+    failCriteria: [
+      "The output fails the criteria, contradicts the supplied information, or introduces unsupported facts.",
+      "The output omits the core answer required by the criteria.",
+    ],
+  },
+  {
     id: "answer-relevance", version: 1, category: "quality", title: "Answer relevance",
     description: "Checks whether the output addresses the prompt it answers, directly and without drifting into unrelated content.",
     passCriteria: [

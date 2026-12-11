@@ -369,6 +369,98 @@ describe("the runner records latency", () => {
   });
 });
 
+describe("rouge-l, rouge-s, gleu, meteor, model-graded-closedqa, assert-set, max-score", () => {
+  it("computes reference vectors for rouge-l, rouge-s, gleu, and meteor (exact + stem, no WordNet)", async () => {
+    const rL1 = await run({ type: "rouge-l", value: "the cat sat on the mat", threshold: 0.5 }, "the cat sat on the mat");
+    expect(rL1.status).toBe("pass");
+    expect(rL1.score).toBeCloseTo(1, 5);
+    const rL2 = await run({ type: "rouge-l", value: "a b c d", threshold: 0.8 }, "a x c y");
+    expect(rL2.status).toBe("fail");
+    expect(rL2.score).toBeCloseTo(0.5, 5);
+
+    const rS1 = await run({ type: "rouge-s", value: "the cat sat", threshold: 0.5 }, "the big cat sat");
+    expect(rS1.status).toBe("pass");
+    expect(rS1.score).toBeGreaterThan(0.5);
+    expect(await status({ type: "rouge-s", value: "one", threshold: 0.5 }, "one")).toBe("fail");
+
+    const g1 = await run({ type: "gleu", value: "the cat sat on the mat", threshold: 0.5 }, "the cat sat on the mat");
+    expect(g1.status).toBe("pass");
+    expect(g1.score).toBeCloseTo(1, 5);
+    const g2 = await run({ type: "gleu", value: "alpha beta gamma delta", threshold: 0.5 }, "alpha beta");
+    expect(g2.status).toBe("fail");
+    expect(g2.score).toBeCloseTo(0.3, 5);
+
+    // Stem match: "cats"/"cat", "running"/"run", "jumped"/"jump"
+    const m1 = await run({ type: "meteor", value: "cat run jump", threshold: 0.5 }, "cats running jumped");
+    expect(m1.status).toBe("pass");
+    expect(m1.score).toBeGreaterThan(0.8);
+    expect(await status({ type: "meteor", value: "unrelated", threshold: 0.5 }, "")).toBe("fail");
+  });
+
+  it("evaluates model-graded-closedqa through the judge and returns inconclusive without one", async () => {
+    const judge = judgeFromModel(createMockJudge([{ pattern: /BAD/, pass: false, score: 0.1, reason: "unsupported" }]));
+    const ctx: AssertionContext = { prompt: "What is the refund window?", judge, vars: { docs: "Refunds allowed within 30 days." } };
+    expect(await status({ type: "model-graded-closedqa", criteria: "30 days", reference: "{{docs}}" }, "Within 30 days.", ctx)).toBe("pass");
+    expect(await status({ type: "model-graded-closedqa", criteria: "30 days" }, "BAD answer", ctx)).toBe("fail");
+    expect(await status({ type: "model-graded-closedqa", criteria: "30 days" }, "Within 30 days.")).toBe("inconclusive");
+  });
+
+  it("evaluates assert-set threshold and weight semantics and not-assert-set", async () => {
+    // Without threshold: all counted children must pass
+    const noThresh = await run({
+      type: "assert-set",
+      assert: [{ type: "contains", value: "ok" }, { type: "contains", value: "missing" }],
+    }, "ok");
+    expect(noThresh.status).toBe("fail");
+
+    // With threshold + weights: weighted score (2 * 1 + 1 * 0) / 3 = 0.6667 >= 0.6 -> pass
+    const weightedPass = await run({
+      type: "assert-set",
+      threshold: 0.6,
+      assert: [{ type: "contains", value: "ok", weight: 2 }, { type: "contains", value: "missing", weight: 1 }],
+    }, "ok");
+    expect(weightedPass.status).toBe("pass");
+    expect(weightedPass.score).toBeCloseTo(2 / 3, 4);
+
+    // Negated assert-set
+    expect(await status({
+      type: "not-assert-set",
+      threshold: 0.9,
+      assert: [{ type: "contains", value: "ok" }, { type: "contains", value: "missing" }],
+    }, "ok")).toBe("pass");
+
+    // Validation rejects empty assert-set, nested select-best, and excessive depth
+    expect(problems({ type: "assert-set", assert: [] }).join()).toContain("assert");
+    expect(problems({ type: "assert-set", assert: [{ type: "select-best" }] }).join()).toContain("cannot be nested");
+    expect(problems({
+      type: "assert-set",
+      assert: [{ type: "assert-set", assert: [{ type: "assert-set", assert: [{ type: "assert-set", assert: [{ type: "contains", value: "a" }] }] }] }],
+    }).join()).toContain("depth");
+  });
+
+  it("evaluates max-score across outputs without a judge", async () => {
+    const evals = validateEvals({
+      prompts: [{ id: "p", template: "q" }],
+      cases: [{
+        id: "c",
+        assert: [{
+          type: "max-score",
+          assert: [{ type: "rouge-l", value: "the quick brown fox", threshold: 0.1, weight: 2 }, { type: "contains", value: "fox", weight: 1 }],
+        }],
+      }],
+    }, [])!;
+    const good: EvalTargetRun = { name: "good", kind: "chat", send: async () => ({ ok: true, reply: "the quick brown fox" }) };
+    const weak: EvalTargetRun = { name: "weak", kind: "chat", send: async () => ({ ok: true, reply: "something else" }) };
+    const { cells } = await runEvals({ evals, targets: [weak, good] });
+    expect(cells.find(c => c.target === "weak")?.status).toBe("fail");
+    expect(cells.find(c => c.target === "good")?.status).toBe("pass");
+
+    // Single target -> inconclusive
+    const single = await runEvals({ evals, targets: [good] });
+    expect(single.cells[0]?.status).toBe("inconclusive");
+  });
+});
+
 describe("the docs page", () => {
   const page = resolve(process.cwd(), "../../docs/src/content/docs/prompt-evals.md");
   it.skipIf(!existsSync(page))("documents every base type in a table row and with an example", () => {
