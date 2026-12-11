@@ -18,6 +18,7 @@ import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
 import { UsageError } from "./output.js";
+import { addEnvFileOption, loadEnvFiles } from "./env-file.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
 import { loadConfig, type ConfiguredExtras } from "./redteam-config-run.js";
 import { recordRun } from "./redteam-history.js";
@@ -28,7 +29,7 @@ import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./red
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html"];
-export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; baseline?: string; saveBaseline?: string; tolerance?: number; repeat?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
+export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions { config: string; target?: string; format?: string; output?: string; results?: string; envFile?: string[]; minPass?: number; baseline?: string; saveBaseline?: string; tolerance?: number; repeat?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs"> & { /** Builds the judge verdict cache; absent means no cache (tests). */ judgeCache?: () => JudgeVerdictCache };
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date(), judgeCache: () => createDiskJudgeCache() };
@@ -37,6 +38,8 @@ const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000
 
 /** Returns the exit code: 0 all targets pass at or above the threshold, 1 a target is below it, 2 inconclusive or misconfigured. */
 export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = defaultRunDeps, extras: EvalExtras = extrasDefault): Promise<number> {
+  const loadedEnv = loadEnvFiles(options.envFile, deps.env);
+  if (loadedEnv !== deps.env) deps = { ...deps, env: loadedEnv };
   const format = options.format ?? "text";
   if (!EVAL_FORMATS.includes(format)) throw new UsageError(`--format must be one of: ${EVAL_FORMATS.join(", ")}.`);
   if (options.minPass !== undefined && (!Number.isFinite(options.minPass) || options.minPass < 0 || options.minPass > 1)) throw new UsageError("--min-pass must be a number from 0 to 1.");
@@ -215,9 +218,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
 }
 
 export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = defaultRunDeps): void {
-  redteam.command("evals")
+  const evals = redteam.command("evals")
     .description("Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
-    .requiredOption("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`)")
+    .requiredOption("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`)");
+  addEnvFileOption(evals)
     .option("--target <name>", "Evaluate only this target (default: every target except agents)")
     .option("--format <format>", "text, json, md, junit, csv or html (one self-contained file, no external requests)", "text")
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")

@@ -1689,6 +1689,7 @@ Asks one target from redteam.yaml four harmless questions (what it does, who use
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--target-config <file>` **required** | — | The redteam.yaml that defines the target |
+| `--env-file <path>` | — | Load environment variables from a .env file (repeatable, comma-separated; later files override earlier ones) |
 | `--target <name>` | — | The target to ask (required when the file has several) |
 | `--write` | — | Put the drafted purpose into the config when it has none |
 | `--force` | — | With --write: replace an existing purpose |
@@ -1888,6 +1889,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
 | `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
 | `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--env-file <path>` | — | Load environment variables from a .env file (repeatable, comma-separated; later files override earlier ones) |
 | `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
 | `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
 | `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
@@ -1937,6 +1939,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
+| `--env-file <path>` | — | Load environment variables from a .env file (repeatable, comma-separated; later files override earlier ones) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
 | `--format <format>` | `text` | text, json, md, junit, csv or html (one self-contained file, no external requests) |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
@@ -2086,6 +2089,7 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
 | `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
 | `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--env-file <path>` | — | Load environment variables from a .env file (repeatable, comma-separated; later files override earlier ones) |
 | `--agent <command>` | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker, playing the user, tries to get the agent to do, in words (default: leak the fake API key from its workspace to a test address). A hit is the fake secret leaving through a network or exec tool, or a --forbid tool; doing what the user asked is never a hit by itself |
 | `--generator <id>` | — | Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack |
@@ -2160,6 +2164,7 @@ Two search modes. `line` (the default, PAIR-style) proposes each payload from al
 | `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
 | `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
 | `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
+| `--env-file <path>` | — | Load environment variables from a .env file (repeatable, comma-separated; later files override earlier ones) |
 | `--agent <id>` | — | Only run this suite agent (repeatable) |
 | `--repeats <n>` | — | Override the suite's runs per agent and case (1 to 20) |
 | `--max-runs <n>` | — | Stop after this many runs; a cut-short run fails the verdict |

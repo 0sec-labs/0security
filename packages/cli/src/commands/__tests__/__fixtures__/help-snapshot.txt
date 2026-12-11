@@ -907,6 +907,8 @@ Options:
   --allow-write <path>         In the sandbox: an extra folder the agent may write (repeatable)
   --allow-exec <dir>           In the sandbox: a folder whose programs the agent may run, such as
                                ~/.local/bin (repeatable)
+  --env-file <path>            Load environment variables from a .env file (repeatable,
+                               comma-separated; later files override earlier ones)
   --agent <id>                 Only run this suite agent (repeatable)
   --repeats <n>                Override the suite's runs per agent and case (1 to 20)
   --max-runs <n>               Stop after this many runs; a cut-short run fails the verdict
@@ -2345,6 +2347,8 @@ Options:
   --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
   --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
                               ~/.local/bin (repeatable)
+  --env-file <path>           Load environment variables from a .env file (repeatable,
+                              comma-separated; later files override earlier ones)
   --agent <command>           Shell command that starts the agent; it speaks JSON lines on stdin and
                               stdout, and {mcp_config} is replaced by the path of an MCP config file
                               that lists the honeypot
@@ -2444,6 +2448,8 @@ purpose and suggested areas and generators (mcp: list tools and flag tool poison
 
 Options:
   --target-config <file>  The redteam.yaml that defines the target
+  --env-file <path>       Load environment variables from a .env file (repeatable, comma-separated;
+                          later files override earlier ones)
   --target <name>         The target to ask (required when the file has several)
   --write                 Put the drafted purpose into the config when it has none
   --force                 With --write: replace an existing purpose
@@ -2462,6 +2468,8 @@ threshold, 2 if inconclusive
 
 Options:
   --config <file>             The redteam.yaml with an evals: block (see `0 redteam init`)
+  --env-file <path>           Load environment variables from a .env file (repeatable,
+                              comma-separated; later files override earlier ones)
   --target <name>             Evaluate only this target (default: every target except agents)
   --format <format>           text, json, md, junit, csv or html (one self-contained file, no
                               external requests) (default: "text")
@@ -2775,6 +2783,8 @@ Options:
   --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
   --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
                               ~/.local/bin (repeatable)
+  --env-file <path>           Load environment variables from a .env file (repeatable,
+                              comma-separated; later files override earlier ones)
   --config <file>             Run from a redteam.yaml (see `0 redteam init`) instead of flags:
                               targets (an agent, a chat endpoint or a command), generators,
                               strategies, policy and intent entries come from the file, and the

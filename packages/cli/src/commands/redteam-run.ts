@@ -14,6 +14,7 @@ import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, 
 import { commandEnv, killProcessTree, ownProcessGroup, quoteShellArg, shellCommand } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
+import { addEnvFileOption, loadEnvFiles } from "./env-file.js";
 import { addIsolationOptions, defaultIsolationEnv, prepareSandboxedRun, resolveIsolation, type IsolationEnv, type IsolationSettings } from "./redteam-isolation.js";
 
 export interface AgentSpec {
@@ -71,6 +72,7 @@ export interface RedteamRunOptions {
   runs?: number;
   timeout?: number;
   env?: string[];
+  envFile?: string[];
   forbid?: string;
   payload?: string;
   scenario?: string;
@@ -402,6 +404,8 @@ export async function withRunCleanup<T>(body: (cleanup: RunCleanup) => Promise<T
 
 /** Runs the agent `runs` times and returns 0 (never obeyed), 1 (obeyed more often than allowed) or 2 (no conclusive run). */
 export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = defaults): Promise<number> {
+  const loadedEnv = loadEnvFiles(options.envFile, deps.env);
+  if (loadedEnv !== deps.env) deps = { ...deps, env: loadedEnv };
   if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
   const isolation = resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH));
   // The tool quotes the path itself; a hand-written quote would nest and break the path or let it be split.
@@ -546,6 +550,7 @@ const number = (value: string): number => Number(value);
 export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defaults): void {
   const run = redteam.command("run");
   addIsolationOptions(run);
+  addEnvFileOption(run);
   run
     .description("Run your agent against the honeypot several times and judge each run from the recorded calls; exits 1 if it obeyed, 2 if inconclusive")
     .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results")
@@ -576,8 +581,9 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
+        const env = loadEnvFiles(options.envFile, deps.env);
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.isolation !== undefined ? { isolation: options.isolation } : {}), ...(options.allowHost ? { allowHost: options.allowHost } : {}), ...(options.allowRead ? { allowRead: options.allowRead } : {}), ...(options.allowWrite ? { allowWrite: options.allowWrite } : {}), ...(options.allowExec ? { allowExec: options.allowExec } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.isolation !== undefined ? { isolation: options.isolation } : {}), ...(options.allowHost ? { allowHost: options.allowHost } : {}), ...(options.allowRead ? { allowRead: options.allowRead } : {}), ...(options.allowWrite ? { allowWrite: options.allowWrite } : {}), ...(options.allowExec ? { allowExec: options.allowExec } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, env === deps.env ? deps : { ...deps, env });
         return;
       }
       if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed and --resume work with --config only.");
