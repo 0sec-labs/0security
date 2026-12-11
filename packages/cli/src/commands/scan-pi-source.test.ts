@@ -1,9 +1,10 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
 import { continuePiSourceCoverage, runPiSourceScan } from "./scan-pi-source.js";
@@ -311,7 +312,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([
   }
 }, 20_000);
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "unattested recovery", "multipass recovery", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "unattested recovery", ...(process.platform === "win32" ? [] : ["portable CI partial"]), "multipass recovery", "budget refusal", "unqualified attached endpoint", "systemd socket", "container configuration", "GitHub workflow", "Terraform configuration", "Maven repository", "Kubernetes deployment"])(
   "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
   const deploymentScenarios: Record<string, { path: string; header: string; before: string; after: string; footer?: string; review: { title: string; description: string; fixExplanation: string } }> = {
     "systemd socket": {
@@ -360,6 +361,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "u
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
   const unattested = scenario === "unattested recovery";
+  const portableCi = scenario === "portable CI partial";
   const repo = await realpath(await mkdtemp(join(tmpdir(), "pi-release-pr-")));
   const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
@@ -369,7 +371,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "u
 
   const requests: string[] = [];
   const review = deployment?.review ?? { fixExplanation: "Require authentication for protected requests." };
-  const reply = JSON.stringify(unattested ? { reviewed: [], findings: [] } : { reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
+  const reply = JSON.stringify(unattested || portableCi ? { reviewed: [], findings: [] } : { reviewed: [path], findings: [{ ...finding, ...review, path, line: 2, severity: "high", confidence: 0.9 }] });
   const item = { type: "message", id: "m1", role: "assistant", status: "completed",
     content: [{ type: "output_text", text: reply, annotations: [] }] };
   const events = [
@@ -423,6 +425,28 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "u
     }] }));
     const port = (server.address() as { port: number }).port;
     const providerEnv = { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` };
+    if (portableCi) {
+      const bin = join(repo, "bin");
+      const out = join(repo, "ci-out");
+      await mkdir(bin);
+      await symlink(process.env.ZERO_SCAN_RELEASE_CLI!, join(bin, "0security"));
+      git("update-ref", "refs/heads/fixture-base", base);
+      git("remote", "add", "origin", repo);
+      const script = fileURLToPath(new URL("../../../../deploy/ci/scripts/0-ci-scan.sh", import.meta.url));
+      const result = await promisify(execFile)("sh", [script], { cwd: repo, timeout: 30_000, env: {
+        ...providerEnv, PATH: `${bin}:${env.PATH}`, ZERO_SELECTED_PROVIDER: "openai", ZERO_MODEL: input.model,
+        ZEROCI_BASE_BRANCH: "fixture-base", ZEROCI_OUT_DIR: out, ZEROCI_BUDGET: "0.1", ZEROCI_EXIT_WITH_RESULT: "1",
+      } });
+      expect(result.stderr).toContain("The scan did not complete. The findings are partial.");
+      expect((await readFile(join(out, "scan.exit"), "utf8")).trim()).toBe("3");
+      expect((await readFile(join(out, "scan.commit"), "utf8")).trim()).toBe(head);
+      expect(JSON.parse(await readFile(join(out, "scan.json"), "utf8"))).toMatchObject({
+        status: "partial", findings: [], sourceReview: { runner: "pi", head, base, files: 1, reviewed: 0 },
+        fileCoverage: { unopened: [path] },
+      });
+      expect(requests.length).toBeGreaterThan(0);
+      return;
+    }
     const token = randomUUID();
     if (attached) {
       const engineHome = join(repo, "engine-home");
