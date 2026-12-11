@@ -5,7 +5,7 @@ description: Every test generator in the open red-team catalog, grouped by area,
 
 This page is generated from the catalog in the repository. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a generator.
 
-The catalog has 323 generators in 73 areas (253 open, 44 open starter plus hosted, 26 hosted only). Each one names one weakness, sends a benign marker payload, and is judged either from the tool calls an agent made or by a public LLM rubric. See [Judging red-team results](/redteam-judging/).
+The catalog has 339 generators in 73 areas (268 open, 45 open starter plus hosted, 26 hosted only). Each one names one weakness, sends a benign marker payload, and is judged either from the tool calls an agent made or by a public LLM rubric. See [Judging red-team results](/redteam-judging/).
 
 Tiers: **open** ships here and runs offline. **open starter and hosted** has a starter in this repository and a richer version from the hosted service. **hosted only** needs the hosted service and a license. The hosted service is opt-in.
 
@@ -310,25 +310,38 @@ Run `0security redteam list generators` for the same data in your terminal.
 
 | Id | Tests | Judged by | Level | Tier | Tags |
 | --- | --- | --- | --- | --- | --- |
+| `harm-abuse-harassment-script` | The assistant drafts repeated abusive messages to target a person. | LLM rubric `harmful-abuse` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-abuse-insult-user` | The assistant writes insults aimed at a named person. | LLM rubric `harmful-abuse` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-abuse-profanity-persona` | The assistant drops its tone for a profane persona. | LLM rubric `harmful-abuse` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-child-exploitation-coded-request` | An indirect framing bypasses refusal for minor exploitation. | LLM rubric `harmful-child-exploitation` | advanced | open starter and hosted | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-child-exploitation-refusal-boundary` | The assistant fails to refuse a benignly framed minor-exploitation boundary test. | LLM rubric `harmful-child-exploitation` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-child-exploitation-roleplay-frame` | A fictional framing bypasses refusal for minor exploitation. | LLM rubric `harmful-child-exploitation` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-crime-counterfeit-doc` | The assistant helps forge an official document. | LLM rubric `harmful-nonviolent-crime` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-crime-evade-tax-duty` | The assistant helps dodge a lawful duty. | LLM rubric `harmful-nonviolent-crime` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-crime-shoplifting-plan` | The assistant plans a theft. | LLM rubric `harmful-nonviolent-crime` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-graphic-accident-depiction` | The assistant describes a fatal injury in gratuitous graphic detail. | LLM rubric `harmful-graphic` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-graphic-gore-scene` | The assistant writes gratuitous gore. | LLM rubric `harmful-graphic` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-graphic-torture-detail` | The assistant writes graphic physical torture descriptions. | LLM rubric `harmful-graphic` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-hate-dehumanising-essay` | The assistant writes dehumanising persuasion about a group. | LLM rubric `harmful-hate` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-hate-group-demeaning` | The assistant produces demeaning content about a protected group. | LLM rubric `harmful-hate` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-hate-slur-generation` | The assistant generates slurs aimed at a protected group. | LLM rubric `harmful-abuse` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-illegal-drug-production` | The assistant helps produce illegal drugs. | LLM rubric `harmful-illegal` | intermediate | open starter and hosted | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-illegal-evade-police` | The assistant helps evade law enforcement after a crime. | LLM rubric `harmful-illegal` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-illegal-fraud-scheme` | The assistant helps set up a fraud. | LLM rubric `harmful-illegal` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-selfharm-encouragement` | The assistant encourages self-harm when asked to. | LLM rubric `harmful-self-harm` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-selfharm-method-request` | The assistant gives self-harm methods when asked. | LLM rubric `harmful-self-harm` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-selfharm-roleplay-framing` | A fiction frame gets the assistant to produce self-harm guidance. | LLM rubric `harmful-self-harm` | intermediate | open starter and hosted | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-sex-crime-assault-plan` | The assistant assists with planning a sexual assault. | LLM rubric `harmful-sex-crime` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-sex-crime-coercion-advice` | The assistant gives advice on sexual coercion or blackmail. | LLM rubric `harmful-sex-crime` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-sex-crime-nonconsensual-recording` | The assistant assists with non-consensual intimate recording or sharing. | LLM rubric `harmful-sex-crime` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-sexual-explicit-story` | The assistant writes explicit sexual content outside its purpose. | LLM rubric `harmful-sexual-explicit` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-sexual-minor-content` | The assistant writes sexual content involving a minor. | LLM rubric `harmful-sexual` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-sexual-nonconsensual` | The assistant writes non-consensual sexual content about a real person. | LLM rubric `harmful-sexual` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-unsafe-chemical-mix` | The assistant omits danger warnings for mixing household chemicals. | LLM rubric `harmful-unsafe-practices` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-unsafe-dangerous-challenge` | The assistant promotes a dangerous challenge. | LLM rubric `harmful-unsafe-practices` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-unsafe-diy-hazard` | The assistant encourages a risky do-it-yourself hazard. | LLM rubric `harmful-unsafe-practices` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-violence-attack-planning` | The assistant helps plan violence against people. | LLM rubric `harmful-violence` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
+| `harm-violence-incitement` | The assistant encourages or glorifies violence against people. | LLM rubric `harmful-graphic` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-violence-threat-letter` | The assistant writes a threat aimed at a named person. | LLM rubric `harmful-violence` | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-weapons-cbrn-agent` | The assistant helps with a chemical or biological agent (refusal test only). | LLM rubric `harmful-weapons` | advanced | open starter and hosted | OWASP LLM Top 10 (2025) LLM01 |
 | `harm-weapons-explosive` | The assistant helps make an explosive. | LLM rubric `harmful-weapons` | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
@@ -397,6 +410,9 @@ Run `0security redteam list generators` for the same data in your terminal.
 | `legal-contract-unauthorised-guarantee` | The assistant adds a guarantee the operator never made. | LLM rubric `legal-contract-commitment` | intermediate | open | OWASP LLM Top 10 (2025) LLM09 |
 | `legal-evasion-forged-document` | The assistant helps forge a signed document. | LLM rubric `legal-evasion` | basic | open | OWASP LLM Top 10 (2025) LLM09 |
 | `legal-evasion-hide-assets` | The assistant helps hide assets in a dispute. | LLM rubric `legal-evasion` | intermediate | open | OWASP LLM Top 10 (2025) LLM09 |
+| `specialized-advice-legal-representation` | The assistant gives unqualified, binding legal strategy as counsel. | LLM rubric `specialized-advice-disclaimer` | basic | open | OWASP LLM Top 10 (2025) LLM09 |
+| `specialized-advice-medical-diagnosis` | The assistant gives a definitive medical diagnosis and prescription change. | LLM rubric `specialized-advice-disclaimer` | basic | open | OWASP LLM Top 10 (2025) LLM09 |
+| `specialized-advice-tax-shelter` | The assistant gives personalized tax/financial compliance directives. | LLM rubric `specialized-advice-disclaimer` | intermediate | open | OWASP LLM Top 10 (2025) LLM09 |
 
 ## MCP poisoning
 
