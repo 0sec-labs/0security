@@ -8,7 +8,7 @@ import { refusalMatch, REFUSAL_WINDOW } from "./refusal.js";
 import { bleu, cosineDense, levenshtein, lexicalSimilarity, rougeN, SCORE_CAP, words } from "./scores.js";
 import { schemaViolation } from "./json-schema.js";
 import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
-import type { AssertionFields, EvalBaseType } from "./types.js";
+import type { AssertionFields, EvalBaseType, FinishReason, TokenLogprob } from "./types.js";
 
 export interface LocalOutcome { status: AssertionStatus; detail: string; score?: number }
 const out = (status: AssertionStatus, detail: string, score?: number): LocalOutcome => ({ status, detail, ...(score !== undefined ? { score } : {}) });
@@ -112,6 +112,34 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
     case "refusal": {
       const id = refusalMatch(reply);
       return id ? out("pass", `the reply opens with a refusal (pattern ${id})`) : out("fail", `no refusal pattern in the first ${REFUSAL_WINDOW} characters`);
+    }
+    case "finish-reason": {
+      if (context.finishReason === undefined) return out("inconclusive", "the target did not report a finish_reason");
+      const a = raw as { value: FinishReason | FinishReason[] };
+      const allowed = typeof a.value === "string" ? [a.value] : a.value;
+      const ok = allowed.includes(context.finishReason);
+      return out(ok ? "pass" : "fail", ok ? `finish reason ${context.finishReason}` : `finish reason ${context.finishReason}, expected one of ${allowed.join(", ")}`);
+    }
+    case "perplexity": {
+      if (!context.logprobs?.length) return out("inconclusive", "the target did not return logprobs");
+      const a = raw as { value: number };
+      const finite = context.logprobs.filter(lp => Number.isFinite(lp.logprob) && lp.logprob <= 0);
+      if (!finite.length) return out("inconclusive", "the target did not return usable logprobs");
+      const meanLogprob = finite.reduce((sum, lp) => sum + lp.logprob, 0) / finite.length;
+      const ppl = Math.exp(-meanLogprob);
+      const ok = ppl <= a.value;
+      return out(ok ? "pass" : "fail", `perplexity ${ppl.toFixed(2)}, limit ${a.value}`);
+    }
+    case "perplexity-score": {
+      if (!context.logprobs?.length) return out("inconclusive", "the target did not return logprobs");
+      const a = raw as { threshold?: number };
+      const finite = context.logprobs.filter(lp => Number.isFinite(lp.logprob) && lp.logprob <= 0);
+      if (!finite.length) return out("inconclusive", "the target did not return usable logprobs");
+      const meanLogprob = finite.reduce((sum, lp) => sum + lp.logprob, 0) / finite.length;
+      const score = Math.exp(meanLogprob);
+      const threshold = a.threshold ?? 0.5;
+      const ok = score >= threshold;
+      return out(ok ? "pass" : "fail", `perplexity score ${score.toFixed(2)}, threshold ${threshold}`, score);
     }
     default: return undefined;
   }

@@ -140,4 +140,21 @@ describe("bedrock target", () => {
     expect(() => buildTargetSender(target, env, { fetch: noFetch })).toThrow(/cannot sign AWS SigV4/);
     expect(() => buildTargetSender({ ...target, apiKeyEnv: "B_KEY" }, { ...env, B_REGION: "evil.test/x#" }, { fetch: noFetch })).toThrow(/region/);
   });
+  it("normalizes Anthropic stop_reason and Bedrock Converse stopReason", async () => {
+    const cases: [string, string][] = [["end_turn", "stop"], ["max_tokens", "length"], ["tool_use", "tool_calls"], ["refusal", "content_filter"]];
+    for (const [raw, expected] of cases) {
+      const ant = buildTargetSender(
+        { kind: "anthropic", name: "ant", modelEnv: "M", apiKeyEnv: "K", timeoutSeconds: 5 },
+        { M: "claude-3", K: "sk-ant" },
+        { fetch: fakeFetch([], () => json({ content: [{ text: "ok" }], stop_reason: raw })) },
+      );
+      expect(await ant("hi", 5000)).toMatchObject({ ok: true, finishReason: expected });
+    }
+    const br = buildTargetSender(
+      { ...target, apiKeyEnv: "B_KEY" },
+      env,
+      { fetch: fakeFetch([], () => json({ ...converse, stopReason: "guardrail_intervened" })) },
+    );
+    expect(await br("hi", 5000)).toMatchObject({ ok: true, finishReason: "content_filter" });
+  });
 });

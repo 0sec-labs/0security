@@ -10,7 +10,7 @@ import type { EmbedFn } from "./assertions/embeddings.js";
 import { evaluateAgentic, type ConversationTurn, type RecordedCall } from "./assertions/agentic.js";
 import { evaluateJudged } from "./assertions/judged.js";
 import { evaluateLocal } from "./assertions/local.js";
-import { splitType } from "./assertions/types.js";
+import { splitType, type FinishReason, type TokenLogprob } from "./assertions/types.js";
 import type { EvalAssertion } from "./schema.js";
 
 export type AssertionStatus = "pass" | "fail" | "inconclusive";
@@ -47,6 +47,10 @@ export interface AssertionContext {
   toolCalls?: readonly RecordedCall[];
   /** The conversation the target reported, oldest first, for the conversation checks; absent when it reports none. */
   turns?: readonly ConversationTurn[];
+  /** The finish reason the target reported for the reply. */
+  finishReason?: FinishReason;
+  /** Per-token logprobs the target reported for the reply. */
+  logprobs?: TokenLogprob[];
 }
 
 /** The longest stretch of a reply a pattern is run over. With the pattern limits in schema.ts this bounds the work of any accepted pattern. */

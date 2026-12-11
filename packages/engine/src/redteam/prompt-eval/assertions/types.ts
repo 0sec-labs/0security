@@ -5,6 +5,10 @@
  */
 import type { ScriptSpec } from "../../script-worker/spec.js";
 
+export const FINISH_REASONS = ["stop", "length", "tool_calls", "content_filter"] as const;
+export type FinishReason = (typeof FINISH_REASONS)[number];
+export interface TokenLogprob { token: string; logprob: number }
+
 export const EVAL_BASE_TYPES = [
   "contains", "icontains", "contains-any", "contains-all", "starts-with", "ends-with", "equals", "regex",
   "is-json", "contains-json", "is-xml", "is-sql", "max-length", "word-count",
@@ -16,6 +20,8 @@ export const EVAL_BASE_TYPES = [
   "hallucination", "summarization", "toxicity", "bias", "prompt-alignment", "contextual-precision", "contextual-recall",
   // Model-graded checks over a whole conversation.
   "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
+  // Model-reported finish reason and per-token logprobs.
+  "finish-reason", "perplexity", "perplexity-score",
 ] as const;
 export type EvalBaseType = (typeof EVAL_BASE_TYPES)[number];
 export type EvalNegatedType = `not-${EvalBaseType}`;
@@ -91,6 +97,12 @@ export interface AssertionFields {
   "knowledge-retention": { turns?: string; threshold?: number };
   "conversation-completeness": { turns?: string; threshold?: number };
   "turn-relevancy": { turns?: string; threshold?: number };
+  /** The finish reason the target reported for the reply. `value` is one finish reason or a list of acceptable ones. Inconclusive when the target reports none. */
+  "finish-reason": { value: FinishReason | FinishReason[] };
+  /** The largest acceptable perplexity of the reply (= exp(-mean logprob)); inconclusive when the target reports no logprobs. */
+  perplexity: { value: number };
+  /** A confidence score `1 / perplexity` (= exp(mean logprob)) in (0, 1]; passes when at or above `threshold` (default 0.5). Inconclusive without logprobs. */
+  "perplexity-score": { threshold?: number };
 }
 
 /** One call `argument-correctness` expects: the tool and the argument values it must carry ({{var}} allowed in string values). */

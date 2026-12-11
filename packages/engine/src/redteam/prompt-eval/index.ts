@@ -3,7 +3,7 @@ export { caseScore, combine as combineAssertions, evaluateAssertion, REGEX_INPUT
 export { EVAL_TEXT_CLIP, judgeFromModel, runEvals, type EvalCell, type EvalSendResult, type EvalTargetRun, type RunEvalOptions } from "./run.js";
 export { buildResults, EVAL_RESULTS_SCHEMA, exitCodeFor, renderEvalReport, renderEvalMarkdown, renderEvalText, summarizeTargets, type EvalFormat, type EvalResults, type TargetSummary, type TargetVerdict } from "./report.js";
 export { EXPANDED_CASE_LIMIT, expandDatasets, type ExpandedEvals } from "./datasets.js";
-export { EVAL_BASE_TYPES, splitType, type EvalBaseType } from "./assertions/types.js";
+export { EVAL_BASE_TYPES, FINISH_REASONS, splitType, type EvalBaseType, type FinishReason, type TokenLogprob } from "./assertions/types.js";
 export { createEmbedder, type EmbedFn, type EmbeddingEndpoint } from "./assertions/embeddings.js";
 export { applySelectBest, selectorFromModel, SELECT_BEST_MAX, type EvalSelector, type SelectCandidate } from "./assertions/select-best.js";
 export { DEFAULT_EMBEDDINGS_ENV, type EmbeddingsConfig } from "./schema.js";

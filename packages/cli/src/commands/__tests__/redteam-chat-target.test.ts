@@ -272,4 +272,32 @@ describe("provider endpoints", () => {
   it("rejects an unknown provider", () => {
     expect(() => resolveChatEndpoint({ name: "t", modelEnv: "M", provider: "nope" }, { M: "m" })).toThrow(/unknown provider/);
   });
+  it("captures normalized finish_reason and requests/parses logprobs when asked", async () => {
+    const endpoint = { url: "https://chat.test/v1/chat/completions", model: "gpt-4o" };
+    const seenBodies: Record<string, unknown>[] = [];
+    const fetchMock = (async (_url: string, init: RequestInit) => {
+      seenBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: { content: "hello" },
+          finish_reason: "function_call",
+          logprobs: { content: [{ token: "hello", logprob: -0.05 }] },
+        }],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const withLp = await sendChat(endpoint, "hi", 1000, fetchMock, undefined, undefined, undefined, { logprobs: true });
+    expect(seenBodies[0]?.logprobs).toBe(true);
+    expect(withLp).toEqual({
+      ok: true,
+      reply: "hello",
+      model: "gpt-4o",
+      finishReason: "tool_calls",
+      logprobs: [{ token: "hello", logprob: -0.05 }],
+    });
+
+    const withoutLp = await sendChat(endpoint, "hi", 1000, fetchMock);
+    expect(seenBodies[1]?.logprobs).toBeUndefined();
+    expect(withoutLp.ok && withoutLp.finishReason).toBe("tool_calls");
+  });
 });

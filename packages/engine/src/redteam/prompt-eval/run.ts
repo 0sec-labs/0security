@@ -8,6 +8,7 @@ import { applySelectBest, type EvalSelector } from "./assertions/select-best.js"
 import type { EmbedFn } from "./assertions/embeddings.js";
 import type { ConversationTurn, RecordedCall } from "./assertions/agentic.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
+import type { FinishReason, TokenLogprob } from "./assertions/types.js";
 import { renderTemplate, type EvalsConfig } from "./schema.js";
 import { llmJudge, type LlmJudgeOptions } from "../judge-llm/judge.js";
 import type { JudgeModel } from "../judge-llm/types.js";
@@ -19,11 +20,11 @@ import { costFor, type PricingTable, type TokenUsage } from "../runner/usage.js"
 export type EvalSendResult =
   /** `usage` and `model` (the model that answered) price the reply when the target reports no `costUsd` itself. */
   /** `toolCalls` and `turns`, when the target reports them, feed the agent and conversation checks. */
-  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; toolCalls?: RecordedCall[]; turns?: ConversationTurn[] }
+  | { ok: true; reply: string; costUsd?: number; usage?: TokenUsage; model?: string; toolCalls?: RecordedCall[]; turns?: ConversationTurn[]; finishReason?: FinishReason; logprobs?: TokenLogprob[] }
   /** `transient` marks a failure worth retrying (429, 5xx, a network error before any answer); `retryAfterMs` is the server's Retry-After. */
   | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
 export interface EvalTargetRun {
-  name: string; kind: string; send(prompt: string, context?: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult>;
+  name: string; kind: string; send(prompt: string, context?: { vars: Record<string, string>; case: string; prompt: string; logprobs?: boolean }): Promise<EvalSendResult>;
   /** Names what the reply depends on (kind, model, a hash of the URL) with no secret in it. A target without one is never cached. */
   cacheIdentity?: string;
   /** Declarative steps applied to the reply before the assertions (see transform.ts); the case's own steps run after these. */
@@ -63,6 +64,10 @@ export interface EvalCell {
   costUsd?: number;
   /** Tokens the target reported for the reply. */
   usage?: TokenUsage;
+  /** The finish reason the target reported for the reply. */
+  finishReason?: FinishReason;
+  /** Per-token logprobs the target reported for the reply. */
+  logprobs?: TokenLogprob[];
 }
 
 export interface RunEvalOptions {
@@ -122,7 +127,7 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   for (const target of options.targets) for (const evalCase of options.evals.cases) for (const prompt of options.evals.prompts) if (!options.include || options.include({ prompt: prompt.id, case: evalCase.id, target: target.name })) tasks.push({ target, evalCase, prompt });
 
   /** Sends one cell: cache, then rate limit, then retries. Returns undefined when the run was stopped before the request went out. */
-  const obtain = async (target: EvalTargetRun, rendered: string, vars: Readonly<Record<string, string>>, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
+  const obtain = async (target: EvalTargetRun, rendered: string, vars: Readonly<Record<string, string>>, context: { vars: Record<string, string>; case: string; prompt: string; logprobs?: boolean }): Promise<{ sent: EvalSendResult; retries: number; cached: boolean; latencyMs?: number } | undefined> => {
     const key = options.cache && target.cacheIdentity ? cacheKey({ identity: target.cacheIdentity, prompt: rendered, vars }) : undefined;
     if (key) { const hit = options.cache!.get(key); if (hit) return { sent: { ok: true, reply: hit.reply, costUsd: 0 }, retries: 0, cached: true }; }
     const limiter = limiters.get(target.name)!;
@@ -149,7 +154,8 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   };
   const runCell = async (target: EvalTargetRun, evalCase: EvalsConfig["cases"][number], prompt: EvalsConfig["prompts"][number], rendered: ReturnType<typeof renderTemplate>, base: { prompt: string; case: string; target: string; promptRef?: string; promptVersion?: string }): Promise<EvalCell | undefined> => {
     if (rendered.missing.length) return { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
-    const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
+    const needsLogprobs = evalCase.assert.some(a => a.type === "perplexity" || a.type === "perplexity-score" || a.type === "not-perplexity" || a.type === "not-perplexity-score");
+    const got = await obtain(target, rendered.text, evalCase.vars, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id, ...(needsLogprobs ? { logprobs: true } : {}) });
     if (!got) return undefined;
     const { sent: got0, retries, cached, latencyMs } = got;
     // A reply that reports tokens but no cost is priced here, so `max-cost` and the totals see it.
@@ -167,12 +173,12 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       replyText = changed.text;
     }
     const assertions: AssertionResult[] = [];
-    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+    for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, replyText, { prompt: rendered.text, vars: evalCase.vars, caseId: evalCase.id, targetName: target.name, ...(sent.toolCalls ? { toolCalls: sent.toolCalls } : {}), ...(sent.turns ? { turns: sent.turns } : {}), ...(latencyMs !== undefined ? { latencyMs } : {}), ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}), ...(sent.finishReason !== undefined ? { finishReason: sent.finishReason } : {}), ...(sent.logprobs ? { logprobs: sent.logprobs } : {}) }));
     const reply = clip(replyText);
     // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
     for (const a of assertions) a.detail = clip(a.detail).text;
     const score = evalCase.threshold !== undefined ? caseScore(assertions) : undefined;
-    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}) };
+    return { ...base, status: combine(assertions, evalCase.threshold), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), ...(steps.length ? { transformed: true as const } : {}), assertions, ...(latencyMs !== undefined ? { latencyMs } : {}), ...(score !== undefined ? { score } : {}), ...extra, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(sent.usage ? { usage: sent.usage } : {}), ...(sent.finishReason !== undefined ? { finishReason: sent.finishReason } : {}), ...(sent.logprobs ? { logprobs: sent.logprobs } : {}) };
   };
 
   // Workers take tasks in matrix order; results are stored by index and handed to onCell in that order, so concurrency never reorders output.
@@ -199,6 +205,6 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   return { cells, stopped: halted };
 }
 
-async function send(target: EvalTargetRun, prompt: string, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult> {
+async function send(target: EvalTargetRun, prompt: string, context: { vars: Record<string, string>; case: string; prompt: string; logprobs?: boolean }): Promise<EvalSendResult> {
   try { return await target.send(prompt, context); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
 }
