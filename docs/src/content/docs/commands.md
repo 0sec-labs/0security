@@ -2200,6 +2200,167 @@ Checks a suite file (JSON or YAML) without running anything: unknown fields, dup
 
 Prints an example suite that is valid for `eval validate` and `eval run`.
 
+### prompts
+
+Version prompts kept as files in the repository: versions, labels such as production, diffs and rendering; offline. See [Prompt versions](/prompts/).
+
+```text
+0security prompts
+```
+
+Subcommands: [init](#prompts-init) · [list](#prompts-list) · [show](#prompts-show) · [commit](#prompts-commit) · [label](#prompts-label) · [rollback](#prompts-rollback) · [history](#prompts-history) · [diff](#prompts-diff) · [render](#prompts-render).
+
+#### prompts init
+
+```text
+0security prompts init [options]
+```
+
+Creates the prompt folder with an example prompt file, `prompts/support-reply.yaml`. Refuses to overwrite it without `--force`.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--force` | — | Overwrite the example if it exists |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts list
+
+```text
+0security prompts list [options]
+```
+
+Lists every prompt with the version of its working file (and whether that version is recorded), the number of recorded versions, and its labels.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts show
+
+```text
+0security prompts show [options] <ref>
+```
+
+Shows one version: `name` (the working file), `name@<version>` or `name:<label>`.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ref` | Yes | name, name@version or name:label |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts commit
+
+```text
+0security prompts commit [options] [names...]
+```
+
+Records the working files as versions in `prompts/.versions/<name>.jsonl`. A version that is already recorded is not added again.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `names` | No | Prompts to record (default: every prompt file) |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts label
+
+```text
+0security prompts label [options] <name> <version> <label>
+```
+
+Points a label at a version (promote). `current` names the working file, which is recorded first when needed.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+| `version` | Yes | A version (4+ hex characters) or 'current' for the working file |
+| `label` | Yes | For example production or staging |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts rollback
+
+```text
+0security prompts rollback [options] <name> <label>
+```
+
+Moves a label back to the version it pointed at before its last move.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+| `label` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts history
+
+```text
+0security prompts history [options] <name>
+```
+
+Recorded versions and label moves, newest first, with who made them.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `name` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts diff
+
+```text
+0security prompts diff [options] <a> [b]
+```
+
+Line diff of two versions, then the model, settings and variables that changed. Without `b` it compares with the working file. Exits 1 when they differ, 0 when not.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `a` | Yes | name, name@version or name:label |
+| `b` | No | Default: the working file of the same prompt |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
+#### prompts render
+
+```text
+0security prompts render [options] <ref>
+```
+
+Prints a version with its `{{variables}}` filled from `--var name=value`; exits 2 when a variable has no value.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `ref` | Yes | name, name@version or name:label |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--var <name=value>` | `[]` | A template variable (repeatable) |
+| `--dir <folder>` | — | Prompt folder (default: prompts) |
+| `--format <format>` | `text` | text or json |
+
 ### sbom
 
 Generate an SBOM from lockfiles, check one against known advisories, and scan model files

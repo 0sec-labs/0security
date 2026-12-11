@@ -22,6 +22,8 @@ Work:
                                    records its calls, and a judge that reads the recording
   eval                             Evaluate tool-using agents with suites of paired security and
                                    utility cases on the redteam honeypot
+  prompts                          Version prompts kept as files in the repository: versions, labels
+                                   such as production, diffs and rendering; offline
   sbom                             Generate an SBOM from lockfiles, check one against known
                                    advisories, and scan model files and agent configuration
   findings [options]               Browse findings and change their status
@@ -2118,6 +2120,142 @@ Options:
   --fail-on <severity>    Exit 1 when a finding is at or above this severity
   --save                  Also store the findings, so they show in `0security findings list`
   -h, --help              display help for command
+
+### 0security prompts
+Usage: 0security prompts [options] [command]
+
+Version prompts kept as files in the repository: versions, labels such as production, diffs and
+rendering; offline
+
+Options:
+  -h, --help                                display help for command
+
+Commands:
+  init [options]                            Create the prompt folder with an example prompt file
+  list [options]                            List prompts with their working version, number of
+                                            recorded versions and labels
+  show [options] <ref>                      Show one prompt version
+  commit [options] [names...]               Record the working files as versions in the version log
+                                            (prompts/.versions)
+  label [options] <name> <version> <label>  Point a label at a version (promote); records the
+                                            working file first when needed
+  rollback [options] <name> <label>         Move a label back to the version it pointed at before
+                                            its last move
+  history [options] <name>                  Recorded versions and label moves, newest first
+  diff [options] <a> [b]                    Line diff of two prompt versions; exits 1 when they
+                                            differ
+  render [options] <ref>                    Print a prompt version with its variables filled in
+  help [command]                            display help for command
+
+### 0security prompts commit
+Usage: 0security prompts commit [options] [names...]
+
+Record the working files as versions in the version log (prompts/.versions)
+
+Arguments:
+  names              Prompts to record (default: every prompt file)
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts diff
+Usage: 0security prompts diff [options] <a> [b]
+
+Line diff of two prompt versions; exits 1 when they differ
+
+Arguments:
+  a                  name, name@version or name:label
+  b                  Default: the working file of the same prompt
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts history
+Usage: 0security prompts history [options] <name>
+
+Recorded versions and label moves, newest first
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts init
+Usage: 0security prompts init [options]
+
+Create the prompt folder with an example prompt file
+
+Options:
+  --force            Overwrite the example if it exists
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts label
+Usage: 0security prompts label [options] <name> <version> <label>
+
+Point a label at a version (promote); records the working file first when needed
+
+Arguments:
+  name
+  version            A version (4+ hex characters) or 'current' for the working file
+  label              For example production or staging
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts list
+Usage: 0security prompts list [options]
+
+List prompts with their working version, number of recorded versions and labels
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts render
+Usage: 0security prompts render [options] <ref>
+
+Print a prompt version with its variables filled in
+
+Arguments:
+  ref                 name, name@version or name:label
+
+Options:
+  --var <name=value>  A template variable (repeatable) (default: [])
+  --dir <folder>      Prompt folder (default: prompts)
+  --format <format>   text or json (default: "text")
+  -h, --help          display help for command
+
+### 0security prompts rollback
+Usage: 0security prompts rollback [options] <name> <label>
+
+Move a label back to the version it pointed at before its last move
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security prompts show
+Usage: 0security prompts show [options] <ref>
+
+Show one prompt version
+
+Arguments:
+  ref                name, name@version or name:label
+
+Options:
+  --dir <folder>     Prompt folder (default: prompts)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
 
 ### 0security redteam
 Usage: 0security redteam [options] [command]
