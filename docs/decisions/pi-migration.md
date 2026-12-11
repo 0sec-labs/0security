@@ -1145,3 +1145,7 @@ The worker binding's `runtimeKind` is a wire compatibility field. New bindings i
 At `c382db7f0`, the live GPT-6 Luna comparison passed for four attached Pi routes on the same pinned synthetic file. Each sent one request, reviewed the whole file, and recovered its receipt without another dispatch. All four used 412 input tokens. The signed-policy, engine-policy, forwarded-policy, and baseline cases used 59, 52, 55, and 58 output tokens, costing $0.0000707, $0.0000672, $0.0000687, and $0.0000702 respectively. The test used real signatures and simulated enterprise entitlement.
 
 At `4f8b59c70`, live OpenAI Chat Completions passed the bounded attached review on one pinned synthetic file using GPT-4o mini. The request carried an output ceiling of 4,096 tokens and opted into streamed usage. The receipt settled at 413 input and 21 output tokens for $0.00007455, and reopening it made no new model request. The environment still had no configured Azure workload or managed identity for a live Entra check.
+
+At `9c23fc5a5`, the full attached client and gateway regressions passed 155 cases with two live-only cases skipped. A fresh macOS ARM64 executable from that revision passed all nine loopback provider smoke cases.
+
+The merge preview of `9c23fc5a5` against upstream `5ebe4a419` reported 31 conflicts. Integration still requires resolving overlaps in the release pipeline, provider runtime, worker scheduling, workbench protocol, and dependency lockfile. The migration branch remains local.
