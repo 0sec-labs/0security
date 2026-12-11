@@ -54,6 +54,8 @@ Change the reply to `Refunds are possible within 30 days of purchase.` and run i
 
 A command target runs on the machine with your access: use a throwaway directory and account.
 
+To red-team an agent built with LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK or Strands, start from the [agent framework examples](/redteam-agent-examples/).
+
 A ready-made failing and passing pair lives in [`examples/redteam-ci/`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci): the same `redteam.yaml` with two versions of `bot.js`, exiting `1` and `0`.
 
 ## Seeing an inconclusive run
