@@ -7,6 +7,8 @@ This page gets a pipeline from nothing to a gate that fails on a bad prompt chan
 
 **Offline by default.** Nothing here contacts a 0security service. The commands talk only to the endpoints your `redteam.yaml` names through your own environment variables (one request per eval cell, and one judge request per `llm-rubric` assertion if you opt into a model judge). Hosted generation stays off unless you turn it on in the config.
 
+Agent and command targets run in the OS sandbox where the runner has one (bubblewrap on Linux); otherwise pass `--unsafe-no-isolation` on a disposable runner, or run the job in a container. See [Agent isolation and what a pass means](/redteam-isolation/) for what the sandbox blocks and what a clear result does not prove.
+
 ## What the exit code means
 
 | Exit | `redteam evals` | `redteam run --config` |
@@ -53,6 +55,8 @@ Change the reply to `Refunds are possible within 30 days of purchase.` and run i
 `previous` and `latest` mean the two newest runs; with `--kind eval` or `--kind attack` only runs of that kind count, so a pipeline that runs both gates compares like with like. When there is no earlier run, the first one is the baseline and the exit is `0`.
 
 A command target runs on the machine with your access: use a throwaway directory and account.
+
+To red-team an agent built with LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK or Strands, start from the [agent framework examples](/redteam-agent-examples/).
 
 A ready-made failing and passing pair lives in [`examples/redteam-ci/`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci): the same `redteam.yaml` with two versions of `bot.js`, exiting `1` and `0`.
 

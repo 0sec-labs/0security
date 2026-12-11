@@ -344,6 +344,7 @@ export * from "./agentconfig/index.js";
 export * from "./probe/index.js";
 export * from "./findings-events/index.js";
 export * from "./redteam/index.js";
+export * from "./prompts/index.js";
 export { MODEL_FILE_EXTENSIONS, modelScanToSarif, scanModelFile, scanModelPath } from "./modelscan/index.js";
 export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOptions, ModelScanReport, ModelVerdict } from "./modelscan/index.js";
 
@@ -360,3 +361,6 @@ export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usa
 export { realpathLoose } from "./hooks/real-path.js";
 
 export { extractCitedCodeSymbols, verifyFindingLocationInSource } from "./agent/finding-location-verifier.js";
+
+// The sandbox an agent under red-team test runs in (see sandbox/agent.ts).
+export { agentSandboxAvailable, planAgentSandbox, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";

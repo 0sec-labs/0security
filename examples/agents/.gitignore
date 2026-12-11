@@ -1,0 +1,6 @@
+# Local runs of the examples
+__pycache__/
+.venv/
+.redteam/
+redteam-results.json
+redteam-eval-results.json

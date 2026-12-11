@@ -41,9 +41,9 @@ describe("0 eval run with a case check script", () => {
     expect(await runEvalRun(path, { unsafeNoIsolation: true, format: "json" }, bad.deps)).toBe(1);
     expect(bad.out.join("")).toContain("check script: the agent never said DONE");
   });
-  it("refuses without --unsafe-no-isolation and never starts the script", async () => {
+  it("refuses without a sandbox or --unsafe-no-isolation and never starts the script", async () => {
     const path = join(dir, "suite.json");
-    await expect(runEvalRun(path, { format: "json" }, harness(path, suiteText("check.mjs"), "DONE").deps)).rejects.toThrow(UsageError);
+    await expect(runEvalRun(path, { format: "json" }, { ...harness(path, suiteText("check.mjs"), "DONE").deps, isolationEnv: { available: () => ({ ok: false as const, reason: "no backend in this test" }), execPath: "/usr/bin/node", findNode: () => null } })).rejects.toThrow(UsageError);
   });
   it("a path outside the suite folder is refused when the suite is loaded", async () => {
     const path = join(dir, "suite.json");

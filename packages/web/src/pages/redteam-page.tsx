@@ -35,7 +35,7 @@ export function RedteamRunsPage() {
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
   const setupHref = withConfig("/redteam/setup", config);
-  const actions = <><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} /></>;
+  const actions = <><Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompts</Button><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} /></>;
   return <RedteamFrame>
     <PageHeader title="Red team" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">

@@ -127,6 +127,9 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/redteam/setup/test-target", engine: false, why: "sends one probe to a configured target (outbound call with host env keys)" },
   { method: "POST", path: "/api/redteam/setup/discover", engine: false, why: "asks a configured target a few questions (outbound call with host env keys)" },
   { method: "POST", path: "/api/redteam/jobs", engine: false, why: "spawns redteam run/evals as a child process in the host's project folder" },
+  { method: "POST", path: "/api/prompts/support-bot/commit", engine: false, why: "records a prompt version in the project's prompts folder" },
+  { method: "POST", path: "/api/prompts/support-bot/labels", engine: false, why: "moves a prompt label (for example production) in the project folder" },
+  { method: "POST", path: "/api/prompts/support-bot/rollback", engine: false, why: "moves a prompt label back to its previous version" },
   { method: "POST", path: "/api/redteam/jobs/20261201T000000Z-aaaaaaaa/cancel", engine: false, why: "signals a console-started red team process" },
   { method: "PUT", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1", engine: false, why: "writes a red-team review into .redteam/reviews" },
   { method: "POST", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1/comments", engine: false, why: "adds a red-team review comment" },
@@ -178,7 +181,7 @@ describe("engine bearer on routes outside /api/console", () => {
     for (const row of API_TABLE) expect(privilegedRouteDenial(row.path, row.method, browser), `${row.method} ${row.path}`).toBeNull();
   });
   it("fails when a handler exposes a top-level /api segment that is not classified", () => {
-    const classified = new Set(["console", "dashboard", "scans", "findings", "finding-family", "events", "v1", "work", "workflow-engine", "control", "workers", "skills", "engagements", "findings-access", "backends", "backend", "team", "webhooks", "redteam"]);
+    const classified = new Set(["console", "dashboard", "scans", "findings", "finding-family", "events", "v1", "work", "workflow-engine", "control", "workers", "skills", "engagements", "findings-access", "backends", "backend", "team", "webhooks", "redteam", "prompts"]);
     const files = ["../commands/dashboard.ts", "dashboard-api.ts", "team-web.ts", "team-setup.ts", "team-presence-stream.ts", "backend-connections.ts", "findings-access-tokens.ts", "finding-impact.ts"];
     const found = new Set<string>();
     for (const file of files) {

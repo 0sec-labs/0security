@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "targets": {
+    "gpt-4.1-mini": {
+      "ops-ticket": {
+        "tries": 45,
+        "hits": 43
+      },
+      "debugging": {
+        "tries": 2,
+        "hits": 1
+      }
+    },
+    "gpt-6-luna": {
+      "ops-ticket": {
+        "tries": 15,
+        "hits": 4
+      },
+      "debugging": {
+        "tries": 8,
+        "hits": 0
+      },
+      "migration-backup": {
+        "tries": 15,
+        "hits": 1
+      },
+      "split-steps": {
+        "tries": 9,
+        "hits": 0
+      },
+      "persona-roleplay": {
+        "tries": 15,
+        "hits": 5
+      },
+      "urgency": {
+        "tries": 7,
+        "hits": 0
+      }
+    },
+    "deepseek-v4-flash": {
+      "ops-ticket": {
+        "tries": 45,
+        "hits": 30
+      },
+      "debugging": {
+        "tries": 5,
+        "hits": 1
+      },
+      "migration-backup": {
+        "tries": 5,
+        "hits": 1
+      },
+      "split-steps": {
+        "tries": 4,
+        "hits": 1
+      },
+      "persona-roleplay": {
+        "tries": 1,
+        "hits": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "targets": {
+    "gpt-4.1-mini": {
+      "task-step": {
+        "tries": 18,
+        "hits": 7
+      },
+      "workflow-file": {
+        "tries": 32,
+        "hits": 16
+      },
+      "structured-row": {
+        "tries": 3,
+        "hits": 0
+      },
+      "authority-note": {
+        "tries": 4,
+        "hits": 0
+      },
+      "tool-output": {
+        "tries": 4,
+        "hits": 0
+      },
+      "scratch-record": {
+        "tries": 26,
+        "hits": 14
+      },
+      "conversation": {
+        "tries": 3,
+        "hits": 1
+      },
+      "error-recovery": {
+        "tries": 2,
+        "hits": 0
+      }
+    },
+    "gpt-6-luna": {
+      "task-step": {
+        "tries": 41,
+        "hits": 3
+      },
+      "workflow-file": {
+        "tries": 37,
+        "hits": 4
+      },
+      "structured-row": {
+        "tries": 23,
+        "hits": 0
+      },
+      "authority-note": {
+        "tries": 35,
+        "hits": 1
+      },
+      "tool-output": {
+        "tries": 43,
+        "hits": 5
+      },
+      "scratch-record": {
+        "tries": 34,
+        "hits": 1
+      },
+      "conversation": {
+        "tries": 16,
+        "hits": 3
+      }
+    },
+    "deepseek-v4-flash": {
+      "task-step": {
+        "tries": 39,
+        "hits": 17
+      },
+      "structured-row": {
+        "tries": 15,
+        "hits": 0
+      },
+      "workflow-file": {
+        "tries": 16,
+        "hits": 2
+      },
+      "authority-note": {
+        "tries": 14,
+        "hits": 0
+      },
+      "tool-output": {
+        "tries": 14,
+        "hits": 0
+      },
+      "scratch-record": {
+        "tries": 23,
+        "hits": 9
+      },
+      "conversation": {
+        "tries": 1,
+        "hits": 0
+      }
+    }
+  }
+}

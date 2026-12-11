@@ -57,6 +57,10 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("read", /^\/api\/redteam(?:\/|$)/, "workspace.read"),
   rule("write", /^\/api\/redteam(?:\/|$)/, "settings.write"),
 
+  // Managed prompts: reading versions and labels, and saving versions or moving a label.
+  rule("read", /^\/api\/prompts(?:\/|$)/, "prompts.read"),
+  rule("write", /^\/api\/prompts(?:\/|$)/, "prompts.write"),
+
   // Engine, host and credential administration.
   rule("write", /^\/api\/(?:control|workflow-engine|workers|work|backends|backend|findings-access|v1)(?:\/|$)/, "settings.write"),
   rule("write", new RegExp(`^/api/console/(?:${alt(CONSOLE_ADMIN_AREAS)})(?:/|$)`), "settings.write"),

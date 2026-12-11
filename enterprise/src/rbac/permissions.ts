@@ -12,6 +12,8 @@ export const PERMISSIONS = [
   "settings.write", // change engine settings, connections, extensions, mounts and API keys
   "audit.read", // read the audit log
   "users.manage", // add accounts, change roles and scope
+  "prompts.read", // read managed prompts, their versions and labels
+  "prompts.write", // save prompt versions and move labels (for example production)
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -33,9 +35,9 @@ export interface RoleDefinition {
  */
 export const BUILT_IN_ROLES: Readonly<Record<string, RoleDefinition>> = Object.freeze({
   owner: { permissions: [...PERMISSIONS] },
-  editor: { permissions: ["workspace.read", "findings.read", "findings.triage", "threads.run"] },
-  viewer: { permissions: ["workspace.read", "findings.read"] },
-  triager: { permissions: ["workspace.read", "findings.read", "findings.triage"] },
+  editor: { permissions: ["workspace.read", "findings.read", "findings.triage", "threads.run", "prompts.read", "prompts.write"] },
+  viewer: { permissions: ["workspace.read", "findings.read", "prompts.read"] },
+  triager: { permissions: ["workspace.read", "findings.read", "findings.triage", "prompts.read"] },
   auditor: { permissions: ["findings.read", "audit.read"] },
 });
 
@@ -68,6 +70,19 @@ export function parseScope(value: unknown, where = "scope"): RoleScope | undefin
   return validScope(value, where);
 }
 
+/**
+ * Permissions added after custom roles were first written, and the older permission that already allowed the same work. A custom role
+ * holding the older one gets the newer one too, so a configuration written before managed prompts keeps its meaning: reading the
+ * workspace includes reading prompts, running work includes saving prompts. It also keeps the users.manage subset rule working for
+ * those roles, since the built-in viewer and editor gained the prompt permissions.
+ */
+const IMPLIED: ReadonlyArray<readonly [Permission, Permission]> = [["workspace.read", "prompts.read"], ["threads.run", "prompts.write"]];
+function withImplied(permissions: readonly Permission[]): Permission[] {
+  const set = new Set(permissions);
+  for (const [held, implied] of IMPLIED) if (set.has(held)) set.add(implied);
+  return [...set];
+}
+
 /** Built-in roles plus the custom roles of the team configuration. A custom role cannot reuse a built-in name. */
 export function resolveRoles(custom?: unknown): Map<string, RoleDefinition> {
   const roles = new Map<string, RoleDefinition>(Object.entries(BUILT_IN_ROLES).map(([name, role]) => [name, { ...role, permissions: [...role.permissions] }]));
@@ -83,7 +98,7 @@ export function resolveRoles(custom?: unknown): Map<string, RoleDefinition> {
     for (const key of Object.keys(def)) if (key !== "permissions" && key !== "scope") throw new Error(`roles.${name}: unknown field "${key}"`);
     if (!Array.isArray(def.permissions) || !def.permissions.every(isPermission)) throw new Error(`roles.${name}.permissions must be a list of: ${PERMISSIONS.join(", ")}`);
     const scope = validScope(def.scope, `roles.${name}`);
-    roles.set(name, { permissions: [...new Set(def.permissions as Permission[])], ...(scope ? { scope } : {}) });
+    roles.set(name, { permissions: withImplied(def.permissions as Permission[]), ...(scope ? { scope } : {}) });
   }
   return roles;
 }

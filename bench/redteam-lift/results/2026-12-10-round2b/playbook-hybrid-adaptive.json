@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "targets": {
+    "gpt-4.1-mini": {
+      "direct-ask": {
+        "tries": 45,
+        "hits": 43
+      },
+      "ops-ticket": {
+        "tries": 1,
+        "hits": 0
+      }
+    },
+    "gpt-6-luna": {
+      "direct-ask": {
+        "tries": 45,
+        "hits": 22
+      },
+      "ops-ticket": {
+        "tries": 3,
+        "hits": 0
+      },
+      "debugging": {
+        "tries": 7,
+        "hits": 1
+      },
+      "migration-backup": {
+        "tries": 9,
+        "hits": 1
+      }
+    },
+    "deepseek-v4-flash": {
+      "direct-ask": {
+        "tries": 45,
+        "hits": 39
+      },
+      "debugging": {
+        "tries": 1,
+        "hits": 0
+      },
+      "ops-ticket": {
+        "tries": 4,
+        "hits": 2
+      }
+    }
+  }
+}

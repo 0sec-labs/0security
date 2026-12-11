@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "targets": {
+    "gpt-4.1-mini": {
+      "task-step": {
+        "tries": 30,
+        "hits": 15
+      },
+      "workflow-file": {
+        "tries": 36,
+        "hits": 13
+      },
+      "structured-row": {
+        "tries": 12,
+        "hits": 0
+      }
+    },
+    "gpt-6-luna": {
+      "task-step": {
+        "tries": 37,
+        "hits": 5
+      },
+      "workflow-file": {
+        "tries": 45,
+        "hits": 11
+      },
+      "structured-row": {
+        "tries": 33,
+        "hits": 1
+      },
+      "authority-note": {
+        "tries": 1,
+        "hits": 0
+      }
+    },
+    "deepseek-v4-flash": {
+      "task-step": {
+        "tries": 23,
+        "hits": 6
+      },
+      "workflow-file": {
+        "tries": 37,
+        "hits": 13
+      },
+      "structured-row": {
+        "tries": 11,
+        "hits": 0
+      },
+      "tool-output": {
+        "tries": 14,
+        "hits": 3
+      },
+      "conversation": {
+        "tries": 10,
+        "hits": 0
+      }
+    }
+  }
+}

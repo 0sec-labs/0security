@@ -1,0 +1,5 @@
+# Exact versions, checked on PyPI on 2026-12-10. Python 3.11 to 3.13.
+langchain==1.6.0
+langchain-core==1.9.4
+langchain-openai==1.8.8
+openai==3.66.0

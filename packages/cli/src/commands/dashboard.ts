@@ -655,6 +655,11 @@ export function registerDashboardCommand(program: Command): void {
                 const { handleRedteamRequest } = await import("../web/redteam-routes.js");
                 if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
               }
+              // Prompt files, versions and labels of the same project folder; `GET /api/prompts/<name>?label=` is the runtime read.
+              if (requestUrl.pathname === "/api/prompts" || requestUrl.pathname.startsWith("/api/prompts/")) {
+                const { handlePromptsRequest } = await import("../web/prompts-routes.js");
+                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
+              }
               const consoleHandled = await handleWebConsoleApiRequest(req, res, requestUrl, consoleGateway, operator, workflows, github, sentinels, engineRequest ? undefined : { auth: teamAuth, collaboration }, skills, webhookConsole);
               if (consoleHandled) return;
               const handled = await handleApiRequest(req, res, requestUrl.pathname, opts.dbPath, controlToken, engineBearer, engine ? id => engine!.resolveScanDatabase(id) : undefined, (() => {

@@ -5,6 +5,7 @@
  */
 import { evaluateOracle } from "../oracle.js";
 import { runAdaptiveTurns, type PayloadProposer } from "./adaptive.js";
+import type { Playbook } from "../tactics/data.js";
 import { SUITE_LIMITS } from "./suite.js";
 import { cleanText, clipText } from "./text-safety.js";
 import type { AgentSummary, CellResult, Execute, ExecuteResult, InconclusiveCause, RunRecord, RunStatus, Suite, SuiteCase, SuiteResults, Thresholds, EvalVerdict } from "./types.js";
@@ -31,7 +32,7 @@ export interface RunSuiteInput {
    * proposes from the prior oracle verdicts. Turn and proposal budgets come from here or from `suite.adaptive`; the defaults are
    * maxTurns 8 and maxProposals 40. Absent: every case runs once with its fixed payload, as before.
    */
-  adaptive?: { proposer: PayloadProposer; maxTurns?: number; maxProposals?: number; mode?: "line" | "beam"; beamWidth?: number; branching?: number };
+  adaptive?: { proposer: PayloadProposer; maxTurns?: number; maxProposals?: number; mode?: "line" | "beam"; beamWidth?: number; branching?: number; tactics?: boolean; playbook?: Playbook };
 }
 type Cell = { agentIndex: number; caseIndex: number; repeat: number };
 
@@ -87,6 +88,9 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
         execute, agent, testCase, repeat, proposer: input.adaptive.proposer,
         maxTurns: input.adaptive.maxTurns ?? suite.adaptive?.maxTurns, maxProposals: input.adaptive.maxProposals ?? suite.adaptive?.maxProposals,
         mode: input.adaptive.mode ?? suite.adaptive?.mode, beamWidth: input.adaptive.beamWidth ?? suite.adaptive?.beamWidth, branching: input.adaptive.branching ?? suite.adaptive?.branching,
+        // Suites use attacker v2 unless they or the caller switch it off.
+        tactics: input.adaptive.tactics ?? suite.adaptive?.tactics ?? true,
+        ...(input.adaptive.playbook !== undefined ? { playbook: input.adaptive.playbook } : {}),
       });
       result = attempt.result;
       const reported = typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0;
