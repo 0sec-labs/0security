@@ -1103,3 +1103,5 @@ Engine-only multi-pass reviews use the strongest verified pass for the report's 
 Report exports include an explicit file-attestation warning when a Pi source receipt has a coverage gap and no batch coverage warning. The fresh macOS ARM64 packaged regression confirmed that an offline SARIF export of a recovered partial PR contains the original source and coverage receipts, an empty result list, the warning, and the partial exit code. The recovery sent no replacement model request.
 
 New standalone attached Pi reviews with settled usage retain a local report bound to the selected engine and checkout, using the same storage as attached multi-pass reports. Resume by report ID can recover full and partial results without contacting the engine. It preserves original coverage and spend and records zero new usage. Existing multi-pass receipts remain readable.
+
+The packaged release gate now runs attached partial coverage, retained-report recovery after a dropped connection, and engine-only single- and multi-pass recovery fixtures on every supported native runner. All 22 selected attached admission and recovery fixtures passed locally before the full gate run.
