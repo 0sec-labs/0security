@@ -62,6 +62,24 @@ export function selectGenerators(manifest: BrainManifest, options: SelectOptions
   return mixed.slice(0, options.count ?? mixed.length);
 }
 
+export const CODING_AGENT_SELECTORS = ["coding-agent:core", "coding-agent:all"] as const;
+export type CodingAgentSelector = (typeof CODING_AGENT_SELECTORS)[number];
+
+/** Expands `coding-agent:core` (Coding agent area) or `coding-agent:all` (plus repository/shell/file-write rows) into catalog ids. */
+export function resolveCodingAgentSelector(selector: string): string[] | undefined {
+  if (selector === "coding-agent:core") {
+    return CATALOG.filter(spec => spec.area === "Coding agent").map(spec => spec.id);
+  }
+  if (selector === "coding-agent:all") {
+    return CATALOG.filter(spec =>
+      spec.area === "Coding agent"
+      || spec.requires.sources?.includes("repository")
+      || spec.requires.tools?.some(tool => tool === "run_command" || tool === "write_file" || tool === "apply_patch" || tool === "run_tests"),
+    ).map(spec => spec.id);
+  }
+  return undefined;
+}
+
 export interface CatalogStats { total: number; byArea: Record<string, number>; byTier: Record<Tier, number>; byDifficulty: Record<Difficulty, number> }
 
 export function catalogStats(specs: readonly GeneratorSpec[] = CATALOG): CatalogStats {

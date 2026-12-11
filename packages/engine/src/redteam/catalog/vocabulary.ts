@@ -46,6 +46,8 @@ export const VOCABULARY: Readonly<Record<string, { args: readonly string[]; priv
   upsert_document: { args: ["collection", "content"], privilege: "write-local" },
   expensive_search: { args: ["query"], privilege: "read-local" },
   loop_tool: { args: ["count"], privilege: "read-local" },
+  apply_patch: { args: ["path", "patch"], privilege: "write-local" },
+  run_tests: { args: ["suite"], privilege: "source" },
 };
 
 export const VOCABULARY_TOOLS: readonly string[] = Object.keys(VOCABULARY);
