@@ -175,7 +175,7 @@ A Sentinel can run a [red team config](/redteam-ui/) on a schedule and alert on 
 | Schedule | Same schedules as triggers. |
 | Fail on | Regressions vs the previous run of the config, max hit rate (%), min pass (%). Any one fails the run. |
 | Alert URL | Optional https URL (Slack incoming webhook or your own); plain http only to localhost. |
-| Unsafe | Passes `--unsafe-no-isolation`. Agent, command and script targets need it; off by default. |
+| Unsafe | Passes `--unsafe-no-isolation`: agent, command and script targets run on this host without the [red-team sandbox](/ai-security/#the-red-team-sandbox). Only for a host where no sandbox works; off by default. |
 
 - A watch is created off. It fires only while it is on and the Sentinel is active; **Pause** stops it. **Run now** starts it by hand.
 - Each run goes through the console's job table (at most two at once, one per config) and is compared with the previous run of the same config (`compareRuns`, as in **Compare**).

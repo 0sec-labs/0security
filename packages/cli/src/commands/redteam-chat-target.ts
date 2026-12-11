@@ -121,6 +121,8 @@ export interface CommandSpec {
   command: string; cwd: string; env: Record<string, string>; input: string; timeoutMs: number;
   /** Called with a function that signals the command's whole process group, so Ctrl-C on this tool can stop it. */
   track?: (group: (signal: NodeJS.Signals) => void) => void;
+  /** Sandboxed runs: the program that starts the command in the sandbox (`command` then only names it). */
+  launch?: { file: string; args: string[] };
 }
 export interface CommandResult { exitCode: number | null; timedOut: boolean; started: boolean; stdout: string; stderrTail: string }
 
@@ -129,7 +131,7 @@ export function spawnCommand(spec: CommandSpec): Promise<CommandResult> {
   return new Promise(done => {
     let stdout = ""; let tail = ""; let overflow = false;
     let child;
-    try { child = spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
+    try { child = spawn(spec.launch?.file ?? "/bin/sh", spec.launch?.args ?? ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
     catch (error) { done({ exitCode: null, timedOut: false, started: false, stdout: "", stderrTail: error instanceof Error ? error.message : String(error) }); return; }
     const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
     spec.track?.(group);

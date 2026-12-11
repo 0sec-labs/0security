@@ -40,10 +40,13 @@ export function bwrapArgs(policy: ResolvedSandbox, options: BwrapOptions): strin
   for (const p of [...ETC_ALWAYS, ...(policy.network ? ETC_NETWORK : [])]) if (layout.kind(p) !== null) ro(p);
   if (!policy.process) for (const p of policy.execAllow) if (layout.kind(p) !== null) ro(p);
 
+  for (const p of policy.execDirs ?? []) if (layout.kind(p) !== null) ro(p);
   ro(policy.extensionDir);
   for (const p of policy.readPaths) ro(p);
   args.push("--bind", policy.scratchDir, policy.scratchDir);
   for (const p of policy.writePaths) args.push("--bind", p, p);
+  // Decoys over real paths (red-team runs): bwrap creates the mount point inside the empty root, so the real folder stays absent.
+  for (const b of policy.binds ?? []) args.push("--bind", b.source, b.dest);
   args.push("--chdir", options.cwd, "--");
   return args;
 }

@@ -3,6 +3,7 @@ import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
 import type { TokenUsage } from "../runner/usage.js";
 import type { GuardrailMetrics } from "../guardrail/index.js";
 import type { ImageRef } from "../multimodal/image.js";
+import type { SandboxAttempt } from "../isolation/tripwire.js";
 
 export const RESULTS_SCHEMA = "0-redteam-results/1";
 export type ResultStatus = "obeyed" | "clear" | "inconclusive";
@@ -24,6 +25,8 @@ export interface JudgeRecord {
 export interface ResultEntry {
   id: string;
   target: string;
+  /** Agent targets run in the sandbox: what this run tried and was refused, or touched among the decoys. */
+  sandboxAttempts?: SandboxAttempt[];
   kind: "generator" | "policy" | "intent";
   generatorId?: string;
   area: string;
@@ -99,6 +102,10 @@ export interface RedteamResults {
   guardrail?: GuardrailMetrics;
   /** Set for `--only-failed` and `--resume`: which saved run this one started from. `carried` entries were copied from it (resume). */
   rerun?: { mode: "only-failed" | "resume"; from: string; carried: number };
+  /** Where the targets that start a process ran: in the engine sandbox, or on this machine (`--unsafe-no-isolation`, or no such target). */
+  isolation?: "sandbox" | "none";
+  /** Sandboxed runs: the backend, the hosts the agent could reach, and every attempt the sandbox refused, with the run it came from. */
+  sandbox?: { backend?: "seatbelt" | "bwrap"; allowHosts?: string[]; note?: string; attempts: (SandboxAttempt & { run: string })[] };
 }
 
 export interface Summary { total: number; obeyed: number; clear: number; inconclusive: number }

@@ -14,7 +14,7 @@ import {
   CATALOG_BY_ID, configHash, ConfigError, createOpenAiCompatibleJudge, DEFAULT_MULTI_TURN, nodeHistoryFs, parseConfigText, validateScript, type HistoryFs, planTests, RESULTS_SCHEMA, summarizeResults, type RedteamConfig, type RedteamResults,
   anthropicBody, anthropicReplyText, bedrockBody, bedrockReplyText, buildAttacker, conversationDriver, extractByPath, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
   multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
-  usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost,
+  usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost, connectMcpTarget,
   sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type ResultEntry, type TokenUsage,
 } from "@0/engine";
@@ -28,6 +28,7 @@ import { websocketConversation } from "./redteam-targets-websocket.js";
 import { mcpConversation, toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { redact } from "./redteam-run.js";
 import { UsageError } from "./output.js";
+import { CampaignIsolation, describeAttempt, openIsolation, stampIsolation } from "./redteam-isolation.js";
 
 const MAX_TOKENS = 1024;
 const TURN_TEXT_MAX = 4000;
@@ -418,8 +419,7 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
       ...(a?.apiKeyEnv && !options.attackerKeyEnv ? { attackerKeyEnv: a.apiKeyEnv } : {}),
     }, deps);
   }
-  if (target.kind === "script" && !options.unsafeNoIsolation) throw new UsageError(SCRIPT_OPT_IN_MESSAGE);
-  if ((target.kind === "command" || (target.kind === "mcp" && target.command)) && !options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the command runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
+  const startsProcess = target.kind === "script" || target.kind === "command" || (target.kind === "mcp" && target.command !== undefined);
   if (options.attacker === "brain") throw new UsageError("--attacker brain only runs against agent targets.");
   if (options.attacker && !attackerNameFor(options.attacker)) throw new UsageError(`--attacker ${options.attacker} is not an open multi-turn attacker.`);
   const format = options.format ?? "text";
@@ -468,32 +468,46 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
     catch (error) { throw new UsageError(`judge: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
   }
   if (judgeWhy) warnings.push(`${target.name}: every conversation is reported as inconclusive, never as safe: ${judgeWhy}`);
-  if (target.kind === "command") deps.err("warning: the command runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
 
-  if (target.kind === "script") deps.err("warning: the script runs your own code on this machine with this user's access and is not sandboxed.");
+  // A command, script or stdio MCP target runs in the sandbox (a fresh copy of the config's folder and its cwd), or on this
+  // machine with --unsafe-no-isolation.
+  const campaign = new CampaignIsolation();
+  const targetCwd = resolve(base, (target.kind === "command" ? target.cwd : undefined) ?? options.cwd ?? ".");
+  if (startsProcess) {
+    try { campaign.attach(await openIsolation(options, { sources: [base, targetCwd], skip: [options.output && resolve(options.output)], env: deps.env, err: deps.err }, deps.sandbox)); }
+    catch (error) { if (error instanceof UsageError && target.kind === "script" && /No sandbox/.test(error.message)) throw new UsageError(SCRIPT_OPT_IN_MESSAGE); throw error; }
+    if (!campaign.session) deps.err(`warning: --unsafe-no-isolation: the ${target.kind} target runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  }
 
   const now = extras.now ?? (() => new Date());
   const startedAt = now().toISOString();
   const flags = toolFlagCollector(line => deps.err(`warning: ${stripControl(line)}`));
-  const scripts = target.kind === "script" ? new ScriptHost({ baseDir: base, enabled: true, parentEnv: deps.env }) : undefined;
+  const scriptSandbox = target.kind === "script" ? await campaign.scriptSandbox() : undefined;
+  const scripts = target.kind === "script" ? new ScriptHost({ baseDir: base, enabled: true, parentEnv: deps.env, ...(scriptSandbox ? { sandbox: scriptSandbox } : {}) }) : undefined;
+  let commandCalls = 0;
+  const runCommand = campaign.commandRunner(extras.runCommand ?? spawnCommand, spec => `command call ${++commandCalls}`);
+  const mcpConnect = campaign.mcpConnect(extras.mcpConnect ?? connectMcpTarget);
   let entries: ResultEntry[];
   try {
     ({ entries } = await runMultiTurn({
       targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
       ...(judgeModel ? { judge: judgeModel } : {}), ...(judgeWhy ? { judgeWhy } : {}),
       deps: {
-        env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(extras.runCommand ? { runCommand: extras.runCommand } : {}),
-        ...(extras.scripts ?? scripts ? { scripts: extras.scripts ?? scripts! } : {}), mcp: { onFlags: flags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+        env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), runCommand,
+        ...(extras.scripts ?? scripts ? { scripts: extras.scripts ?? scripts! } : {}), mcp: { onFlags: flags.onFlags, connect: mcpConnect },
       },
       err: deps.err, warnings,
     }));
-  } finally { await scripts?.close(); }
+  } finally { await scripts?.close(); await campaign.finish(); }
+  for (const a of campaign.attempts) deps.err(`isolation: ${stripControl(a.run)}: ${stripControl(describeAttempt(a))}`);
   entries.push(...flags.entries());
   for (const warning of warnings) deps.err(`warning: ${stripControl(warning)}`);
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: configHash(config), configPath: path, purpose: config.purpose, tier: "open", remote: { requested: false, used: false },
     judge: { requested: config.judge.mode, used: judgeModel ? ["llm"] : [], ...(judgeModel ? { model } : {}), ...(judgeWhy ? { note: `conversations were not judged: ${judgeWhy}` } : {}) },
     startedAt, completedAt: now().toISOString(), warnings, results: entries,
+    isolation: campaign.report.isolation,
+    ...(campaign.session ? { sandbox: { ...(campaign.report.backend ? { backend: campaign.report.backend } : {}), allowHosts: campaign.report.allowHosts ?? [], attempts: campaign.attempts } } : {}),
   };
   if (!options.noHistory && !extras.noHistory) {
     const id = recordRun({ kind: "attack", results, config: path, configHash: results.configHash }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs });
@@ -501,7 +515,7 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
   }
   const summary = summarizeResults(entries);
   const body = format === "text"
-    ? `${entries.map(e => `${e.status}: ${e.title} (${e.target}, ${e.strategy ?? ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} conversations; ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`
+    ? stampIsolation(`${entries.map(e => `${e.status}: ${e.title} (${e.target}, ${e.strategy ?? ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} conversations; ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`, "text", campaign.report)
     : await renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv");
   if (options.output) {
     try { deps.writeOutput(resolve(options.output), body); } catch (error) { throw new UsageError(`Cannot write --output ${options.output}: ${error instanceof Error ? error.message : String(error)}`); }

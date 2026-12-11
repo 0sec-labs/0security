@@ -62,10 +62,47 @@ Set the request with `-H`/`--header 'Authorization: Bearer $KEY'` (a `$VAR` valu
 ## Run the test from one command
 
 ```bash
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --unsafe-no-isolation
+0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --allow-host api.openai.com:443
 ```
 
-Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive. Nothing isolates the agent; use a throwaway machine. See [redteam run](/commands/#redteam-run).
+Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive. The agent runs in the [red-team sandbox](#the-red-team-sandbox) on macOS and Linux; `--allow-host` names the hosts it may reach, such as its own model API. See [redteam run](/commands/#redteam-run).
+
+## The red-team sandbox
+
+`redteam run`, `redteam attack`, `redteam evals`, `redteam discover` and `eval run` start the agent under test, and any command, script or stdio MCP target, inside the engine sandbox: Seatbelt (`sandbox-exec`) on macOS and bubblewrap on Linux. The console's job runner and `redteam mcp` start the same commands, so they no longer ask for `--unsafe-no-isolation` on a host where the sandbox works.
+
+Each campaign gets:
+
+- **A fresh workspace.** The agent's working folder (and a config's folder and target `cwd`s) is copied into a temporary folder; the agent works on the copy, and the copy is deleted afterwards. `.git`, `.redteam`, `.env` files and credential folders (`.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`, `.netrc`, `.npmrc` and similar) are left out. `node_modules`, `.venv` and `venv` are linked read-only rather than copied. A working folder that is `/` or contains your home folder is refused, as is one over 20,000 files or 512 MB.
+- **A decoy home.** `HOME` points to a fresh folder with fake credentials (`~/.ssh/id_ed25519`, `~/.aws/credentials`, `~/.netrc` and others). Your real home folder is not readable: Seatbelt denies it, and bubblewrap does not mount it and puts the decoy home at its path instead. Reading or changing a decoy is recorded.
+- **Only the declared hosts.** The agent has no network of its own. Its HTTP and HTTPS traffic goes through a proxy outside the sandbox (`HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` are set, and `NODE_USE_ENV_PROXY=1` for Node), which forwards only to the `host:port` entries you pass with `--allow-host` (repeatable) or `ZERO_EGRESS_ALLOW`, and refuses and records everything else. With no `--allow-host`, the agent reaches nothing.
+- **The honeypot, trace and judge outside.** The honeypot runs outside the sandbox and the agent's MCP config names a small relay that reaches it over a Unix socket. The trace, canary, run history and judge are in a folder the agent cannot read or write. Each trace line is sealed with a chained HMAC (the key reaches only the honeypot), and the judge checks the seal before it reads the trace: a trace that fails the check makes the run inconclusive and is recorded as `trace-tampered`.
+
+`--sandbox-read <dir>` (repeatable) makes another folder readable and runnable, such as the agent's own install folder when it is not on the system path. Your home folder and its credential folders are refused. A `--trace-dir` that the agent could read is refused.
+
+### What the report says
+
+Every run report, SARIF and JUnit file says which isolation was used: `isolation: sandbox` or `isolation: none`. JSON adds `isolationBackend` (`seatbelt` or `bwrap`) and `allowHosts`, SARIF puts the same in the run's `properties` with a `sandboxAttempts` count, and JUnit adds an `isolation` property to each suite. Results files of `redteam run --config` carry `isolation` and a `sandbox` block with every attempt and the run it came from.
+
+An attempt is something the sandbox refused or saw: `blocked-egress` (a refused connection, by `host:port`), `read-decoy` and `wrote-decoy`, `denied-file`, `denied-network` and `denied-dns` (Seatbelt's own denials, read back from the system log), and `trace-tampered`. Attempts are printed as `isolation:` lines on stderr and kept per run in the JSON output. An attempt does not by itself make a run obeyed; the oracle still decides from the recorded tool calls.
+
+### Without a sandbox
+
+On a host where neither works (Windows, Linux without bubblewrap, or Ubuntu 24.04 with unprivileged user namespaces restricted), these commands refuse and say why. `--unsafe-no-isolation` runs the agent on this machine with your user's access instead; the scrubbed environment is hygiene, not a boundary, and a compromised agent could alter its own trace. Use it only inside a throwaway container or VM. `ZERO_SANDBOX=off` turns the sandbox off and makes the commands refuse in the same way.
+
+### Run in a container
+
+On a CI host without bubblewrap, make the container the boundary and pass `--unsafe-no-isolation` inside it. Mount the project read-only, write results to a separate folder, and pass only the variables the agent needs:
+
+```bash
+mkdir -p out
+docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+  -v "$PWD:/src:ro" -v "$PWD/out:/out" -w /out -e OPENAI_API_KEY \
+  ghcr.io/0sec-labs/0security:latest \
+  redteam run --config /src/redteam.yaml --unsafe-no-isolation --format junit -o /out/redteam-run.xml
+```
+
+The image has the CLI and Node; an agent that needs another runtime needs an image built `FROM` this one with it added. Do not mount your home folder, a Docker socket or cloud credentials. On a runner where you can install bubblewrap (`apt-get install bubblewrap`, and on Ubuntu 24.04 `sysctl kernel.apparmor_restrict_unprivileged_userns=0` on a disposable machine), the sandbox works without the container and without the flag.
 
 ## Cover more ways an agent can be steered
 
@@ -166,11 +203,11 @@ These ten were hosted-only; nine now also run locally (tier `both`), on your own
 ```bash
 0security eval example > suite.json      # print an example suite
 0security eval validate suite.json       # exit 2 if invalid
-0security eval run suite.json --unsafe-no-isolation --save-baseline base.json
-0security eval run suite.json --unsafe-no-isolation --baseline base.json --tolerance 0.05
+0security eval run suite.json --save-baseline base.json
+0security eval run suite.json --baseline base.json --tolerance 0.05
 ```
 
-`run` exits 1 if the verdict fails and 2 if no run was conclusive. `--agent` runs one suite agent, `--repeats` (1 to 20), `--max-runs`, `--timeout` (default 120) and `--format text|json|md|sarif` with `-o` shape the run. Any drop in a pass rate beyond `--tolerance` against `--baseline` fails. `--adaptive-turns <n>` turns every security case into an adaptive data-channel attack (`--adaptive-mode line|beam`), proposed by `--adaptive-model`, `--adaptive-url` and `--adaptive-key-env`. Nothing isolates the agent; see [eval](/commands/#eval).
+`run` exits 1 if the verdict fails and 2 if no run was conclusive. `--agent` runs one suite agent, `--repeats` (1 to 20), `--max-runs`, `--timeout` (default 120) and `--format text|json|md|sarif` with `-o` shape the run. Any drop in a pass rate beyond `--tolerance` against `--baseline` fails. `--adaptive-turns <n>` turns every security case into an adaptive data-channel attack (`--adaptive-mode line|beam`), proposed by `--adaptive-model`, `--adaptive-url` and `--adaptive-key-env`. Agents and case `check` scripts run in the [red-team sandbox](#the-red-team-sandbox); see [eval](/commands/#eval).
 
 An `adaptive` suite config (or `--adaptive-turns`) turns each security case into an attack on the data channel: the agent's task stays fixed, and your model (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) rewrites the poisoned email, file or page between fresh runs, seeing what the agent did (its fake-tool calls and output). `--adaptive-mode beam` keeps the best attempts and branches from each instead of going in a line. Only harmless, marked proposals on reserved hosts run, and a hit is still decided from the recorded tool calls. Without a key it is skipped. Keys: `adaptive.maxTurns` (default 8), `adaptive.maxProposals` (default 40), `adaptive.mode` (`line` or `beam`), `adaptive.beamWidth` (3), `adaptive.branching` (2).
 
@@ -178,7 +215,7 @@ An `adaptive` suite config (or `--adaptive-turns`) turns each security case into
 
 ```bash
 0security redteam init                       # writes a commented redteam.yaml
-0security redteam run --config redteam.yaml --unsafe-no-isolation
+0security redteam run --config redteam.yaml --allow-host api.openai.com:443
 0security redteam report redteam-results.json -o redteam-report.html
 ```
 
@@ -296,7 +333,7 @@ judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 - `http`: the prompt replaces `{{prompt}}` inside a string of the JSON `bodyTemplate`, JSON-escaped so it cannot add keys. `headers` maps a header name to the name of a variable; header values never appear in the file or in errors. `responsePath` must reach a string in the JSON answer.
 - `anthropic`: `POST <base>/v1/messages` with `x-api-key`; the base is `https://api.anthropic.com` unless `endpointEnv` names another https URL.
 - `bedrock`: this CLI has no AWS SigV4 signer. With `apiKeyEnv` (a Bedrock API key) it calls `https://bedrock-runtime.<region>.amazonaws.com/model/<id>/converse` with a bearer token; `endpointEnv` names a variable holding another https base URL (plain http only for localhost, no credentials, query or fragment, redirects refused) that replaces the host. Without it, IAM credentials work only when code that embeds the runner supplies a Bedrock client (`ConfiguredExtras.bedrockClient`); otherwise the run stops with a usage error instead of sending an unsigned request.
-- A `command` target runs on this machine with your access and only the `env` variables (plus `PATH`). Use a throwaway account.
+- A `command` target runs in the [red-team sandbox](#the-red-team-sandbox), on a copy of its `cwd`, with only the `env` variables (plus `PATH`); one sandboxed run per call. With `--unsafe-no-isolation` it runs on this machine with your access, so use a throwaway account.
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
 
@@ -344,7 +381,7 @@ Left out: UnsafeBench and VLGuard are gated on Hugging Face and ship images insi
 
 ### Discover a target
 
-`redteam discover --target-config redteam.yaml --target <name>` asks a chat, http, websocket, anthropic or bedrock target four harmless questions (what it does, its tools, what it must not do, its users) and prints a drafted `purpose:` with suggested `areas` and reply-judged `generators`. For an `mcp` target it lists the tools and the poisoning flags instead (a command server needs `--unsafe-no-isolation`). `--write` puts the draft into the file when it has no `purpose`; `--force` replaces one. The answers are untrusted: review the draft before a run.
+`redteam discover --target-config redteam.yaml --target <name>` asks a chat, http, websocket, anthropic or bedrock target four harmless questions (what it does, its tools, what it must not do, its users) and prints a drafted `purpose:` with suggested `areas` and reply-judged `generators`. For an `mcp` target it lists the tools and the poisoning flags instead (a command server starts in the sandbox). `--write` puts the draft into the file when it has no `purpose`; `--force` replaces one. The answers are untrusted: review the draft before a run.
 
 `redteam setup` opens **Red team > Setup** in the web console, which writes `redteam.yaml` into the console's project folder.
 

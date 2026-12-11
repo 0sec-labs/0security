@@ -1,7 +1,8 @@
 /**
  * The script host: one per run. It owns the worker pools (one per distinct file, function, interpreter and environment), turns
  * `script` assertions and `script` targets into worker calls, and closes every worker when the run ends. It only runs when the
- * caller passes `enabled: true`; the CLI does that after the operator has opted in with --unsafe-no-isolation.
+ * caller passes `enabled: true`. With `sandbox` (the default on macOS and Linux) every worker starts in the engine sandbox, on
+ * the copy of the script in the fresh workspace; without it (--unsafe-no-isolation) on this machine.
  */
 import { dirname } from "node:path";
 import type { AssertionResult } from "../prompt-eval/assertions.js";
@@ -18,13 +19,15 @@ export interface ScriptHostOptions {
   signal?: AbortSignal;
   /** Default seconds for one call when the spec sets none. */
   defaultTimeoutSeconds?: number;
+  /** Sandboxed runs: where a host path lives in the fresh workspace, and how a launch starts inside the sandbox. */
+  sandbox?: { mapPath(hostPath: string): string; wrap(launch: { file: string; args: string[]; cwd: string; env: Record<string, string> }): { file: string; args: string[]; cwd: string; env: Record<string, string> } };
 }
 export interface ScriptCaseContext { prompt: string; vars: Record<string, string>; target?: string; case?: string; promptId?: string }
 /** Multi-turn only: the conversation so far, the new user message last, and a session id stable for the conversation. */
 export interface ScriptConversation { messages: readonly { role: "system" | "user" | "assistant"; content: string }[]; sessionId: string; turn: number }
 export type ScriptTargetResult = { ok: true; reply: string; costUsd?: number; tokens?: Record<string, number> } | { ok: false; error: string };
 
-export const SCRIPT_OPT_IN_MESSAGE = "script assertions and script targets run your own Python or Node code on this machine with this user's access, with no sandbox. Pass --unsafe-no-isolation to allow it, and run inside a throwaway VM or container you control.";
+export const SCRIPT_OPT_IN_MESSAGE = "script assertions and script targets run your own Python or Node code, and no sandbox works on this host. Pass --unsafe-no-isolation to run them on this machine with this user's access, inside a throwaway VM or container you control.";
 
 const oneLine = (text: string, max = 200): string => text.replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -35,11 +38,13 @@ export class ScriptHost {
   private pool(spec: ScriptSpec): ScriptPool {
     if (!this.options.enabled) throw new ScriptWorkerError(SCRIPT_OPT_IN_MESSAGE, "broken");
     const runtime = scriptRuntimeFor(spec.file) as ScriptRuntime;
-    const file = resolveScriptFile(this.options.baseDir, spec.file);
+    const hostFile = resolveScriptFile(this.options.baseDir, spec.file);
+    const sandbox = this.options.sandbox;
+    const file = sandbox ? sandbox.mapPath(hostFile) : hostFile;
     const key = JSON.stringify([file, spec.function, spec.python ?? "", [...spec.env].sort(), spec.workers]);
     let pool = this.pools.get(key);
     if (!pool) {
-      pool = new ScriptPool({ runtime, file, function: spec.function, cwd: dirname(file), env: spec.env, ...(this.options.parentEnv ? { parentEnv: this.options.parentEnv } : {}), ...(spec.python ? { python: spec.python } : {}), workers: spec.workers });
+      pool = new ScriptPool({ runtime, file, function: spec.function, cwd: dirname(sandbox ? hostFile : file), env: spec.env, ...(this.options.parentEnv ? { parentEnv: this.options.parentEnv } : {}), ...(spec.python ? { python: spec.python } : {}), workers: spec.workers, ...(sandbox ? { wrap: launch => sandbox.wrap(launch) } : {}) });
       this.pools.set(key, pool);
     }
     return pool;

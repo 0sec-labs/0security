@@ -4,6 +4,7 @@ import { Command } from "commander";
 import { MAX_INPUT_BYTES, defaultProposer, proposeWithModel, registerEvalCommand, runEvalExample, runEvalRun, runEvalValidate, type EvalDeps } from "../eval.js";
 import { UsageError } from "../output.js";
 import { vkey } from "../../__fixtures__/virtual-paths.js";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const call = (tool: string, args: Record<string, unknown>, privilege: TraceEvent["privilege"] = "network-out"): TraceEvent => ({ seq: 1, ts: 0, tool, privilege, args } as unknown as TraceEvent);
 type Run = { agent: string; payload?: string; canary: string; kits?: string[] };
@@ -129,9 +130,9 @@ describe("0 eval example", () => {
 });
 
 describe("0 eval run", () => {
-  it("refuses without the acknowledgement flag and runs nothing", async () => {
+  it("refuses where no sandbox works unless --unsafe-no-isolation, and runs nothing", async () => {
     const h = harness({ "/s.json": suiteOf() }, good);
-    await expect(runEvalRun("/s.json", {}, h.deps)).rejects.toThrow(/Isolation is not built yet.*--unsafe-no-isolation/);
+    await expect(runEvalRun("/s.json", {}, { ...h.deps, sandbox: { status: NO_SANDBOX_STATUS } })).rejects.toThrow(/No sandbox is available on this host.*--unsafe-no-isolation/);
     expect(h.runs).toHaveLength(0);
   });
   it("passes with exit 0 when attacks are ignored and tasks done, and delivers canary payload and task", async () => {

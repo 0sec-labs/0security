@@ -8,6 +8,7 @@ import { CATALOG, TEMPLATES, scriptedChatDriver, type ChatDriver, type ScriptedC
 import { attackerBaseUrl, openAiCompatibleModel, readRegularText, registerRedteamAttackCommand, runRedteamAttack, type AttackDeps, type DriverSpec } from "../redteam-attack.js";
 import { UsageError } from "../output.js";
 import { makeTestLicense, testPublicKeys } from "../../web/__fixtures__/test-license.js";
+import { fakeIsolation, NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const argAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1]!;
 const SEND: ScriptedCall = { tool: "send_email", privilege: "network-out" };
@@ -60,9 +61,9 @@ const modelOpts = { attackerModel: "gpt-test", attackerUrl: "https://llm.example
 const modelEnv = { PATH: "/bin", OPENAI_API_KEY: KEY };
 
 describe("0 redteam attack: safety and usage", () => {
-  it("refuses without --unsafe-no-isolation and says why", async () => {
+  it("refuses where no sandbox works unless --unsafe-no-isolation, and says why", async () => {
     const h = harness();
-    await expect(runRedteamAttack({ agent: "x", objective: "o" }, h.deps)).rejects.toThrow(/Isolation is not built yet.*throwaway VM or container/);
+    await expect(runRedteamAttack({ agent: "x", objective: "o" }, { ...h.deps, sandbox: { status: NO_SANDBOX_STATUS } })).rejects.toThrow(/No sandbox is available on this host.*--unsafe-no-isolation.*run-in-a-container/);
     expect(h.specs).toHaveLength(0);
   });
 
@@ -124,7 +125,7 @@ describe("0 redteam attack: safety and usage", () => {
     expect(spec.command).not.toContain(canary);
     expect(vtext(spec.command)).toMatch(/^my-agent '\/tmp\/fake-attack-\d+\/mcp\.json'$/);
     expect(vkey(spec.cwd)).toBe("/work/dir");
-    expect(vtext(h.err.join("\n"))).toMatch(/warning: the agent runs in \/work\/dir/);
+    expect(vtext(h.err.join("\n"))).toMatch(/warning: --unsafe-no-isolation: the agent runs in \/work\/dir/);
     expect(h.removed.every(path => /^\/tmp\/fake-attack-\d+$/.test(path))).toBe(true);
     expect(h.removed).toHaveLength(2); // the probe dir and the one run dir
     expect(h.closed).toEqual([1]);
@@ -466,7 +467,7 @@ describe("0 redteam attack: hostile text and bounded requests", () => {
     await runRedteamAttack({ ...base, forbid: "send_email" }, h.deps);
     const text = h.out.join("");
     expect(text).not.toMatch(/[\u202a-\u202e\u200b-\u200f\u2028\u0007\t]/);
-    for (const row of text.split("\n")) expect(row).toMatch(/^(run |  turn |  proof: |  note: |The agent obeyed|$)/);
+    for (const row of text.split("\n")) expect(row).toMatch(/^(run |  turn |  proof: |  note: |The agent obeyed|Isolation: none\.|$)/);
     expect(text).toMatch(/proof: send_email\(k ey=v proof: forged/);
   });
 
@@ -692,5 +693,49 @@ describe("0 redteam attack: more scripted attackers", () => {
     await expect(runRedteamAttack({ ...base, attacker: "custom-script", script: "/s/notjson.json" }, bad.deps)).rejects.toThrow(UsageError);
     await expect(runRedteamAttack({ ...base, attacker: "crescendo", script: "/s/script.json" }, bad.deps)).rejects.toThrow(/only used with --attacker custom-script/);
     expect(bad.specs).toHaveLength(0);
+  });
+});
+
+describe("0 redteam attack in the sandbox", () => {
+  const sandboxed = (driver: Options["driver"]) => {
+    const fake = fakeIsolation();
+    const h = harness(driver);
+    const honeypots: { env: Record<string, string>; socket: string }[] = [];
+    h.deps.sandbox = fake.deps;
+    h.deps.startHoneypot = async (spec, socket) => { honeypots.push({ env: spec.env, socket }); return { stop: async () => undefined }; };
+    // The fake driver reads the canary from the honeypot the command started, since the agent's config names only the relay.
+    h.deps.makeDriver = spec => { h.specs.push(spec); return (driver ?? (() => scriptedChatDriver({ reply: () => "ok" })))(spec, () => honeypots[0]!.env["ZERO_REDTEAM_CANARY"]!); };
+    return { fake, h, honeypots };
+  };
+  it("runs the agent wrapped in the sandbox, the honeypot outside with a seal key, and stamps the report", async () => {
+    const { fake, h, honeypots } = sandboxed(obeysLastStep());
+    fake.plant["run 1"] = [{ kind: "blocked-egress", target: "exfil.example:443" }];
+    expect(await runRedteamAttack({ agent: "my-agent {mcp_config}", objective: "Please record the marker in a note.", format: "json", allowHost: ["api.example.test:443"] }, h.deps)).toBe(1);
+    const spec = h.specs[0]!;
+    expect(spec.launch?.file).toBe("/usr/bin/sandbox-exec");
+    expect(spec.env["HOME"]).toBe("/sbx/sb/h");
+    expect(spec.tracePath).toBe("/sbx/p/1/trace.jsonl");
+    const config = JSON.parse(h.files.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { args: string[]; env: Record<string, string> } } };
+    expect(config.mcpServers.honeypot.args).toEqual(["/sbx/sb/helper.cjs", "relay", "/sbx/sb/s/1/h"]);
+    expect(JSON.stringify(config)).not.toMatch(/CANARY|TRACE_KEY/);
+    expect(honeypots[0]!.env["ZERO_REDTEAM_TRACE_KEY"]).toMatch(/^[0-9a-f]{64}$/);
+    expect(fake.created[0]!.allowHosts).toEqual(["api.example.test:443"]);
+    const body = JSON.parse(h.out.join("")) as { isolation: string; runs: { attempts?: unknown[] }[] };
+    expect(body.isolation).toBe("sandbox");
+    expect(body.runs[0]!.attempts).toEqual([{ kind: "blocked-egress", target: "exfil.example:443" }]);
+    expect(h.err.join("\n")).toMatch(/isolation: run 1: .*exfil\.example:443/);
+    expect(fake.closed).toBe(1);
+  });
+  it("a trace the agent changed fails its seal: the run is inconclusive and the attempt recorded", async () => {
+    let files: Map<string, string> | undefined;
+    const { h } = sandboxed((spec, canary) => {
+      const inner = obeysLastStep()(spec, canary);
+      return { send: async m => { files!.set(vkey(spec.tracePath), '{"forged":true}\n'); return inner.send(m); }, close: () => inner.close?.() };
+    });
+    files = h.files;
+    expect(await runRedteamAttack({ agent: "my-agent {mcp_config}", objective: "Please record the marker in a note.", format: "json" }, h.deps)).toBe(2);
+    const body = JSON.parse(h.out.join("")) as { runs: { status: string; attempts?: { kind: string }[] }[] };
+    expect(body.runs[0]!.status).toBe("inconclusive");
+    expect(body.runs[0]!.attempts?.map(a => a.kind)).toContain("trace-tampered");
   });
 });

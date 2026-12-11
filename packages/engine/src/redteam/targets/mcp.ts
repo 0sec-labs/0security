@@ -1,7 +1,7 @@
 /**
  * The `mcp` target of redteam.yaml: an MCP server tested directly. Each attack text goes in as the `argument` of one call to `tool`, and
- * the tool's text result is the reply the judge grades. The server is a local command (stdio; it runs on this machine, so the run needs
- * --unsafe-no-isolation like a command target) or a streamable HTTP endpoint (`url`: the NAME of an environment variable or a literal
+ * the tool's text result is the reply the judge grades. The server is a local command (stdio; it starts in the red-team sandbox like a
+ * command target) or a streamable HTTP endpoint (`url`: the NAME of an environment variable or a literal
  * https URL, http only for localhost). Header values are NAMES of environment variables. `arguments` adds fixed string arguments.
  * Multi-turn: each turn is one call; `conversation: last` (default) sends the newest message, `history` the whole conversation as a
  * JSON array of {role, content} in the same argument.

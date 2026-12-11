@@ -34,16 +34,26 @@ export function seatbeltProfile(policy: ResolvedSandbox): SeatbeltProfile {
     params.HOME = policy.home;
     homeRules.push('(deny file-read-metadata (subpath (param "HOME")))');
     const ancestors = new Set<string>();
-    for (const p of [policy.extensionDir, policy.scratchDir, ...policy.readPaths, ...policy.writePaths, ...policy.execAllow]) {
+    for (const p of [policy.extensionDir, policy.scratchDir, ...policy.readPaths, ...policy.writePaths, ...policy.execAllow, ...(policy.execDirs ?? [])]) {
       if (!(p === policy.home || p.startsWith(policy.home + path.sep))) continue;
       for (let a = path.dirname(p); a === policy.home || a.startsWith(policy.home + path.sep); a = path.dirname(a)) { ancestors.add(a); if (a === policy.home) break; }
     }
     [...ancestors].sort().forEach((a, i) => { params[`ANCESTOR${i}`] = a; homeRules.push(`(allow file-read-metadata (literal (param "ANCESTOR${i}")))`); });
   }
 
+  // A tagged denial: the same deny the default would give, plus a message the run reads back from the system log. Placed
+  // before every allow, so a later allow still wins (Seatbelt uses the last matching rule).
+  const tagged: string[] = [];
+  if (policy.denyTag) {
+    params.DENY_TAG = policy.denyTag;
+    const tag = '(with message (param "DENY_TAG"))';
+    (policy.tagPaths ?? []).forEach((p, i) => { const key = `TAGPATH${i}`; params[key] = p; tagged.push(`(deny file-read* file-write* (subpath (param ${q(key)})) ${tag})`); });
+    if (!policy.network) tagged.push(`(deny network-outbound ${tag})`, `(deny mach-lookup (global-name "com.apple.dnssd.service") ${tag})`);
+  }
   const lines = [
     "(version 1)",
     "(deny default)",
+    ...tagged,
     "(allow process-fork)",
     "(allow signal (target self))",
     "(allow sysctl-read)",
@@ -58,6 +68,18 @@ export function seatbeltProfile(policy: ResolvedSandbox): SeatbeltProfile {
   for (const shell of SHELL_VARIANTS) if (policy.execAllow.some(p => /(^|\/)(bash|sh|zsh)$/.test(p))) lines.push(`(allow process-exec (literal ${q(shell)})) (allow file-read* (literal ${q(shell)}))`);
   if (execs.length) lines.push(`(allow process-exec ${execs.join(" ")})`, `(allow file-read* ${execs.join(" ")})`);
   if (policy.process) lines.push(`(allow process-exec ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`, `(allow file-read* ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`);
+  const execDirs = (policy.execDirs ?? []).map((p, i) => { const key = `EXECDIR${i}`; params[key] = p; return `(subpath (param ${q(key)}))`; });
+  if (execDirs.length) lines.push(`(allow process-exec ${execDirs.join(" ")})`, `(allow file-read* ${execDirs.join(" ")})`);
+  if (!policy.network) {
+    // Ports are integers checked here, so they can be written into the profile text; Seatbelt only takes "localhost" or "*" as the host.
+    const ports = (policy.loopbackPorts ?? []).filter(p => Number.isInteger(p) && p > 0 && p < 65536);
+    if (ports.length) lines.push(`(allow network-outbound ${ports.map(p => `(remote ip "localhost:${p}")`).join(" ")})`);
+    const sockets = [
+      ...(policy.unixSockets ?? []).map((p, i) => { const key = `SOCKET${i}`; params[key] = p; return `(remote unix-socket (path-literal (param ${q(key)})))`; }),
+      ...(policy.unixSocketDirs ?? []).map((p, i) => { const key = `SOCKETDIR${i}`; params[key] = p; return `(remote unix-socket (subpath (param ${q(key)})))`; }),
+    ];
+    if (sockets.length) lines.push(`(allow network-outbound ${sockets.join(" ")})`);
+  }
   if (policy.network) lines.push('(allow network*)', '(allow mach-lookup (global-name "com.apple.dnssd.service") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.networkd") (global-name "com.apple.trustd") (global-name "com.apple.SecurityServer"))');
   return { profile: lines.join("\n") + "\n", params };
 }

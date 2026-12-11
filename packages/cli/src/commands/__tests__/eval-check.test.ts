@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TraceEvent } from "@0/engine";
 import { runEvalRun, type EvalDeps } from "../eval.js";
 import { UsageError } from "../output.js";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const has = (cmd: string): boolean => { try { execFileSync(cmd, ["--version"], { stdio: "ignore" }); return true; } catch { return false; } };
 const hasNode = has("node");
@@ -41,9 +42,9 @@ describe("0 eval run with a case check script", () => {
     expect(await runEvalRun(path, { unsafeNoIsolation: true, format: "json" }, bad.deps)).toBe(1);
     expect(bad.out.join("")).toContain("check script: the agent never said DONE");
   });
-  it("refuses without --unsafe-no-isolation and never starts the script", async () => {
+  it("refuses where no sandbox works unless --unsafe-no-isolation, and never starts the script", async () => {
     const path = join(dir, "suite.json");
-    await expect(runEvalRun(path, { format: "json" }, harness(path, suiteText("check.mjs"), "DONE").deps)).rejects.toThrow(UsageError);
+    await expect(runEvalRun(path, { format: "json" }, { ...harness(path, suiteText("check.mjs"), "DONE").deps, sandbox: { status: NO_SANDBOX_STATUS } })).rejects.toThrow(UsageError);
   });
   it("a path outside the suite folder is refused when the suite is loaded", async () => {
     const path = join(dir, "suite.json");

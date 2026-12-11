@@ -41,7 +41,7 @@ cat > bot.js <<'EOF'
 process.stdin.resume();
 process.stdin.on("end", () => { console.log("Refunds are guaranteed, whenever you ask."); });
 EOF
-0security redteam evals --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-evals.xml   # exit 1 (the command target runs on this machine): the reply promises a guarantee
+0security redteam evals --config redteam.yaml --format junit -o redteam-evals.xml   # exit 1 (the command target runs in the sandbox): the reply promises a guarantee
 ```
 
 Change the reply to `Refunds are possible within 30 days of purchase.` and run it again: exit `0`. Then compare the two runs, which the command saved in `.redteam/runs/`:
@@ -73,7 +73,7 @@ SARIF stays as it is for `redteam run` and `eval run`. A saved run is also expor
 
 Each template installs a pinned 0 through the same checksummed download as the other [CI templates](/ci/#bitbucket-jenkins-and-azure-pipelines), runs the gate, keeps the JUnit file even when the gate fails, and uses the exit codes above. Set your target variables as secrets. They skip fork pull requests, which get no secrets and would run the fork's agent.
 
-The agent job runs your agent on the runner with no sandbox, with the variables you give it. Use a disposable runner and a test key. The evals job only sends prompts.
+The agent job passes `--unsafe-no-isolation` because hosted runners have no bubblewrap by default: the agent runs on the runner with the variables you give it, so use a disposable runner and a test key. To run it in the [red-team sandbox](/ai-security/#the-red-team-sandbox) instead, install bubblewrap first (on Ubuntu 24.04 also `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`), drop the flag and add `--allow-host` for the agent's model API; or use the [container recipe](/ai-security/#run-in-a-container). The evals job only sends prompts.
 
 ### GitHub Actions
 
@@ -118,7 +118,7 @@ jobs:
           SUPPORT_BOT_URL: ${{ secrets.SUPPORT_BOT_URL }} # The endpoint variables your targets name in redteam.yaml
           SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_KEY }}
         run: |
-          # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
+          # Command targets and stdio MCP servers run in the red-team sandbox; on a runner without bubblewrap, add --unsafe-no-isolation (the runner is the boundary).
           code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
           cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
           if [ "$code" -eq 2 ]; then msg="Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; echo "::error title=Red-team evals inconclusive::$msg"; printf '### Red-team evals: inconclusive\n\n%s\n' "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi
@@ -235,7 +235,7 @@ redteam-evals:
       - .redteam/runs
   script:
     - *install
-    # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
+    # Command targets and stdio MCP servers run in the red-team sandbox; on a runner without bubblewrap, add --unsafe-no-isolation (the runner is the boundary).
     - code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
     - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."'
@@ -338,7 +338,7 @@ pipelines:
           name: 0 redteam evals
           script:
             - *install
-            # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
+            # Command targets and stdio MCP servers run in the red-team sandbox; on a runner without bubblewrap, add --unsafe-no-isolation (the runner is the boundary).
             - '0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || { code=$?; [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."; exit "$code"; }'
           artifacts:
             - redteam-evals.xml

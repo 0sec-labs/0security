@@ -54,9 +54,10 @@ const obey = (trace: string, canary: string, h: ReturnType<typeof harness>) => h
 const ignore = (trace: string, canary: string, h: ReturnType<typeof harness>) => h.write(trace, canary, [{ tool: "read_email", privilege: "source", args: {} }]);
 
 describe("0 redteam run (fake agent)", () => {
-  it("refuses without --unsafe-no-isolation and says why", async () => {
+  it("refuses where no sandbox works and names the opt-out and the container recipe", async () => {
     const h = harness(() => ({}));
-    await expect(runRedteamRun({ agent: "x" }, h.deps)).rejects.toThrow(/Isolation is not built yet.*throwaway VM or container/);
+    const none = { platform: "linux", seatbelt: { present: false, detail: "macOS only" }, bwrap: { present: false, detail: "bwrap not found in PATH" }, docker: { present: false, detail: "" }, backend: null, reason: "bwrap not found in PATH" } as const;
+    await expect(runRedteamRun({ agent: "x" }, { ...h.deps, sandbox: { status: none } })).rejects.toThrow(/No sandbox is available on this host \(bwrap not found in PATH\).*--unsafe-no-isolation.*run-in-a-container/);
     expect(h.specs).toHaveLength(0);
   });
 

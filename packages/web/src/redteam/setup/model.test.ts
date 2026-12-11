@@ -84,7 +84,7 @@ describe("setup builder model", () => {
     expect(localWarnings({ ...emptyForm(), purpose: "x", targets }, { strategies: [] })).toEqual([
       "websocket: URL must be a variable name or a ws(s) URL", "websocket: Message needs {{prompt}} or {{messages}}", "websocket: full history needs {{messages}} in Message",
       "mcp: Tool is empty", "mcp: Fixed arguments is not JSON",
-      "mcp-2: mcp command servers run only with --unsafe-no-isolation",
+      "mcp-2: mcp command servers run in the sandbox, or with --unsafe-no-isolation on a host without one",
     ]);
   });
 

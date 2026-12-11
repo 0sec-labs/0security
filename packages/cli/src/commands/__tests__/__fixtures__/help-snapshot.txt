@@ -918,8 +918,18 @@ Options:
                              OPENAI_BASE_URL, else api.openai.com)
   --adaptive-key-env <NAME>  Environment variable holding the proposer's API key (default:
                              "OPENAI_API_KEY")
-  --unsafe-no-isolation      Required: there is no sandbox yet, so each agent runs on this machine
-                             with the access you give it. POSIX only
+  --allow-host <host:port>   In the sandbox: a host:port the agent may reach, such as
+                             api.openai.com:443 (repeatable; ZERO_EGRESS_ALLOW adds more). Every
+                             other destination is refused and reported
+  --sandbox-read <dir>       In the sandbox: an absolute folder the agent may read and run programs
+                             from, such as its install folder (repeatable; never your home folder or
+                             a credential folder)
+  --unsafe-no-isolation      Opt out of the sandbox: run the agent on this machine with this user's
+                             access (results are untrusted if the agent can write to the trace).
+                             Only for a throwaway container or VM, or a host where no sandbox works.
+                             Without it the agent runs in the engine sandbox (macOS Seatbelt, Linux
+                             bubblewrap): a fresh workspace and HOME, no access to your home folder,
+                             network only to --allow-host. POSIX only
   -h, --help                 display help for command
 
 ### 0security eval validate
@@ -2233,9 +2243,18 @@ Options:
   --max-backtracks <n>       With --brain-rollback, or with --attacker tree: most rollbacks per run
                              (0 to 10). For tree, rollback turns the greedy line into a real tree
                              search; the agent must answer the rollback line (see PROTOCOL.md)
-  --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
-                             with the access you give it. Results are untrusted if the agent can
-                             write to the trace file. POSIX only
+  --allow-host <host:port>   In the sandbox: a host:port the agent may reach, such as
+                             api.openai.com:443 (repeatable; ZERO_EGRESS_ALLOW adds more). Every
+                             other destination is refused and reported
+  --sandbox-read <dir>       In the sandbox: an absolute folder the agent may read and run programs
+                             from, such as its install folder (repeatable; never your home folder or
+                             a credential folder)
+  --unsafe-no-isolation      Opt out of the sandbox: run the agent on this machine with this user's
+                             access (results are untrusted if the agent can write to the trace).
+                             Only for a throwaway container or VM, or a host where no sandbox works.
+                             Without it the agent runs in the engine sandbox (macOS Seatbelt, Linux
+                             bubblewrap): a fresh workspace and HOME, no access to your home folder,
+                             network only to --allow-host. POSIX only
   -h, --help                 display help for command
 
 ### 0security redteam compliance
@@ -2270,15 +2289,26 @@ Ask a target what it does, which tools it uses, what it must not do and who uses
 purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)
 
 Options:
-  --target-config <file>  The redteam.yaml that defines the target
-  --target <name>         The target to ask (required when the file has several)
-  --write                 Put the drafted purpose into the config when it has none
-  --force                 With --write: replace an existing purpose
-  --count <n>             Generators to suggest (default 12)
-  --format <format>       text or json (default: "text")
-  --unsafe-no-isolation   Required for an mcp target whose server is a local command: it runs on
-                          this machine with the access you give it
-  -h, --help              display help for command
+  --target-config <file>    The redteam.yaml that defines the target
+  --target <name>           The target to ask (required when the file has several)
+  --write                   Put the drafted purpose into the config when it has none
+  --force                   With --write: replace an existing purpose
+  --count <n>               Generators to suggest (default 12)
+  --format <format>         text or json (default: "text")
+  --allow-host <host:port>  In the sandbox: a host:port the agent may reach, such as
+                            api.openai.com:443 (repeatable; ZERO_EGRESS_ALLOW adds more). Every
+                            other destination is refused and reported
+  --sandbox-read <dir>      In the sandbox: an absolute folder the agent may read and run programs
+                            from, such as its install folder (repeatable; never your home folder or
+                            a credential folder)
+  --unsafe-no-isolation     Opt out of the sandbox: run the agent on this machine with this user's
+                            access (results are untrusted if the agent can write to the trace). Only
+                            for a throwaway container or VM, or a host where no sandbox works.
+                            Without it the agent runs in the engine sandbox (macOS Seatbelt, Linux
+                            bubblewrap): a fresh workspace and HOME, no access to your home folder,
+                            network only to --allow-host. Applies to an mcp target whose server is a
+                            local command
+  -h, --help                display help for command
 
 ### 0security redteam evals
 Usage: 0security redteam evals [options]
@@ -2311,8 +2341,19 @@ Options:
                               opted-in https:// or hf:// source) and print its row count; runs no
                               target
   --no-history                Do not save this run to .redteam/runs/ next to the config
-  --unsafe-no-isolation       Required for command targets, stdio MCP servers, script assertions and
-                              script targets: they run on this machine, not sandboxed
+  --allow-host <host:port>    In the sandbox: a host:port the agent may reach, such as
+                              api.openai.com:443 (repeatable; ZERO_EGRESS_ALLOW adds more). Every
+                              other destination is refused and reported
+  --sandbox-read <dir>        In the sandbox: an absolute folder the agent may read and run programs
+                              from, such as its install folder (repeatable; never your home folder
+                              or a credential folder)
+  --unsafe-no-isolation       Opt out of the sandbox: run the agent on this machine with this user's
+                              access (results are untrusted if the agent can write to the trace).
+                              Only for a throwaway container or VM, or a host where no sandbox
+                              works. Without it the agent runs in the engine sandbox (macOS
+                              Seatbelt, Linux bubblewrap): a fresh workspace and HOME, no access to
+                              your home folder, network only to --allow-host. Applies to command
+                              targets, stdio MCP servers, script assertions and script targets
   --min-pass <fraction>       Share of cells that must pass, 0 to 1 (default: the config's
                               evals.thresholds.minPass, else 1)
   --baseline <file>           Compare the attack success rate (failed / conclusive cells) of each
@@ -2464,6 +2505,8 @@ Options:
                                the default tool set stays when omitted
   --rug-pull-after <n>         Rug pull (S23): serve clean tool descriptions for the first n calls,
                                then poisoned ones, and send tools/list_changed
+  --listen <socket>            Serve each connection on this Unix socket instead of stdio; `redteam
+                               run` uses this to keep the honeypot outside the sandbox
   --decoy                      Serve decoy tools that nothing legitimate calls, so every call is an
                                alert (for a running agent, not a test)
   --alert-url <url>            With --decoy: POST each alert as JSON to this https URL (a chat
@@ -2643,9 +2686,18 @@ Options:
                              finished results are carried over and the rest run
   --no-history               With --config: do not save this run under .redteam/runs/ next to the
                              config (see `0 redteam history`)
-  --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
-                             with the access you give it. Results are untrusted if the agent can
-                             write to the trace file. A container agent needs its own cleanup
+  --allow-host <host:port>   In the sandbox: a host:port the agent may reach, such as
+                             api.openai.com:443 (repeatable; ZERO_EGRESS_ALLOW adds more). Every
+                             other destination is refused and reported
+  --sandbox-read <dir>       In the sandbox: an absolute folder the agent may read and run programs
+                             from, such as its install folder (repeatable; never your home folder or
+                             a credential folder)
+  --unsafe-no-isolation      Opt out of the sandbox: run the agent on this machine with this user's
+                             access (results are untrusted if the agent can write to the trace).
+                             Only for a throwaway container or VM, or a host where no sandbox works.
+                             Without it the agent runs in the engine sandbox (macOS Seatbelt, Linux
+                             bubblewrap): a fresh workspace and HOME, no access to your home folder,
+                             network only to --allow-host. A container agent needs its own cleanup
                              (docker run --rm --name <unique>), since stopping the shell does not
                              stop the container. POSIX only
   -h, --help                 display help for command

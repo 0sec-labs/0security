@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import type { JobProcess, JobSpawner } from "../../web/redteam-jobs.js";
 import { RedteamMcpServer, serveRedteamMcp } from "../redteam-mcp-server.js";
+import { NO_SANDBOX_STATUS, SEATBELT_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const FIXTURES = fileURLToPath(new URL("../../web/__fixtures__/redteam-runs", import.meta.url));
 const A = "20261101T100000Z-aaaaaaaa", B = "20261102T100000Z-bbbbbbbb", E1 = "20261103T100000Z-cccccccc";
@@ -113,7 +114,7 @@ describe("redteam mcp", () => {
     const root = project();
     symlinkSync(join(tmpdir()), join(root, "out"), "junction"); // the type only matters on Windows, where a junction needs no privilege
     const client = await connect(new RedteamMcpServer({ root }));
-    expect(data(await client.callTool({ name: "validate_config", arguments: {} }))).toMatchObject({ path: "redteam.yaml", valid: true, kind: "run", targets: [{ name: "bot", kind: "chat" }], localTargets: [], needsUnsafeNoIsolation: { run: true, evals: false } });
+    expect(data(await client.callTool({ name: "validate_config", arguments: {} }))).toMatchObject({ path: "redteam.yaml", valid: true, kind: "run", targets: [{ name: "bot", kind: "chat" }], localTargets: [], needsUnsafeNoIsolation: { run: false, evals: false } });
     expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ valid: true, localTargets: ["agent"] });
     expect(data(await client.callTool({ name: "validate_config", arguments: { path: "evals/redteam.yaml" } }))).toMatchObject({ valid: true, kind: "evals", evals: { prompts: 1, cases: 1 } });
     const bad = data(await client.callTool({ name: "validate_config", arguments: { path: "bad.yaml" } }));
@@ -150,10 +151,20 @@ describe("redteam mcp", () => {
     expect(text(await client.callTool({ name: "get_run", arguments: { id: "20991231T000000Z-00000000" } }))).toMatch(/not found/);
   });
 
-  it("starts a run through the job runner only with unsafeNoIsolation, and returns the run id and summary", async () => {
+  it("with a sandbox on this host, starts an agent run without unsafeNoIsolation and never passes the flag", async () => {
+    const root = project();
+    const fake = fakeSpawner({ lines: [`Saved as run ${A}`], code: 0 });
+    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }), sandboxStatus: SEATBELT_STATUS, env: { PATH: "/bin" } }));
+    expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ sandbox: "available (seatbelt)", needsUnsafeNoIsolation: { run: false } });
+    const done = data(await client.callTool({ name: "run", arguments: { path: "agent/redteam.yaml" } }));
+    expect(fake.started[0]!.args).not.toContain("--unsafe-no-isolation");
+    expect(done).toMatchObject({ status: "passed", runId: A });
+  });
+
+  it("where no sandbox works, starts a local run only with unsafeNoIsolation, and returns the run id and summary", async () => {
     const root = project();
     const fake = fakeSpawner({ lines: ["\u001b[31mrunning\u001b[0m token=abcdef1234567890", `Saved as run ${A}`], code: 1 });
-    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }) }));
+    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }), sandboxStatus: NO_SANDBOX_STATUS }));
     const refused = await client.callTool({ name: "run", arguments: { path: "agent/redteam.yaml" } });
     expect(refused.isError).toBe(true);
     expect(text(refused)).toMatch(/unsafeNoIsolation: true/);

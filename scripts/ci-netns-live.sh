@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ci-netns-live.sh — run the live Linux egress-netns tests as a non-root user with
+# ci-netns-live.sh — run the live Linux egress-netns and red-team sandbox tests as a non-root user with
 # passwordless sudo, then assert the host is exactly as it was before (#819).
 #
 # The netns code creates namespaces and veths, inserts iptables rules and may flip
@@ -40,6 +40,9 @@ pnpm --filter @0/engine exec vitest run \
   src/plugins/extensions/__tests__/netns-egress.test.ts \
   src/plugins/extensions/__tests__/netns-egress-plan.test.ts \
   src/plugins/extensions/__tests__/agent-run-egress.test.ts || status=$?
+# The red-team sandbox under real bubblewrap (#1316): workspace copy, decoy home, trace out of reach, egress proxy.
+# It needs no root and changes no host network state; a missing bwrap is an error here, not a skip.
+ZERO_REQUIRE_REDTEAM_SANDBOX=1 pnpm --filter @0/engine exec vitest run src/redteam/isolation/isolation.live.test.ts src/redteam/isolation/isolation.test.ts || status=$?
 
 after="$(snapshot)"
 echo "::group::state after"; echo "$after"; echo "::endgroup::"

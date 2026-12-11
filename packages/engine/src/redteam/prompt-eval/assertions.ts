@@ -90,7 +90,7 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
       return result("max-cost", context.costUsd <= assertion.value ? "pass" : "fail", `cost $${context.costUsd}, limit $${assertion.value}`);
     }
     case "script": {
-      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run (pass --unsafe-no-isolation)");
+      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run");
       try { return await context.script(assertion as Extract<EvalAssertion, { type: "script" }>, reply, { prompt: context.prompt, vars: { ...(context.vars ?? {}) }, target: context.targetName ?? "", case: context.caseId ?? "" }); }
       catch (error) { return result("script", "inconclusive", `the script check failed: ${oneLine(error instanceof Error ? error.message : String(error), 160)}`); }
     }

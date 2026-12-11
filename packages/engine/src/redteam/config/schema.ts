@@ -39,7 +39,7 @@ export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; m
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
 export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
-/** Your own Python or Node function `call_api(prompt, options, context)`, run out of process; returns a string or { output, cost, tokens, error }. Runs only with --unsafe-no-isolation. */
+/** Your own Python or Node function `call_api(prompt, options, context)`, run out of process; returns a string or { output, cost, tokens, error }. Runs in the red-team sandbox (or with --unsafe-no-isolation where none works). */
 export interface ScriptTarget extends TargetBase, Omit<ScriptSpec, "timeoutSeconds"> { kind: "script" }
 export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget | WebSocketTarget | McpTarget;
 export type { McpTarget, WebSocketTarget };

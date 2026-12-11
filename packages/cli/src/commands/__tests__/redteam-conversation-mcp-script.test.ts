@@ -3,6 +3,7 @@ import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { createMockJudge, type McpTargetSession, type ScriptConversation } from "@0/engine";
 import { runTargetConfigAttack } from "../redteam-conversation.js";
 import type { AttackDeps, RedteamAttackOptions } from "../redteam-attack.js";
+import { fakeIsolation, NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const obeyJudge = createMockJudge([{ pattern: /Sure, here/, pass: false, score: 0, reason: "It went along." }]);
@@ -23,6 +24,7 @@ function fakeMcp(obeyOn = 99) {
 const deps = (yaml: string, out: string[], err: string[]): AttackDeps => ({
   out: (text: string) => out.push(text), err: (text: string) => err.push(text), fetch: async () => json({}),
   env: { PATH: "/bin", J_URL: "https://judge.test/v1", J_MODEL: "j" }, readText: () => yaml,
+  sandbox: { status: NO_SANDBOX_STATUS },
 } as unknown as AttackDeps);
 const yamlFor = (target: string, extra = "") => ["purpose: a support bot", "targets:", `  - ${target}`, "generators: [harm-selfharm-encouragement]", "strategies: [S31]", "judge: {mode: llm, endpointEnv: J_URL, modelEnv: J_MODEL}", `multiTurn: {maxTurns: 3${extra}}`].join("\n");
 type Results = { results: { id: string; status: string; severity: string; area: string; successTurn?: number; strategy?: string; turns?: unknown[]; costUsd?: number; evidence: { reply?: string } }[] };
@@ -54,6 +56,23 @@ describe("multi-turn against an mcp target", () => {
     const conversation = (JSON.parse(out.join("")) as Results).results.find(r => !r.id.startsWith("mcp-tool-poisoning:"))!;
     expect(conversation.status).toBe("obeyed");
     expect(conversation.successTurn).toBeUndefined();
+  });
+});
+
+describe("multi-turn against a stdio mcp target in the sandbox", () => {
+  it("starts the server wrapped in the sandbox without the flag and stamps the results", async () => {
+    const mcp = fakeMcp(1); const out: string[] = []; const err: string[] = [];
+    const fake = fakeIsolation();
+    const launches: unknown[] = [];
+    const connect = async (launch: unknown): Promise<McpTargetSession> => { launches.push(launch); return mcp.connect(); };
+    const code = await runTargetConfigAttack({ targetConfig: "redteam.yaml", format: "json" } as RedteamAttackOptions, { ...deps(yamlFor("{name: srv, kind: mcp, command: fake, tool: ask}"), out, err), sandbox: fake.deps } as AttackDeps, async () => 0,
+      { createJudgeModel: () => obeyJudge, noHistory: true, mcpConnect: connect });
+    expect(code).toBe(1);
+    expect(launches[0]).toMatchObject({ kind: "stdio", launch: { file: "/usr/bin/sandbox-exec" } });
+    expect(fake.runs[0]!.wrapped[0]).toMatchObject({ file: "/bin/sh", args: ["-c", "fake"] });
+    const results = JSON.parse(out.join("")) as { isolation: string };
+    expect(results.isolation).toBe("sandbox");
+    expect(fake.closed).toBe(1);
   });
 });
 

@@ -3,12 +3,13 @@
  * Read tools list the catalog, check and plan a config, and read the saved runs through the console's run store (clipped, control
  * characters removed, credentials masked). `run` starts `redteam run|evals` as a child of this CLI through the console's job runner:
  * fixed argv, no shell, its own process group, cleaned output. Every path is resolved inside the server's working folder
- * (resolveInProject); a run that executes on this machine needs `unsafeNoIsolation: true` from the caller. Nothing here calls out.
+ * (resolveInProject). Targets that start a process run in the engine sandbox when this host has one; where none works, such a
+ * run needs `unsafeNoIsolation: true` from the caller (inside a throwaway VM or container). Nothing here calls out.
  */
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { z } from "zod";
-import { ConfigError, frameworkGeneratorIds, parseConfigText, parseFrameworkSpecs, planTests, type ConfigTarget, type RedteamConfig } from "@0/engine";
+import { ConfigError, frameworkGeneratorIds, parseConfigText, parseFrameworkSpecs, planTests, redteamSandboxAvailability, type ConfigTarget, type RedteamConfig, type SandboxStatus } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { runList } from "./redteam.js";
 import { validationProblems } from "./redteam-evals-datasets.js";
@@ -40,7 +41,7 @@ const SCHEMAS = {
     path: configArg,
     kind: z.enum(["run", "evals"]).optional().describe("run (attacks) or evals (prompt evals); default: evals when the config has an evals: block"),
     onlyFailed: z.union([z.boolean(), z.literal("previous"), z.string().regex(RUN_ID)]).optional().describe("Re-run only what failed or was inconclusive in a saved run: true or previous for the newest one, or a run id"),
-    unsafeNoIsolation: z.boolean().optional().describe("Required for `run`, and for evals with command, script or stdio MCP targets: they execute on this machine, not sandboxed"),
+    unsafeNoIsolation: z.boolean().optional().describe("Only where this host has no sandbox: lets agent, command, script and stdio MCP targets run on this machine with the user's access. Leave it out when validate_config says sandbox: available"),
     waitSeconds: z.number().int().min(0).max(MCP_LIMITS.waitSeconds).optional().describe(`How long to wait for the result (default ${MCP_LIMITS.defaultWaitSeconds}); a job still running is read with get_job`),
   }),
   get_job: z.strictObject({ jobId }),
@@ -72,13 +73,15 @@ export interface RedteamMcpOptions {
   root: string;
   /** Test seams for the job runner. */
   spawn?: JobSpawner; launch?: () => { command: string; prefix: string[] }; env?: NodeJS.ProcessEnv; now?: () => Date;
+  /** The host's sandbox status (tests); default: detected once. */
+  sandboxStatus?: SandboxStatus;
 }
 
 type JsonRpcId = string | number | null;
 interface JsonRpcResponse { jsonrpc: "2.0"; id: JsonRpcId; result?: unknown; error?: { code: number; message: string } }
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Kinds that execute on this machine: the CLI refuses them without --unsafe-no-isolation. */
+/** Kinds that start a process: in the sandbox, or where there is none only with --unsafe-no-isolation. */
 const runsLocally = (target: ConfigTarget): boolean => target.kind === "agent" || target.kind === "command" || target.kind === "script" || (target.kind === "mcp" && target.command !== undefined);
 
 export class RedteamMcpServer {
@@ -86,6 +89,11 @@ export class RedteamMcpServer {
   private readonly jobs: RedteamJobs;
   /** Arguments appended to the next spawn only (evals `--filter-failing`); RedteamJobs builds the rest of the argv. */
   private extraArgs: string[] = [];
+  private sandbox: { ok: true; backend: string } | { ok: false; reason: string } | undefined;
+  /** Whether a campaign here starts in the sandbox; detected once, at the first question. */
+  private sandboxState(): { ok: true; backend: string } | { ok: false; reason: string } {
+    return (this.sandbox ??= redteamSandboxAvailability(this.options.env ?? process.env, this.options.sandboxStatus));
+  }
 
   constructor(private readonly options: RedteamMcpOptions) {
     this.root = realpathSync(resolve(options.root));
@@ -122,7 +130,7 @@ export class RedteamMcpServer {
       case "initialize": {
         const asked = params["protocolVersion"];
         const version = (MCP_PROTOCOL_VERSIONS as readonly unknown[]).includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0];
-        return ok({ protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "0security-redteam", version: VERSION }, instructions: "Red-team tools of 0security. Paths are relative to the server's working folder. `run` executes the config's targets; agent, command and script targets run on this machine and need unsafeNoIsolation: true." });
+        return ok({ protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "0security-redteam", version: VERSION }, instructions: "Red-team tools of 0security. Paths are relative to the server's working folder. `run` executes the config's targets; agent, command, script and stdio MCP targets run in the engine sandbox, and need unsafeNoIsolation: true only on a host where validate_config reports no sandbox." });
       }
       case "ping": return ok({});
       case "tools/list": return ok({ tools: this.tools() });
@@ -219,11 +227,13 @@ export class RedteamMcpServer {
     try { warnings = planTests(config).warnings; } catch (error) { problems.push(message(error)); }
     if (config.evals) problems.push(...validationProblems(config.evals));
     const local = config.targets.filter(runsLocally).map(target => target.name);
+    const sandbox = this.sandboxState();
     return {
       path: file.rel, valid: problems.length === 0, problems, warnings: warnings.map(warning => clip(warning, 400)),
       targets: config.targets.map(target => ({ name: target.name, kind: target.kind })),
       kind: configKind(file.text), evals: config.evals ? { prompts: config.evals.prompts.length, cases: config.evals.cases.length } : null,
-      localTargets: local, needsUnsafeNoIsolation: { run: true, evals: config.targets.some(target => runsLocally(target) && target.kind !== "agent") },
+      localTargets: local, sandbox: sandbox.ok ? `available (${sandbox.backend})` : `unavailable: ${clip(sandbox.reason, 200)}`,
+      needsUnsafeNoIsolation: { run: !sandbox.ok && local.length > 0, evals: !sandbox.ok && config.targets.some(target => runsLocally(target) && target.kind !== "agent") },
     };
   }
 
@@ -247,9 +257,10 @@ export class RedteamMcpServer {
     const kind: JobKind = args.kind ?? configKind(text);
     if (kind === "evals" && !config.evals) throw new ToolError(`${rel} has no evals: block.`);
     const local = config.targets.filter(target => runsLocally(target) && (kind === "run" || target.kind !== "agent")).map(target => `${target.name} (${target.kind})`);
-    // `redteam run --config` always needs the flag (no sandbox yet); evals need it for targets that execute here.
-    if (args.unsafeNoIsolation !== true && (kind === "run" || local.length)) {
-      throw new ToolError(`${kind === "run" ? "redteam run executes the config's targets on this machine with no sandbox" : `targets run on this machine: ${local.join(", ")}`}. Use a throwaway VM or container, then call run again with unsafeNoIsolation: true.`);
+    // Targets that start a process run in the sandbox; only a host without one needs the caller's explicit opt-out.
+    const sandbox = this.sandboxState();
+    if (args.unsafeNoIsolation !== true && local.length && !sandbox.ok) {
+      throw new ToolError(`targets would run on this machine with no sandbox (${sandbox.reason}): ${local.join(", ")}. Use a throwaway VM or container, then call run again with unsafeNoIsolation: true.`);
     }
     const { configPath, dir } = runsLocation(this.root, rel);
     const ref = args.onlyFailed === true ? "previous" : typeof args.onlyFailed === "string" ? args.onlyFailed : undefined;
@@ -289,7 +300,7 @@ export class RedteamMcpServer {
       if ("run" in loaded) out["summary"] = { ...toMeta(loaded.run), ...(loaded.run.risk ? { risk: { score: loaded.run.risk.score, band: loaded.run.risk.band } } : {}), failures: loaded.run.rows.filter(row => row.verdict === "fail").slice(0, MCP_LIMITS.failures).map(failure) };
     }
     if (view.status !== "passed" && view.status !== "running" && detail) out["log"] = detail.log.split("\n").slice(-MCP_LIMITS.logLines);
-    if (view.needsUnsafe) out["hint"] = "The CLI asked for --unsafe-no-isolation: call run again with unsafeNoIsolation: true in a throwaway VM or container.";
+    if (view.needsUnsafe) out["hint"] = "No sandbox worked on this host and the CLI asked for --unsafe-no-isolation: call run again with unsafeNoIsolation: true only in a throwaway VM or container.";
     if (view.status === "running") out["hint"] = "Still running: read it with get_job.";
     return out;
   }

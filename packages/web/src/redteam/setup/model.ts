@@ -275,7 +275,7 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
       if (field.required && (value === undefined || String(value).trim() === "")) out.push(`${target.name || target.kind}: ${field.label} is empty`);
       if (field.type === "env" && typeof value === "string" && looksLikeValue(value)) out.push(`${target.name}: ${field.label} must be a variable name, not a value`);
     }
-    if (target.kind === "script") out.push(`${target.name}: script targets run only with --unsafe-no-isolation`);
+    if (target.kind === "script") out.push(`${target.name}: script targets run in the sandbox, or with --unsafe-no-isolation on a host without one`);
     if (target.kind === "http" && target.conversation?.mode === "history" && !target.bodyTemplate?.includes("{{messages}}")) out.push(`${target.name}: full history needs {{messages}} in Body`);
     if (target.kind === "websocket" || (target.kind === "mcp" && !isMcpCommand(target))) {
       const url = target.url?.trim() ?? "";
@@ -290,7 +290,7 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
     if (target.kind === "mcp") {
       const problem = argumentsProblem(target.arguments);
       if (problem) out.push(`${target.name}: Fixed arguments ${problem}`);
-      if (isMcpCommand(target)) out.push(`${target.name}: mcp command servers run only with --unsafe-no-isolation`);
+      if (isMcpCommand(target)) out.push(`${target.name}: mcp command servers run in the sandbox, or with --unsafe-no-isolation on a host without one`);
     }
   }
   const byId = new Map(options.strategies.map(item => [item.id, item] as const));

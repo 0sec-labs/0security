@@ -9,7 +9,7 @@ import { connectSdk } from "../../plugins/extensions/mcp/adapters/sdk-session.js
 import type { McpToolInfo } from "../../plugins/extensions/mcp/core/tool-hash.js";
 
 export type McpTargetLaunch =
-  | { kind: "stdio"; command: string; cwd: string; env: Record<string, string> }
+  | { kind: "stdio"; command: string; cwd: string; env: Record<string, string>; /** Sandboxed runs: the program, folder and environment that start the server in the sandbox. */ launch?: { file: string; args: string[]; cwd: string; env: Record<string, string> } }
   | { kind: "http"; url: string; headers: Record<string, string>; fetch?: typeof fetch };
 export interface McpTargetSession {
   tools(): Promise<McpToolInfo[]>;
@@ -22,7 +22,8 @@ export interface McpTargetSession {
 export async function connectMcpTarget(launch: McpTargetLaunch, timeoutMs: number): Promise<McpTargetSession> {
   const options = { connectTimeoutMs: Math.min(timeoutMs, 60_000), callTimeoutMs: timeoutMs };
   if (launch.kind === "stdio") {
-    const transport = new StdioClientTransport({ command: "/bin/sh", args: ["-c", launch.command], cwd: launch.cwd, env: { ...launch.env }, stderr: "ignore" });
+    const start = launch.launch ?? { file: "/bin/sh", args: ["-c", launch.command], cwd: launch.cwd, env: launch.env };
+    const transport = new StdioClientTransport({ command: start.file, args: start.args, cwd: start.cwd, env: { ...start.env }, stderr: "ignore" });
     const session = await connectSdk(transport, options);
     return { tools: () => session.tools(), call: (tool, args, signal) => session.call(tool, args, signal ? { signal } : undefined), close: async () => { await session.close(); } };
   }

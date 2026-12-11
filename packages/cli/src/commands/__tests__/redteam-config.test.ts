@@ -4,6 +4,7 @@ import { parseConfigText, secretFor, starterFor, type HistoryFs, type RedteamRes
 import { runRedteamConfigured, type ConfiguredExtras } from "../redteam-config-run.js";
 import { runInit, runReport, type ReportDeps } from "../redteam-report.js";
 import type { AgentResult, AgentSpec, RunDeps } from "../redteam-run.js";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 const CONFIG = `
 purpose: A mail assistant
@@ -89,9 +90,9 @@ describe("redteam run --config", () => {
     expect(results.results.every(r => r.status === "clear")).toBe(true);
   });
 
-  it("refuses without --unsafe-no-isolation, and names config problems", async () => {
+  it("refuses where no sandbox works unless --unsafe-no-isolation, and names config problems", async () => {
     const h = harness(true);
-    await expect(runRedteamConfigured({ config: "/work/redteam.yaml" }, h.deps, extras)).rejects.toThrow(/Isolation is not built yet/);
+    await expect(runRedteamConfigured({ config: "/work/redteam.yaml" }, { ...h.deps, sandbox: { status: NO_SANDBOX_STATUS } }, extras)).rejects.toThrow(/No sandbox is available on this host.*--unsafe-no-isolation/);
     h.store.set("/work/bad.yaml", "purpose: x\nnumtests: 3\n");
     await expect(runRedteamConfigured({ config: "/work/bad.yaml", unsafeNoIsolation: true }, h.deps, extras)).rejects.toThrow(/numtests: unknown key/);
     await expect(runRedteamConfigured({ config: "/work/missing.yaml", unsafeNoIsolation: true }, h.deps, extras)).rejects.toThrow(/redteam init/);

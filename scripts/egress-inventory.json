@@ -869,6 +869,32 @@
       "disable": "Do not configure an mcp target with a url."
     },
     {
+      "id": "redteam-sandbox-egress-proxy",
+      "class": "operator",
+      "destinations": [
+        "the host:port entries you pass with --allow-host or ZERO_EGRESS_ALLOW (the agent's own model API and target hosts); no default"
+      ],
+      "files": [
+        "packages/engine/src/redteam/isolation/egress-proxy.ts"
+      ],
+      "when": "redteam run, redteam attack, eval run, redteam evals and redteam discover with an agent, command, script or stdio MCP target in the sandbox (the default). The agent under test has no network of its own; this proxy, outside the sandbox, forwards only its connections to the declared hosts and refuses and records every other one.",
+      "sent": "Nothing from 0. Whatever the agent under test sends to a declared host, tunnelled (HTTPS is not inspected). Refused destinations are kept as host:port in the run's results.",
+      "disable": "Declare no --allow-host: the agent then reaches nothing. --unsafe-no-isolation turns the sandbox and this proxy off."
+    },
+    {
+      "id": "redteam-sandbox-helper",
+      "class": "local",
+      "destinations": [
+        "local unix socket (the run's honeypot and egress proxy)"
+      ],
+      "files": [
+        "packages/engine/src/redteam/isolation/helper.ts"
+      ],
+      "when": "Inside a red-team sandbox: the agent's MCP config starts the relay, which connects to the honeypot's Unix socket; under bubblewrap the shim forwards the agent's loopback proxy connections to the egress proxy's socket.",
+      "sent": "Nothing leaves the computer.",
+      "disable": "Not applicable."
+    },
+    {
       "id": "redteam-discover",
       "class": "operator",
       "destinations": [

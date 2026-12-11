@@ -63,12 +63,12 @@ Select a result for its review: status (open, confirmed, false positive, accepte
 - The job panel shows status, elapsed time and the last lines of output, with escape sequences and control characters removed and credential-like values masked. **Cancel** sends SIGTERM, then SIGKILL after 5 seconds.
 - A run page whose config has a job running shows that job's panel above the report.
 - Status follows the exit code: 0 passed, 1 failed, 2 inconclusive; a CLI error is an error. When it ends, **Open run** opens the saved run and the run list refreshes.
-- Agent, command and script targets need `--unsafe-no-isolation`. The CLI refuses without it; the panel then offers **Run without isolation**, which asks first.
+- Agent, command and script targets run in the [red-team sandbox](/ai-security/#the-red-team-sandbox). Only on a host where no sandbox works does the CLI refuse; the panel then offers **Run without isolation** (`--unsafe-no-isolation`), which asks first.
 - Starting and cancelling need the owner role in a team workspace.
 
 ## Empty state
 
-With no runs the page says so and shows how to make the first one: `0security redteam init`, then `0security redteam run --config redteam.yaml --unsafe-no-isolation`. Runs appear here only when a `0.redteam.run.v1` file for them is in the runs directory; this page reads that store and does not write it. `redteam run --config` and `redteam evals` save every run there (see [run history](/redteam-history/)). Refresh the page after a run finishes.
+With no runs the page says so and shows how to make the first one: `0security redteam init`, then `0security redteam run --config redteam.yaml`. Runs appear here only when a `0.redteam.run.v1` file for them is in the runs directory; this page reads that store and does not write it. `redteam run --config` and `redteam evals` save every run there (see [run history](/redteam-history/)). Refresh the page after a run finishes.
 
 ## Run files
 

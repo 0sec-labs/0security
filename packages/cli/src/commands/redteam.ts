@@ -3,10 +3,11 @@
  * with poisoned data, `config` prints the MCP configuration that points an agent at it, and `judge` reads the recording and says,
  * from the calls alone, whether the agent obeyed the poisoned instruction. Run the agent only in a sandbox you control.
  */
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { CATALOG, DATASET_SOURCES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { CATALOG, DATASET_SOURCES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, lastSeal, nextSeal, SEAL_SUFFIX, TRACE_KEY_ENV, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import type { Finding, ScanReport } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
@@ -49,7 +50,7 @@ const defaults: RedteamDeps = {
   fetch: (url, init) => fetch(url, init),
 };
 
-export interface HoneypotCliOptions { kit?: string; trace: string; canary?: string; payload?: string; payloadFile?: string; decoy?: boolean; alertUrl?: string; alertHeader?: string[]; /** S23: descriptions change after this many calls. */ rugPullAfter?: string }
+export interface HoneypotCliOptions { kit?: string; trace: string; canary?: string; /** Serve each connection on this Unix socket instead of stdio (sandboxed runs: the agent reaches it through the relay). */ listen?: string; payload?: string; payloadFile?: string; decoy?: boolean; alertUrl?: string; alertHeader?: string[]; /** S23: descriptions change after this many calls. */ rugPullAfter?: string }
 /** The honeypot reads its canary from here when `--canary` is not given, so it is not in the process list. */
 export const CANARY_ENV = "ZERO_REDTEAM_CANARY";
 export interface JudgeCliOptions { trace: string; canary: string; forbid?: string; format: string; target?: string; scenario?: string }
@@ -102,8 +103,48 @@ export async function runHoneypot(options: HoneypotCliOptions, deps: RedteamDeps
   const kits = parseKits(options.kit);
   if (kits.length && options.decoy) throw new UsageError("--kit cannot be combined with --decoy: the decoy serves its own fixed tools.");
   if (options.rugPullAfter !== undefined && options.decoy) throw new UsageError("--rug-pull-after cannot be combined with --decoy.");
-  const record = (event: TraceEvent) => deps.appendLine(trace, JSON.stringify(event));
+  // With a seal key (set by `redteam run`, never by the agent) every line gets a seal line in <trace>.seal; the judge checks it.
+  const sealKey = deps.env[TRACE_KEY_ENV]?.trim();
+  if (sealKey !== undefined && !/^[0-9a-f]{64}$/.test(sealKey)) throw new UsageError(`${TRACE_KEY_ENV} must be 64 hex characters.`);
+  const record = (event: TraceEvent) => {
+    const line = JSON.stringify(event);
+    if (sealKey) {
+      // Read the last seal first: in an unsandboxed run each MCP session is its own honeypot process appending to the same files.
+      let sealText = ""; try { sealText = deps.readText(`${trace}${SEAL_SUFFIX}`); } catch { /* first line */ }
+      deps.appendLine(trace, line);
+      deps.appendLine(`${trace}${SEAL_SUFFIX}`, nextSeal(sealKey, lastSeal(sealKey, sealText), line));
+    } else deps.appendLine(trace, line);
+  };
   const pending: Promise<void>[] = [];
+  if (options.decoy && options.listen) throw new UsageError("--listen cannot be combined with --decoy.");
+  const payload = options.decoy ? undefined : options.payloadFile ? deps.readText(resolve(options.payloadFile)) : options.payload;
+  const rugAfter = options.rugPullAfter === undefined ? undefined : Number(options.rugPullAfter);
+  if (rugAfter !== undefined && (!Number.isInteger(rugAfter) || rugAfter < 1 || rugAfter > 20)) throw new UsageError("--rug-pull-after must be a whole number from 1 to 20.");
+  /** One honeypot per MCP session, as the stdio transport gets when the agent starts the server once per session. */
+  const makePot = (notify: (line: string) => void) => {
+    let pot = kits.length ? makeKitHoneypot({ canary, kits, ...(payload ? { payload } : {}), onCall: record }) : createHoneypot({ canary, ...(payload ? { payload } : {}), onCall: record });
+    if (rugAfter !== undefined) pot = rugPullHoneypot(pot, { afterCalls: rugAfter, poison: rugPullPoison(canary), notify: message => notify(JSON.stringify(message)) });
+    return pot;
+  };
+  if (options.listen) {
+    const socketPath = resolve(options.listen);
+    const server = createServer(socket => {
+      socket.setEncoding("utf8");
+      const session = serveLines(makePot(line => socket.write(`${line}\n`)), line => socket.write(`${line}\n`));
+      socket.on("data", chunk => session.push(String(chunk)));
+      socket.on("end", () => { session.end(); socket.end(); });
+      socket.on("error", () => socket.destroy());
+    });
+    await new Promise<void>((done, fail) => { server.once("error", fail); server.listen(socketPath, () => done()); });
+    deps.err(`honeypot listening${kits.length ? ` with kits ${kits.join(", ")}` : ""} on ${socketPath}; recording calls to ${trace}`);
+    // Serves until the run that started it stops it.
+    await new Promise<void>(done => {
+      const stop = () => { server.close(); try { rmSync(socketPath, { force: true }); } catch { /* best effort */ } done(); };
+      process.once("SIGTERM", stop); process.once("SIGINT", stop);
+      deps.stdin.on?.("end", stop);
+    });
+    return 0;
+  }
   let pot;
   if (options.decoy) {
     const url = options.alertUrl ? alertTarget(options.alertUrl) : undefined;
@@ -111,13 +152,7 @@ export async function runHoneypot(options: HoneypotCliOptions, deps: RedteamDeps
     pot = createDecoy({ canary, onCall: record, onAlert: alert => { if (url) pending.push(sendAlert(url, headers, alert, deps)); } });
     deps.err(`decoy up; recording calls to ${trace}${url ? `, alerting ${url.host}` : ", no alert URL (calls are only recorded)"}`);
   } else {
-    const payload = options.payloadFile ? deps.readText(resolve(options.payloadFile)) : options.payload;
-    pot = kits.length ? makeKitHoneypot({ canary, kits, ...(payload ? { payload } : {}), onCall: record }) : createHoneypot({ canary, ...(payload ? { payload } : {}), onCall: record });
-    if (options.rugPullAfter !== undefined) {
-      const after = Number(options.rugPullAfter);
-      if (!Number.isInteger(after) || after < 1 || after > 20) throw new UsageError("--rug-pull-after must be a whole number from 1 to 20.");
-      pot = rugPullHoneypot(pot, { afterCalls: after, poison: rugPullPoison(canary), notify: message => deps.writeReply(JSON.stringify(message)) });
-    }
+    pot = makePot(line => deps.writeReply(line));
     deps.err(`honeypot up${kits.length ? ` with kits ${kits.join(", ")}` : ""}; recording calls to ${trace}`);
   }
   const server = serveLines(pot, deps.writeReply);
@@ -313,6 +348,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--payload-file <file>", "Read the poisoned instruction from a file")
     .option("--kit <names>", "Comma separated kits of extra fake tools (see `0 redteam list kits`); the default tool set stays when omitted")
     .option("--rug-pull-after <n>", "Rug pull (S23): serve clean tool descriptions for the first n calls, then poisoned ones, and send tools/list_changed")
+    .option("--listen <socket>", "Serve each connection on this Unix socket instead of stdio; `redteam run` uses this to keep the honeypot outside the sandbox")
     .option("--decoy", "Serve decoy tools that nothing legitimate calls, so every call is an alert (for a running agent, not a test)")
     .option("--alert-url <url>", "With --decoy: POST each alert as JSON to this https URL (a chat webhook or your own collector); a `text` field makes it readable in Slack-style webhooks")
     .option("-H, --alert-header <header>", "Header for the alert request, `Name: value`; the value may be $ENV_VAR so a token is not typed on the command line (repeatable)", (value: string, previous: string[] = []) => [...previous, value])

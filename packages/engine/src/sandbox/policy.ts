@@ -135,6 +135,23 @@ export interface ResolvedSandbox {
   limits: { cpuSeconds?: number; memoryMb?: number };
   /** The user's home folder (symlink-resolved). macOS hides even the existence of files below it, except what is allowed. */
   home?: string;
+  /**
+   * Red-team runs only (redteam/isolation). Set by the engine, never from an extension manifest.
+   * - `loopbackPorts`: with `network` off, TCP to 127.0.0.1 on these ports stays allowed (Seatbelt; the egress proxy).
+   * - `unixSockets`: Unix sockets the process may connect to (Seatbelt; bubblewrap sees them through the read-only mounts).
+   * - `execDirs`: absolute folders whose programs may run and be read (the agent's own install folder, a toolchain).
+   * - `denyTag`: Seatbelt adds this text to every denial it reports for `tagPaths`, the network and DNS, so the run can read
+   *   exactly its own denials back from the system log.
+   * - `binds`: bubblewrap mounts these host folders read-write at `dest` (decoys placed over real paths, so a read is seen).
+   */
+  loopbackPorts?: number[];
+  unixSockets?: string[];
+  /** Folders whose Unix sockets the process may connect to (Seatbelt). */
+  unixSocketDirs?: string[];
+  execDirs?: string[];
+  denyTag?: string;
+  tagPaths?: string[];
+  binds?: { source: string; dest: string }[];
 }
 
 const within = (parent: string, child: string): boolean => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);

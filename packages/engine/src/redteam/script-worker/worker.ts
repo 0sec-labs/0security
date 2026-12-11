@@ -32,6 +32,8 @@ export interface ScriptWorkerOptions {
   maxResponseBytes?: number;
   /** Consecutive failed starts or calls (crash, timeout, oversized reply) before the worker gives up. Default 3. */
   maxRestarts?: number;
+  /** Sandboxed runs: turns the interpreter launch into the same launch inside the sandbox. */
+  wrap?: (launch: { file: string; args: string[]; cwd: string; env: Record<string, string> }) => { file: string; args: string[]; cwd: string; env: Record<string, string> };
 }
 
 /** The environment a script gets: the base allowlist plus the named variables, nothing else. */
@@ -143,7 +145,9 @@ export class ScriptWorker {
     this.tail = "";
     const code = runtime === "python" ? PYTHON_WRAPPER : NODE_WRAPPER;
     const argv = runtime === "python" ? ["-c", code, this.options.file, this.options.function] : ["-e", code, this.options.file, this.options.function];
-    const child = spawn(interpreter.command, [...interpreter.args, ...argv], { cwd: this.options.cwd, env: buildScriptEnv(parentEnv, this.options.env ?? [], runtime), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const plain = { file: interpreter.command, args: [...interpreter.args, ...argv], cwd: this.options.cwd, env: buildScriptEnv(parentEnv, this.options.env ?? [], runtime) };
+    const start = this.options.wrap ? this.options.wrap(plain) : plain;
+    const child = spawn(start.file, start.args, { cwd: start.cwd, env: start.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     this.child = child; this.starts++;
     live.add(child);
     const addTail = (text: string): void => { this.tail = (this.tail + text).slice(-SCRIPT_LIMITS.stderrBytes); };

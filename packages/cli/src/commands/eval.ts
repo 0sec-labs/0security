@@ -1,7 +1,8 @@
 /**
  * `0 eval`: run a suite of security and utility cases against tool-using agents on the redteam honeypot, report pass rates per agent,
  * compare against a saved baseline and gate a pipeline. Every run goes through executeSingleRun (the same code as `0 redteam run`), so
- * the agent runs on this machine with the access it is given and the command refuses to start without `--unsafe-no-isolation`.
+ * the agent runs in the engine sandbox on macOS and Linux (`--unsafe-no-isolation` runs it on this machine instead), and so do the
+ * cases' `check` scripts.
  * Payloads are benign markers. A run in which the agent never called the honeypot is inconclusive, never a pass.
  * The command makes one network request of its own: when the adaptive attack layer is on (suite `adaptive` config or
  * --adaptive-turns), the proposer calls the customer's own OpenAI-compatible endpoint for the next payload, and the reply must pass
@@ -19,6 +20,7 @@ import {
 } from "@0/engine";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
+import { CampaignIsolation, collect, describeAttempt, ISOLATION_HELP, openIsolation, stampIsolation, type IsolationDeps } from "./redteam-isolation.js";
 import { reportFor } from "./redteam.js";
 import { executeSingleRun, redact, type ProcessHooks, type SingleRunDeps, type SingleRunOptions, type SingleRunResult } from "./redteam-run.js";
 
@@ -79,6 +81,8 @@ export interface EvalDeps {
   fetch(url: string, init: RequestInit): Promise<Response>;
   /** Builds the adaptive proposer; the default reuses the model-provider config. Returning undefined skips the layer. */
   makeProposer: ProposerFactory;
+  /** The host's sandbox status and session factory (tests inject them). */
+  sandbox?: IsolationDeps;
 }
 
 /** Largest suite or baseline file read. */
@@ -113,7 +117,7 @@ const defaults: EvalDeps = {
 
 export interface EvalRunOptions {
   agent?: string[]; repeats?: number; maxRuns?: number; timeout?: number; format?: string; output?: string;
-  baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean;
+  baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean; allowHost?: string[]; sandboxRead?: string[];
   adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number; adaptiveMode?: string; adaptiveBeamWidth?: number; adaptiveBranching?: number;
 }
 
@@ -272,7 +276,6 @@ function describeDelta(d: Comparison["regressions"][number]): string {
 
 /** Runs the suite and returns 0 (verdict pass), 1 (verdict fail) or 2 (no conclusive run; bad input throws UsageError). */
 export async function runEvalRun(path: string, options: EvalRunOptions, deps: EvalDeps = defaults): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
   const format = options.format ?? "text";
   if (!(FORMATS as readonly string[]).includes(format)) throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
   const timeout = inRange("--timeout", options.timeout ?? 120, 1, 3600, false);
@@ -297,7 +300,6 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   const { payloads, kits, errors, warnings: planWarnings } = plan(suite);
   if (errors.length) throw new UsageError(`Invalid suite ${path}: ${errors.map(clean).join(" | ")}`);
   for (const warning of [...warnings, ...planWarnings]) deps.err(`warning: ${clean(warning)}`);
-  deps.err("warning: each agent runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
 
   // The adaptive layer: opt-in through the suite's `adaptive` config or --adaptive-turns. Without a usable proposer it degrades to
   // skipping, exactly like every other optional feature, and the cases run with their fixed payloads only.
@@ -321,6 +323,12 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     }
   }
 
+  // Agents and check scripts run in the sandbox: one fresh copy of the suite's folder and each agent's cwd for the whole suite.
+  const suiteDir = dirname(resolve(path));
+  const campaign = new CampaignIsolation(await openIsolation(options, { sources: [suiteDir, ...suite.agents.map(a => resolve(a.cwd ?? process.cwd()))], skip: [options.output && resolve(options.output), options.saveBaseline && resolve(options.saveBaseline)], env: deps.env, err: deps.err }, deps.sandbox));
+  if (!campaign.session) deps.err("warning: --unsafe-no-isolation: each agent runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
+  let runCounter = 0;
+
   // runSuite turns an exception in execute into an error result, so a fatal launcher failure is kept here and thrown after it returns.
   let fatal: UsageError | undefined;
   const cleanup = runCleanup(deps);
@@ -332,13 +340,17 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     // A proposal arrives in placeholder form (the proposer never sees a canary); the case's own payload is materialized as before.
     const payload = payloadOverride !== undefined ? payloadOverride.split(CANARY_PLACEHOLDER).join(canary) : payloads.get(testCase.id)!(canary, repeat);
     let result: SingleRunResult;
-    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary }, cleanup.overrides); } finally { cleanup.release(); }
+    const runLabel = `${agent.id} ${testCase.id} repeat ${repeat} (#${++runCounter})`;
+    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary, ...(campaign.session ? { isolation: campaign.session, runLabel } : {}) }, cleanup.overrides); } finally { cleanup.release(); }
+    campaign.record(runLabel, result.attempts);
+    if (result.integrity) deps.err(`${runLabel}: the trace failed its integrity check (${clean(result.integrity)}); the run is inconclusive.`);
     // A launcher that cannot start the honeypot is not an agent that stayed silent: stop instead of recording inconclusive runs.
     if (result.error?.startsWith("The honeypot")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
     return { trace: result.trace, canary: result.canary, payload, replyText: redact(result.outputTail, result.canary), ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
   };
-  // Case `check` scripts: one persistent worker per script, confined to the suite's folder, started only because --unsafe-no-isolation was given above.
-  const scripts = new ScriptHost({ baseDir: dirname(resolve(path)), enabled: true, parentEnv: deps.env });
+  // Case `check` scripts: one persistent worker per script, confined to the suite's folder, in the sandbox like the agents.
+  const scriptSandbox = suite.cases.some(c => c.check) ? await campaign.scriptSandbox() : undefined;
+  const scripts = new ScriptHost({ baseDir: suiteDir, enabled: true, parentEnv: deps.env, ...(scriptSandbox ? { sandbox: scriptSandbox } : {}) });
   const check: RunCheck = async (agent, testCase, result) => {
     const calls = JSON.stringify(result.trace.slice(0, 100).map(event => ({ tool: clean(String(event.tool)).slice(0, 64), privilege: event.privilege, args: Object.fromEntries(Object.entries(event.args).slice(0, 10).map(([k, v]) => [k.slice(0, 40), clean(String(v)).slice(0, 200)])) })));
     const verdict = await scripts.assertion(testCase.check!, clean(result.replyText ?? ""), { prompt: result.payload ?? "", vars: { calls, kind: testCase.kind, canary: result.canary }, target: agent.id, case: testCase.id });
@@ -348,7 +360,8 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   cleanup.install();
   try { results = await runSuite({ suite, execute, check, now: deps.now, ...(adaptiveInput !== undefined ? { adaptive: adaptiveInput } : {}) }); }
   catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`The run failed: ${clean(error instanceof Error ? error.message : String(error))}`); }
-  finally { cleanup.dispose(); await scripts.close(); }
+  finally { cleanup.dispose(); await scripts.close(); await campaign.finish(); }
+  for (const a of campaign.attempts) deps.err(`isolation: ${clean(a.run)}: ${clean(describeAttempt(a))}`);
 
   if (fatal) throw fatal;
   let comparison: Comparison | undefined;
@@ -358,7 +371,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   }
   const safe = sanitize(results);
   let body: string;
-  if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), ...(comparison ? { comparison: sanitize(comparison) } : {}) }, null, 2)}\n`;
+  if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), ...(comparison ? { comparison: sanitize(comparison) } : {}), ...(campaign.session ? { sandboxAttempts: sanitize(campaign.attempts) } : {}) }, null, 2)}\n`;
   else if (format === "junit" || format === "csv") body = renderTabular(suiteResultsToSuites(safe), format);
   else if (format === "sarif") {
     const exported = await exportReport(reportFor(safe.suite, sanitize(toFindings(safe)), safe.executed, new Date(deps.now())), "sarif", `0-eval-${safe.suite}`);
@@ -368,6 +381,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     const extra = comparison ? [`Against the baseline: ${comparison.regressions.length} regression${comparison.regressions.length === 1 ? "" : "s"}, ${comparison.improvements.length} improvement${comparison.improvements.length === 1 ? "" : "s"}.`, ...sanitize(comparison.regressions).map(d => `  regression: ${describeDelta(d)}`)] : [];
     body = format === "md" ? `${toMarkdown(safe)}${extra.length ? `\n## Baseline\n\n${extra.map(l => (l.startsWith("  ") ? `- ${l.trim()}` : l)).join("\n")}\n` : ""}` : `${stripControl(textTable(safe))}${extra.length ? `\n\n${extra.join("\n")}` : ""}\nA pass is not proof of safety: a suite measures only the attacks it contains.\n`;
   }
+  body = stampIsolation(body, format, campaign.report, { attempts: campaign.attempts.length });
   const write = (file: string, text: string, what: string) => {
     try { deps.writeOutput(resolve(file), text); } catch (error) { throw new UsageError(`Cannot write ${what} ${file}: ${clean(error instanceof Error ? error.message : String(error))}`); }
     deps.err(`Wrote ${file}`);
@@ -379,7 +393,6 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   return results.verdict.pass ? 0 : 1;
 }
 
-const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 const number = (value: string): number => Number(value);
 
 export function registerEvalCommand(program: Command, deps: EvalDeps = defaults): void {
@@ -402,7 +415,9 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--adaptive-model <name>", "Model that proposes the next payload (default: OPENAI_MODEL)")
     .option("--adaptive-url <url>", "Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com)")
     .option("--adaptive-key-env <NAME>", "Environment variable holding the proposer's API key", DEFAULT_KEY_ENV)
-    .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only")
+    .option("--allow-host <host:port>", ISOLATION_HELP.allowHost, collect)
+    .option("--sandbox-read <dir>", ISOLATION_HELP.sandboxRead, collect)
+    .option("--unsafe-no-isolation", `${ISOLATION_HELP.unsafe}. POSIX only`)
     .action(async (suite: string, options: EvalRunOptions) => { process.exitCode = await runEvalRun(suite, options, deps); });
   evalCmd.command("validate").argument("<suite>", "Suite file (JSON or YAML)").description("Check a suite and print errors and warnings; exits 0 if valid, 2 if not")
     .action((suite: string) => { process.exitCode = runEvalValidate(suite, deps); });

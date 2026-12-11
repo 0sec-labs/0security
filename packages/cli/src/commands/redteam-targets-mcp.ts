@@ -5,8 +5,8 @@
  * run records one obeyed result per flagged tool (toolFlagCollector). Multi-turn: one call per turn, the newest message or the whole
  * conversation as JSON (`conversation: history`).
  *
- * A command server runs on this machine with PATH and the variables the target names, and nothing else; `redteam run --config` already
- * requires --unsafe-no-isolation and `redteam discover` asks for it too. One session is shared by the sends and closed when idle, so
+ * A command server starts with PATH and the variables the target names, and nothing else, in the red-team sandbox when the caller
+ * passes a sandboxed `connect` (redteam-isolation.ts), else on this machine with --unsafe-no-isolation. One session is shared by the sends and closed when idle, so
  * the process never outlives the run. An HTTP server: https (http for localhost), header values from environment variables, redirects
  * refused, secrets scrubbed from errors.
  *

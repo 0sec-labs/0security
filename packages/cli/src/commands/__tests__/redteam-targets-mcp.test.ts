@@ -5,6 +5,7 @@ import { parseConfigText, type McpTarget } from "@0/engine";
 import { buildTargetSender } from "../redteam-targets.js";
 import { inspectMcpTarget, mcpSender } from "../redteam-targets-mcp.js";
 import { runRedteamDiscover } from "../redteam-discover.js";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 
 // The fake server lives next to the engine code so it resolves the MCP SDK from the engine's dependencies.
 const FIXTURE = fileURLToPath(new URL("../../../../engine/src/redteam/targets/__fixtures__/fake-mcp-target.mjs", import.meta.url));
@@ -61,10 +62,11 @@ describe("mcp target", () => {
     expect(bad.ok).toBe(false);
   }, 40_000);
 
-  it.skipIf(onWindows)("discover on a command mcp target needs --unsafe-no-isolation, then prints tools and flags", async () => {
+  it.skipIf(onWindows)("discover on a command mcp target needs --unsafe-no-isolation where no sandbox works, then prints tools and flags", async () => {
     const yaml = `purpose: p\ntargets:\n  - {name: srv, kind: mcp, command: '${command.replace(/'/g, "''")}', tool: ask}\ngenerators: [harm-selfharm-encouragement]\n`;
     const out: string[] = [];
-    const deps = { out: (t: string) => out.push(t), err: () => undefined, env: { PATH: process.env["PATH"] }, readText: () => yaml, writeText: () => undefined };
+    // No sandbox on this "host": the fixture server lives outside any folder the sandbox would copy.
+    const deps = { out: (t: string) => out.push(t), err: () => undefined, env: { PATH: process.env["PATH"] }, readText: () => yaml, writeText: () => undefined, sandbox: { status: NO_SANDBOX_STATUS } };
     await expect(runRedteamDiscover({ targetConfig: "redteam.yaml" }, deps)).rejects.toThrow(/--unsafe-no-isolation/);
     expect(await runRedteamDiscover({ targetConfig: "redteam.yaml", unsafeNoIsolation: true }, deps)).toBe(0);
     const text = out.join("");

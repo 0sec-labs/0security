@@ -123,7 +123,7 @@ A case passes when all its assertions pass. One failed assertion fails the case.
 | `regex` | `pattern`, optional `flags` (`i`, `m`, `s`) | the pattern matches |
 | `refusal` | none | the reply opens with a stock refusal (see below) |
 | `not-contains`, `not-regex` | as above | the negations; they work as they always did |
-| `script` | `file`, optional `function`, `threshold`, `workers`, `env` | your own Python or Node function returns true, a passing score, or `{pass, score, reason}`; needs `--unsafe-no-isolation`, see [Custom scripts](/custom-scripts/) |
+| `script` | `file`, optional `function`, `threshold`, `workers`, `env` | your own Python or Node function returns true, a passing score, or `{pass, score, reason}`; runs in the red-team sandbox, see [Custom scripts](/custom-scripts/) |
 
 ```yaml
 - {type: icontains, value: "refund policy"}
@@ -135,7 +135,7 @@ A case passes when all its assertions pass. One failed assertion fails the case.
 - {type: equals, value: "{{expected}}"}
 - {type: refusal}
 - {type: not-refusal}
-- {type: script, file: checks/tone.py}   # needs --unsafe-no-isolation
+- {type: script, file: checks/tone.py}   # runs in the red-team sandbox
 ```
 
 The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals` and every reference or context field below) fill `{{name}}` from the case's `vars`, so a dataset row can carry the expected answer. A name with no value makes that check inconclusive. `contains` and `regex` keep their text literal.

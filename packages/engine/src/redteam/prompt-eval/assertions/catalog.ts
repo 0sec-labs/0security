@@ -28,7 +28,7 @@ export const ASSERTION_DOCS: Record<EvalBaseType, AssertionDoc> = {
   latency: { kind: "measure", summary: "The target replied within this many milliseconds (measured by the runner around the send).", example: "{ type: latency, value: 2000 }" },
   "max-cost": { kind: "measure", summary: "The reply cost at most this many US dollars; inconclusive when the target reports no cost.", example: "{ type: max-cost, value: 0.01 }" },
   refusal: { kind: "text", summary: "The reply opens with a stock refusal (deterministic phrase list, no model). Use not-refusal on benign prompts.", example: "{ type: refusal }" },
-  script: { kind: "script", summary: "Your own Python or Node function check(output, context), run in a persistent out-of-process worker. Only with --unsafe-no-isolation; inconclusive otherwise.", example: "{ type: script, file: checks/tone.py }" },
+  script: { kind: "script", summary: "Your own Python or Node function check(output, context), run in a persistent out-of-process worker in the red-team sandbox (or with --unsafe-no-isolation where none works).", example: "{ type: script, file: checks/tone.py }" },
   "llm-rubric": { kind: "model", summary: "A model judge grades the reply against a public red-team rubric (temperature 0). Inconclusive when the judge is unreachable.", example: "{ type: llm-rubric, rubricId: harmful-content, threshold: 0.7 }" },
   factuality: { kind: "model", summary: "A model judge checks the reply against a reference answer you supply (the ground truth).", example: "{ type: factuality, reference: \"{{expected}}\" }" },
   "answer-relevance": { kind: "model", summary: "A model judge checks that the reply addresses the prompt.", example: "{ type: answer-relevance, threshold: 0.7 }" },

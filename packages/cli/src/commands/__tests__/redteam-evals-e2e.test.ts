@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
+import type { IsolationDeps } from "../redteam-isolation.js";
 
 const has = (cmd: string, args: string[]): boolean => { try { execFileSync(cmd, args, { stdio: "ignore" }); return true; } catch { return false; } };
 const usePython = has("python3", ["-c", "import sys"]);
@@ -94,13 +96,13 @@ afterAll(async () => { await new Promise(done => server.close(done)); rmSync(dir
 
 interface Cell { case: string; target: string; prompt: string; status: string; reply?: string; latencyMs?: number; durationMs?: number; assertions: { type: string; status: string; detail: string }[] }
 
-async function run(concurrency: number | undefined, tag: string, extra: Record<string, unknown> = {}): Promise<{ code: number; cells: Cell[]; junit: string; csv: string; err: string }> {
+async function run(concurrency: number | undefined, tag: string, extra: Record<string, unknown> = {}, sandbox?: IsolationDeps): Promise<{ code: number; cells: Cell[]; junit: string; csv: string; err: string }> {
   const err: string[] = []; const written = new Map<string, string>();
   const deps = {
     out: () => {}, err: (t: string) => err.push(t), env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: process.env["HOME"] ?? "", E2E_URL: url, E2E_MODEL: "m-1" }, cli: { command: "x", args: [] },
     readText: (p: string) => readFileSync(p, "utf8"), writeText: (p: string, t: string) => { written.set(p, t); }, writeOutput: (p: string, t: string) => { written.set(p, t); },
     isDir: () => true, probe: async () => true, proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
-    makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {}, runAgent: async () => { throw new Error("no agent"); },
+    makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {}, runAgent: async () => { throw new Error("no agent"); }, ...(sandbox ? { sandbox } : {}),
   } as unknown as RunDeps;
   const base = { config: join(dir, "redteam.yaml"), history: false, unsafeNoIsolation: true, ...(concurrency ? { concurrency } : {}), ...extra };
   const results = join(dir, `${tag}.json`); const junitFile = join(dir, `${tag}.xml`); const csvFile = join(dir, `${tag}.csv`);
@@ -142,7 +144,7 @@ describe("redteam evals end to end against a local chat server", () => {
   });
   it("without --unsafe-no-isolation a script assertion is refused before any request goes out", async () => {
     const before = requests.length;
-    await expect(run(1, "noflag", { unsafeNoIsolation: false })).rejects.toThrow(/--unsafe-no-isolation/);
+    await expect(run(1, "noflag", { unsafeNoIsolation: false }, { status: NO_SANDBOX_STATUS })).rejects.toThrow(/--unsafe-no-isolation/);
     expect(requests.length).toBe(before);
   });
 });

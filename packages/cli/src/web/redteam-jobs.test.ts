@@ -115,14 +115,19 @@ describe("job table", () => {
     expect(jobs.get(b.id)).toMatchObject({ status: "inconclusive", runId: "20261202T000000Z-0000000b" });
   });
 
-  it("asks for --unsafe-no-isolation when the CLI refused without it", async () => {
+  it("asks for --unsafe-no-isolation only when the CLI found no sandbox", async () => {
     const fake = fakeSpawner();
     const jobs = new RedteamJobs({ spawn: fake.spawn });
     const job = start(jobs);
-    fake.started[0]!.process.stderr.write("Isolation is not built yet: ... then pass --unsafe-no-isolation.");
+    fake.started[0]!.process.stderr.write("No sandbox is available on this host (bwrap not found in PATH), so the agent would run with this user's access. ... pass --unsafe-no-isolation there.");
     await fake.started[0]!.process.close(2);
     expect(jobs.get(job.id)).toMatchObject({ status: "error", needsUnsafe: true });
-    expect(jobs.get(job.id)!.log).toContain("Isolation is not built yet");
+    expect(jobs.get(job.id)!.log).toContain("No sandbox is available");
+    // A sandboxed run that mentions the flag in passing (its help, a warning) does not ask for it.
+    const other = start(jobs);
+    fake.started[1]!.process.stderr.write("isolation: sandbox (seatbelt); pass --unsafe-no-isolation to turn it off\n");
+    await fake.started[1]!.process.close(1);
+    expect(jobs.get(other.id)!.needsUnsafe).toBeUndefined();
   });
 
   it("keeps a bounded tail of the output", async () => {

@@ -94,7 +94,7 @@ describe("red team watch: schedule to job", () => {
     const f = setup();
     const { watch } = f.create({ alertUrl: null });
     f.watches.handle(f.sentinel, `${watch.id}/run`, "POST", {});
-    f.started[0]!.process.stderr.write("This config has an agent target; pass --unsafe-no-isolation to run it.\n");
+    f.started[0]!.process.stderr.write("No sandbox is available on this host (bwrap not found in PATH); pass --unsafe-no-isolation in a throwaway container.\n");
     await f.started[0]!.process.close(1);
     await f.watches.settled();
     expect(f.watches.list("s1")[0]!.history[0]).toMatchObject({ status: "error", trigger: "manual", reasons: [expect.stringMatching(/unsafe/)] });

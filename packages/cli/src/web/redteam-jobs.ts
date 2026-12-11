@@ -25,7 +25,7 @@ export interface JobView {
   config: string;
   startedAt: string; endedAt?: string; exitCode?: number; runId?: string;
   unsafeNoIsolation: boolean;
-  /** The CLI refused because the config needs --unsafe-no-isolation; the console may ask and start it again with it. */
+  /** The CLI refused because no sandbox works on this host; the console may ask and start it again with --unsafe-no-isolation. */
   needsUnsafe?: boolean;
   /** `--only-failed <run>`: "previous" or a run id. */
   onlyFailed?: string;
@@ -259,7 +259,8 @@ export class RedteamJobs {
     for (const line of lines) {
       const runId = SAVED.exec(line)?.[1];
       if (runId) job.view.runId = runId;
-      if (/--unsafe-no-isolation/.test(line) && !job.view.unsafeNoIsolation) job.view.needsUnsafe = true;
+      // Only the refusal of a host without a working sandbox asks for the flag; a sandboxed run never does.
+      if (/No sandbox is available on this host|no sandbox works on this host/.test(line) && /--unsafe-no-isolation/.test(line) && !job.view.unsafeNoIsolation) job.view.needsUnsafe = true;
       job.lines.push(line); job.bytes += Buffer.byteLength(line) + 1;
     }
     while (job.bytes > JOB_LIMITS.logBytes && job.lines.length > 1) { job.bytes -= Buffer.byteLength(job.lines.shift()!) + 1; job.truncated = true; }

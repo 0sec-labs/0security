@@ -61,7 +61,7 @@ Every command reads the store beside `--config` (default `redteam.yaml`). `--for
 ## Use it in CI
 
 ```bash
-0security redteam run --config redteam.yaml --unsafe-no-isolation --max-hit-rate 1
+0security redteam run --config redteam.yaml --max-hit-rate 1
 0security redteam history compare 20261207T100000Z-0a1b2c3d latest --format md
 ```
 

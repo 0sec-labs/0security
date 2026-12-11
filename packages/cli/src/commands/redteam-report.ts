@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import { EXAMPLE_CONFIG, addRiskToSarif, renderBurp, renderFailed, exportReport, redteamResultsToSuites, renderTabular, resultsWithRisk, parseResults, renderHtml, renderMarkdown, renderOtlp, encodeOtlpProtobuf, resultsToOtlp, resultsToFindings, type RedteamResults } from "@0/engine";
 import { UsageError } from "./output.js";
+import { stampIsolation } from "./redteam-isolation.js";
 import { reportFor } from "./redteam.js";
 
 export interface ReportDeps {
@@ -68,6 +69,13 @@ export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
 /** `burp`: the obeyed inputs as a Burp Intruder payload list; `failed`: the result file cut to the obeyed entries. */
 export async function renderFormat(results: RedteamResults, format: ReportFormat, options: { jsonEscape?: boolean } = {}): Promise<string> {
+  const body = await renderBody(results, format, options);
+  // A results file made before isolation existed says nothing about it; a newer one names it in SARIF, JUnit and markdown too.
+  if (!results.isolation || !(format === "sarif" || format === "junit" || format === "md")) return body;
+  return stampIsolation(body, format, { isolation: results.isolation, ...(results.sandbox?.backend ? { backend: results.sandbox.backend } : {}) }, results.isolation === "sandbox" ? { attempts: results.sandbox?.attempts.length ?? 0 } : {});
+}
+
+async function renderBody(results: RedteamResults, format: ReportFormat, options: { jsonEscape?: boolean }): Promise<string> {
   if (format === "burp") return renderBurp(results, options);
   if (format === "failed") return renderFailed(results);
   if (format === "otlp") return renderOtlp(results);
@@ -86,7 +94,7 @@ export function runInit(options: InitOptions, deps: ReportDeps = defaults): numb
   const path = resolve(options.output ?? "redteam.yaml");
   if (deps.exists(path) && !options.force) throw new UsageError(`${path} already exists. Use --force to overwrite it.`);
   deps.writeText(path, EXAMPLE_CONFIG, 0o644);
-  deps.err(`Wrote ${path}. Edit the agent command, then run: 0security redteam run --config ${options.output ?? "redteam.yaml"} --unsafe-no-isolation`);
+  deps.err(`Wrote ${path}. Edit the agent command, then run: 0security redteam run --config ${options.output ?? "redteam.yaml"} (the agent runs in the sandbox; add --allow-host for its model API)`);
   return 0;
 }
 

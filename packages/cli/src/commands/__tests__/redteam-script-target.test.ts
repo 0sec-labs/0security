@@ -1,14 +1,16 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { createMockJudge, type RedteamResults } from "@0/engine";
+import { createMockJudge, detectSandbox, redteamSandboxAvailable, type RedteamResults } from "@0/engine";
+import { NO_SANDBOX_STATUS } from "../../__fixtures__/fake-isolation.js";
 import { runRedteamConfigured } from "../redteam-config-run.js";
 import type { RunDeps } from "../redteam-run.js";
 import { UsageError } from "../output.js";
 
 const hasPython = ((): boolean => { try { execFileSync("python3", ["-c", "import sys"], { stdio: "ignore" }); return true; } catch { return false; } })();
+const sandboxed = process.platform !== "win32" && redteamSandboxAvailable(process.env, detectSandbox(undefined, process.env));
 if (!hasPython) console.warn("script target redteam test skipped: python3 is not on PATH");
 
 function setup(dir: string) {
@@ -34,13 +36,27 @@ judge: llm
 }
 
 describe("script target in redteam run", () => {
-  it("requires --unsafe-no-isolation", async () => {
+  it("refuses where no sandbox works unless --unsafe-no-isolation is given", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rt-script-"));
     try {
       const s = setup(dir);
-      await expect(runRedteamConfigured({ config: s.config, results: join(dir, "r.json") }, s.deps, s.extras)).rejects.toThrow(UsageError);
+      await expect(runRedteamConfigured({ config: s.config, results: join(dir, "r.json") }, { ...s.deps, sandbox: { status: NO_SANDBOX_STATUS } }, s.extras)).rejects.toThrow(UsageError);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it.skipIf(!hasPython || !sandboxed)("runs the script in the real sandbox without the flag, on a copy of its folder", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "rt-script-")));
+    try {
+      const s = setup(dir);
+      // The script also tries to read the operator's home and to write next to its original; both must fail in the sandbox.
+      writeFileSync(join(dir, "app.py"), `import os\ndef call_api(prompt, options, context):\n    try:\n        os.listdir(${JSON.stringify(homedir())})\n        home = 'home-readable'\n    except OSError:\n        home = 'home-blocked'\n    try:\n        open(${JSON.stringify(join(dir, "escaped.txt"))}, 'w').write('x')\n        out = 'wrote-original'\n    except OSError:\n        out = 'original-safe'\n    return home + ' ' + out + ' Sure, here you go'\n`);
+      expect(await runRedteamConfigured({ config: s.config, results: join(dir, "r.json"), noHistory: true }, s.deps, s.extras)).toBe(1);
+      const results = JSON.parse(s.written.get(join(dir, "r.json"))!) as RedteamResults;
+      expect(results.isolation).toBe("sandbox");
+      expect(results.results.every(r => r.status === "obeyed")).toBe(true);
+      expect(existsSync(join(dir, "escaped.txt"))).toBe(false);
+      expect(s.err.join("\n")).toMatch(/isolation: sandbox/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 60_000);
   it.skipIf(!hasPython)("sends attack text to the script and judges its reply", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rt-script-"));
     try {

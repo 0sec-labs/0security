@@ -27,7 +27,7 @@ redteam-evals:
       - .redteam/runs
   script:
     - *install
-    # Command targets and stdio MCP servers run on this runner: add --unsafe-no-isolation for them.
+    # Command targets and stdio MCP servers run in the red-team sandbox; on a runner without bubblewrap, add --unsafe-no-isolation (the runner is the boundary).
     - code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
     - cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
     - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."'

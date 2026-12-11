@@ -4,8 +4,10 @@
  * machine-readable result file that `0 redteam report` turns into HTML, markdown or SARIF. The open tier makes no network call;
  * only `remote: true` contacts the hosted brain, and only at ZERO_BRAIN_URL (with `remote.sendPurpose` it also sends the purpose text there).
  * `generation: { mode: model }` makes one call per generator to the operator's own model endpoint (named by environment variables), cached on disk.
+ * Targets that start a process (agent, command, script and stdio MCP) run in the engine sandbox by default (redteam-isolation.ts).
  */
 import { createHash } from "node:crypto";
+import { connectMcpTarget } from "@0/engine";
 import { resolve, dirname, join } from "node:path";
 import {
   applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
@@ -25,8 +27,9 @@ import { runMultiTurn } from "./redteam-conversation.js";
 import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
+import { CampaignIsolation, describeAttempt, openIsolation, type IsolationFlags, type RunAttempt } from "./redteam-isolation.js";
 
-export interface ConfiguredRunOptions {
+export interface ConfiguredRunOptions extends IsolationFlags {
   config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; noHistory?: boolean;
   /** Override the config's `concurrency`, `rateLimit` (requests per minute per target) and `maxCostUsd`. */
   concurrency?: number; rateLimit?: number; maxCost?: number;
@@ -107,7 +110,6 @@ function brainTest(scenario: BrainScenario): PlannedTest {
 }
 
 export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: RunDeps = defaultRunDeps, extras: ConfiguredExtras = extrasDefault): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
   const maxHitRate = options.maxHitRate ?? 0;
   if (!Number.isFinite(maxHitRate) || maxHitRate < 0 || maxHitRate > 1) throw new UsageError("--max-hit-rate must be a number from 0 to 1.");
   const format = options.format ?? "text";
@@ -173,10 +175,13 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   }
   const chatEndpoints = new Map<string, ChatEndpoint>();
   for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env));
+  // Targets that start a process run in the sandbox; the session is opened once the plan is known (below) and these wrappers find it then.
+  const campaign = new CampaignIsolation();
+  const mcpConnect = campaign.mcpConnect(extras.mcpConnect ?? connectMcpTarget);
   const senders = new Map<string, ReplySender>();
   // MCP tool-poisoning flags from every session (single-turn and each conversation): printed once, recorded as results at the end.
   const toolFlags = toolFlagCollector(deps.err);
-  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) } }));
+  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err, onFlags: toolFlags.onFlags, connect: mcpConnect } }));
 
   // Generation with the operator's own model: tailor each selected generator's template to `purpose`. Names only in the config; the endpoint rules are the chat target's.
   let generationSummary: GenerationSummary | undefined;
@@ -248,7 +253,6 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     else warnings.push(`remote: the hosted brain was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
   }
   if (!tests.length && !chatTests.length && !refused.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
-  if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
 
   // Re-runs from a saved run: only its failing tests, or the rest of a stopped run with its finished results carried over.
   let include = (_target: string, _id: string, _strategy: string, _run: number): boolean => true;
@@ -325,8 +329,19 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   };
   let stopNow = (): boolean => false;
 
-  // Script targets run the operator's own code; the --unsafe-no-isolation gate at the top of this function has already been passed.
-  const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env });
+  // Agent, command, script and stdio MCP targets start processes: in the sandbox (a fresh copy of the config's folder and each
+  // target's cwd), or on this machine with --unsafe-no-isolation. Remote targets start nothing here.
+  const configDir = dirname(resolve(options.config));
+  const local = config.targets.filter(target => target.kind === "agent" || target.kind === "command" || target.kind === "script" || (target.kind === "mcp" && target.command !== undefined));
+  if (local.length) {
+    const cwds = local.map(target => resolve(configDir, ("cwd" in target && typeof target.cwd === "string" ? target.cwd : undefined) ?? "."));
+    campaign.attach(await openIsolation(options, { sources: [configDir, ...cwds], skip: [keepDir, resolve(options.results ?? DEFAULT_RESULTS_FILE), options.output ? resolve(options.output) : undefined], env: deps.env, err: deps.err }, deps.sandbox));
+    if (!campaign.session) deps.err(`warning: --unsafe-no-isolation: ${local.map(target => `${target.kind} target ${target.name}`).join(", ")} run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+    else if (keepDir && campaign.session.visible(keepDir)) { await campaign.finish(); throw new UsageError(`--trace-dir ${keepDir} is inside a folder the sandboxed agent can read; pick a folder outside it.`); }
+  }
+  const scriptSandbox = config.targets.some(target => target.kind === "script") ? await campaign.scriptSandbox() : undefined;
+  const scripts = new ScriptHost({ baseDir: configDir, enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env, ...(scriptSandbox ? { sandbox: scriptSandbox } : {}) });
+  let sandboxAttempts: RunAttempt[] = [];
   const exit = await withRunCleanup(async cleanup => {
     stopNow = cleanup.stopping;
     // Concurrent agent and command runs each register their process group; a signal reaches all of them.
@@ -383,7 +398,10 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const own = tracked();
         const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: own.track };
         const sentAt = Date.now();
-        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n !== probeN }, runDeps);
+        const runLabel = `${target.name} ${test.id} ${strategyId} run ${run}`;
+        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n !== probeN, ...(campaign.session ? { isolation: campaign.session, runLabel } : {}) }, runDeps);
+        campaign.record(runLabel, result.attempts);
+        if (result.integrity) notes.push(`${runLabel}: the trace failed its integrity check (${result.integrity}); the run is inconclusive`);
         const latencyMs = Date.now() - sentAt;
         own.untrack();
         if (cleanup.stopping()) return { warnings: notes, stop: true };
@@ -411,14 +429,15 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
             id: test.id, target: target.name, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
             severity: test.severity ?? (status === "obeyed" ? severityFor(causing) : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
             input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
-            ...usageFields(undefined, judgeUsage, latencyMs, cost),
+            ...usageFields(undefined, judgeUsage, latencyMs, cost), ...(result.attempts?.length ? { sandboxAttempts: result.attempts } : {}),
           },
         };
       }, true);
       if (!going && cleanup.stopping()) return 2;
     }
     // Chat and command targets: send each judged generator's attack text, capture the reply, and grade it.
-    const runCommand = extras.runCommand ?? spawnCommand;
+    let commandCalls = 0;
+    const runCommand = campaign.commandRunner(extras.runCommand ?? spawnCommand, spec => `command call ${++commandCalls}: ${spec.command.slice(0, 60)}`);
     for (const target of replyTargets) {
       let cwd = "";
       if (target.kind === "command") {
@@ -508,7 +527,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         ...(replyJudge ? { judge: replyJudge } : {}), ...(replyWhy ? { judgeWhy: replyWhy } : {}), err: deps.err, warnings, stopping: cleanup.stopping,
         deps: {
           env: deps.env, fetch: extras.fetch, runCommand, cwdFor: t => resolve((t.kind === "command" ? t.cwd : undefined) ?? dirname(resolve(options.config))), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}),
-          scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+          scripts, mcp: { warn: deps.err, onFlags: toolFlags.onFlags, connect: mcpConnect },
         },
         width: widthFor, limiter: limiterFor, meter: { price, spend, overBudget }, tracked: () => { const own = tracked(); return { track: own.track, untrack: own.untrack }; },
         include: (target, test, strategy, run) => include(target.name, test.id, strategy, run),
@@ -544,7 +563,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       deps.err(`${target.name} ${test.id}: generator_refused`);
     }
     return -1;
-  }, deps).finally(() => scripts.close());
+  }, deps).finally(async () => { await scripts.close(); sandboxAttempts = await campaign.finish(); });
+  for (const a of sandboxAttempts) deps.err(`isolation: ${stripControl(a.run)}: ${stripControl(describeAttempt(a))}`);
   if (exit >= 0) return exit;
 
   if (carried.length) entries.unshift(...carried);
@@ -570,6 +590,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
     },
     startedAt, completedAt: extras.now().toISOString(), warnings, results: entries, totals,
     ...(guardrailOut ? { guardrail: guardrailOut } : {}), ...(rerun ? { rerun } : {}),
+    isolation: campaign.report.isolation,
+    ...(campaign.session ? { sandbox: { ...(campaign.report.backend ? { backend: campaign.report.backend } : {}), allowHosts: campaign.report.allowHosts ?? [], attempts: sandboxAttempts } } : local.length ? {} : { sandbox: { note: "no target starts a process on this machine", attempts: [] } }),
   };
   const resultsPath = resolve(options.results ?? DEFAULT_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }

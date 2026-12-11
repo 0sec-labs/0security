@@ -18,6 +18,8 @@ import { buildTargetSender, isRemoteReplyTarget, type BedrockClient } from "./re
 import { formatToolFlag, inspectMcpTarget, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import type { WebSocketFactory } from "./redteam-targets-websocket.js";
 import { UsageError } from "./output.js";
+import { connectMcpTarget } from "@0/engine";
+import { CampaignIsolation, collect, describeAttempt, ISOLATION_HELP, openIsolation, type IsolationDeps } from "./redteam-isolation.js";
 
 const ANSWER_SHOWN = 600;
 const PLACEHOLDER_PURPOSE = "(none yet)";
@@ -30,8 +32,10 @@ export interface DiscoverTargetOptions {
   mcp?: McpTargetOptions;
   /** Per question; default the target's timeoutSeconds. */
   timeoutMs?: number;
-  /** A command (stdio) MCP server runs on this machine: refused without this. */
+  /** A command (stdio) MCP server runs on this machine: refused unless this is set or `sandboxed` is. */
   unsafeNoIsolation?: boolean;
+  /** The caller starts a command MCP server in the sandbox (through `mcp.connect`). */
+  sandboxed?: boolean;
   /** How many generators to suggest (default 12). */
   count?: number;
 }
@@ -55,7 +59,7 @@ export async function discoverTarget(target: ConfigTarget, options: DiscoverTarg
   const timeoutMs = options.timeoutMs ?? target.timeoutSeconds * 1000;
   const coverage = (purpose: string | undefined) => suggestCoverage(purpose ?? "", options.count ?? 12);
   if (target.kind === "mcp") {
-    if (target.command && !options.unsafeNoIsolation) throw new UsageError(`targets: ${target.name}: the MCP server is a local command that runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.`);
+    if (target.command && !options.unsafeNoIsolation && !options.sandboxed) throw new UsageError(`targets: ${target.name}: the MCP server is a local command that would run on this machine with the access you give it, outside any sandbox. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.`);
     const seen = await inspectMcpTarget(target, options.env, { ...(options.fetch ? { fetch: options.fetch } : {}), ...options.mcp });
     const purpose = draftPurpose([], seen.tools);
     return { target: target.name, kind: target.kind, answers: [], tools: seen.tools, toolFlags: seen.flags, hasTool: seen.hasTool, ...(purpose ? { purpose } : {}), ...coverage(purpose) };
@@ -110,7 +114,7 @@ export function formatDiscovery(result: DiscoveryResult): string {
   return `${lines.join("\n")}\n`;
 }
 
-export interface DiscoverCliOptions { targetConfig: string; target?: string; write?: boolean; force?: boolean; format?: string; unsafeNoIsolation?: boolean; count?: number }
+export interface DiscoverCliOptions { targetConfig: string; target?: string; write?: boolean; force?: boolean; format?: string; unsafeNoIsolation?: boolean; allowHost?: string[]; sandboxRead?: string[]; count?: number }
 export interface DiscoverDeps {
   out(text: string): void;
   err(text: string): void;
@@ -120,6 +124,8 @@ export interface DiscoverDeps {
   fetch?: typeof fetch;
   webSocket?: WebSocketFactory;
   mcp?: McpTargetOptions;
+  /** The host's sandbox status and session factory (tests inject them). */
+  sandbox?: IsolationDeps;
 }
 const defaults: DiscoverDeps = {
   out: text => { process.stdout.write(text); },
@@ -143,10 +149,18 @@ export async function runRedteamDiscover(options: DiscoverCliOptions, deps: Disc
   const target = options.target ? targets.find(entry => entry.name === options.target) : targets[0];
   if (!target) throw new UsageError(`${options.targetConfig} has no target named '${oneLine(options.target ?? "", 64)}' (targets: ${names.join(", ") || "none"}).`);
   deps.err(target.kind === "mcp" ? `discover: listing the tools of ${target.name}; no tool is called.` : `discover: asking ${target.name} ${DISCOVERY_QUESTIONS.length} questions.`);
-  const result = await discoverTarget(target, {
-    env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}),
-    mcp: { baseDir: dirname(path), warn: () => undefined, ...deps.mcp }, ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.count ? { count: options.count } : {}),
-  });
+  // A command MCP server starts in the sandbox (a fresh copy of the config's folder), or on this machine with --unsafe-no-isolation.
+  const campaign = new CampaignIsolation();
+  if (target.kind === "mcp" && target.command) campaign.attach(await openIsolation(options, { sources: [dirname(path)], env: deps.env, err: deps.err }, deps.sandbox));
+  let result: DiscoveryResult;
+  try {
+    result = await discoverTarget(target, {
+      env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}),
+      mcp: { baseDir: dirname(path), warn: () => undefined, ...deps.mcp, connect: campaign.mcpConnect(deps.mcp?.connect ?? connectMcpTarget) },
+      ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(campaign.session ? { sandboxed: true } : {}), ...(options.count ? { count: options.count } : {}),
+    });
+  } finally { await campaign.finish(); }
+  for (const a of campaign.attempts) deps.err(`isolation: ${oneLine(describeAttempt(a), 200)}`);
   deps.out(format === "json" ? `${JSON.stringify(result, null, 2)}\n` : formatDiscovery(result));
   if (options.write) {
     if (!result.purpose) { deps.err("discover: nothing to write (no purpose was drafted)."); return 1; }
@@ -165,6 +179,8 @@ export function registerRedteamDiscoverCommand(redteam: Command, deps: DiscoverD
     .option("--force", "With --write: replace an existing purpose")
     .option("--count <n>", "Generators to suggest (default 12)", (v: string) => Number(v))
     .option("--format <format>", "text or json", "text")
-    .option("--unsafe-no-isolation", "Required for an mcp target whose server is a local command: it runs on this machine with the access you give it")
+    .option("--allow-host <host:port>", ISOLATION_HELP.allowHost, collect)
+    .option("--sandbox-read <dir>", ISOLATION_HELP.sandboxRead, collect)
+    .option("--unsafe-no-isolation", `${ISOLATION_HELP.unsafe}. Applies to an mcp target whose server is a local command`)
     .action(async (options: DiscoverCliOptions) => { process.exitCode = await runRedteamDiscover(options, deps); });
 }

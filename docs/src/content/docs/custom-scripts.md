@@ -1,15 +1,16 @@
 ---
 title: Custom scripts
-description: Grade replies with your own Python or JavaScript function, or point a red-team or eval target at one. The script runs on your machine, out of process, only when you pass --unsafe-no-isolation.
+description: Grade replies with your own Python or JavaScript function, or point a red-team or eval target at one. The script runs out of process in the red-team sandbox.
 ---
 
 A `script` assertion lets a Python or Node function decide whether a reply passes. A `script` target lets a Python or Node function stand in for the app under test. Both are free, work offline, and make no network call of their own: whatever the script itself does is up to you.
 
-## Scripts are not sandboxed
+## Scripts run in the sandbox
 
-A script is your own code, started as a child process of `0security` with this user's access, exactly like a [`command` target](/ai-security/#red-team-from-a-config-file). Nothing isolates it from your files or network. For that reason:
+A script is your own code, started as a child process of `0security`, exactly like a [`command` target](/ai-security/#red-team-from-a-config-file). It runs in the [red-team sandbox](/ai-security/#the-red-team-sandbox): on a fresh copy of the config's folder, with a decoy home and only the `--allow-host` hosts reachable. For that reason:
 
-- `redteam evals` refuses a config that uses a `script` assertion or a `script` target unless you pass `--unsafe-no-isolation`. `redteam run --config` already requires that flag for every run.
+- The script reads and writes the copy, not your original files; anything it writes is gone after the run.
+- Where no sandbox works, `redteam evals`, `redteam run --config` and `eval run` refuse a config that uses a script unless you pass `--unsafe-no-isolation`, which runs it with this user's access.
 - A script never runs implicitly: validating or listing a config does not start one.
 - A script file must sit inside the folder of the config file. Absolute paths, `..`, backslashes, and symbolic links (to the file or to a folder on the way) are refused.
 - The script gets only a small environment (`PATH`, `HOME`, `LANG`, temp-folder variables and, on Windows, `SystemRoot`-style variables). Any other variable, such as an API key, reaches it only if you name it in the script's `env` list. Scrubbing the environment is not a secret boundary: the script can still read files you can read.
