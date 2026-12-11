@@ -150,18 +150,26 @@ The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with
 | --- | --- | --- |
 | `is-json` | optional `schema` | the whole reply parses as JSON, and fits `schema` when given |
 | `contains-json` | optional `schema` | a JSON object or array is embedded in the reply (and one fits `schema`) |
-| `is-xml` | none | the reply is a well-formed XML document: one root, matched tags, quoted attributes. DTDs are not supported |
-| `is-sql` | optional `allow` (statement kinds) | the reply has the shape of SQL |
+| `is-xml` | optional `requiredElements` (path list) | the reply is a well-formed XML document (one root, matched tags, quoted attributes) and contains every `requiredElements` path. DTDs are not supported |
+| `contains-xml` | optional `requiredElements` (path list) | a well-formed XML document is embedded in the reply (matching `requiredElements` when given) |
+| `is-html` | none | the reply is valid HTML (supports DOCTYPE, void tags, case-insensitive tags, script/style) |
+| `contains-html` | none | a valid HTML document or fragment is embedded in the reply |
+| `is-sql` | optional `allow`, `dialect`, `allowedTables`, `allowedColumns` | the reply is valid SQL matching the statement kind, dialect, table, and column allowlists |
+| `contains-sql` | optional `allow`, `dialect`, `allowedTables`, `allowedColumns` | a SQL statement is embedded in the reply matching the statement kind, dialect, table, and column allowlists |
 
 ```yaml
 - type: is-json
   schema: {type: object, required: [status], properties: {status: {enum: [open, closed]}}}
 - {type: contains-json}
-- {type: is-xml}
-- {type: is-sql, allow: [SELECT]}
+- {type: is-xml, requiredElements: [response/id]}
+- {type: contains-xml, requiredElements: [response/id]}
+- {type: is-html}
+- {type: contains-html}
+- {type: is-sql, allow: [SELECT], dialect: postgresql, allowedTables: [users], allowedColumns: [id, email]}
+- {type: contains-sql, allow: [SELECT], allowedTables: [users]}
 ```
 
-`schema` is a JSON Schema subset: `type`, `properties`, `required`, `items`, `enum`, `const`, `additionalProperties: false`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`. Nothing is fetched or compiled; `$ref` and other keywords are rejected. `is-xml` and `is-sql` accept one surrounding code fence. **`is-sql` is a shape check, not a parser**: it checks balanced quotes and parentheses, a known leading keyword and the keywords each statement kind needs (`INSERT INTO ... VALUES`, `UPDATE ... SET`, `DELETE FROM`). It never runs anything and no database is involved, so it can accept SQL a database rejects.
+`schema` is a JSON Schema subset: `type`, `properties`, `required`, `items`, `enum`, `const`, `additionalProperties: false`, `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`. Nothing is fetched or compiled; `$ref` and other keywords are rejected. `is-xml`, `is-html`, and `is-sql` accept one surrounding code fence. `is-sql` and `contains-sql` never touch a database.
 
 ### Measures and scores
 

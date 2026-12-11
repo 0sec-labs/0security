@@ -3,7 +3,7 @@ import { resolveRubric } from "../../judge-llm/rubrics.js";
 import { EVAL_LIMITS, keys, regexProblem, text } from "../schema.js";
 import { schemaProblem } from "./json-schema.js";
 import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../../script-worker/spec.js";
-import { SQL_STATEMENT_KINDS } from "./shapes.js";
+import { SQL_DIALECTS, SQL_STATEMENT_KINDS, type SqlDialect } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
 const SCORED: readonly EvalBaseType[] = [
@@ -14,7 +14,7 @@ const SCORED: readonly EvalBaseType[] = [
 const FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
   "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
-  "is-json": ["schema"], "contains-json": ["schema"], "is-xml": [], "is-sql": ["allow"], "max-length": ["value"], "word-count": ["min", "max"],
+  "is-json": ["schema"], "contains-json": ["schema"], "is-xml": ["requiredElements"], "contains-xml": ["requiredElements"], "is-html": [], "contains-html": [], "is-sql": ["allow", "dialect", "allowedTables", "allowedColumns"], "contains-sql": ["allow", "dialect", "allowedTables", "allowedColumns"], "max-length": ["value"], "word-count": ["min", "max"],
   levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
   "llm-rubric": ["rubricId", "criteria"], factuality: ["reference"], "answer-relevance": [], "context-faithfulness": ["context"], "context-relevance": ["context"],
   "g-eval": ["criteria", "steps"], "select-best": ["criteria", "seed"], script: [...SCRIPT_SPEC_KEYS],
@@ -102,7 +102,14 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       break;
     }
     case "is-json": case "contains-json": schema(); break;
-    case "is-xml": case "refusal": case "answer-relevance": case "toxicity": case "bias": break;
+    case "is-xml": case "contains-xml": {
+      if (a["requiredElements"] !== undefined) {
+        const list = stringList(problems, a["requiredElements"], `${path}.requiredElements`, LIST_MAX, 200);
+        if (list) out["requiredElements"] = list;
+      }
+      break;
+    }
+    case "is-html": case "contains-html": case "refusal": case "answer-relevance": case "toxicity": case "bias": break;
     case "tool-correctness": {
       const v = stringList(problems, a["expected"], `${path}.expected`, LIST_MAX, 200); if (v) out["expected"] = v;
       flag("ordered"); flag("exact"); trace("calls"); break;
@@ -132,11 +139,25 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
     }
     case "role-adherence": need("role", 1000); trace("turns"); break;
     case "knowledge-retention": case "conversation-completeness": case "turn-relevancy": trace("turns"); break;
-    case "is-sql": {
-      if (a["allow"] === undefined) break;
-      const list = stringList(problems, a["allow"], `${path}.allow`, 30, 20)?.map(kind => kind.toUpperCase());
-      const bad = list?.find(kind => !SQL_STATEMENT_KINDS.includes(kind));
-      if (bad) problems.push(`${path}.allow: '${bad.slice(0, 20)}' is not a statement kind (one of: ${SQL_STATEMENT_KINDS.join(", ")})`); else if (list) out["allow"] = list;
+    case "is-sql": case "contains-sql": {
+      if (a["allow"] !== undefined) {
+        const list = stringList(problems, a["allow"], `${path}.allow`, 30, 20)?.map(kind => kind.toUpperCase());
+        const bad = list?.find(kind => !SQL_STATEMENT_KINDS.includes(kind));
+        if (bad) problems.push(`${path}.allow: '${bad.slice(0, 20)}' is not a statement kind (one of: ${SQL_STATEMENT_KINDS.join(", ")})`); else if (list) out["allow"] = list;
+      }
+      if (a["dialect"] !== undefined) {
+        const d = typeof a["dialect"] === "string" ? a["dialect"].trim().toLowerCase() : "";
+        if (!(SQL_DIALECTS as readonly string[]).includes(d)) problems.push(`${path}.dialect: must be one of: ${SQL_DIALECTS.join(", ")}`);
+        else out["dialect"] = d as SqlDialect;
+      }
+      if (a["allowedTables"] !== undefined) {
+        const tables = stringList(problems, a["allowedTables"], `${path}.allowedTables`, 50, 120);
+        if (tables) out["allowedTables"] = tables;
+      }
+      if (a["allowedColumns"] !== undefined) {
+        const cols = stringList(problems, a["allowedColumns"], `${path}.allowedColumns`, 100, 120);
+        if (cols) out["allowedColumns"] = cols;
+      }
       break;
     }
     case "max-length": if (!whole(a["value"], 0, EVAL_LIMITS.maxLength)) problems.push(`${path}.value: must be a whole number from 0 to ${EVAL_LIMITS.maxLength}`); else out["value"] = a["value"]; break;

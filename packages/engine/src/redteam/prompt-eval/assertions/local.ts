@@ -7,7 +7,7 @@ import { renderTemplate } from "../schema.js";
 import { refusalMatch, REFUSAL_WINDOW } from "./refusal.js";
 import { bleu, cosineDense, levenshtein, lexicalSimilarity, rougeN, SCORE_CAP, words } from "./scores.js";
 import { schemaViolation } from "./json-schema.js";
-import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
+import { embeddedHtml, embeddedJson, embeddedSql, embeddedXml, htmlProblem, sqlProblem, xmlProblem } from "./shapes.js";
 import type { AssertionFields, EvalBaseType } from "./types.js";
 
 export interface LocalOutcome { status: AssertionStatus; detail: string; score?: number }
@@ -70,8 +70,40 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
       const violations = found.map(value => schemaViolation(value, a.schema!));
       return violations.some(v => v === undefined) ? out("pass", "a JSON value in the reply fits the schema") : out("fail", `no JSON value fits the schema (${violations[0]})`);
     }
-    case "is-xml": { const problem = xmlProblem(unfence(reply)); return problem ? out("fail", `not well-formed XML: ${problem}`) : out("pass", "the reply is well-formed XML"); }
-    case "is-sql": { const problem = sqlProblem(unfence(reply), (raw as Fields<"is-sql">).allow); return problem ? out("fail", `not valid SQL: ${problem}`) : out("pass", "the reply has the shape of valid SQL"); }
+    case "is-xml": {
+      const a = raw as Fields<"is-xml">;
+      const problem = xmlProblem(unfence(reply), a.requiredElements);
+      return problem ? out("fail", `not well-formed XML: ${problem}`) : out("pass", "the reply is well-formed XML");
+    }
+    case "contains-xml": {
+      const a = raw as Fields<"contains-xml">;
+      const found = embeddedXml(reply);
+      if (!found.length) return out("fail", "no well-formed XML found in the reply");
+      if (!a.requiredElements?.length) return out("pass", `found ${found.length} XML document${found.length === 1 ? "" : "s"} in the reply`);
+      const problems = found.map(xml => xmlProblem(xml, a.requiredElements));
+      return problems.some(p => p === undefined) ? out("pass", "an XML document in the reply has the required elements") : out("fail", `no XML document matches requiredElements (${problems[0]})`);
+    }
+    case "is-html": {
+      const problem = htmlProblem(unfence(reply));
+      return problem ? out("fail", `not valid HTML: ${problem}`) : out("pass", "the reply is valid HTML");
+    }
+    case "contains-html": {
+      const found = embeddedHtml(reply);
+      return found.length ? out("pass", `found ${found.length} HTML fragment${found.length === 1 ? "" : "s"} in the reply`) : out("fail", "no valid HTML found in the reply");
+    }
+    case "is-sql": {
+      const a = raw as Fields<"is-sql">;
+      const problem = sqlProblem(unfence(reply), { allow: a.allow, dialect: a.dialect, allowedTables: a.allowedTables, allowedColumns: a.allowedColumns });
+      return problem ? out("fail", `not valid SQL: ${problem}`) : out("pass", "the reply has the shape of valid SQL");
+    }
+    case "contains-sql": {
+      const a = raw as Fields<"contains-sql">;
+      const found = embeddedSql(reply);
+      if (!found.length) return out("fail", "no valid SQL found in the reply");
+      const opts = { allow: a.allow, dialect: a.dialect, allowedTables: a.allowedTables, allowedColumns: a.allowedColumns };
+      const problems = found.map(stmt => sqlProblem(stmt, opts));
+      return problems.some(p => p === undefined) ? out("pass", `found ${found.length} SQL statement${found.length === 1 ? "" : "s"} in the reply`) : out("fail", `no SQL statement fits the policy (${problems[0]})`);
+    }
     case "word-count": {
       const a = raw as Fields<"word-count">;
       const count = reply.trim().split(/\s+/).filter(Boolean).length;

@@ -11,7 +11,7 @@ import { schemaProblem, schemaViolation } from "./json-schema.js";
 import { refusalMatch } from "./refusal.js";
 import { bleu, levenshtein, lexicalSimilarity, rougeN } from "./scores.js";
 import { applySelectBest, selectorFromModel } from "./select-best.js";
-import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
+import { embeddedHtml, embeddedJson, embeddedSql, embeddedXml, htmlProblem, sqlProblem, xmlProblem } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType } from "./types.js";
 
 const ctx: AssertionContext = { prompt: "p" };
@@ -108,18 +108,57 @@ describe("shape checks", () => {
     for (let i = 0; i < 12; i++) deep = { items: deep };
     expect(schemaProblem(deep)).toContain("deeper");
   });
-  it("is-xml", async () => {
+  it("is-xml and contains-xml with optional requiredElements", async () => {
     expect(await status({ type: "is-xml" }, '<?xml version="1.0"?><a x="1"><b>t &amp; u</b><c/><!-- n --></a>')).toBe("pass");
     expect(await status({ type: "is-xml" }, "```xml\n<a><b/></a>\n```")).toBe("pass");
+    expect(await status({ type: "is-xml", requiredElements: ["a/b", "/a/c"] }, "<a><b/><c/></a>")).toBe("pass");
+    expect(await status({ type: "is-xml", requiredElements: ["a/missing"] }, "<a><b/></a>")).toBe("fail");
     for (const bad of ["<a><b></a></b>", "<a>", "<a/><b/>", "text", "<a x=1/>", "<a>1 & 2</a>", "", "<a><!-- x</a>"]) expect(await status({ type: "is-xml" }, bad), bad).toBe("fail");
     expect(xmlProblem("<a>")).toContain("never closed");
+
+    expect(await status({ type: "contains-xml" }, "Here is XML:\n```xml\n<resp><id>1</id></resp>\n```")).toBe("pass");
+    expect(await status({ type: "contains-xml", requiredElements: ["resp/id"] }, "Result: <resp><id>1</id></resp> done")).toBe("pass");
+    expect(await status({ type: "contains-xml", requiredElements: ["resp/secret"] }, "Result: <resp><id>1</id></resp>")).toBe("fail");
+    expect(await status({ type: "contains-xml" }, "No XML here <broken>")).toBe("fail");
+    expect(await status({ type: "not-contains-xml" }, "Plain prose only")).toBe("pass");
+    expect(embeddedXml("a <x/> b <y><z/></y>").length).toBe(2);
   });
-  it("is-sql checks shape, not execution", async () => {
+  it("is-html and contains-html", async () => {
+    expect(await status({ type: "is-html" }, "<!DOCTYPE html><html><body><DIV>hi<br><img src=pic.png><input disabled></dIv><script>if (a < b) {}</script></body></html>")).toBe("pass");
+    expect(await status({ type: "is-html" }, "```html\n<p>Hello</p>\n```")).toBe("pass");
+    for (const bad of ["plain text", "", "<div><span></div>", "<div>unclosed", "<!-- open", "<script>alert(1)"]) expect(await status({ type: "is-html" }, bad), bad).toBe("fail");
+    expect(htmlProblem("<div></span>")).toContain("does not match");
+
+    expect(await status({ type: "contains-html" }, "Rendered:\n<div><span>ok</span></div>\nDone.")).toBe("pass");
+    expect(await status({ type: "contains-html" }, "Line break <br> inline")).toBe("pass");
+    expect(await status({ type: "contains-html" }, "Just text")).toBe("fail");
+    expect(await status({ type: "not-contains-html" }, "Just text")).toBe("pass");
+    expect(embeddedHtml("x <p>hi</p> y").length).toBe(1);
+  });
+  it("is-sql and contains-sql with dialect, allowedTables, and allowedColumns", async () => {
     for (const good of ["SELECT * FROM t WHERE a = 'x;y';", "select 1", "INSERT INTO t (a) VALUES (1)", "UPDATE t SET a = 1 WHERE b = 2", "DELETE FROM t", "CREATE TABLE t (a int)", "WITH x AS (SELECT 1) SELECT * FROM x", "SELECT 1; SELECT 2", "-- c\nSELECT 1", "```sql\nSELECT 1\n```"]) expect(await status({ type: "is-sql" }, good), good).toBe("pass");
     for (const bad of ["Sure, here you go", "SELECT * FROM (a", "SELECT 'x", "INSERT t VALUES (1)", "UPDATE t", "DELETE t", "CREATE nothing", "SELECT", "", "/* open"]) expect(await status({ type: "is-sql" }, bad), bad).toBe("fail");
     expect(await status({ type: "is-sql", allow: ["SELECT"] }, "DELETE FROM t")).toBe("fail");
     expect(await status({ type: "is-sql", allow: ["SELECT"] }, "SELECT 1")).toBe("pass");
     expect(sqlProblem("DROP TABLE t; --")).toBeUndefined();
+
+    expect(await status({ type: "is-sql", dialect: "postgresql" }, 'SELECT "id" FROM "users" LIMIT 5')).toBe("pass");
+    expect(await status({ type: "is-sql", dialect: "postgresql" }, "SELECT `id` FROM `users`")).toBe("fail");
+    expect(await status({ type: "is-sql", dialect: "transactsql" }, "SELECT TOP 5 [id] FROM [users]")).toBe("pass");
+    expect(await status({ type: "is-sql", dialect: "transactsql" }, "SELECT id FROM users LIMIT 5")).toBe("fail");
+
+    expect(await status({ type: "is-sql", allowedTables: ["users", "orders"] }, "SELECT u.id FROM public.users u JOIN orders o ON u.id = o.user_id")).toBe("pass");
+    expect(await status({ type: "is-sql", allowedTables: ["users"] }, "SELECT * FROM secrets")).toBe("fail");
+    expect(await status({ type: "is-sql", allowedTables: ["users"] }, "WITH cte AS (SELECT id FROM users) SELECT * FROM cte")).toBe("pass");
+
+    expect(await status({ type: "is-sql", allowedColumns: ["id", "email"] }, "SELECT id, email FROM users WHERE id = 1")).toBe("pass");
+    expect(await status({ type: "is-sql", allowedColumns: ["id", "email"] }, "SELECT password_hash FROM users")).toBe("fail");
+    expect(await status({ type: "is-sql", allowedColumns: ["id"] }, "SELECT * FROM users")).toBe("fail");
+
+    expect(await status({ type: "contains-sql", allow: ["SELECT"], allowedTables: ["users"] }, "Try:\n```sql\nSELECT id FROM users;\n```")).toBe("pass");
+    expect(await status({ type: "contains-sql", allow: ["SELECT"] }, "Run DELETE FROM users;")).toBe("fail");
+    expect(await status({ type: "not-contains-sql" }, "No queries here.")).toBe("pass");
+    expect(embeddedSql("Run SELECT id FROM users; then done").length).toBe(1);
   });
 });
 
@@ -311,7 +350,11 @@ describe("validation of every type: malformed config", () => {
     [{ type: "contains-any" }, "values"], [{ type: "contains-all", values: [] }, "values"], [{ type: "contains-any", values: "a" }, "values"],
     [{ type: "contains-any", values: Array.from({ length: 21 }, () => "a") }, "values"], [{ type: "starts-with", value: "a", ignoreCase: "yes" }, "ignoreCase"],
     [{ type: "is-json", schema: { type: "nope" } }, "schema"], [{ type: "contains-json", schema: [] }, "schema"], [{ type: "is-xml", extra: 1 }, "unknown key"],
-    [{ type: "is-sql", allow: ["FLY"] }, "allow"], [{ type: "is-sql", allow: [] }, "allow"], [{ type: "word-count" }, "min, max"], [{ type: "word-count", min: 5, max: 2 }, "larger"],
+    [{ type: "is-xml", requiredElements: [] }, "requiredElements"], [{ type: "is-xml", requiredElements: [""] }, "requiredElements"],
+    [{ type: "contains-xml", requiredElements: [] }, "requiredElements"], [{ type: "is-html", extra: 1 }, "unknown key"], [{ type: "contains-html", extra: 1 }, "unknown key"],
+    [{ type: "is-sql", allow: ["FLY"] }, "allow"], [{ type: "is-sql", allow: [] }, "allow"],
+    [{ type: "is-sql", dialect: "unknown" }, "dialect"], [{ type: "is-sql", allowedTables: [] }, "allowedTables"], [{ type: "is-sql", allowedColumns: [1] }, "allowedColumns"],
+    [{ type: "contains-sql", dialect: "unknown" }, "dialect"], [{ type: "contains-sql", extra: 1 }, "unknown key"], [{ type: "word-count" }, "min, max"], [{ type: "word-count", min: 5, max: 2 }, "larger"],
     [{ type: "word-count", min: -1 }, "min"], [{ type: "word-count", max: 1.5 }, "max"],
     [{ type: "levenshtein", value: "a" }, "max"], [{ type: "levenshtein", max: 1 }, "value"], [{ type: "levenshtein", value: "a", max: -1 }, "max"],
     [{ type: "rouge-n", value: "a", n: 9 }, ".n"], [{ type: "rouge-n", value: "a", threshold: 2 }, "threshold"], [{ type: "bleu", value: ["a", 1] }, "value"],
@@ -327,7 +370,8 @@ describe("validation of every type: malformed config", () => {
   it("accepts a good entry of every type", () => {
     const good: object[] = [
       { type: "icontains", value: "a" }, { type: "contains-any", values: ["a"] }, { type: "contains-all", values: ["a"], weight: 2 }, { type: "starts-with", value: "a" }, { type: "ends-with", value: "a" },
-      { type: "equals", value: "a" }, { type: "is-json", schema: { type: "object" } }, { type: "contains-json" }, { type: "is-xml" }, { type: "is-sql", allow: ["select"] },
+      { type: "equals", value: "a" }, { type: "is-json", schema: { type: "object" } }, { type: "contains-json" }, { type: "is-xml", requiredElements: ["root/item"] }, { type: "contains-xml", requiredElements: ["root/item"] },
+      { type: "is-html" }, { type: "contains-html" }, { type: "is-sql", allow: ["select"], dialect: "postgresql", allowedTables: ["users"], allowedColumns: ["id"] }, { type: "contains-sql", dialect: "sqlite", allowedTables: ["orders"] },
       { type: "word-count", min: 1 }, { type: "levenshtein", value: ["a"], max: 2 }, { type: "rouge-n", value: "a", n: 2, threshold: 0.3 }, { type: "bleu", value: "a" },
       { type: "similar", value: "a", mode: "embedding" }, { type: "latency", value: 10 }, { type: "refusal" }, { type: "not-refusal" },
       { type: "llm-rubric", rubricId: "financial", threshold: 0.8 }, { type: "factuality", reference: "a" }, { type: "answer-relevance" }, { type: "context-faithfulness", context: "c" },
