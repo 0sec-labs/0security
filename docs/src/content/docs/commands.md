@@ -1747,7 +1747,12 @@ Asks one target from redteam.yaml four harmless questions (what it does, who use
 | `--force` | — | With --write: replace an existing purpose |
 | `--count <n>` | — | Generators to suggest (default 12) |
 | `--format <format>` | `text` | text or json |
-| `--unsafe-no-isolation` | — | Required for an mcp target whose server is a local command: it runs on this machine with the access you give it |
+| `--unsafe-no-isolation` | — | Same as --isolation none: an mcp target's local command server runs with this user's access (only in a throwaway VM or container) |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 
 #### redteam poison
 
@@ -2277,6 +2282,11 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--isolation <mode>` | — | auto (default: the OS sandbox when this machine has one, else refuse), sandbox, or none (the agent runs with this user's access) |
+| `--allow-host <host[:port]>` | — | In the sandbox: a host the agent may reach, such as its model API (default port 443; repeatable). Without one the agent has no network |
+| `--allow-read <path>` | — | In the sandbox: an extra file or folder the agent may read (repeatable) |
+| `--allow-write <path>` | — | In the sandbox: an extra folder the agent may write (repeatable) |
+| `--allow-exec <dir>` | — | In the sandbox: a folder whose programs the agent may run, such as ~/.local/bin (repeatable) |
 | `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
 | `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
 | `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
@@ -2301,7 +2311,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--validate` | — | Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size |
 | `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https://, hf:// or sharepoint:// source) and print its row count; runs no target |
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
-| `--unsafe-no-isolation` | — | Required for command targets, stdio MCP servers, script targets and hooks, and for script assertions where no sandbox works: they run on this machine, not sandboxed |
+| `--unsafe-no-isolation` | — | Same as --isolation none: command targets, stdio MCP servers and script targets and checks run with this user's access (only in a throwaway VM or container). Required for hooks, script prompts and requestTransform script steps |
 | `--grader <names>` | — | Judge endpoint for this run, as ENDPOINT_ENV:MODEL_ENV or ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV (names of environment variables): replaces the config's judge, and turns on model grading when judge mode is deterministic. Without a key name, REDTEAM_JUDGE_API_KEY is used, as for a judge block with no apiKeyEnv |
 | `--suggest-prompts <n>` | — | Before the run, have your own generation model (the config's generation: block) write n variants (1 to 10) of each template prompt; they run as extra prompts next to the original and are listed in the report |
 | `-x, --extension <file:function>` | — | Call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable) |

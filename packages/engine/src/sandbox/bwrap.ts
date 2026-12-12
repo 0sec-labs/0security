@@ -54,6 +54,9 @@ export function bwrapArgs(policy: ResolvedSandbox, options: BwrapOptions): strin
     if (m.dir) args.push("--tmpfs", m.path, "--remount-ro", m.path);
     else args.push("--ro-bind", "/dev/null", m.path);
   }
+  // bwrap builds the sandbox on an empty, writable tmpfs root (the parents of every mount point live there). Make it read-only, so a
+  // write outside scratch, HOME and --allow-write fails instead of landing in a private copy that looks like the real path.
+  if (policy.readOnlyRoot) args.push("--remount-ro", "/");
   args.push("--chdir", options.cwd, "--");
   return args;
 }

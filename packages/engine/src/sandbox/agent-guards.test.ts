@@ -48,6 +48,8 @@ describe("secrets", () => {
     // after the folder itself is mounted, or the mask would be hidden by it
     expect(a.indexOf("/dev/null")).toBeGreaterThan(a.indexOf(`--ro-bind ${dir} ${dir}`));
     expect(plan.masked.sort()).toEqual([path.join(dir, ".env"), path.join(dir, ".ssh")]);
+    // The tmpfs root bwrap builds on is read-only, after every mount, so the parents of mount points cannot be written.
+    expect(a).toMatch(/--remount-ro \/ --chdir /);
   });
 
   it("Seatbelt hides them by pattern, after every allow, and keeps the decoy home readable", async () => {

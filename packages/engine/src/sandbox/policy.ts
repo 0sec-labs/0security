@@ -145,6 +145,8 @@ export interface ResolvedSandbox {
    * - `masks`: bubblewrap hides these paths inside mounted folders: files behind /dev/null, folders behind an empty tmpfs.
    */
   denyTag?: string;
+  /** bwrap: remount the sandbox's tmpfs root read-only, so writes outside the bound folders fail (agent sandbox). */
+  readOnlyRoot?: boolean;
   tagPaths?: string[];
   hideSecrets?: boolean;
   /** Seatbelt: a folder of decoy credentials that stays readable and writable despite `hideSecrets`, so touching one is seen. */

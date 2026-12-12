@@ -238,6 +238,7 @@ export async function planAgentSandbox(input: AgentSandboxInput, options: AgentS
     ...(backend === "seatbelt" && input.denyTag ? { denyTag: input.denyTag, tagPaths: uniq([homeDir, ...(input.privatePaths ?? []).map(real)]) } : {}),
     ...(backend === "bwrap" && masks.length ? { masks } : {}),
     // Linux: decoys where the real home folder would be (it is absent from the sandbox anyway), so an absolute path finds one.
+    ...(backend === "bwrap" ? { readOnlyRoot: true } : {}),
     ...(backend === "bwrap" && decoyHome ? { overlays: [{ kind: "tmpfs" as const, dest: homeDir }, ...DECOY_TOP_LEVEL.filter(t => fs.existsSync(path.join(decoyHome, t))).map(t => ({ kind: "bind" as const, source: path.join(decoyHome, t), dest: path.join(homeDir, t) }))] } : {}),
   };
 

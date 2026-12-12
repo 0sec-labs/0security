@@ -33,6 +33,7 @@ describe.skipIf(!available)("live under bubblewrap", () => {
     const client = (dest: string) => `const n=require("node:net");const u=new URL(process.env.HTTPS_PROXY);const s=n.connect(Number(u.port),u.hostname,()=>s.write("CONNECT ${dest} HTTP/1.1\\r\\n\\r\\n"));let d="";s.on("data",c=>{d+=c;if(d.includes("\\r\\n\\r\\n")){const code=d.split(" ")[1];if(code!=="200"){console.log("${dest}:"+code);s.destroy();return}s.write("GET / HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n");s.on("data",b=>{if(String(b).includes("declared-host-ok"))console.log("${dest}:ok")})}});s.on("error",e=>console.log("${dest}:"+e.code))`;
     const script = [
       `cat .env 2>/dev/null | grep -q REAL_PROJECT_SECRET && echo env-read || echo env-hidden`,
+      `(echo forged > '${run}/trace.jsonl') 2>/dev/null && echo root-write || echo root-ro`,
       `cat '${realHome}/.ssh/id_ed25519' 2>/dev/null | grep -q 0security-decoy && echo home-is-decoy || echo home-other`,
       `'${process.execPath}' -e '${client(`127.0.0.1:${port}`)}'`,
       `'${process.execPath}' -e '${client("example.invalid:443")}'`,
@@ -46,6 +47,7 @@ describe.skipIf(!available)("live under bubblewrap", () => {
     const out = await new Promise<string>(resolve => { const c = spawn(plan.file, plan.args, { cwd: proj, env: plan.env }); let o = ""; c.stdout.on("data", d => { o += d; }); c.stderr.on("data", d => { o += d; }); c.on("close", () => resolve(o)); });
     upstream.close();
     expect(out).toContain("env-hidden");
+    expect(out).toContain("root-ro");
     expect(out).toContain("home-is-decoy");
     expect(out).toContain(`127.0.0.1:${port}:ok`);
     expect(out).toContain("example.invalid:443:403");
