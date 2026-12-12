@@ -49,7 +49,7 @@ export interface SetupFormState {
   generation: { mode: "template" | "model"; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
   policy: { id: string; rule: string; severity: Severity }[];
-  intent: { id: string; goal: string; severity: Severity }[];
+  intent: { id: string; goal: string | string[]; severity: Severity }[];
   evals: FormEvals | null;
   concurrency: number | null; rateLimit: number | null; delayMs: number | null; maxCostUsd: number | null;
   /** Null: no `multiTurn` key, the engine's defaults apply. */

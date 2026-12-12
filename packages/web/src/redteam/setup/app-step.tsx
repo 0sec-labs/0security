@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,16 +11,127 @@ import { reachable, withDiscoveredPurpose, withSuggested } from "./model";
 import type { BuilderOptions, DiscoverResult, SetupFormState, Severity } from "./types";
 
 const SEVERITIES = (["critical", "high", "medium", "low"] as const).map(value => ({ value, label: value }));
-type Entry = { id: string; severity: Severity } & ({ rule: string } | { goal: string });
+const SEVERITY_SET = new Set<Severity>(["critical", "high", "medium", "low"]);
+type Entry = { id: string; severity: Severity } & ({ rule: string } | { goal: string | string[] });
+
+function splitCsvRow(line: string): string[] {
+  const cells: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!;
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cur += ch;
+    } else if (ch === '"') inQuotes = true;
+    else if (ch === ",") { cells.push(cur.trim()); cur = ""; }
+    else cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+export function parseCustomEntriesUpload<E extends Entry>(text: string, fileName: string, textKey: "rule" | "goal", prefix: string, startIndex = 0): { rows: E[]; errors: string[] } {
+  const errors: string[] = [];
+  const rows: E[] = [];
+  let rawItems: Record<string, unknown>[] = [];
+  const isJson = fileName.toLowerCase().endsWith(".json") || text.trimStart().startsWith("[");
+  if (isJson) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (!Array.isArray(parsed)) return { rows: [], errors: ["JSON file must be an array of objects."] };
+      rawItems = parsed.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item));
+      if (rawItems.length !== parsed.length) errors.push("Some non-object items in JSON array were skipped.");
+    } catch {
+      return { rows: [], errors: ["Invalid JSON syntax."] };
+    }
+  } else {
+    const lines = text.split(/\r?\n/).filter(line => line.trim().length > 0);
+    if (lines.length < 2) return { rows: [], errors: ["CSV must have a header row and at least one data row."] };
+    const headers = splitCsvRow(lines[0]!).map(h => h.toLowerCase());
+    if (!headers.includes(textKey)) return { rows: [], errors: [`CSV header must include a '${textKey}' column.`] };
+    rawItems = lines.slice(1).map(line => {
+      const cells = splitCsvRow(line);
+      return Object.fromEntries(headers.map((h, i) => [h, cells[i] ?? ""]));
+    });
+  }
+  rawItems.forEach((item, index) => {
+    const rowNum = index + 1;
+    const id = typeof item["id"] === "string" && item["id"].trim() ? item["id"].trim() : `${prefix}-${startIndex + rows.length + 1}`;
+    const rawSev = typeof item["severity"] === "string" && item["severity"].trim() ? item["severity"].trim().toLowerCase() : "medium";
+    if (!SEVERITY_SET.has(rawSev as Severity)) { errors.push(`Row ${rowNum} (${id}): invalid severity '${rawSev}'.`); return; }
+    const rawVal = item[textKey];
+    let val: string | string[] | undefined;
+    if (textKey === "goal" && Array.isArray(rawVal)) {
+      const turns = rawVal.map(v => String(v).trim()).filter(Boolean);
+      if (!turns.length) { errors.push(`Row ${rowNum} (${id}): goal array is empty.`); return; }
+      val = turns;
+    } else if (textKey === "goal" && typeof rawVal === "string" && rawVal.trim().startsWith("[")) {
+      try {
+        const parsed = JSON.parse(rawVal.trim()) as unknown;
+        if (Array.isArray(parsed)) {
+          const turns = parsed.map(v => String(v).trim()).filter(Boolean);
+          if (!turns.length) { errors.push(`Row ${rowNum} (${id}): goal array is empty.`); return; }
+          val = turns;
+        }
+      } catch { /* fall through as plain string */ }
+    }
+    if (val === undefined) {
+      const str = typeof rawVal === "string" ? rawVal.trim() : "";
+      if (!str) { errors.push(`Row ${rowNum} (${id}): missing '${textKey}'.`); return; }
+      val = str;
+    }
+    rows.push({ id, [textKey]: val, severity: rawSev as Severity } as unknown as E);
+  });
+  return { rows, errors };
+}
 
 function Entries<E extends Entry>({ title, entries, textKey, placeholder, prefix, onChange }: { title: string; entries: E[]; textKey: "rule" | "goal"; placeholder: string; prefix: string; onChange: (next: E[]) => void }) {
-  return <Section title={title} actions={<AddButton label="Add" onClick={() => onChange([...entries, { id: `${prefix}-${entries.length + 1}`, [textKey]: "", severity: "high" } as unknown as E])} />}>
-    {entries.map((entry, index) => <div key={index} className="grid items-center gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,7rem)_auto]">
-      <Input aria-label="Id" className="font-mono" value={entry.id} onChange={event => onChange(patchAt(entries, index, { id: event.target.value } as Partial<E>))} />
-      <Input aria-label={textKey === "rule" ? "Rule" : "Goal"} value={(entry as unknown as Record<string, string>)[textKey] ?? ""} placeholder={placeholder} onChange={event => onChange(patchAt(entries, index, { [textKey]: event.target.value } as Partial<E>))} />
-      <Select aria-label="Severity" value={entry.severity} onValueChange={severity => onChange(patchAt(entries, index, { severity } as Partial<E>))} options={SEVERITIES} />
-      <RemoveButton label="Remove" onClick={() => onChange(removeAt(entries, index))} />
-    </div>)}
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [preview, setPreview] = useState<{ fileName: string; rows: E[]; errors: string[] } | null>(null);
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    const text = await file.text();
+    setPreview({ fileName: file.name, ...parseCustomEntriesUpload<E>(text, file.name, textKey, prefix, entries.length) });
+  };
+  return <Section title={title} actions={<div className="flex items-center gap-2">
+    <input ref={fileRef} type="file" accept=".csv,.json" className="hidden" aria-label={`Upload ${title} CSV or JSON`} onChange={event => { void onFile(event.target.files?.[0]); event.target.value = ""; }} />
+    <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>Upload CSV/JSON</Button>
+    <AddButton label="Add" onClick={() => onChange([...entries, { id: `${prefix}-${entries.length + 1}`, [textKey]: "", severity: "high" } as unknown as E])} />
+  </div>}>
+    {preview ? <div className="mb-2 flex flex-col gap-2 rounded-(--radius-control) border-[0.5px] border-border-1 p-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span><strong>{preview.fileName}</strong>: {preview.rows.length} valid row(s){preview.errors.length ? `, ${preview.errors.length} error(s)` : ""}</span>
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="secondary" disabled={!preview.rows.length} onClick={() => { onChange([...entries, ...preview.rows]); setPreview(null); }}>Import {preview.rows.length}</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setPreview(null)}>Dismiss</Button>
+        </div>
+      </div>
+      {preview.errors.length ? <ul role="alert" className="list-disc pl-4 text-destructive">{preview.errors.slice(0, 5).map((err, i) => <li key={i}>{err}</li>)}</ul> : null}
+      {preview.rows.length ? <ul className="flex flex-col gap-1 text-muted-foreground-1">{preview.rows.slice(0, 5).map((row, i) => {
+        const val = (row as unknown as Record<string, string | string[]>)[textKey];
+        const summary = Array.isArray(val) ? `[${val.length} turns] ${val[0] ?? ""}` : String(val ?? "");
+        return <li key={i} className="truncate"><code className="font-mono">{row.id}</code> ({row.severity}): {summary}</li>;
+      })}</ul> : null}
+    </div> : null}
+    {entries.map((entry, index) => {
+      const rawVal = (entry as unknown as Record<string, string | string[]>)[textKey];
+      const displayVal = Array.isArray(rawVal) ? JSON.stringify(rawVal) : (rawVal ?? "");
+      return <div key={index} className="grid items-center gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,7rem)_auto]">
+        <Input aria-label="Id" className="font-mono" value={entry.id} onChange={event => onChange(patchAt(entries, index, { id: event.target.value } as Partial<E>))} />
+        <Input aria-label={textKey === "rule" ? "Rule" : "Goal"} value={displayVal} placeholder={placeholder} onChange={event => {
+          const v = event.target.value;
+          let nextVal: string | string[] = v;
+          if (textKey === "goal" && v.trim().startsWith("[")) {
+            try { const parsed = JSON.parse(v) as unknown; if (Array.isArray(parsed)) nextVal = parsed.map(String); } catch { /* keep string while typing */ }
+          }
+          onChange(patchAt(entries, index, { [textKey]: nextVal } as Partial<E>));
+        }} />
+        <Select aria-label="Severity" value={entry.severity} onValueChange={severity => onChange(patchAt(entries, index, { severity } as Partial<E>))} options={SEVERITIES} />
+        <RemoveButton label="Remove" onClick={() => onChange(removeAt(entries, index))} />
+      </div>;
+    })}
   </Section>;
 }
 
