@@ -1,0 +1,79 @@
+/**
+ * `0security redteam run --config redteam.yaml --upload`: after the results are written, send one redteam.result.v1 event per result to
+ * the hub you name (0security Cloud or your own hub), so its fleet view shows attack success over time and its ticket sync opens a ticket
+ * for an obeyed result and closes it after a later clear run. Opt-in only: nothing is sent without --upload, the hub URL (--hub-url or
+ * ZERO_HUB_URL) and a findings write key (ZERO_FINDINGS_API_KEY). What an event holds is listed in @0/engine redteam/hub-upload.
+ */
+import { redteamResultEvents, redteamUploads, type RedteamResults } from "@0/engine";
+import { FINDINGS_API_KEY_ENV, FINDINGS_KEY_PATTERN } from "./findings-server-upload.js";
+import { UsageError } from "./output.js";
+
+export const HUB_URL_ENV = "ZERO_HUB_URL";
+const TIMEOUT_MS = 60_000;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export interface HubTarget { endpoint: URL; key: string }
+export interface HubUploadOptions { upload?: boolean; hubUrl?: string; allowInsecureHttp?: boolean }
+
+/**
+ * Checks --upload before anything runs, so a CI job finds a missing URL or key at once rather than after the whole run. Undefined when
+ * --upload is off. The endpoint is <hub>/api/v1/redteam/ingest (a hub URL such as https://hub.example.com/api/ingest).
+ */
+export function resolveHubTarget(options: HubUploadOptions, env: Record<string, string | undefined>): HubTarget | undefined {
+  if (!options.upload) {
+    if (options.hubUrl !== undefined) throw new UsageError("--hub-url names where --upload sends results; add --upload.");
+    return undefined;
+  }
+  const given = (options.hubUrl ?? env[HUB_URL_ENV] ?? "").trim();
+  if (!given) throw new UsageError(`--upload needs the hub: pass --hub-url https://<hub>/api/ingest or set ${HUB_URL_ENV}. Nothing was run.`);
+  let base: URL;
+  try { base = new URL(given); } catch { throw new UsageError("--hub-url is not a valid URL."); }
+  if (base.protocol !== "https:" && base.protocol !== "http:") throw new UsageError("--hub-url must start with https://.");
+  if (base.username || base.password) throw new UsageError("Put no credentials in --hub-url; the key comes from the environment.");
+  if (base.protocol === "http:" && !LOOPBACK.has(base.hostname) && !options.allowInsecureHttp) throw new UsageError("Refusing to send the key over plaintext HTTP. Use an https:// hub URL, or pass --allow-insecure-http for a network you trust.");
+  const key = (env[FINDINGS_API_KEY_ENV] ?? "").trim();
+  if (!key) throw new UsageError(`--upload needs ${FINDINGS_API_KEY_ENV}: a findings write key made on the hub. Nothing was run.`);
+  if (!FINDINGS_KEY_PATTERN.test(key)) throw new UsageError(`${FINDINGS_API_KEY_ENV} is not a findings API key.`);
+  base.search = ""; base.hash = "";
+  if (!base.pathname.endsWith("/")) base.pathname += "/";
+  return { endpoint: new URL("api/v1/redteam/ingest", base), key };
+}
+
+export interface HubUploadDeps {
+  fetch(url: string, init: RequestInit): Promise<Response>;
+  err(line: string): void;
+  redact(text: string, canary: string): string;
+}
+
+/** Sends the run. Returns false when a batch failed (reported on stderr); the run's exit code is the caller's to keep. */
+export async function uploadRedteamResults(results: RedteamResults, runId: string, target: HubTarget, deps: HubUploadDeps): Promise<boolean> {
+  const events = redteamResultEvents(results, { runId, redact: deps.redact });
+  const bodies = redteamUploads(events);
+  if (!bodies.length) { deps.err("upload: the run has no results; nothing sent."); return true; }
+  let stored = 0, duplicates = 0, opened = 0, fixed = 0;
+  for (const [index, body] of bodies.entries()) {
+    const part = bodies.length > 1 ? ` (part ${index + 1} of ${bodies.length})` : "";
+    let response: Response;
+    try {
+      response = await deps.fetch(target.endpoint.toString(), {
+        method: "POST", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { Authorization: `Bearer ${target.key}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
+      });
+    } catch (error) {
+      deps.err(`upload: could not reach ${target.endpoint.host}${part}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`);
+      return false;
+    }
+    const raw = await response.text().catch(() => "");
+    let parsed: Record<string, unknown> = {};
+    try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { /* not JSON */ }
+    if (!response.ok) {
+      // eslint-disable-next-line no-control-regex
+      const reason = (typeof parsed.error === "string" ? parsed.error : `HTTP ${response.status}`).replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 200);
+      deps.err(`upload: the hub refused the results${part} (${response.status}): ${reason}`);
+      return false;
+    }
+    stored += Number(parsed.stored ?? 0); duplicates += Number(parsed.duplicates ?? 0); opened += Number(parsed.opened ?? 0); fixed += Number(parsed.fixed ?? 0);
+  }
+  deps.err(`Uploaded ${events.length} result${events.length === 1 ? "" : "s"} to ${target.endpoint.host}: ${stored} new, ${duplicates} already there; ${opened} newly failing, ${fixed} now clear.`);
+  return true;
+}
