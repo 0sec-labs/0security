@@ -573,7 +573,7 @@ Each scan, fix and verify run records cost, duration and counts on your machine.
 0security findings metrics --since 7d
 ```
 
-`--refresh-host --repo <checkout>` reads the current pull request state and CI for up to 20 recorded pull requests (no host writes; `--bitbucket-url` for Data Center). Add `--command fix`, `--by week` or `--by model`; export with `--format json`, or `csv` with `--by` ([details](/commands/#findings-metrics)). Default budget and model per workflow: [settings file](/configuration/#set-a-budget-and-model-per-workflow).
+`--refresh-host --repo <checkout>` reads the current pull request state and CI for up to 20 recorded pull requests (no host writes; `--bitbucket-url` for Data Center). Add `--command fix`, `--by week`, `--by model` or `--by repository`; export with `--format json`, or `csv` with `--by` ([details](/commands/#findings-metrics)). Default budget and model per workflow: [settings file](/configuration/#set-a-budget-and-model-per-workflow).
 
 ## Export and share
 

@@ -50,6 +50,8 @@ export interface RunMetric extends MetricIdentity {
   findingsProposed: number | null;
   /** Proposed fixes whose checks all passed. Fix runs only. */
   checksPassed: number | null;
+  /** Findings a verify run judged true-positive. Absent for other commands and for verify runs recorded before this field. */
+  findingsConfirmed?: number;
   tokens: number | null;
   /** Usage is immutable; later code-host observations live in their separate timestamped ledger. */
   ci: "unknown";
@@ -73,7 +75,7 @@ export function sanitizeMetric(raw: unknown): RunMetric | undefined {
   return {
     ...(metricPullRequest(r.pullRequestUrl) ?? {}), ...metricIdentity(r as MetricIdentity), version: 1, at: new Date(r.at).toISOString(), command: r.command as MetricCommand, model,
     budgetUsd: money(r.budgetUsd), costUsd: money(r.costUsd), ...(r.costUnknown === true ? { costUnknown: true as const } : {}), durationSeconds: count(r.durationSeconds) ?? 0,
-    findingsAttempted: count(r.findingsAttempted), findingsProposed: count(r.findingsProposed), checksPassed: count(r.checksPassed), tokens: count(r.tokens),
+    findingsAttempted: count(r.findingsAttempted), findingsProposed: count(r.findingsProposed), checksPassed: count(r.checksPassed), ...(r.findingsConfirmed !== undefined && count(r.findingsConfirmed) !== null ? { findingsConfirmed: count(r.findingsConfirmed)! } : {}), tokens: count(r.tokens),
     ci: "unknown", status: STATUSES.includes(r.status as MetricStatus) ? (r.status as MetricStatus) : "failed", findingIds: ids,
   };
 }
@@ -115,6 +117,17 @@ export function parseSince(text: string, now: number): number | undefined {
   return Number.isFinite(at) ? at : undefined;
 }
 
+/**
+ * Verify runs that recorded a confirmed count: the findings they confirmed, and their cost divided by that number.
+ * The ratio is null when nothing was confirmed or a run has no cost receipt, never NaN or Infinity.
+ */
+export function confirmedFindingCost(rows: RunMetric[]): { confirmed: number; costPerConfirmedFinding: number | null } {
+  const verify = rows.filter(r => r.command === "verify" && r.findingsConfirmed !== undefined);
+  const confirmed = verify.reduce((sum, r) => sum + r.findingsConfirmed!, 0);
+  const priced = verify.every(r => r.costUsd !== null && r.costUnknown !== true);
+  return { confirmed, costPerConfirmedFinding: confirmed > 0 && priced ? Number((verify.reduce((sum, r) => sum + r.costUsd!, 0) / confirmed).toFixed(6)) : null };
+}
+
 export interface CommandSummary { unknownCostRuns?: number; unknownTokenRuns?: number; runs: number; costUsd: number; durationSeconds: number; attempted: number; proposed: number; checksPassed: number; tokens: number; failed: number }
 export interface MetricsSummary {
   host?: HostReceiptSummary;
@@ -128,6 +141,9 @@ export interface MetricsSummary {
   shareVerified: number | null;
   /** Verify runs: findings with a verdict. */
   verdicts: number;
+  /** Verify runs: findings judged true-positive, and the cost of those runs divided by them. Null when none was confirmed. */
+  confirmed: number;
+  costPerConfirmedFinding: number | null;
 }
 
 export function summarizeMetrics(records: RunMetric[], filter: { since?: number; command?: MetricCommand } = {}, observations: MetricHostObservation[] = []): MetricsSummary {
@@ -148,10 +164,11 @@ export function summarizeMetrics(records: RunMetric[], filter: { since?: number;
     costPerProposedFix: fix && fix.proposed > 0 && !fix.unknownCostRuns ? Number((fix.costUsd / fix.proposed).toFixed(6)) : null,
     shareVerified: fix && fix.proposed > 0 ? fix.checksPassed / fix.proposed : null,
     verdicts: byCommand.verify?.proposed ?? 0,
+    ...confirmedFindingCost(rows),
   };
 }
 
-export const METRIC_GROUPS = ["command", "week", "model", "sentinel", "trigger"] as const;
+export const METRIC_GROUPS = ["command", "week", "model", "sentinel", "trigger", "repository"] as const;
 export type MetricGroup = (typeof METRIC_GROUPS)[number];
 export interface GroupRow extends CommandSummary {
   host?: HostReceiptSummary;
@@ -160,6 +177,9 @@ export interface GroupRow extends CommandSummary {
   costPerProposedFix: number | null;
   /** Fix runs in the group: proposed fixes whose checks all passed, divided by proposed fixes. Null when none was proposed. */
   shareVerified: number | null;
+  /** Verify runs in the group: findings judged true-positive, and those runs' cost divided by them. Null when none was confirmed. */
+  confirmed: number;
+  costPerConfirmedFinding: number | null;
 }
 
 /** The Monday (UTC) of the week a run started in, as a date such as 2026-11-16. */
@@ -170,7 +190,10 @@ export function weekStart(at: string): string {
   return day.toISOString().slice(0, 10);
 }
 
-/** One row per command, per week or per model, sorted by key. Cost per fix and share verified use fix runs only. */
+/**
+ * One row per command, week, model, Sentinel, trigger or repository, sorted by key. Cost per fix and share verified use fix runs only.
+ * Only fix runs that opened a pull request record a repository, so every other run falls in "unassigned".
+ */
 export function groupMetrics(records: RunMetric[], by: MetricGroup, filter: { since?: number; command?: MetricCommand } = {}, observations: MetricHostObservation[] = []): GroupRow[] {
   const rows = records.filter(r => (filter.command === undefined || r.command === filter.command) && (filter.since === undefined || Date.parse(r.at) >= filter.since));
   const groups = new Map<string, { all: CommandSummary; fix: CommandSummary; records: RunMetric[] }>();
@@ -181,7 +204,7 @@ export function groupMetrics(records: RunMetric[], by: MetricGroup, filter: { si
     s.proposed += r.findingsProposed ?? 0; s.checksPassed += r.checksPassed ?? 0; s.tokens += r.tokens ?? 0; if (r.status === "failed") s.failed++;
   };
   for (const r of rows) {
-    const key = by === "command" ? r.command : by === "week" ? weekStart(r.at) : by === "sentinel" ? r.sentinelId ?? "unassigned" : by === "trigger" ? r.triggerId ?? "unassigned" : r.model;
+    const key = by === "command" ? r.command : by === "week" ? weekStart(r.at) : by === "sentinel" ? r.sentinelId ?? "unassigned" : by === "trigger" ? r.triggerId ?? "unassigned" : by === "repository" ? r.repositoryId ?? "unassigned" : r.model;
     const g = groups.get(key) ?? { all: blank(), fix: blank(), records: [] };
     groups.set(key, g); g.records.push(r);
     add(g.all, r);
@@ -192,6 +215,7 @@ export function groupMetrics(records: RunMetric[], by: MetricGroup, filter: { si
     key, ...all, costUsd: Number(all.costUsd.toFixed(6)),
     costPerProposedFix: fix.proposed > 0 && !fix.unknownCostRuns ? Number((fix.costUsd / fix.proposed).toFixed(6)) : null,
     shareVerified: fix.proposed > 0 ? fix.checksPassed / fix.proposed : null,
+    ...confirmedFindingCost(groupRecords),
   }));
 }
 
@@ -199,8 +223,8 @@ const csvCell = (value: string | number | null): string => value === null ? "" :
 
 /** Grouped rows as CSV with a header line. Empty cells mean not available. */
 export function renderGroupsCsv(by: MetricGroup, rows: GroupRow[]): string {
-  const header = [by, "runs", "cost_usd", "duration_seconds", "attempted", "proposed", "checks_passed", "tokens", "failed", "cost_per_proposed_fix", "share_verified", "unknown_cost_runs", "unknown_token_runs", "pull_requests", "merged_pull_requests", "closed_pull_requests", "open_pull_requests", "unknown_pull_requests", "share_merged", "ci_passing", "ci_failing", "ci_pending", "ci_none", "ci_unknown", "host_last_checked_at", "unlinked_fix_runs"];
-  return [header.join(","), ...rows.map(r => [r.key, r.runs, r.unknownCostRuns === r.runs ? null : r.costUsd, r.durationSeconds, r.attempted, r.proposed, r.checksPassed, r.unknownTokenRuns === r.runs ? null : r.tokens, r.failed, r.costPerProposedFix, r.shareVerified === null ? null : Number(r.shareVerified.toFixed(4)), r.unknownCostRuns ?? 0, r.unknownTokenRuns ?? 0, r.host?.pullRequests ?? 0, r.host?.merged ?? 0, r.host?.closed ?? 0, r.host?.open ?? 0, r.host?.unknown ?? 0, r.host?.shareMerged ?? null, r.host?.ciPassing ?? 0, r.host?.ciFailing ?? 0, r.host?.ciPending ?? 0, r.host?.ciNone ?? 0, r.host?.ciUnknown ?? 0, r.host?.lastCheckedAt ?? null, r.host?.unlinkedFixRuns ?? 0].map(csvCell).join(","))].join("\n");
+  const header = [by, "runs", "cost_usd", "duration_seconds", "attempted", "proposed", "checks_passed", "tokens", "failed", "cost_per_proposed_fix", "share_verified", "unknown_cost_runs", "unknown_token_runs", "pull_requests", "merged_pull_requests", "closed_pull_requests", "open_pull_requests", "unknown_pull_requests", "share_merged", "ci_passing", "ci_failing", "ci_pending", "ci_none", "ci_unknown", "host_last_checked_at", "unlinked_fix_runs", "confirmed", "cost_per_confirmed_finding"];
+  return [header.join(","), ...rows.map(r => [r.key, r.runs, r.unknownCostRuns === r.runs ? null : r.costUsd, r.durationSeconds, r.attempted, r.proposed, r.checksPassed, r.unknownTokenRuns === r.runs ? null : r.tokens, r.failed, r.costPerProposedFix, r.shareVerified === null ? null : Number(r.shareVerified.toFixed(4)), r.unknownCostRuns ?? 0, r.unknownTokenRuns ?? 0, r.host?.pullRequests ?? 0, r.host?.merged ?? 0, r.host?.closed ?? 0, r.host?.open ?? 0, r.host?.unknown ?? 0, r.host?.shareMerged ?? null, r.host?.ciPassing ?? 0, r.host?.ciFailing ?? 0, r.host?.ciPending ?? 0, r.host?.ciNone ?? 0, r.host?.ciUnknown ?? 0, r.host?.lastCheckedAt ?? null, r.host?.unlinkedFixRuns ?? 0, r.confirmed, r.costPerConfirmedFinding].map(csvCell).join(","))].join("\n");
 }
 
 const knownCostText = (row: { runs: number; costUsd: number; unknownCostRuns?: number }): string =>
@@ -210,10 +234,11 @@ const knownCostText = (row: { runs: number; costUsd: number; unknownCostRuns?: n
 export function renderGroups(by: MetricGroup, rows: GroupRow[]): string {
   if (!rows.length) return "No runs recorded yet. Metrics are written by 0security scan, 0security findings fix and 0security findings verify.";
   const usd = (n: number | null) => n === null ? "n/a" : `$${n.toFixed(4)}`;
-  const width = Math.max(by.length, ...rows.map(r => r.key.length));
+  const label = (key: string) => by === "repository" ? key.slice(0, 12) : key;
+  const width = Math.max(by.length, ...rows.map(r => label(r.key).length));
   return [
-    `${by.padEnd(width)}  runs  cost        proposed  cost per fix  checks passed  merged share`,
-    ...rows.map(r => `${r.key.padEnd(width)}  ${String(r.runs).padStart(4)}  ${knownCostText(r).padEnd(10)}  ${String(r.proposed).padStart(8)}  ${usd(r.costPerProposedFix).padStart(12)}  ${(r.shareVerified === null ? "n/a" : `${Math.round(r.shareVerified * 100)}%`).padStart(13)}  ${r.host?.shareMerged == null ? "unknown" : `${Math.round(r.host.shareMerged * 100)}% (${r.host.merged}/${r.host.pullRequests} PRs)`}`),
+    `${by.padEnd(width)}  runs  cost        proposed  cost per fix  checks passed  merged share       cost per confirmed`,
+    ...rows.map(r => `${label(r.key).padEnd(width)}  ${String(r.runs).padStart(4)}  ${knownCostText(r).padEnd(10)}  ${String(r.proposed).padStart(8)}  ${usd(r.costPerProposedFix).padStart(12)}  ${(r.shareVerified === null ? "n/a" : `${Math.round(r.shareVerified * 100)}%`).padStart(13)}  ${(r.host?.shareMerged == null ? "unknown" : `${Math.round(r.host.shareMerged * 100)}% (${r.host.merged}/${r.host.pullRequests} PRs)`).padEnd(17)}  ${usd(r.costPerConfirmedFinding)}`),
     `Missing receipts: ${rows.reduce((sum, row) => sum + (row.unknownCostRuns ?? 0), 0)} cost runs; ${rows.reduce((sum, row) => sum + (row.unknownTokenRuns ?? 0), 0)} token runs. Cost values are known subtotals.`,
   ].join("\n");
 }
@@ -228,7 +253,7 @@ export function renderMetrics(summary: MetricsSummary): string {
       return `${c.padEnd(8)} ${String(s.runs).padStart(4)}  ${knownCostText(s).padEnd(10)}  ${`${Math.round(s.durationSeconds / s.runs)}s`.padStart(8)}  ${String(s.attempted).padStart(9)}  ${String(s.proposed).padStart(8)}  ${c === "fix" ? String(s.checksPassed).padStart(13) : "-".padStart(13)}  ${String(s.failed).padStart(6)}`;
     }),
     "",
-    `Known cost subtotal ${knownCostText(summary)}. Cost per proposed fix ${usd(summary.costPerProposedFix)}. Share of proposed fixes with all checks passing ${summary.shareVerified === null ? "n/a" : `${Math.round(summary.shareVerified * 100)}%`}.`,
+    `Known cost subtotal ${knownCostText(summary)}. Cost per proposed fix ${usd(summary.costPerProposedFix)}. Share of proposed fixes with all checks passing ${summary.shareVerified === null ? "n/a" : `${Math.round(summary.shareVerified * 100)}%`}. Cost per confirmed finding (verify runs) ${usd(summary.costPerConfirmedFinding)}.`,
     `Missing receipts: ${summary.unknownCostRuns ?? 0} cost runs; ${summary.unknownTokenRuns ?? 0} token runs.`,
     `Merged share of unique recorded PRs: ${summary.host?.shareMerged == null ? "unknown" : `${Math.round(summary.host.shareMerged * 100)}% (${summary.host.merged}/${summary.host.pullRequests})`}. Host CI and lifecycle use explicit timestamped refreshes; local checks are separate.`,
     "Read host receipts with metrics --refresh-host --repo <checkout>. Missing observations remain unknown; merged does not establish human approval or fix correctness.",

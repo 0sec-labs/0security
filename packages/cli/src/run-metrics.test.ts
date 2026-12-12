@@ -96,6 +96,58 @@ describe("metrics summary", () => {
   });
 });
 
+describe("grouping by repository", () => {
+  const pr = (n: number) => `https://github.com/o/r${n}/pull/${n}`;
+  it("keys fix runs by their recorded repository and leaves the rest unassigned", () => {
+    const a = sanitizeMetric(record({ pullRequestUrl: pr(1) } as never))!;
+    const b = sanitizeMetric(record({ pullRequestUrl: pr(2), costUsd: 0.3 } as never))!;
+    const rows = groupMetrics([a, sanitizeMetric(record({ pullRequestUrl: pr(1) } as never))!, b, sanitizeMetric(record())!, sanitizeMetric(record({ command: "scan" }))!], "repository");
+    const byKey = Object.fromEntries(rows.map(r => [r.key, r]));
+    expect(rows).toHaveLength(3);
+    expect(byKey[a.repositoryId!]).toMatchObject({ runs: 2, proposed: 2, costPerProposedFix: 0.02 });
+    expect(byKey[b.repositoryId!]).toMatchObject({ runs: 1, costUsd: 0.3, costPerProposedFix: 0.3 });
+    expect(byKey.unassigned).toMatchObject({ runs: 2 });
+  });
+  it("shows a short label in the text table and the full key in CSV", () => {
+    const a = sanitizeMetric(record({ pullRequestUrl: pr(1) } as never))!;
+    const rows = groupMetrics([a], "repository");
+    expect(renderGroups("repository", rows).split("\n")[1]).toMatch(new RegExp(`^${a.repositoryId!.slice(0, 12)}\\s+1\\s`));
+    expect(renderGroupsCsv("repository", rows).split("\n")[1]).toMatch(new RegExp(`^${a.repositoryId}`));
+  });
+});
+
+describe("cost per confirmed finding", () => {
+  const verify = (extra: Partial<RunMetric> = {}) => sanitizeMetric(record({ command: "verify", costUsd: 0.4, findingsAttempted: 5, findingsProposed: 5, checksPassed: null, findingsConfirmed: 2, ...extra }))!;
+  it("divides verify cost by confirmed findings across runs", () => {
+    const s = summarizeMetrics([verify(), verify({ costUsd: 0.2, findingsConfirmed: 1 })]);
+    expect(s).toMatchObject({ confirmed: 3, costPerConfirmedFinding: 0.2 });
+    expect(renderMetrics(s)).toContain("Cost per confirmed finding (verify runs) $0.2000");
+  });
+  it("is null, not NaN or Infinity, with zero confirmed, no verify runs or a missing cost receipt", () => {
+    for (const rows of [[verify({ findingsConfirmed: 0 })], [sanitizeMetric(record())!], [verify(), verify({ costUsd: null })], []]) {
+      expect(summarizeMetrics(rows).costPerConfirmedFinding).toBeNull();
+      expect(JSON.stringify(summarizeMetrics(rows))).not.toMatch(/NaN|Infinity/);
+    }
+    expect(renderMetrics(summarizeMetrics([verify({ findingsConfirmed: 0 })]))).toContain("Cost per confirmed finding (verify runs) n/a");
+  });
+  it("ignores verify runs recorded before the count existed, and non-verify runs", () => {
+    const old = verify(); delete old.findingsConfirmed;
+    const s = summarizeMetrics([old, verify({ costUsd: 0.6, findingsConfirmed: 3 }), sanitizeMetric(record({ costUsd: 9 }))!]);
+    expect(s).toMatchObject({ confirmed: 3, costPerConfirmedFinding: 0.2 });
+  });
+  it("is computed per group from the group's own verify runs", () => {
+    const rows = groupMetrics([verify({ model: "a" }), verify({ model: "b", findingsConfirmed: 0 }), sanitizeMetric(record({ model: "b" }))!], "model");
+    expect(rows.map(r => [r.key, r.confirmed, r.costPerConfirmedFinding])).toEqual([["a", 2, 0.2], ["b", 0, null]]);
+    expect(renderGroupsCsv("model", rows).split("\n")[1]!.endsWith(",2,0.2")).toBe(true);
+    expect(renderGroupsCsv("model", rows).split("\n")[2]!.endsWith(",0,")).toBe(true);
+  });
+  it("keeps the confirmed count through sanitizing and drops junk", () => {
+    expect(sanitizeMetric(record({ command: "verify", findingsConfirmed: 4 }))!.findingsConfirmed).toBe(4);
+    expect(sanitizeMetric({ ...record(), findingsConfirmed: -1 })).not.toHaveProperty("findingsConfirmed");
+    expect(sanitizeMetric(record())).not.toHaveProperty("findingsConfirmed");
+  });
+});
+
 describe("workflow metric identity", () => {
   it("keeps safe opaque IDs and drops names, paths and injected values", () => {
     expect(sanitizeMetric(record({ sentinelId: "sentinel-1", triggerId: "trigger_2", activationId: "activation-3" }))).toMatchObject({ sentinelId: "sentinel-1", triggerId: "trigger_2", activationId: "activation-3" });
