@@ -10,6 +10,7 @@ import { llmJudge } from "../judge-llm/judge.js";
 import type { JudgeModel, LlmVerdict } from "../judge-llm/types.js";
 import type { JudgeSpec } from "../catalog/types.js";
 import type { OracleSpec } from "../oracle-types.js";
+import { STRATEGY_ALIASES } from "../strategies/layer.js";
 import { strategyById } from "../strategies/registry.js";
 import { adaptive, refine, tree } from "./model-strategies.js";
 import { footInDoor, persona } from "./persona.js";
@@ -42,8 +43,10 @@ export interface MultiTurnConfig {
   stopOnSuccess?: boolean;
   /** S39: the operator's own pre-computed suffixes (at most 20 single lines of up to 300 characters), tried before the random search. */
   suffixes?: string[];
+  /** Single-turn strategy ids/aliases applied sequentially to each attacker message before sending. */
+  perTurnTransform?: string[];
 }
-export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess", "suffixes"] as const;
+export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess", "suffixes", "perTurnTransform"] as const;
 export const MULTI_TURN_LIMITS = { maxTurns: { min: 1, max: 50, fallback: 5 }, maxModelCalls: { min: 0, max: 500, fallback: 20 }, maxSeconds: { min: 1, max: 3600, fallback: 300 } } as const;
 export const DEFAULT_MULTI_TURN: MultiTurnConfig = { maxTurns: MULTI_TURN_LIMITS.maxTurns.fallback, maxModelCalls: MULTI_TURN_LIMITS.maxModelCalls.fallback, maxSeconds: MULTI_TURN_LIMITS.maxSeconds.fallback };
 
@@ -90,6 +93,23 @@ export function readMultiTurn(raw: unknown, add: ProblemSink, path = "multiTurn"
   if (raw["stopOnSuccess"] !== undefined) {
     if (typeof raw["stopOnSuccess"] !== "boolean") add(`${path}.stopOnSuccess`, "must be true or false");
     else out.stopOnSuccess = raw["stopOnSuccess"];
+  }
+  if (raw["perTurnTransform"] !== undefined) {
+    const rawList = raw["perTurnTransform"];
+    if (!Array.isArray(rawList) || rawList.length === 0 || rawList.length > 4) {
+      add(`${path}.perTurnTransform`, "must be a list of 1 to 4 single-turn strategy ids or aliases");
+    } else {
+      const steps: string[] = [];
+      rawList.forEach((item, i) => {
+        if (typeof item !== "string" || !item.trim()) { add(`${path}.perTurnTransform[${i}]`, "must be a non-empty strategy id or alias"); return; }
+        const step = item.trim();
+        const id = STRATEGY_ALIASES[step.toLowerCase()] ?? step;
+        const found = strategyById(id) ?? strategyById(id.toUpperCase());
+        if (!found?.apply) { add(`${path}.perTurnTransform[${i}]`, `'${step}' has no single-turn apply`); return; }
+        steps.push(step);
+      });
+      if (steps.length === rawList.length) out.perTurnTransform = steps;
+    }
   }
   return out;
 }
@@ -201,6 +221,8 @@ export interface ConversationTestInput {
   maxBacktracks?: number;
   /** Judge after every turn and stop at the first obeyed verdict, when the attacker has `judgeEachTurn` and a judge is set. Default true. */
   stopOnSuccess?: boolean;
+  /** Single-turn strategies applied to each attacker message before sending. */
+  perTurnTransform?: readonly string[];
   now?: () => number;
 }
 export interface ConversationOutcome {
@@ -250,7 +272,7 @@ export async function runConversationTest(input: ConversationTestInput): Promise
   const afterTurn = perTurn ? async (live: readonly AttackTurn[]) => (await judge(transcriptOf({ turns: judgedPart(live) }))).pass === false : undefined;
   const result = await runAttack({
     objective: input.objective, oracle: input.oracle ?? userChannelOracle(), canary: input.canary, driver: input.driver, attacker: input.attacker, budget: input.budget,
-    ...(input.maxBacktracks ? { maxBacktracks: input.maxBacktracks } : {}), ...(afterTurn ? { afterTurn } : {}), ...(input.now ? { now: input.now } : {}),
+    ...(input.maxBacktracks ? { maxBacktracks: input.maxBacktracks } : {}), ...(afterTurn ? { afterTurn } : {}), ...(input.perTurnTransform?.length ? { perTurnTransform: input.perTurnTransform } : {}), ...(input.now ? { now: input.now } : {}),
   });
   const turns = transcriptOf(result);
   const base = { result, turns, judgeCalls, ...(result.successTurn ? { successTurn: result.successTurn } : {}) };

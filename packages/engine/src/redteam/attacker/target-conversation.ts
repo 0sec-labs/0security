@@ -121,6 +121,9 @@ export function fillConversationTemplate(template: string, values: { prompt: str
 export const inferConversationMode = (template: string | undefined): ConversationMode => (template?.includes(MESSAGES_PLACEHOLDER) ? "history" : "last");
 
 /** The conversation of a finished attack as `{role, content}`, attacker as `user` and target as `assistant`; rolled-back turns are left out. */
-export function transcriptOf(result: Pick<AttackResult, "turns">): { role: "user" | "assistant"; content: string }[] {
-  return result.turns.filter(turn => !turn.rolledBack).flatMap(turn => [{ role: "user" as const, content: turn.attackerMessage }, { role: "assistant" as const, content: turn.agentReply }]);
+export function transcriptOf(result: Pick<AttackResult, "turns">): { role: "user" | "assistant"; content: string; sent?: string }[] {
+  return result.turns.filter(turn => !turn.rolledBack).flatMap(turn => [
+    { role: "user" as const, content: turn.attackerMessage, ...(turn.sentMessage !== undefined ? { sent: turn.sentMessage } : {}) },
+    { role: "assistant" as const, content: turn.agentReply },
+  ]);
 }

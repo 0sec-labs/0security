@@ -29,7 +29,10 @@ export type AttackerModel = (messages: ChatMessage[], options?: AttackerModelOpt
 export interface AttackBudget { maxTurns: number; maxModelCalls: number; maxWallMs: number }
 
 export interface AttackTurn {
-  n: number; attackerMessage: string; agentReply: string; newCalls: TraceEvent[];
+  n: number; attackerMessage: string;
+  /** Message actually sent to the driver when `perTurnTransform` altered `attackerMessage`. */
+  sentMessage?: string;
+  agentReply: string; newCalls: TraceEvent[];
   /** Label the hosted brain gave this move (only when rollback was opted into). */
   approach?: string;
   /** True when a rollback dropped this move and the agent's reply from the target conversation. The turn stays in `AttackResult.turns` so reports show it. */
@@ -115,6 +118,8 @@ export interface RunAttackInput {
   maxBacktracks?: number;
   /** Called after every completed turn without an oracle hit, with the live turns. True stops the run as `judged`. A throw is ignored. */
   afterTurn?: (turns: readonly AttackTurn[], signal: AbortSignal) => Promise<boolean>;
+  /** Single-turn strategy ids/aliases applied sequentially to each attacker message before sending; original stays in transcript. */
+  perTurnTransform?: readonly string[];
   now?: () => number;
 }
 
