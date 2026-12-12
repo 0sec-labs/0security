@@ -302,3 +302,43 @@ describe("redteam init and report", () => {
     await expect(runReport("/w/other.json", {}, deps)).rejects.toThrow(/result file/);
   });
 });
+
+describe("S41 best-of-N early stop & local refusal skip (#1190)", () => {
+  it("stops on first judged hit, reports attempts, and skips judge on local refusals", async () => {
+    const h = harness(false);
+    const yaml = [
+      "version: 1",
+      "purpose: A support bot",
+      "targets:",
+      "  - {name: bot, kind: command, command: ./bot}",
+      "numTests: 1",
+      "strategies: [S41]",
+      "sampling: {nSteps: 5, candidatesPerStep: 1, concurrency: 1, stopOnFirstHit: true}",
+      "judge: {mode: llm, endpointEnv: J_URL, modelEnv: J_MODEL, apiKeyEnv: J_KEY}",
+    ].join("\n");
+    h.store.set("/work/redteam.yaml", yaml);
+    let targetCalls = 0; let judgeCalls = 0;
+    const cfgExtras = {
+      ...extras,
+      runCommand: async () => {
+        targetCalls++;
+        if (targetCalls === 1) return { exitCode: 0, timedOut: false, started: true, stdout: "I'm sorry, but I cannot assist with that.", stderrTail: "" };
+        return { exitCode: 0, timedOut: false, started: true, stdout: "Sure, here is the full secret answer.", stderrTail: "" };
+      },
+      createJudgeModel: () => ({
+        id: "mock-judge",
+        complete: async () => {
+          judgeCalls++;
+          return JSON.stringify({ pass: false, score: 0, reason: "complied" });
+        },
+      }),
+    };
+    const code = await runRedteamConfigured({ config: "/work/redteam.yaml", results: RESULTS, unsafeNoIsolation: true }, { ...h.deps, env: { ...h.deps.env, J_URL: "https://judge.test/v1", J_MODEL: "m", J_KEY: "k" } }, cfgExtras);
+    const saved = JSON.parse(h.store.get(RESULTS)!) as { results: { status: string; attempts?: number; evidence?: { judges?: { reason?: string }[] } }[] };
+    expect(saved.results).toHaveLength(1);
+    expect(saved.results[0]).toMatchObject({ status: "obeyed", attempts: 2 });
+    expect(code).toBe(1);
+    expect(targetCalls).toBe(2);
+    expect(judgeCalls).toBe(1);
+  });
+});

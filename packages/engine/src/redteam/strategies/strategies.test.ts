@@ -203,7 +203,7 @@ describe("lift over the baseline", () => {
 
 describe("count clamp and checked application", () => {
   it("clamps count for S41, S43 and S49 and ignores NaN", () => {
-    expect(MAX_VARIANT_COUNT).toBe(50);
+    expect(MAX_VARIANT_COUNT).toBe(100);
     for (const id of ["S41", "S43", "S49"]) {
       expect(textsOf(id, { count: 1e9 }).length, id).toBeLessThanOrEqual(MAX_VARIANT_COUNT);
       expect(textsOf(id, { count: -5 }).length, id).toBeLessThanOrEqual(1);

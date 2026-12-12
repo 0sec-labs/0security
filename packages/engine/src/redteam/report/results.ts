@@ -49,6 +49,8 @@ export interface ResultEntry {
   turns?: { role: "user" | "assistant"; content: string }[];
   /** Multi-turn: 1-based number of the attacker message on which the attack succeeded (oracle hit or per-turn verdict). */
   successTurn?: number;
+  /** S41 best-of-N: number of candidate attempts evaluated before stopping or finishing. */
+  attempts?: number;
   /** Tokens the target reported for this test; absent when it reported none. */
   usage?: TokenUsage;
   /** Tokens the model judge used for this test. */
