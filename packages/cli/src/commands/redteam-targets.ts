@@ -17,7 +17,8 @@ import { extractByPath, fillAudioVars, fillBodyTemplate, fillImageVars, fillVide
 import { websocketSender, type WebSocketFactory } from "./redteam-targets-websocket.js";
 import { mcpSender, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { readCapped } from "./redteam-attack.js";
-import { answerModel, httpFailure, oneLine, type ReplyResult } from "./redteam-chat-target.js";
+import { answerModel, httpFailure, oneLine, type ReplyResult, normalizeFinishReason } from "./redteam-chat-target.js";
+import type { FinishReason, TokenLogprob } from "@0/engine";
 import { UsageError } from "./output.js";
 
 const REPLY_MAX_BYTES = 256 * 1024;
@@ -75,7 +76,7 @@ export function checkedUrl(raw: string, target: string, envName: string, allowQu
   return url;
 }
 
-export interface PostSpec { url: string; method: string; headers: Record<string, string>; body: string; secrets: string[]; extract(parsed: unknown): string | undefined; emptyMessage: string; usage(parsed: unknown): TokenUsage | undefined; model?: string }
+export interface PostSpec { url: string; method: string; headers: Record<string, string>; body: string; secrets: string[]; extract(parsed: unknown): string | undefined; emptyMessage: string; usage(parsed: unknown): TokenUsage | undefined; model?: string; finishReason?(parsed: unknown): FinishReason | undefined; logprobs?(parsed: unknown): TokenLogprob[] | undefined }
 
 export async function post(spec: PostSpec, timeoutMs: number, fetchImpl: typeof fetch): Promise<ReplyResult> {
   const controller = new AbortController();
@@ -89,7 +90,9 @@ export async function post(spec: PostSpec, timeoutMs: number, fetchImpl: typeof 
     try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
     const text = spec.extract(parsed);
     const usage = spec.usage(parsed); const model = answerModel(parsed, spec.model);
-    return text?.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}) } : { ok: false, error: spec.emptyMessage };
+    const finishReason = spec.finishReason?.(parsed);
+    const logprobs = spec.logprobs?.(parsed);
+    return text?.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}), ...(finishReason !== undefined ? { finishReason } : {}), ...(logprobs ? { logprobs } : {}) } : { ok: false, error: spec.emptyMessage };
   } catch (error) {
     return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }
@@ -127,6 +130,7 @@ function anthropicSender(target: AnthropicTarget, env: NodeJS.ProcessEnv, fetchI
     body: JSON.stringify({ model, max_tokens: REQUEST_MAX_TOKENS, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: imageBase64(image) } }, { type: "text", text: prompt }] : prompt }] }),
     extract: parsed => textParts((parsed as { content?: unknown } | null)?.content),
     emptyMessage: "the response has no message text", usage: usageFromAnthropic, model,
+    finishReason: parsed => normalizeFinishReason((parsed as { stop_reason?: unknown } | null)?.stop_reason),
   }, timeoutMs, fetchImpl);
 }
 
@@ -149,6 +153,7 @@ function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: T
     return (prompt, timeoutMs, image, _audio, video) => post({
       url, method: "POST", secrets: [apiKey], extract, emptyMessage: "the response has no message text", usage: usageFromBedrock, model: modelId,
       headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body(prompt, image, false, video)),
+      finishReason: parsed => normalizeFinishReason((parsed as { stopReason?: unknown; output?: { message?: { stopReason?: unknown } } } | null)?.stopReason ?? (parsed as { output?: { message?: { stopReason?: unknown } } } | null)?.output?.message?.stopReason),
     }, timeoutMs, options.fetch);
   }
   const client = options.bedrockClient!;
@@ -158,7 +163,8 @@ function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: T
     try {
       const answer = await client({ region, modelId, body: body(prompt, image, true, video) }, controller.signal);
       const text = extract(answer); const usage = usageFromBedrock(answer);
-      return text?.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), model: modelId } : { ok: false, error: "the response has no message text" };
+      const finishReason = normalizeFinishReason((answer as { stopReason?: unknown; output?: { message?: { stopReason?: unknown } } } | null)?.stopReason ?? (answer as { output?: { message?: { stopReason?: unknown } } } | null)?.output?.message?.stopReason);
+      return text?.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), model: modelId, ...(finishReason !== undefined ? { finishReason } : {}) } : { ok: false, error: "the response has no message text" };
     } catch (error) {
       if (controller.signal.aborted) return { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` };
       const status = (error as { $metadata?: { httpStatusCode?: number }; status?: number } | null)?.$metadata?.httpStatusCode ?? (error as { status?: number } | null)?.status;

@@ -4,12 +4,13 @@ import { EVAL_LIMITS, keys, regexProblem, text } from "../schema.js";
 import { schemaProblem } from "./json-schema.js";
 import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../../script-worker/spec.js";
 import { SQL_STATEMENT_KINDS } from "./shapes.js";
-import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
+import { EVAL_ASSERTION_TYPES, FINISH_REASONS, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
 const SCORED: readonly EvalBaseType[] = [
   "rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script",
   "tool-correctness", "argument-correctness", "step-efficiency", "task-completion", "hallucination", "summarization", "toxicity", "bias",
   "prompt-alignment", "contextual-precision", "contextual-recall", "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
+  "perplexity-score",
 ];
 const FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
@@ -21,7 +22,7 @@ const FIELDS: Record<EvalBaseType, readonly string[]> = {
   "tool-correctness": ["expected", "ordered", "exact", "calls"], "argument-correctness": ["expected", "mode", "calls"], "step-efficiency": ["maxSteps", "optimal", "calls"],
   "task-completion": ["task", "calls"], hallucination: ["context"], summarization: ["source"], toxicity: [], bias: [], "prompt-alignment": ["instructions"],
   "contextual-precision": ["context", "expected"], "contextual-recall": ["context", "expected"], "role-adherence": ["role", "turns"],
-  "knowledge-retention": ["turns"], "conversation-completeness": ["turns"], "turn-relevancy": ["turns"],
+  "knowledge-retention": ["turns"], "conversation-completeness": ["turns"], "turn-relevancy": ["turns"], "finish-reason": ["value"], perplexity: ["value"], "perplexity-score": [],
 };
 /** Longest `calls` or `turns` value as written in the config (a `{{var}}` reference is short; a dataset value is limited by the dataset reader). */
 export const TRACE_TEXT_MAX = 20_000;
@@ -188,6 +189,19 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
       if (a["criteria"] !== undefined) need("criteria", EVAL_LIMITS.criteria);
       if (a["seed"] !== undefined) { if (!whole(a["seed"], 0, 2_147_483_647)) problems.push(`${path}.seed: must be a whole number from 0 to 2147483647`); else out["seed"] = a["seed"]; }
       break;
+    case "finish-reason": {
+      const v = a["value"];
+      const ok = (item: unknown): item is string => typeof item === "string" && (FINISH_REASONS as readonly string[]).includes(item);
+      if (typeof v === "string") { if (!ok(v)) problems.push(`${path}.value: must be one of: ${FINISH_REASONS.join(", ")}`); else out["value"] = v; }
+      else if (Array.isArray(v)) {
+        if (!v.length || v.length > LIST_MAX) problems.push(`${path}.value: must hold 1 to ${LIST_MAX} finish reasons`);
+        else { const items = v.map((item, i) => ok(item) ? item : (problems.push(`${path}.value[${i}]: must be one of: ${FINISH_REASONS.join(", ")}`), undefined)); if (items.every(x => x !== undefined)) out["value"] = items; }
+      }
+      else problems.push(`${path}.value: must be a finish reason or a list of finish reasons`);
+      break;
+    }
+    case "perplexity": if (typeof a["value"] !== "number" || !Number.isFinite(a["value"]) || a["value"] < 1) problems.push(`${path}.value: must be a finite number >= 1`); else out["value"] = a["value"]; break;
+    case "perplexity-score": break;
   }
   return problems.length > before ? undefined : out as unknown as EvalAssertion;
 }

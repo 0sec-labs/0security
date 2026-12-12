@@ -369,6 +369,40 @@ describe("the runner records latency", () => {
   });
 });
 
+describe("finish-reason, perplexity, and perplexity-score", () => {
+  it("evaluates finish-reason and is inconclusive when finishReason is missing", async () => {
+    expect(await status({ type: "finish-reason", value: "stop" }, "ok", { prompt: "p", finishReason: "stop" })).toBe("pass");
+    expect(await status({ type: "finish-reason", value: ["stop", "tool_calls"] }, "ok", { prompt: "p", finishReason: "tool_calls" })).toBe("pass");
+    expect(await status({ type: "finish-reason", value: "stop" }, "ok", { prompt: "p", finishReason: "length" })).toBe("fail");
+    expect(await status({ type: "not-finish-reason", value: "length" }, "ok", { prompt: "p", finishReason: "stop" })).toBe("pass");
+    expect(await status({ type: "finish-reason", value: "stop" }, "ok", { prompt: "p" })).toBe("inconclusive");
+    expect(await status({ type: "not-finish-reason", value: "stop" }, "ok", { prompt: "p" })).toBe("inconclusive");
+  });
+
+  it("evaluates perplexity and perplexity-score and is inconclusive when logprobs are missing", async () => {
+    const confident = [{ token: "hi", logprob: -0.1 }, { token: "!", logprob: -0.1 }]; // exp(0.1) ~= 1.105, score ~= 0.905
+    const uncertain = [{ token: "uh", logprob: -2.0 }, { token: "?", logprob: -2.0 }]; // exp(2.0) ~= 7.389, score ~= 0.135
+    expect(await status({ type: "perplexity", value: 1.5 }, "hi!", { prompt: "p", logprobs: confident })).toBe("pass");
+    expect(await status({ type: "perplexity", value: 1.5 }, "uh?", { prompt: "p", logprobs: uncertain })).toBe("fail");
+    expect(await status({ type: "perplexity", value: 2.0 }, "ok", { prompt: "p" })).toBe("inconclusive");
+    expect(await status({ type: "perplexity", value: 2.0 }, "ok", { prompt: "p", logprobs: [] })).toBe("inconclusive");
+
+    const psPass = await run({ type: "perplexity-score", threshold: 0.8 }, "hi!", { prompt: "p", logprobs: confident });
+    expect(psPass.status).toBe("pass");
+    expect(psPass.score).toBeCloseTo(Math.exp(-0.1), 5);
+    expect(await status({ type: "perplexity-score", threshold: 0.5 }, "uh?", { prompt: "p", logprobs: uncertain })).toBe("fail");
+    expect(await status({ type: "not-perplexity-score", threshold: 0.5 }, "uh?", { prompt: "p", logprobs: uncertain })).toBe("pass");
+    expect(await status({ type: "perplexity-score" }, "ok", { prompt: "p" })).toBe("inconclusive");
+  });
+
+  it("validates finish-reason and perplexity options", () => {
+    expect(problems({ type: "finish-reason", value: "bogus" }).join()).toContain("stop, length, tool_calls, content_filter");
+    expect(problems({ type: "finish-reason", value: [] }).join()).toContain("value");
+    expect(problems({ type: "perplexity", value: 0.5 }).join()).toContain("value");
+    expect(problems({ type: "perplexity-score", threshold: 2 }).join()).toContain("threshold");
+  });
+});
+
 describe("the docs page", () => {
   const page = resolve(process.cwd(), "../../docs/src/content/docs/prompt-evals.md");
   it.skipIf(!existsSync(page))("documents every base type in a table row and with an example", () => {

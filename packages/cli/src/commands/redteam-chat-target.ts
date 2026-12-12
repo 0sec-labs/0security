@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { audioBase64, getProvider, imageDataUrl, videoDataUrl, type AttackVideo, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackAudio, type AttackImage, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenUsage } from "@0/engine";
+import { audioBase64, getProvider, imageDataUrl, videoDataUrl, type AttackVideo, isTransientStatus, llmJudge, parseRetryAfter, usageFromOpenAi, type AttackAudio, type AttackImage, type FinishReason, type JudgeModel, type JudgeSpec, type LlmVerdict, type TokenLogprob, type TokenUsage } from "@0/engine";
 import { killProcessTree, ownProcessGroup, shellCommand } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
@@ -25,6 +25,17 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
 const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+
+/** Maps a provider-specific finish reason string to the shared FinishReason set; undefined when unknown or absent. */
+export function normalizeFinishReason(raw: unknown): FinishReason | undefined {
+  if (typeof raw !== "string") return undefined;
+  const r = raw.toLowerCase();
+  if (r === "stop" || r === "end_turn" || r === "stop_sequence" || r === "pause_turn") return "stop";
+  if (r === "length" || r === "max_tokens") return "length";
+  if (r === "tool_calls" || r === "function_call" || r === "tool_use") return "tool_calls";
+  if (r === "content_filter" || r === "refusal" || r === "guardrail_intervened" || r === "content_filtered") return "content_filter";
+  return undefined;
+}
 
 /** What is stored and shown of a reply: credential-like text masked, controls and invisible characters removed, long text cut. */
 export function cleanReply(reply: string, canary: string): { text: string; truncated: boolean } {
@@ -69,7 +80,7 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
 
 /** `transient` and `retryAfterMs` let the eval runner retry a 429, a 5xx or a network error; nothing else reads them. */
 /** `usage` is what the endpoint reported; `model` the model that answered (or was asked), for pricing; `costUsd` a cost the target reported itself. */
-export type ReplyResult = { ok: true; reply: string; usage?: TokenUsage; model?: string; costUsd?: number } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+export type ReplyResult = { ok: true; reply: string; usage?: TokenUsage; model?: string; costUsd?: number; finishReason?: FinishReason; logprobs?: TokenLogprob[] } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
 /** The model an answer names, falling back to the one that was asked. */
 export const answerModel = (parsed: unknown, asked?: string): string | undefined => {
   const named = (parsed as { model?: unknown } | null)?.model;
@@ -94,7 +105,7 @@ export const chatContent = (prompt: string, image?: AttackImage, audio?: AttackA
 ] : prompt);
 
 /** One chat completion: the attack text (and image, audio or video, if any) as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
-export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo): Promise<ReplyResult> {
+export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo, options?: { logprobs?: boolean }): Promise<ReplyResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
@@ -103,7 +114,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
     const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image, audio, video) }], [field]: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: chatContent(prompt, image, audio, video) }], [field]: REQUEST_MAX_TOKENS, stream: false, ...(options?.logprobs ? { logprobs: true } : {}) }),
     });
     let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
     // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.
@@ -120,7 +131,10 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
       : "";
     const usage = usageFromOpenAi(parsed);
     const model = answerModel(parsed, endpoint.model);
-    return text.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}) } : { ok: false, error: "the response has no message text" };
+    const finishReason = normalizeFinishReason((parsed as { choices?: { finish_reason?: unknown }[] } | null)?.choices?.[0]?.finish_reason);
+    const logprobContent = (parsed as { choices?: { logprobs?: { content?: { token?: string; logprob?: number }[] } }[] } | null)?.choices?.[0]?.logprobs?.content;
+    const logprobs = Array.isArray(logprobContent) ? logprobContent.filter((lp): lp is { token: string; logprob: number } => typeof lp?.token === "string" && typeof lp.logprob === "number" && Number.isFinite(lp.logprob)) : undefined;
+    return text.trim() ? { ok: true, reply: text, ...(usage ? { usage } : {}), ...(model ? { model } : {}), ...(finishReason !== undefined ? { finishReason } : {}), ...(logprobs ? { logprobs } : {}) } : { ok: false, error: "the response has no message text" };
   } catch (error) {
     return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }

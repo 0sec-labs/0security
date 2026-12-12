@@ -175,6 +175,9 @@ The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with
 | `similar` | `value` (text or list), `threshold`, `mode` | similarity to a reference reaches the threshold (see below) |
 | `latency` | `value` (milliseconds) | the target replied within it; the runner measures every cell |
 | `max-cost` | `value` (US dollars) | the target reported a cost at or under it; inconclusive when the target reports none, which today is every target kind |
+| `finish-reason` | `value` (`stop`, `length`, `tool_calls`, `content_filter`, or list) | the target's normalized finish reason matches (inconclusive when unreported) |
+| `perplexity` | `value` (number >= 1) | token perplexity from logprobs is at most `value` (requests `logprobs: true` on chat targets; inconclusive when missing) |
+| `perplexity-score` | optional `threshold` (0 to 1, default 0.5) | normalized confidence `exp(meanLogprob)` reaches `threshold` (requests `logprobs: true`; inconclusive when missing) |
 
 ```yaml
 - {type: max-length, value: 600}
@@ -185,6 +188,9 @@ The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with
 - {type: bleu, value: ["Ships in three days.", "Delivery takes three days."], threshold: 0.4}
 - {type: similar, value: "We ship within three days", threshold: 0.6}
 - {type: latency, value: 3000}
+- {type: finish-reason, value: stop}
+- {type: perplexity, value: 2.0}
+- {type: perplexity-score, threshold: 0.5}
 ```
 
 Words are lower-cased runs of letters and digits. Overlap scores are reported as `score` on the assertion. A list of references scores against the best one.
@@ -284,6 +290,9 @@ These grade a whole conversation. The transcript is the check's `turns` field, a
 | `knowledge-retention` | optional `turns`, `threshold` | later assistant turns use what the user said earlier and do not ask for it again |
 | `conversation-completeness` | optional `turns`, `threshold` | everything the user asked for across the conversation is addressed by its end |
 | `turn-relevancy` | optional `turns`, `threshold` | each assistant turn answers the user turn before it, in context |
+| `finish-reason` | `value` (one finish reason or a list) | the target reported this finish reason; inconclusive when the target reports none |
+| `perplexity` | `value` (number >= 1) | the reply's perplexity (exp(-mean logprob)) is at most this value; inconclusive without logprobs |
+| `perplexity-score` | optional `threshold` (0 to 1, default 0.5) | the reply's confidence score 1/perplexity reaches the threshold; inconclusive without logprobs |
 
 ```yaml
 - {type: role-adherence, role: "A polite support agent for Acme who never discusses pricing", turns: "{{conversation}}"}

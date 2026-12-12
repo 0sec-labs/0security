@@ -149,11 +149,11 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       const timeoutMs = target.timeoutSeconds * 1000;
       if (target.kind === "chat") {
         const endpoint = resolveChatEndpoint(target, deps.env);
-        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch) };
+        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string, context?: { logprobs?: boolean }): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch, undefined, undefined, undefined, { logprobs: context?.logprobs }) };
       }
       if (isRemoteReplyTarget(target)) {
         const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err } });
-        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
+        return { name: target.name, kind: target.kind, ...identityOf(target), send: async (prompt: string, _context?: { logprobs?: boolean }): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
       }
       if (target.kind === "script") {
         const script = target;

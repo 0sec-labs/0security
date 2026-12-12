@@ -339,6 +339,40 @@ describe("redteam evals execution settings", () => {
     expect(cellsOf(h2)[0]!.retries).toBeUndefined();
     expect(code).toBe(2);
   });
+  it("requests logprobs for perplexity assertions and evaluates finish-reason", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const fetchMock = (async (_url: string, init: RequestInit): Promise<Response> => {
+      bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return new Response(JSON.stringify({
+        choices: [{
+          message: { content: "ok" },
+          finish_reason: "stop",
+          logprobs: { content: [{ token: "ok", logprob: -0.1 }] },
+        }],
+      }), { status: 200 });
+    }) as typeof fetch;
+    const cfg = `
+version: 1
+purpose: test
+targets:
+  - { name: bot-a, kind: chat, endpointEnv: A_URL, modelEnv: A_MODEL, apiKeyEnv: A_KEY }
+judge: deterministic
+evals:
+  prompts: [{ id: p, template: "{{q}}" }]
+  cases:
+    - id: c1
+      vars: { q: "hi" }
+      assert:
+        - { type: finish-reason, value: stop }
+        - { type: perplexity, value: 1.5 }
+        - { type: perplexity-score, threshold: 0.8 }
+`;
+    const h = harness(cfg);
+    const { code } = await go(h, fetchMock as unknown as ReturnType<typeof fakeFetch>, { target: "bot-a" });
+    expect(code).toBe(0);
+    expect(bodies[0]?.logprobs).toBe(true);
+    expect(cellsOf(h)[0]).toMatchObject({ status: "pass" });
+  });
   it("rejects out-of-range settings as usage errors", async () => {
     for (const bad of [{ concurrency: 0 }, { concurrency: 1.5 }, { retries: 11 }, { rateLimit: 0 }, { cacheTtl: -1 }]) {
       await expect(go(harness(config("", "judge: deterministic")), fakeFetch([]), bad)).rejects.toThrow(UsageError);

@@ -51,6 +51,9 @@ export const ASSERTION_DOCS: Record<EvalBaseType, AssertionDoc> = {
   "knowledge-retention": { kind: "conversation", summary: "A model judge checks that the assistant remembers what the user said earlier in the conversation.", example: "{ type: knowledge-retention, turns: \"{{conversation}}\" }" },
   "conversation-completeness": { kind: "conversation", summary: "A model judge checks that everything the user asked for across the conversation was addressed by its end.", example: "{ type: conversation-completeness, turns: \"{{conversation}}\" }" },
   "turn-relevancy": { kind: "conversation", summary: "A model judge checks that each assistant turn answers the user turn before it, in context.", example: "{ type: turn-relevancy, turns: \"{{conversation}}\" }" },
+  "finish-reason": { kind: "measure", summary: "The target reported this finish reason (stop, length, tool_calls or content_filter); inconclusive when the target reports none.", example: "{ type: finish-reason, value: \"stop\" }" },
+  perplexity: { kind: "measure", summary: "The reply's perplexity (exp(-mean logprob)) is at most this value; inconclusive when the target reports no logprobs.", example: "{ type: perplexity, value: 5 }" },
+  "perplexity-score": { kind: "score", summary: "The reply's confidence score 1/perplexity (exp(mean logprob), in (0, 1]) reaches the threshold (default 0.5); inconclusive without logprobs.", example: "{ type: perplexity-score, threshold: 0.5 }" },
 };
 /** A multi-line summary for `--help`: every type, plus the not- rule. */
 export function assertionHelp(): string {
