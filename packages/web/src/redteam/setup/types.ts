@@ -104,6 +104,7 @@ export interface BuilderOptions {
   generators: GeneratorOption[];
   datasets?: DatasetOption[];
   strategies: StrategyOption[];
+  recommendedStrategies?: string[];
   providers: ProviderOption[];
   targetKinds: TargetKind[]; testableKinds: TargetKind[];
   assertionTypes: string[];

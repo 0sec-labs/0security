@@ -73,6 +73,13 @@ describe("redteam config", () => {
     expect(plan.tests.some(test => test.kind === "intent")).toBe(true);
     expect(() => planTests(validateConfig({ ...base, generators: ["nope"] }))).toThrow(/unknown generator 'nope'/);
     expect(() => planTests(validateConfig({ ...base, strategies: ["nope"] }))).toThrow(/unknown strategy 'nope'/);
+    expect(() => planTests(validateConfig({ ...base, strategies: ["family:nope"] }))).toThrow(/unknown strategy family 'nope'/);
+    const famPlan = planTests(validateConfig({ ...base, strategies: ["family:encoding"] }));
+    expect(famPlan.strategies).toContain("S01");
+    expect(famPlan.strategies).not.toContain("S105");
+    const recPlan = planTests(validateConfig({ ...base, strategies: ["recommended"] }));
+    expect(recPlan.strategies).toContain("baseline");
+    expect(recPlan.strategies).toContain("S01");
   });
 
   it("has a mitigation for every open generator", () => {

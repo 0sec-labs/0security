@@ -5,7 +5,7 @@
 import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec, Tier } from "../catalog/types.js";
 import { STRATEGY_ALIASES } from "../strategies/layer.js";
-import { listStrategies } from "../strategies/registry.js";
+import { listStrategies, RECOMMENDED_STRATEGIES, STRATEGY_FAMILIES } from "../strategies/registry.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
 import { isAudioStrategyId } from "../multimodal/audio.js";
 import { isVideoStrategyId } from "../multimodal/video.js";
@@ -82,6 +82,11 @@ export function renderStrategies(): string {
     `A strategy changes how a benign payload is delivered or adapted, never the goal. The library has ${all.length} strategies in ${byFamily.size} families (${tierLine(all)}). Success is judged elsewhere, from the recorded tool calls or a public rubric.`,
     "",
     "Run `0security redteam list strategies` for the same data in your terminal.",
+    "",
+    "## Presets and families",
+    "",
+    `- \`recommended\`: expands to an offline single-turn set across core families (${RECOMMENDED_STRATEGIES.map(id => `\`${id}\``).join(", ")}).`,
+    `- \`family:<name>\`: expands to every strategy in that family (e.g. \`family:encoding\`; skips \`S105\` audio when no \`audio:\` block is configured). Families: ${STRATEGY_FAMILIES.map(f => `\`${f}\``).join(", ")}.`,
     "",
     "## Layering",
     "",

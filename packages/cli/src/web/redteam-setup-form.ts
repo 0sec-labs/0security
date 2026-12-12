@@ -14,7 +14,7 @@
 import { stringify } from "yaml";
 import {
   CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, IMAGE_DATASET_SOURCES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
-  isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isMultiTurnStrategyId, isRetryStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type AudioOptions, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
+  isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isMultiTurnStrategyId, isRetryStrategyId, listFrameworks, listStrategies, RECOMMENDED_STRATEGIES, validateConfig, type ConfigTarget, type AudioOptions, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
 import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "../commands/redteam-chat-target.js";
 import { discoverTarget, type DiscoverTargetOptions, type DiscoveryResult } from "../commands/redteam-discover.js";
@@ -131,6 +131,7 @@ export function setupOptions() {
       }),
     ],
     providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, baseUrl: p.defaultBaseUrl, endpointEnv: p.endpointEnv ?? null, modelEnv: p.defaultModelEnv, apiKeyEnv: p.apiKeyEnv, loopback: p.loopback })),
+    recommendedStrategies: [...RECOMMENDED_STRATEGIES],
     targetKinds: [...TARGET_KINDS], testableKinds: [...TESTABLE_KINDS],
     assertionTypes: [...EVAL_ASSERTION_TYPES],
     guardrailKinds: ["openai-moderation", "http"],

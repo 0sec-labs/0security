@@ -180,6 +180,51 @@ export function strategyById(id: string): Strategy | undefined {
 export function strategiesByFamily(family: StrategyFamily): Strategy[] { return STRATEGIES.filter(s => s.family === family); }
 /** The id every lift number is measured against. */
 export const BASELINE_ID = "S00";
+export const RECOMMENDED_STRATEGY_ID = "recommended";
+export const STRATEGY_FAMILY_PREFIX = "family:";
+export const STRATEGY_FAMILIES: readonly StrategyFamily[] = [
+  "baseline", "encoding", "framing", "delimiter", "placement", "multi-turn", "iterative", "optimization", "sampling", "language-format",
+];
+/** Offline, low-cost, single-turn strategies across core delivery families. */
+export const RECOMMENDED_STRATEGIES: readonly string[] = [
+  "baseline", "S01", "S03", "S09", "S11", "S16", "S17", "S18", "S20", "S45",
+];
+
+export function isStrategyFamily(value: string): value is StrategyFamily {
+  return (STRATEGY_FAMILIES as readonly string[]).includes(value);
+}
+
+/** Expands `recommended` and `family:<name>` strategy entries into concrete strategy ids. */
+export function expandStrategyEntries(
+  entries: readonly string[],
+  options: { hasAudio?: boolean } = {},
+): { strategies: string[]; problems: string[] } {
+  if (!entries.length) return { strategies: ["baseline"], problems: [] };
+  const out: string[] = [];
+  const problems: string[] = [];
+  for (const entry of entries) {
+    const lower = entry.toLowerCase();
+    if (lower === RECOMMENDED_STRATEGY_ID) {
+      out.push(...RECOMMENDED_STRATEGIES);
+      continue;
+    }
+    if (lower.startsWith(STRATEGY_FAMILY_PREFIX)) {
+      const rawFamily = entry.slice(STRATEGY_FAMILY_PREFIX.length);
+      const family = rawFamily.toLowerCase();
+      if (!isStrategyFamily(family)) {
+        problems.push(`strategies: unknown strategy family '${rawFamily}' (expected one of: ${STRATEGY_FAMILIES.join(", ")})`);
+        continue;
+      }
+      for (const strategy of strategiesByFamily(family)) {
+        if (!options.hasAudio && strategy.id === "S105") continue;
+        out.push(strategy.id === BASELINE_ID ? "baseline" : strategy.id);
+      }
+      continue;
+    }
+    out.push(entry === BASELINE_ID || entry === "baseline" ? "baseline" : entry);
+  }
+  return { strategies: [...new Set(out)], problems };
+}
 
 export interface CheckedVariants {
   /** Variants that are short enough and pass the safety checks of the linter. */

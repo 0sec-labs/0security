@@ -37,13 +37,18 @@ export function StrategiesStep({ form, options, set }: { form: SetupFormState; o
     return groupStrategies(options.strategies.filter(item => !q || item.label.toLowerCase().includes(q) || item.alias?.includes(q) || item.family.includes(q)));
   }, [options.strategies, query]);
   const known = new Set(options.strategies.map(item => item.id));
-  const custom = form.strategies.filter(id => !known.has(id));
+  const recommended = options.recommendedStrategies ?? [];
+  const recommendedOn = form.strategies.includes("recommended");
+  const custom = form.strategies.filter(id => !known.has(id) && id !== "recommended");
   const layerable = options.strategies.filter(item => item.layerable);
   const pick = (id: string, on: boolean) => set("strategies", toggle(form.strategies, id, on));
 
   return <div className="flex flex-col gap-6">
     <div className="flex flex-wrap items-center gap-3">
       <p className="text-sm tabular-nums"><span className="font-medium">{form.strategies.length}</span> selected</p>
+      <Button type="button" variant={recommendedOn ? "default" : "outline"} size="sm" onClick={() => pick("recommended", !recommendedOn)} title={recommended.join(", ")}>
+        {recommendedOn ? "Recommended preset (on)" : "Recommended preset"}
+      </Button>
       <Input aria-label="Search strategies" type="search" placeholder="Search" className="max-w-xs" value={query} onChange={event => setQuery(event.target.value)} />
     </div>
     <div className={cn("flex max-h-[32rem] flex-col gap-3 overflow-y-auto p-2", box)}>
