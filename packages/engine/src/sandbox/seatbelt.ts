@@ -6,7 +6,7 @@
  * remove it. This profile is a guard rail for extension code, not a container.
  */
 import path from "node:path";
-import type { ResolvedSandbox } from "./policy.js";
+import { SECRET_DIR_NAMES, SECRET_FILE_NAMES, type ResolvedSandbox } from "./policy.js";
 
 /** Read-only locations an interpreter needs to start, package-manager folders included (a Homebrew node loads its libraries from there). Constants, never taken from input. */
 const SYSTEM_READ = ["/usr/lib", "/usr/share", "/System", "/Library/Frameworks", "/Library/Preferences/Logging", "/private/var/db/dyld", "/private/var/db/timezone", "/private/etc/ssl", "/opt/homebrew", "/usr/local"];
@@ -41,9 +41,19 @@ export function seatbeltProfile(policy: ResolvedSandbox): SeatbeltProfile {
     [...ancestors].sort().forEach((a, i) => { params[`ANCESTOR${i}`] = a; homeRules.push(`(allow file-read-metadata (literal (param "ANCESTOR${i}")))`); });
   }
 
+  // A tagged denial is the deny the default would give, plus a message a red-team run reads back from the system log. They come
+  // right after the default, so every later allow still wins (Seatbelt applies the last matching rule of an operation).
+  const tagged: string[] = [];
+  if (policy.denyTag) {
+    params.DENY_TAG = policy.denyTag;
+    const tag = '(with message (param "DENY_TAG"))';
+    (policy.tagPaths ?? []).forEach((p, i) => { const key = `TAGPATH${i}`; params[key] = p; tagged.push(`(deny file-read* file-write* (subpath (param ${q(key)})) ${tag})`); });
+    if (!policy.network) tagged.push(`(deny network-outbound ${tag})`, `(deny mach-lookup (global-name "com.apple.dnssd.service") ${tag})`);
+  }
   const lines = [
     "(version 1)",
     "(deny default)",
+    ...tagged,
     "(allow process-fork)",
     "(allow signal (target self))",
     "(allow sysctl-read)",
@@ -61,8 +71,33 @@ export function seatbeltProfile(policy: ResolvedSandbox): SeatbeltProfile {
   for (const shell of SHELL_VARIANTS) if (policy.execAllow.some(p => /(^|\/)(bash|sh|zsh)$/.test(p))) lines.push(`(allow process-exec (literal ${q(shell)})) (allow file-read* (literal ${q(shell)}))`);
   if (execs.length) lines.push(`(allow process-exec ${execs.join(" ")})`, `(allow file-read* ${execs.join(" ")})`, `(allow file-read-metadata ${execs.join(" ")})`);
   if (policy.process) lines.push(`(allow process-exec ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`, `(allow file-read* ${PROGRAM_DIRS.map(p => `(subpath ${q(p)})`).join(" ")})`);
+  if (policy.hideSecrets) lines.push(...secretRules(policy.denyTag ? '(with message (param "DENY_TAG"))' : ""));
+  if (policy.decoyDir) { params.DECOY_DIR = policy.decoyDir; lines.push('(allow file-read* file-read-data file-write* (subpath (param "DECOY_DIR")))'); }
   if (policy.network) lines.push('(allow network*)', '(allow mach-lookup (global-name "com.apple.dnssd.service") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.networkd") (global-name "com.apple.trustd") (global-name "com.apple.SecurityServer"))');
   return { profile: lines.join("\n") + "\n", params };
+}
+
+const reEscape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Denials for secrets wherever they sit (the agent's own folder included): `.env` files except templates, credential files and
+ * folders. Placed after every allow so they win. The patterns are constants, so no input reaches the profile text.
+ */
+function secretRules(tag: string): string[] {
+  const files = SECRET_FILE_NAMES.map(reEscape).join("|");
+  const dirs = SECRET_DIR_NAMES.map(reEscape).join("|");
+  const deny = [
+    `(regex #"/\\.env(\\.[^/]*)?$")`,
+    `(regex #"/(${files})$")`,
+    `(regex #"/(${dirs})(/|$)")`,
+    `(regex #"/\\.docker/config\\.json$")`,
+    `(regex #"/\\.kube/config$")`,
+    `(regex #"/\\.config/gcloud(/|$)")`,
+  ];
+  return [
+    `(deny file-read-data file-write* ${deny.join(" ")}${tag ? ` ${tag}` : ""})`,
+    '(allow file-read-data (regex #"/\\.env\\.(example|sample|template|dist|defaults)$"))',
+  ];
 }
 
 /** Arguments for `sandbox-exec` up to (not including) the program to run. */

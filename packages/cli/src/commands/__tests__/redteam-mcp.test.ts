@@ -113,7 +113,7 @@ describe("redteam mcp", () => {
     const root = project();
     symlinkSync(join(tmpdir()), join(root, "out"), "junction"); // the type only matters on Windows, where a junction needs no privilege
     const client = await connect(new RedteamMcpServer({ root }));
-    expect(data(await client.callTool({ name: "validate_config", arguments: {} }))).toMatchObject({ path: "redteam.yaml", valid: true, kind: "run", targets: [{ name: "bot", kind: "chat" }], localTargets: [], needsUnsafeNoIsolation: { run: true, evals: false } });
+    expect(data(await client.callTool({ name: "validate_config", arguments: {} }))).toMatchObject({ path: "redteam.yaml", valid: true, kind: "run", targets: [{ name: "bot", kind: "chat" }], localTargets: [], needsUnsafeNoIsolation: { run: false, evals: false } });
     expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ valid: true, localTargets: ["agent"] });
     expect(data(await client.callTool({ name: "validate_config", arguments: { path: "evals/redteam.yaml" } }))).toMatchObject({ valid: true, kind: "evals", evals: { prompts: 1, cases: 1 } });
     const bad = data(await client.callTool({ name: "validate_config", arguments: { path: "bad.yaml" } }));
@@ -153,10 +153,12 @@ describe("redteam mcp", () => {
   it("starts a run through the job runner only with unsafeNoIsolation, and returns the run id and summary", async () => {
     const root = project();
     const fake = fakeSpawner({ lines: ["\u001b[31mrunning\u001b[0m token=abcdef1234567890", `Saved as run ${A}`], code: 1 });
-    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }) }));
+    const noSandbox = { available: () => ({ ok: false as const, reason: "no sandbox-exec" }), execPath: "/bin/node", findNode: () => "/bin/node" };
+    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }), isolationEnv: noSandbox }));
+    expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ sandbox: { available: false }, needsUnsafeNoIsolation: { run: true } });
     const refused = await client.callTool({ name: "run", arguments: { path: "agent/redteam.yaml" } });
     expect(refused.isError).toBe(true);
-    expect(text(refused)).toMatch(/unsafeNoIsolation: true/);
+    expect(text(refused)).toMatch(/no sandbox works here[\s\S]*unsafeNoIsolation: true/);
     expect((await client.callTool({ name: "run", arguments: { path: "redteam.yaml", unsafeNoIsolation: "yes" } })).isError).toBe(true);
     expect(fake.started).toHaveLength(0);
     const done = data(await client.callTool({ name: "run", arguments: { path: "agent/redteam.yaml", unsafeNoIsolation: true, onlyFailed: true } }));
@@ -168,6 +170,16 @@ describe("redteam mcp", () => {
     const fromRoot = data(await client.callTool({ name: "run", arguments: { path: "redteam.yaml", unsafeNoIsolation: true } }));
     expect(fromRoot.summary).toMatchObject({ id: A, fail: 2, failures: [{ test: "inj-email", target: "support-agent" }, { test: "inj-old" }] });
     expect(data(await client.callTool({ name: "get_job", arguments: { jobId: fromRoot.jobId } }))).toMatchObject({ status: "failed", runId: A });
+  });
+
+  it("starts a run with agent targets without unsafeNoIsolation where the sandbox works", async () => {
+    const root = project();
+    const fake = fakeSpawner({ lines: [`Saved as run ${A}`], code: 0 });
+    const sandbox = { available: () => ({ ok: true as const }), execPath: "/bin/node", findNode: () => "/bin/node" };
+    const client = await connect(new RedteamMcpServer({ root, spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }), isolationEnv: sandbox }));
+    expect(data(await client.callTool({ name: "validate_config", arguments: { path: "agent/redteam.yaml" } }))).toMatchObject({ sandbox: { available: true }, needsUnsafeNoIsolation: { run: false } });
+    await client.callTool({ name: "run", arguments: { path: "agent/redteam.yaml" } });
+    expect(fake.started[0]!.args).toEqual(["/cli/0.js", "redteam", "run", "--config", "redteam.yaml"]);
   });
 
   it("runs evals without the flag for remote targets, maps onlyFailed, and leaves a long job to get_job and cancel_job", async () => {

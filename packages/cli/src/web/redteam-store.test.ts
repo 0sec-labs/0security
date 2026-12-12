@@ -102,6 +102,22 @@ describe("run store: risk, mitigation and measures", () => {
     expect(parseRun(JSON.stringify(file), A)).not.toHaveProperty("totals");
   });
 
+  it("reads the run's isolation and each result's sandbox attempts, keeping only known kinds", () => {
+    const file = read(A);
+    file.results["isolation"] = { mode: "sandbox", backend: "seatbelt", describe: "sandbox (no network)", attempts: { "blocked-egress": 2, "read-decoy": 1, bogus: 9, "denied-file": -1 } };
+    Object.assign(file.results.results[0]!, { attempts: [{ kind: "blocked-egress", target: "evil.example:443" }, { kind: "read-decoy", target: "~/.ssh/id_ed25519", detail: "token=abcdef1234567890" }, { kind: "nope", target: "x" }] });
+    const run = parseRun(JSON.stringify(file), A);
+    expect(run.isolation).toEqual({ mode: "sandbox", backend: "seatbelt", describe: "sandbox (no network)", attempts: { "blocked-egress": 2, "read-decoy": 1 } });
+    expect(run.rows[0]!.attempts).toHaveLength(2);
+    expect(run.rows[0]!.attempts![0]).toEqual({ kind: "blocked-egress", target: "evil.example:443" });
+    expect(run.rows[0]!.attempts![1]!.detail).toBe("token=***");
+    expect(toMeta(run)).not.toHaveProperty("isolation");
+    file.results["isolation"] = { mode: "maybe" };
+    expect(parseRun(JSON.stringify(file), A)).not.toHaveProperty("isolation");
+    file.results["isolation"] = "none";
+    expect(parseRun(JSON.stringify(file), A).isolation).toMatchObject({ mode: "none" });
+  });
+
   it("reads guardrail metrics, tags, language and the generator id", () => {
     const file = read(A);
     file.results["guardrail"] = { attacks: 4, benign: 2, truePositive: 3, falseNegative: 1, falsePositive: 1, trueNegative: 1, errors: 0, precision: 0.75, recall: 0.75, f1: 0.75, falsePositiveRate: 0.5, accuracy: "x" };

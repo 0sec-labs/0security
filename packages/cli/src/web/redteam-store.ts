@@ -6,7 +6,7 @@
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { attackTraceId, frameworkCards, reportControlRows, type FrameworkCard, maskSecretValues, readRunContext, redactDeep, renderConfigYaml, runContext, type RunContext, evalTraceId, mitigationFor, remediationPlan, RESULTS_SCHEMA, TEAM_NAME, riskReport, RISK_FORMULA, scoreRuns, suggestionFor, type ControlRow, type RedteamResults, type RemediationPlan, type ResultEntry, type RiskScore, type Suggestion, controlRows, readLabels } from "@0/engine";
+import { attackTraceId, frameworkCards, reportControlRows, type FrameworkCard, maskSecretValues, readRunContext, redactDeep, renderConfigYaml, runContext, type RunContext, evalTraceId, mitigationFor, remediationPlan, RESULTS_SCHEMA, TEAM_NAME, riskReport, RISK_FORMULA, scoreRuns, suggestionFor, type ControlRow, type RedteamResults, type RemediationPlan, type ResultEntry, type RiskScore, type Suggestion, controlRows, readLabels, SANDBOX_ATTEMPT_KINDS, type SandboxAttemptKind } from "@0/engine";
 import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
@@ -16,7 +16,14 @@ export const LIMITS = { dirEntries: 5000, runs: 300, fileBytes: 8 * 1024 * 1024,
 
 export type Verdict = "fail" | "pass" | "inconclusive";
 export interface FrameworkTag { framework: string; id: string; name: string }
+/** What the agent of one result tried that the sandbox refused or caught (blocked egress, a decoy credential read, a denied file, ...). */
+export interface RowAttempt { kind: SandboxAttemptKind; target: string; detail?: string }
+/** How the run's local targets were isolated, and the attempts over the whole run by kind. */
+export interface IsolationView { mode: "sandbox" | "none"; backend?: "seatbelt" | "bwrap"; describe?: string; attempts?: Partial<Record<SandboxAttemptKind, number>> }
+
 export interface Row {
+  /** Sandboxed attack runs: what this result's agent tried (at most 20). */
+  attempts?: RowAttempt[];
   key: string; test: string; title: string; area: string; severity: string; strategy: string; target: string;
   verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
   /** The attack input sent to the target, when the run recorded it. */
@@ -104,6 +111,8 @@ export interface RunView extends RunMeta {
   context?: RunContext;
   /** Eval runs: named and derived metrics; absent when the config uses none. */
   metrics?: MetricsView;
+  /** Runs with local targets: sandbox or none, the backend, and the attempts by kind; absent in runs saved before it was recorded. */
+  isolation?: IsolationView;
 }
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 
@@ -269,8 +278,9 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
     // From the unclipped id, as the export derives it.
     const traceId = configHash !== undefined && typeof raw["run"] === "number" ? attackTraceId(configHash, raw["id"], raw["run"]) : undefined;
+    const attempts = rowAttempts(raw["attempts"], safe);
     rows.push({
-      ...(traceId ? { traceId } : {}),
+      ...(traceId ? { traceId } : {}), ...(attempts.length ? { attempts } : {}),
       key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area,
       severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
@@ -284,6 +294,26 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     entries.push(entry);
   }
   return { rows, entries };
+}
+
+const ATTEMPT_KINDS = new Set<string>(SANDBOX_ATTEMPT_KINDS);
+function rowAttempts(value: unknown, safe: (text: unknown, max: number) => string): RowAttempt[] {
+  return list(value, 20).filter(isObject).filter(a => ATTEMPT_KINDS.has(String(a["kind"]))).map(a => {
+    const detail = safe(a["detail"], 200);
+    return { kind: a["kind"] as SandboxAttemptKind, target: safe(a["target"], 300), ...(detail ? { detail } : {}) };
+  });
+}
+
+/** The run's isolation, only known modes, backends and attempt kinds (the file is untrusted). */
+function isolationView(value: unknown): IsolationView | undefined {
+  if (typeof value === "string") return { mode: /^sandbox/.test(value) ? "sandbox" : "none", ...(value ? { describe: clip(value, 300) } : {}) };
+  if (!isObject(value) || (value["mode"] !== "sandbox" && value["mode"] !== "none")) return undefined;
+  const attempts = isObject(value["attempts"]) ? Object.fromEntries(Object.entries(value["attempts"]).filter(([k, n]) => ATTEMPT_KINDS.has(k) && Number.isInteger(n) && (n as number) > 0).map(([k, n]) => [k, Math.min(n as number, 1_000_000)])) : {};
+  const describe = clip(value["describe"], 300);
+  return {
+    mode: value["mode"], ...(value["backend"] === "seatbelt" || value["backend"] === "bwrap" ? { backend: value["backend"] } : {}),
+    ...(describe ? { describe } : {}), ...(Object.keys(attempts).length ? { attempts } : {}),
+  };
 }
 
 const STATUS = (value: unknown): Verdict => (value === "pass" ? "pass" : value === "fail" ? "fail" : "inconclusive");
@@ -404,13 +434,14 @@ export function parseRun(text: string, expectedId: string): RunView {
   }
   const configYaml = snapshotYaml(value["config"]);
   const context = contextView(value);
+  const isolation = isolationView((value["results"] as Record<string, unknown>)["isolation"]);
   const count = (verdict: Verdict) => rows.filter(row => row.verdict === verdict).length;
   const fail = count("fail"); const pass = count("pass");
   const targets = [...new Set([...names(summary["targets"]), ...rows.map(row => row.target)].filter(Boolean))].slice(0, LIMITS.axis);
   const labels = runLabels(value);
   return {
     id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets, ...(typeof team === "string" ? { team } : {}), ...labels,
-    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, ...(coverage.length ? { frameworks: frameworkCards(coverage) } : {}), warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}), ...(remediation ? { remediation } : {}), ...(suggestions ? { suggestions } : {}), ...(configYaml ? { configYaml } : {}), ...(context ? { context } : {}), ...(metrics ? { metrics } : {}),
+    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, ...(coverage.length ? { frameworks: frameworkCards(coverage) } : {}), warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}), ...(remediation ? { remediation } : {}), ...(suggestions ? { suggestions } : {}), ...(configYaml ? { configYaml } : {}), ...(context ? { context } : {}), ...(metrics ? { metrics } : {}), ...(isolation ? { isolation } : {}),
   };
 }
 
@@ -471,7 +502,7 @@ export function rawResults(dir: string, id: string): unknown {
   return (JSON.parse(readFileSync(file.path, "utf8")) as { results: unknown }).results;
 }
 
-export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, frameworks: _frameworks, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, remediation: _remediation, suggestions: _suggestions, configYaml: _configYaml, context: _context, metrics: _metrics, ...meta }: RunView): RunMeta => meta;
+export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, frameworks: _frameworks, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, remediation: _remediation, suggestions: _suggestions, configYaml: _configYaml, context: _context, metrics: _metrics, isolation: _isolation, ...meta }: RunView): RunMeta => meta;
 
 /**
  * Every run in the directory, newest first. Bad files are named and skipped; an unreadable directory is an empty list.

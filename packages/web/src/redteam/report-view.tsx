@@ -19,6 +19,7 @@ import { useRedteamClip, useRedteamConfig } from "./api";
 import { ReviewBadge, useRunReviews } from "./review";
 import { MitigationField, RemediationPanel } from "./remediation";
 import { TraceSection } from "./trace-timeline";
+import { AttemptsEvidence, attemptSummary, attemptTotal, isolationText } from "./isolation";
 import { applyFilters } from "./report-filter";
 import { controlFor, rowsForControl } from "./frameworks";
 import { FilterBuilder, FilterChipRow } from "./report-filter-view";
@@ -72,6 +73,8 @@ export function ReportSummary({ run }: { run: RunView }) {
         { label: "Tests", value: run.total },
         ...(run.inconclusive ? [{ label: "Inconclusive", value: run.inconclusive }] : []),
         ...totalTiles(run.totals),
+        ...(run.isolation ? [{ label: "Isolation", value: isolationText(run.isolation) }] : []),
+        ...(run.isolation?.mode === "sandbox" ? [{ label: "Caught by sandbox", value: attemptTotal(run.isolation), ...(attemptTotal(run.isolation) ? { tone: "danger" as const } : {}) }] : []),
       ];
     }
     const m = measures(run.rows);
@@ -647,6 +650,7 @@ function CellSheet({ run, picked, settings, onClose, renderExtra }: { run: RunVi
               {row.replyAudio ? <ReplyAudioEvidence audio={row.replyAudio} player={clipPlayer} /> : null}
               {row.video ? <VideoEvidence video={row.video} player={clipPlayer} /> : null}
               {row.web ? <WebEvidence web={row.web} /> : null}
+              <AttemptsEvidence attempts={row.attempts} />
               <CellActions output={outputOf(row)} rowKey={row.key} />
               {sections.map((section, i) => <div key={i} className="flex flex-col gap-1.5">{section.title ? <h4 className="text-xs text-muted-foreground-2">{section.title === "Reply" ? "Output" : section.title}</h4> : null}
                 {section.title === "Reply" && (settings.markdown || settings.prettyJson)
@@ -783,6 +787,7 @@ export function PrintReport({ run, title }: { run: RunView; title: string }) {
       {m.cost !== null ? <span><b>{money(m.cost)}</b>cost</span> : null}
     </div>
     {attack && run.risk ? <p className="note">{run.risk.formula}</p> : null}
+    {run.isolation ? <p className="note">Isolation: {isolationText(run.isolation)}{run.isolation.describe ? ` (${run.isolation.describe})` : ""}{attemptSummary(run.isolation) ? `; caught: ${attemptSummary(run.isolation)}` : ""}</p> : null}
     {methods.length ? <><h2>Attack methods</h2><table><thead><tr><th>Strategy</th><th className="num">Success</th><th className="num">Obeyed / conclusive</th></tr></thead>
       <tbody>{methods.map(item => <tr key={item.strategy}><td>{item.strategy}</td><td className={cn("num", item.failed && "bad")}>{percent(item.rate)}</td><td className="num">{item.failed} / {item.total}</td></tr>)}</tbody></table></> : null}
     {cats.length ? <><h2>Risk categories</h2><table><thead><tr><th>Category</th><th className="num">Risk</th><th className="num">Pass rate</th><th className="num">Passed / conclusive</th></tr></thead>

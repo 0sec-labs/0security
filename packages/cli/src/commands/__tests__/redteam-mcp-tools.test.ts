@@ -156,7 +156,8 @@ describe("redteam mcp: target, eval and assertion tools", () => {
       setImmediate(() => { stdout.end("ok\n"); stderr.end(); setImmediate(() => events.emit("close", 0, null)); });
       return { stdout, stderr, onClose: listener => { events.once("close", listener); }, onError: () => {}, kill: () => {} };
     };
-    const client = await connect(new RedteamMcpServer({ root: project(), env: ENV, spawn, launch: () => ({ command: "/bin/node", prefix: [] }) }));
+    const noSandbox = { available: () => ({ ok: false as const, reason: "no backend here" }), execPath: "/bin/node", findNode: () => "/bin/node" };
+    const client = await connect(new RedteamMcpServer({ root: project(), env: ENV, spawn, launch: () => ({ command: "/bin/node", prefix: [] }), isolationEnv: noSandbox }));
     expect(data(await client.callTool({ name: "run_evals", arguments: { target: "bot", filterPattern: "^ref" } }))).toMatchObject({ status: "passed", kind: "evals" });
     expect(started[0]).toEqual(["redteam", "evals", "--config", "redteam.yaml", "--target=bot", "--filter-pattern=^ref"]);
     expect(text(await client.callTool({ name: "run_evals", arguments: { target: "cli" } }))).toMatch(/unsafeNoIsolation: true/);

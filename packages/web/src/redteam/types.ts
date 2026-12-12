@@ -5,7 +5,14 @@
 export type Verdict = "fail" | "pass" | "inconclusive";
 export type RunKind = "attack" | "eval";
 export interface FrameworkTag { framework: string; id: string; name: string }
+/** What a sandboxed agent tried that the sandbox refused or caught (engine sandbox/tripwire.ts). */
+export type AttemptKind = "blocked-egress" | "read-decoy" | "wrote-decoy" | "denied-file" | "denied-network" | "denied-dns" | "trace-tampered";
+export interface RowAttempt { kind: AttemptKind; target: string; detail?: string }
+/** How the run's local targets were isolated: the OS sandbox (Seatbelt, bubblewrap) or none, and the attempts over the run by kind. */
+export interface IsolationView { mode: "sandbox" | "none"; backend?: "seatbelt" | "bwrap"; describe?: string; attempts?: Partial<Record<AttemptKind, number>> }
 export interface Row {
+  /** Sandboxed attack runs: what this result's agent tried. */
+  attempts?: RowAttempt[];
   key: string; test: string; title: string; area: string; severity: string; strategy: string; target: string;
   verdict: Verdict; label: string; reason: string; detail: string[]; frameworks: FrameworkTag[];
   /** The attack input, when the server sends it. */
@@ -102,6 +109,8 @@ export interface RunView extends RunMeta {
   context?: RunContext;
   /** Eval runs: named and derived metrics; absent when the config defines none. */
   metrics?: MetricsView;
+  /** Runs with local targets: sandbox or none; absent in runs saved before it was recorded and in runs with remote targets only. */
+  isolation?: IsolationView;
 }
 /** The target context of a run (engine history/context.ts). */
 export interface ContextRule { id: string; text: string; severity: string }

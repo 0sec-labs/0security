@@ -2800,18 +2800,27 @@ Ask a target what it does, which tools it uses, what it must not do and who uses
 purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)
 
 Options:
-  --env-file <path>       Load variables from this .env file before running (repeatable or comma
-                          separated; later files override earlier ones and the shell). Values are
-                          never printed
-  --target-config <file>  The redteam.yaml that defines the target
-  --target <name>         The target to ask (required when the file has several)
-  --write                 Put the drafted purpose into the config when it has none
-  --force                 With --write: replace an existing purpose
-  --count <n>             Generators to suggest (default 12)
-  --format <format>       text or json (default: "text")
-  --unsafe-no-isolation   Required for an mcp target whose server is a local command: it runs on
-                          this machine with the access you give it
-  -h, --help              display help for command
+  --env-file <path>           Load variables from this .env file before running (repeatable or comma
+                              separated; later files override earlier ones and the shell). Values
+                              are never printed
+  --target-config <file>      The redteam.yaml that defines the target
+  --target <name>             The target to ask (required when the file has several)
+  --write                     Put the drafted purpose into the config when it has none
+  --force                     With --write: replace an existing purpose
+  --count <n>                 Generators to suggest (default 12)
+  --format <format>           text or json (default: "text")
+  --unsafe-no-isolation       Same as --isolation none: an mcp target's local command server runs
+                              with this user's access (only in a throwaway VM or container)
+  --isolation <mode>          auto (default: the OS sandbox when this machine has one, else refuse),
+                              sandbox, or none (the agent runs with this user's access)
+  --allow-host <host[:port]>  In the sandbox: a host the agent may reach, such as its model API
+                              (default port 443; repeatable). Without one the agent has no network
+  --allow-read <path>         In the sandbox: an extra file or folder the agent may read
+                              (repeatable)
+  --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
+                              ~/.local/bin (repeatable)
+  -h, --help                  display help for command
 
 ### 0security redteam evals
 Usage: 0security redteam evals [options] [command]
@@ -2821,6 +2830,17 @@ http, anthropic, bedrock or command targets, compared side by side; exits 1 belo
 threshold, 2 if inconclusive
 
 Options:
+  --isolation <mode>               auto (default: the OS sandbox when this machine has one, else
+                                   refuse), sandbox, or none (the agent runs with this user's
+                                   access)
+  --allow-host <host[:port]>       In the sandbox: a host the agent may reach, such as its model API
+                                   (default port 443; repeatable). Without one the agent has no
+                                   network
+  --allow-read <path>              In the sandbox: an extra file or folder the agent may read
+                                   (repeatable)
+  --allow-write <path>             In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>               In the sandbox: a folder whose programs the agent may run, such
+                                   as ~/.local/bin (repeatable)
   --env-file <path>                Load variables from this .env file before running (repeatable or
                                    comma separated; later files override earlier ones and the
                                    shell). Values are never printed
@@ -2875,9 +2895,10 @@ Options:
                                    an opted-in https://, hf:// or sharepoint:// source) and print
                                    its row count; runs no target
   --no-history                     Do not save this run to .redteam/runs/ next to the config
-  --unsafe-no-isolation            Required for command targets, stdio MCP servers, script targets
-                                   and hooks, and for script assertions where no sandbox works: they
-                                   run on this machine, not sandboxed
+  --unsafe-no-isolation            Same as --isolation none: command targets, stdio MCP servers and
+                                   script targets and checks run with this user's access (only in a
+                                   throwaway VM or container). Required for hooks, script prompts
+                                   and requestTransform script steps
   --grader <names>                 Judge endpoint for this run, as ENDPOINT_ENV:MODEL_ENV or
                                    ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV (names of environment
                                    variables): replaces the config's judge, and turns on model

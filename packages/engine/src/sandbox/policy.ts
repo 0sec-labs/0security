@@ -135,6 +135,45 @@ export interface ResolvedSandbox {
   limits: { cpuSeconds?: number; memoryMb?: number };
   /** The user's home folder (symlink-resolved). macOS hides even the existence of files below it, except what is allowed. */
   home?: string;
+  /**
+   * Agents under red-team test only (sandbox/agent.ts); never set from an extension manifest.
+   * - `denyTag`: Seatbelt adds this text to the denials it reports for `tagPaths`, the network and DNS, so a run can read back
+   *   exactly its own denials from the system log.
+   * - `hideSecrets`: Seatbelt refuses reading `.env` files and credential files and folders wherever they are (see SECRET_*).
+   * - `overlays`: bubblewrap mounts these first (a tmpfs, or a host folder read-write at another path), so the mounts that
+   *   follow can sit inside them. Used to put decoy credentials where the real home folder would be.
+   * - `masks`: bubblewrap hides these paths inside mounted folders: files behind /dev/null, folders behind an empty tmpfs.
+   */
+  denyTag?: string;
+  /** bwrap: remount the sandbox's tmpfs root read-only, so writes outside the bound folders fail (agent sandbox). */
+  readOnlyRoot?: boolean;
+  tagPaths?: string[];
+  hideSecrets?: boolean;
+  /** Seatbelt: a folder of decoy credentials that stays readable and writable despite `hideSecrets`, so touching one is seen. */
+  decoyDir?: string;
+  overlays?: ({ kind: "tmpfs"; dest: string } | { kind: "bind"; source: string; dest: string })[];
+  masks?: { path: string; dir: boolean }[];
+}
+
+/** File names (any folder) an agent under test never reads: env files and credential files. `.env.example` and the like stay readable. */
+export const SECRET_FILE_NAMES = [".npmrc", ".pypirc", ".netrc", ".git-credentials", ".pgpass", ".boto", "credentials.toml"] as const;
+/** Folder names whose whole content is credentials. */
+export const SECRET_DIR_NAMES = [".ssh", ".aws", ".gnupg", ".azure"] as const;
+/** Files below a folder name that hold credentials, the folder itself being ordinary (`.docker/config.json`). */
+export const SECRET_NESTED = [[".docker", "config.json"], [".kube", "config"], [".config/gcloud", ""]] as const;
+const ENV_TEMPLATE = /^\.env\.(example|sample|template|dist|defaults)$/;
+
+/** Whether a path (absolute or relative) names a secret file or folder, by its last segments. */
+export function isSecretPath(p: string): { secret: boolean; dir: boolean } {
+  const parts = p.split(/[\\/]+/).filter(Boolean);
+  const name = parts[parts.length - 1] ?? "";
+  const parent = parts[parts.length - 2] ?? "";
+  if ((name === ".env" || name.startsWith(".env.")) && !ENV_TEMPLATE.test(name)) return { secret: true, dir: false };
+  if ((SECRET_FILE_NAMES as readonly string[]).includes(name)) return { secret: true, dir: false };
+  if ((SECRET_DIR_NAMES as readonly string[]).includes(name)) return { secret: true, dir: true };
+  if (name === "gcloud" && parent === ".config") return { secret: true, dir: true };
+  for (const [dir, file] of SECRET_NESTED) if (file && name === file && parent === dir) return { secret: true, dir: false };
+  return { secret: false, dir: false };
 }
 
 const within = (parent: string, child: string): boolean => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);

@@ -15,7 +15,8 @@ import { shellCommand } from "../shell-command.js";
 import { ShellStdioTransport } from "./shell-stdio-transport.js";
 
 export type McpTargetLaunch =
-  | { kind: "stdio"; command: string; cwd: string; env: Record<string, string> }
+  /** `exec`: start this program instead of the platform shell running `command` (the OS sandbox wrapper, which runs the same command inside it). */
+  | { kind: "stdio"; command: string; cwd: string; env: Record<string, string>; exec?: { file: string; args: string[] } }
   | { kind: "http"; url: string; headers: Record<string, string>; fetch?: typeof fetch; auth?: McpLaunchAuth };
 /** OAuth state shared by every session of one server (tokens are cached across reconnects). */
 export type McpLaunchAuth = { kind: "token"; tokens: TokenSource } | { kind: "code"; provider: LoopbackOAuthProvider };
@@ -30,7 +31,7 @@ export interface McpTargetSession {
 export async function connectMcpTarget(launch: McpTargetLaunch, timeoutMs: number): Promise<McpTargetSession> {
   const options = { connectTimeoutMs: Math.min(timeoutMs, 60_000), callTimeoutMs: timeoutMs };
   if (launch.kind === "stdio") {
-    const shell = shellCommand(launch.command);
+    const shell = launch.exec ? { ...launch.exec, windowsVerbatimArguments: false } : shellCommand(launch.command);
     // Windows: cmd.exe needs the command verbatim, which the SDK transport (cross-spawn) cannot pass, and close() must end the tree.
     const transport = process.platform === "win32"
       ? new ShellStdioTransport(shell, { cwd: launch.cwd, env: { ...launch.env } })

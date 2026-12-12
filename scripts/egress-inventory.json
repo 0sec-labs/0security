@@ -1367,9 +1367,10 @@
         "only the hosts you name with --allow-host (host or host:port, default 443), on behalf of the sandboxed agent"
       ],
       "files": [
-        "packages/engine/src/sandbox/connect-proxy.ts"
+        "packages/engine/src/sandbox/connect-proxy.ts",
+        "packages/engine/src/sandbox/agent.ts"
       ],
-      "when": "Only on macOS, only when an agent under red-team test runs in the sandbox with --allow-host. The proxy listens on 127.0.0.1 and tunnels the agent's HTTPS CONNECT requests; it opens no connection of its own.",
+      "when": "Only when an agent under red-team test runs in the sandbox with --allow-host. On macOS the proxy listens on 127.0.0.1; on Linux on a Unix socket in a private folder, reached from inside bubblewrap through a small node shim (agent.ts) that listens on 127.0.0.1:3128 in the sandbox and copies each connection to that socket. Either way it tunnels the agent's HTTPS CONNECT requests and opens no connection of its own.",
       "sent": "Whatever the agent itself sends through the tunnel (for example its model API calls). The proxy does not read or change the bytes; a CONNECT to any host not on the list is refused and recorded by name.",
       "disable": "Do not pass --allow-host: the sandboxed agent then has no network at all."
     },

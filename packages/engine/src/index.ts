@@ -368,4 +368,5 @@ export { realpathLoose } from "./hooks/real-path.js";
 export { extractCitedCodeSymbols, verifyFindingLocationInSource } from "./agent/finding-location-verifier.js";
 
 // The sandbox an agent under red-team test runs in (see sandbox/agent.ts).
-export { agentSandboxAvailable, planAgentSandbox, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";
+export { agentSandboxAvailable, planAgentSandbox, newDenyTag, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";
+export { describeAttempt, plantDecoys, watchSeatbeltDenials, SANDBOX_ATTEMPT_KINDS, type DenialWatch, type SandboxAttempt, type SandboxAttemptKind } from "./sandbox/index.js";

@@ -21,13 +21,14 @@
  */
 import { resolve, dirname } from "node:path";
 import { judgeAuth } from "./redteam-targets-vertex.js";
-import { assertionHelp, compareEvalBaseline, createDiskJudgeCache, defaultJudgeCacheDir, judgeCacheEnabled, MAX_JUDGE_SAMPLES, parseEvalBaseline, toEvalBaseline, type JudgeVerdictCache, REPEAT_MAX, CaseGeneratorError, expandCaseGenerators, mcpStartsProcess, requestTransformUsesScript, buildResults, googleSheetsToken, isSheetsDestination, parseSheetsDestination, SheetsError, tabularRows, writeSheet, loadWorkspace, createEmbedder, createOpenAiCompatibleJudge, EXTERNAL_TYPES, type ExternalGraders, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, scriptSandboxSupport, selectorFromModel, flatAssertions, splitType, usageFromTokens, usesOutputChaining, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch, applyVarOverrides, planRecorded, evalCellKey, historyDir, isErroredCell, mergeRetried, replaceRunResults, HistoryError, compileFilterRegex, listOption, RunFilterError, renderYaml, HookRunner, hasHooks, hookFiles, mergeHooks } from "@0/engine";
+import { assertionHelp, compareEvalBaseline, createDiskJudgeCache, defaultJudgeCacheDir, judgeCacheEnabled, MAX_JUDGE_SAMPLES, parseEvalBaseline, toEvalBaseline, type JudgeVerdictCache, REPEAT_MAX, CaseGeneratorError, expandCaseGenerators, mcpStartsProcess, requestTransformUsesScript, connectMcpTarget, buildResults, googleSheetsToken, isSheetsDestination, parseSheetsDestination, SheetsError, tabularRows, writeSheet, loadWorkspace, createEmbedder, createOpenAiCompatibleJudge, EXTERNAL_TYPES, type ExternalGraders, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, scriptSandboxSupport, selectorFromModel, flatAssertions, splitType, usageFromTokens, usesOutputChaining, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch, applyVarOverrides, planRecorded, evalCellKey, historyDir, isErroredCell, mergeRetried, replaceRunResults, HistoryError, compileFilterRegex, listOption, RunFilterError, renderYaml, HookRunner, hasHooks, hookFiles, mergeHooks } from "@0/engine";
 import { commandEnv, resolveEvalPromptRefs } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { applyEvalFilters, doctorEvals, type EvalFilterOptions } from "./redteam-evals-checks.js";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
+import { addIsolationOptions, CampaignIsolation, defaultIsolationEnv, resolveIsolation, sandboxedCommandRunner, sandboxedMcpConnect, stampIsolation, type IsolationCliOptions, type IsolationSettings } from "./redteam-isolation.js";
 import { loadConfig, loadConfigWithText, type ConfiguredExtras } from "./redteam-config-run.js";
 import { adHocWatchFiles, loadEvalsConfig, readAdHoc, recordedConflicts, type EvalsAdHocOptions } from "./redteam-evals-adhoc.js";
 import { addRunLabelOptions, recordRun, runLabelsOf } from "./redteam-history.js";
@@ -48,10 +49,11 @@ import { addOutputOptions, JsonlStream, planOutputs, tableOptions, writeOutputs,
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html", "jsonl", "yaml"];
-export interface EvalsCliOptions extends EvalExecCliOptions, EvalFilterOptions, HookCliOptions, QuietOptions { config: string; /** One name, or several (repeatable, comma separated). */ target?: string | string[]; /** Regex on target names. */ filterTargets?: string; format?: string; /** One report file, or several by extension; a .jsonl one gets a line per finished cell. */ output?: string | string[]; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean; watch?: boolean; /** Labels stored with the saved run. */ description?: string; tag?: string[]; suggestPrompts?: number; /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge (see redteam-grader.ts). */ grader?: string;
+export interface EvalsCliOptions extends IsolationCliOptions, EvalExecCliOptions, EvalFilterOptions, HookCliOptions, QuietOptions { config: string; /** One name, or several (repeatable, comma separated). */ target?: string | string[]; /** Regex on target names. */ filterTargets?: string; format?: string; /** One report file, or several by extension; a .jsonl one gets a line per finished cell. */ output?: string | string[]; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean; watch?: boolean; /** Labels stored with the saved run. */ description?: string; tag?: string[]; suggestPrompts?: number; /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge (see redteam-grader.ts). */ grader?: string;
   baseline?: string; saveBaseline?: string; tolerance?: number; judgeSamples?: number; /** False with --no-judge-cache. */ judgeCache?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions & EvalsAdHocOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs"> & {
+  /** Tests: how stdio and URL MCP servers are connected (default: the engine's client). */ mcpConnect?: typeof connectMcpTarget;
   /** In-process targets from the programmatic API (src/api): evaluated next to the config's targets, reported with kind `function`. */
   functionTargets?: readonly EvalTargetRun[];
   /** Builds the judge verdict cache; absent means no cache (tests). */
@@ -221,32 +223,35 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const external: ExternalGraders | undefined = bases.some(base => base !== undefined && EXTERNAL_TYPES.includes(base)) ? { fetch: extras.fetch as unknown as ExternalGraders["fetch"], env: deps.env } : undefined;
   if (external) deps.err("external graders (webhook, moderation, classifier) send each reply to the URL their variable names.");
 
-  // Command targets and stdio MCP servers start processes on this machine: the same opt-in as `redteam run --config`.
+  // Command targets and stdio MCP servers start processes on this machine: in the OS sandbox by default, as in `redteam run --config`
+  // (each run in its own temp folder with a decoy HOME), or with this user's access under --isolation none / --unsafe-no-isolation.
   const local = chosen.filter(target => target.kind === "command" || (target.kind === "mcp" && mcpStartsProcess(target)));
-  if (local.length && !options.unsafeNoIsolation) throw new UsageError(`${options.config}: ${local.map(target => `${target.kind} target ${target.name}`).join(", ")} start${local.length === 1 ? "s" : ""} a process on this machine with this user's access, with no sandbox. Pass --unsafe-no-isolation to allow it, and run inside a throwaway VM or container you control.`);
-  if (local.length) deps.err("warning: command targets and stdio MCP servers run on this machine with this user's access; use a throwaway directory and account.");
-  // Script targets, script prompts and requestTransform script steps run the operator's own code with this user's access, so they need the same explicit opt-in as the agents and
-  // commands. Script assertions run in the OS sandbox (no network, read-only config folder) where one works; where none works, or
-  // when the operator passes --unsafe-no-isolation, they run without it, and then only with that opt-in.
+  const unsafe = options.unsafeNoIsolation === true || options.isolation?.trim().toLowerCase() === "none";
+  const localIsolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
+  if (localIsolation.mode === "sandbox") deps.err(`isolation: command targets and stdio MCP servers: ${localIsolation.describe}`);
+  else if (local.length) deps.err("warning: command targets and stdio MCP servers run on this machine with this user's access; use a throwaway directory and account.");
+  // Script targets and script assertions run in the OS sandbox (no network, read-only config folder) where one works. Script prompts and
+  // requestTransform script steps are the operator's own tooling and need the explicit opt-in; with it, every script runs unsandboxed.
   const scriptedRequests = chosen.some(target => (target.kind === "http" || target.kind === "websocket") && requestTransformUsesScript(target.requestTransform));
   const scriptPrompts = evals.prompts.some(p => p.script);
   const scriptChecks = bases.includes("script"), scriptTargets = chosen.some(target => target.kind === "script") || scriptedRequests || scriptPrompts;
   const usesScripts = scriptChecks || scriptTargets;
-  if (scriptTargets && !options.unsafeNoIsolation) {
-    const what = [...(chosen.some(target => target.kind === "script") ? ["a script target"] : []), ...(scriptPrompts ? ["a script prompt"] : []), ...(scriptedRequests ? ["a requestTransform script step"] : [])];
+  const scriptTargetKind = chosen.some(target => target.kind === "script");
+  if ((scriptPrompts || scriptedRequests) && !unsafe) {
+    const what = [...(scriptPrompts ? ["a script prompt"] : []), ...(scriptedRequests ? ["a requestTransform script step"] : [])];
     throw new UsageError(`${options.config} uses ${what.join(" and ")}: ${SCRIPT_OPT_IN_MESSAGE}`);
   }
   let isolation: "none" | "sandbox" = "none";
-  if (scriptChecks && !options.unsafeNoIsolation) {
+  if ((scriptChecks || scriptTargetKind) && !unsafe) {
     const support = scriptSandboxSupport(deps.env);
-    if (!support.ok) throw new UsageError(`${options.config} uses script checks and no sandbox works here (${support.reason}): ${SCRIPT_OPT_IN_MESSAGE}`);
+    if (!support.ok) throw new UsageError(`${options.config} uses ${scriptTargetKind ? "a script target" : "script checks"} and no sandbox works here (${support.reason}): ${SCRIPT_OPT_IN_MESSAGE}`);
     isolation = "sandbox";
-    deps.err(`script checks run in the ${support.backend} sandbox: no network, read-only access to the config folder, writes only to a scratch folder.`);
+    deps.err(`${scriptTargetKind ? "script targets and checks" : "script checks"} run in the ${support.backend} sandbox: no network, read-only access to the config folder, writes only to a scratch folder.`);
   }
-  if (usesScripts && options.unsafeNoIsolation) deps.err("warning: scripts run on this machine with this user's access and are not sandboxed; use a throwaway directory and account.");
+  if (usesScripts && unsafe) deps.err("warning: scripts run on this machine with this user's access and are not sandboxed; use a throwaway directory and account.");
   // Lifecycle hooks run the operator's code too: the same opt-in.
   const usesHooks = hasHooks(hooks);
-  if (usesHooks && !options.unsafeNoIsolation) throw new UsageError(`${options.config} has lifecycle hooks (hooks: or -x): ${SCRIPT_OPT_IN_MESSAGE}`);
+  if (usesHooks && !unsafe) throw new UsageError(`${options.config} has lifecycle hooks (hooks: or -x): ${SCRIPT_OPT_IN_MESSAGE}`);
   if (usesHooks) deps.err(HOOKS_WARNING);
   const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: usesScripts || usesHooks, parentEnv: deps.env, isolation });
   const hookRunner = new HookRunner(scripts, hooks, deps.err);
@@ -259,7 +264,10 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   const wantsLogprobs = bases.some(base => base === "perplexity" || base === "perplexity-score");
   if (usesOutputChaining(evals) && exec.concurrency > 1) deps.err("storeOutputAs: a case reuses an earlier case's reply, so cells run one at a time in matrix order (--concurrency is ignored).");
   const startedAt = extras.now().toISOString();
-  const runCommand = extras.runCommand ?? spawnCommand;
+  const campaign = await CampaignIsolation.start(localIsolation, { err: line => deps.err(stripControl(line)) });
+  const temps = { make: deps.makeTempDir, remove: deps.removeDir };
+  const runCommand = localIsolation.mode === "sandbox" ? sandboxedCommandRunner(localIsolation, campaign, extras.runCommand ?? spawnCommand, temps) : extras.runCommand ?? spawnCommand;
+  const mcpConnect = localIsolation.mode === "sandbox" ? { connect: sandboxedMcpConnect(localIsolation, campaign, extras.mcpConnect ?? connectMcpTarget, temps) } : extras.mcpConnect ? { connect: extras.mcpConnect } : {};
   const beforeOk = await hookRunner.run("beforeAll", {
     kind: "redteam-evals", configPath: options.config, configHash: configHash(config), startedAt,
     targets: runTargets, prompts: evals.prompts.map(prompt => prompt.id), cases: evals.cases.length,
@@ -291,7 +299,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
         return { name: target.name, kind: target.kind, ...identityOf(target), ...(tools ? { tools } : {}), media: ["image", "audio"], send: async (prompt: string, context): Promise<EvalSendResult> => sendChat(endpoint, prompt, timeoutMs, extras.fetch as typeof fetch, { logprobs: wantsLogprobs, ...(context?.tools ? { tools: context.tools } : {}), ...(context?.messages ? { messages: context.messages } : {}) }) };
       }
       if (isRemoteReplyTarget(target)) {
-        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(scriptedRequests ? { requestScripts: scripts } : {}), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err } });
+        const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(scriptedRequests ? { requestScripts: scripts } : {}), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), mcp: { baseDir: dirname(resolve(options.config)), warn: deps.err, ...mcpConnect } });
         // Of these, only anthropic sends images (eval media variables); a cell that needs media on the others is inconclusive.
         return { name: target.name, kind: target.kind, ...identityOf(target), ...(target.kind === "anthropic" && target.tools ? { tools: target.tools } : {}), ...(target.kind === "anthropic" ? { media: ["image"] as const } : {}), send: async (prompt: string, context): Promise<EvalSendResult> => sender(prompt, timeoutMs, undefined, undefined, { ...(context?.tools ? { tools: context.tools } : {}), ...(context?.messages ? { messages: context.messages } : {}) }) };
       }
@@ -324,7 +332,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     const multiTurn = evals.cases.some(c => c.turns?.length);
     const conversing = (target: (typeof chosen)[number]) => multiTurn && target.kind !== "agent" ? { converse: evalConversations(target, {
       env: deps.env, fetch: extras.fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), runCommand, cwd: target.kind === "command" ? resolve(target.cwd ?? dirname(resolve(options.config))) : dirname(resolve(options.config)),
-      track: cleanup.track, untrack: cleanup.untrack, ...(usesScripts ? { scripts } : {}), mcp: { warn: deps.err },
+      track: cleanup.track, untrack: cleanup.untrack, ...(usesScripts ? { scripts } : {}), mcp: { warn: deps.err, ...mcpConnect },
     }) } : {};
     return runEvals({
       evals, targets: [...runners.map((runner, index) => ({ ...runner, ...conversing(chosen[index]!), ...(chosen[index]!.transform ? { transform: chosen[index]!.transform } : {}) })), ...chosenFunctions], ...(include ? { include } : {}), concurrency: exec.concurrency, rateLimit: exec.rateLimit, retry: exec.retry, ...(exec.repeat > 1 ? { repeat: exec.repeat } : {}), ...(exec.cache ? { cache: exec.cache } : {}), ...(config.pricing ? { pricing: config.pricing } : {}), clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}), ...(scriptPrompts ? { promptScript: (script, context) => scripts.prompt(script, context) } : {}), ...(bases.includes("agent-rubric") ? { workspace: (path: string) => loadWorkspace(path, dirname(resolve(options.config))) } : {}),
@@ -333,7 +341,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       onCell,
     });
   }, deps).catch(async (error: unknown) => { await hookRunner.drain(); await scripts.close(); throw error; })
-    .finally(async () => { await hookRunner.drain(); if (!hookRunner.has("afterAll")) await scripts.close(); });
+    .finally(async () => { await hookRunner.drain(); if (!hookRunner.has("afterAll")) await scripts.close(); await campaign.close(); });
   warnings.push(...hookRunner.summary());
 
   // --retry-errors: each retried cell replaces its saved cell only when it no longer errored; the saved run's targets and order are kept.
@@ -366,7 +374,9 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
     }
   }
   const resultsPath = resolve(options.results ?? DEFAULT_EVAL_RESULTS_FILE);
-  try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
+  // The isolation of the command targets and stdio MCP servers (with what they tried), when the config has any.
+  const isolationSummary = local.length ? campaign.summary() : undefined;
+  try { deps.writeOutput(resultsPath, `${JSON.stringify(isolationSummary ? { ...results, isolation: isolationSummary } : results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}`);
   if (retryInto && filters.from) {
     // A stopped retry (Ctrl-C) leaves the saved run as it was.
@@ -387,7 +397,8 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
         throw error;
       }
     } else {
-      const render = (format: OutputFormat): string => format === "html" ? renderEvalHtml(results) : format === "yaml" ? renderYaml(results) : format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat, tables);
+      const rendered = (format: OutputFormat): string => format === "html" ? renderEvalHtml(results) : format === "yaml" ? renderYaml(results) : format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat, tables);
+      const render = (format: OutputFormat): string => isolationSummary ? stampIsolation(rendered(format), format, isolationSummary) : rendered(format);
       await writeOutputs(outputs, render, deps);
     }
     // A stopped run (Ctrl-C) has no complete result to hand over.
@@ -462,6 +473,7 @@ async function runCaseGenerators(evals: NonNullable<RedteamConfig["evals"]>, tar
 
 export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = defaultRunDeps): void {
   const evals = redteam.command("evals");
+  addIsolationOptions(evals);
   addOutputOptions(addRunLabelOptions(addEnvFileOption(evals))
     .description("Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
     .option("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`); required")
@@ -485,7 +497,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--validate", "Offline check, then stop without calling any target: the config, datasets (with the flags above), environment variable NAMES that are not set, script files and interpreters, a command's folder and the matrix size")
     .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https://, hf:// or sharepoint:// source) and print its row count; runs no target")
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
-    .option("--unsafe-no-isolation", "Required for command targets, stdio MCP servers, script targets and hooks, and for script assertions where no sandbox works: they run on this machine, not sandboxed")
+    .option("--unsafe-no-isolation", "Same as --isolation none: command targets, stdio MCP servers and script targets and checks run with this user's access (only in a throwaway VM or container). Required for hooks, script prompts and requestTransform script steps")
     .option("--grader <names>", GRADER_FLAG_HELP)
     .option("--suggest-prompts <n>", "Before the run, have your own generation model (the config's generation: block) write n variants (1 to 10) of each template prompt; they run as extra prompts next to the original and are listed in the report", (value: string) => Number(value))
     .option("-x, --extension <file:function>", "Call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable)", (value: string, previous: string[] = []) => [...previous, value])

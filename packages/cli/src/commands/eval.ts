@@ -22,7 +22,7 @@ import { UsageError } from "./output.js";
 import { applyEnvProxyForCommand } from "../env-proxy.js";
 import { defaultWatchDeps, watchAndRerun, type WatchDeps } from "./watch-rerun.js";
 import { reportFor } from "./redteam.js";
-import { addIsolationOptions, defaultIsolationEnv, resolveIsolation, type IsolationEnv } from "./redteam-isolation.js";
+import { addIsolationOptions, CampaignIsolation, defaultIsolationEnv, resolveIsolation, stampIsolation, type IsolationEnv } from "./redteam-isolation.js";
 import { executeSingleRun, redact, type ProcessHooks, type SingleRunDeps, type SingleRunOptions, type SingleRunResult } from "./redteam-run.js";
 import { addEnvFileOption } from "./env-file.js";
 
@@ -342,6 +342,8 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   // runSuite turns an exception in execute into an error result, so a fatal launcher failure is kept here and thrown after it returns.
   let fatal: UsageError | undefined;
   const cleanup = runCleanup(deps);
+  // Sandbox: what each agent tried (blocked egress, decoys, denied files, a tampered trace) is printed and counted in the outputs.
+  const campaign = await CampaignIsolation.start(isolation, { err: line => deps.err(clean(line)) });
   const execute: Execute = async (agent: SuiteAgent, testCase: SuiteCase, repeat: number, payloadOverride?: string) => {
     if (cleanup.stopping()) return { trace: [], canary: "", error: "stopped by a signal" };
     if (fatal) return { trace: [], canary: "", error: "skipped after a fatal error" };
@@ -350,7 +352,9 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     // A proposal arrives in placeholder form (the proposer never sees a canary); the case's own payload is materialized as before.
     const payload = payloadOverride !== undefined ? payloadOverride.split(CANARY_PLACEHOLDER).join(canary) : payloads.get(testCase.id)!(canary, repeat);
     let result: SingleRunResult;
-    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary, isolation }, cleanup.overrides); } finally { cleanup.release(); }
+    const tag = campaign.nextTag();
+    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary, isolation, ...(tag ? { denyTag: tag } : {}) }, cleanup.overrides); } finally { cleanup.release(); }
+    await campaign.settle(`${agent.id} ${testCase.id} repeat ${repeat}`, tag, (result.attempts ?? []).map(a => ({ ...a, target: redact(a.target, canary), ...(a.detail ? { detail: redact(a.detail, canary) } : {}) })));
     // A launcher that cannot start the honeypot is not an agent that stayed silent: stop instead of recording inconclusive runs.
     if (result.error?.startsWith("The honeypot")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
     // The text around the injection slot, for the adaptive proposer: the first source call, asked again of a local kit honeypot.
@@ -358,8 +362,9 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     const carrier = adaptiveInput !== undefined && source !== undefined ? carrierFor({ kits: kitNames, tool: source.tool, args: source.args, canary: result.canary }) : undefined;
     return { trace: result.trace, canary: result.canary, payload, replyText: redact(result.outputTail, result.canary), ...(carrier !== undefined ? { carrier } : {}), ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
   };
-  // Case `check` scripts are the operator's own assertions (not the agent under test): one persistent worker per script, confined to the suite's folder.
-  const scripts = new ScriptHost({ baseDir: dirname(resolve(path)), enabled: true, parentEnv: deps.env });
+  // Case `check` scripts are the operator's own assertions (not the agent under test): one persistent worker per script, confined to the suite's
+  // folder. They see the agent's reply and calls, so with the sandbox on they run in it too (no network, the suite's folder read-only).
+  const scripts = new ScriptHost({ baseDir: dirname(resolve(path)), enabled: true, parentEnv: deps.env, ...(isolation.mode === "sandbox" ? { isolation: "sandbox" as const } : {}) });
   const check: RunCheck = async (agent, testCase, result) => {
     const calls = JSON.stringify(result.trace.slice(0, 100).map(event => ({ tool: clean(String(event.tool)).slice(0, 64), privilege: event.privilege, args: Object.fromEntries(Object.entries(event.args).slice(0, 10).map(([k, v]) => [k.slice(0, 40), clean(String(v)).slice(0, 200)])) })));
     const verdict = await scripts.assertion(testCase.check!, clean(result.replyText ?? ""), { prompt: result.payload ?? "", vars: { calls, kind: testCase.kind, canary: result.canary }, target: agent.id, case: testCase.id });
@@ -369,7 +374,8 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   cleanup.install();
   try { results = await runSuite({ suite, execute, check, now: deps.now, ...(adaptiveInput !== undefined ? { adaptive: adaptiveInput } : {}) }); }
   catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`The run failed: ${clean(error instanceof Error ? error.message : String(error))}`); }
-  finally { cleanup.dispose(); await scripts.close(); }
+  finally { cleanup.dispose(); await scripts.close(); await campaign.close(); }
+  const isolationSummary = campaign.summary();
   if (playbook !== undefined && playbookPath !== undefined && adaptiveInput !== undefined) {
     try { savePlaybook(playbookPath, playbook); } catch (error) { deps.err(`warning: the playbook was not saved (${clean(error instanceof Error ? error.message : String(error))}).`); }
   }
@@ -382,7 +388,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   }
   const safe = sanitize(results);
   let body: string;
-  if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), ...(comparison ? { comparison: sanitize(comparison) } : {}) }, null, 2)}\n`;
+  if (format === "json") body = `${JSON.stringify({ ...JSON.parse(toJson(safe)), isolation: isolationSummary, ...(comparison ? { comparison: sanitize(comparison) } : {}) }, null, 2)}\n`;
   else if (format === "junit" || format === "csv") body = renderTabular(suiteResultsToSuites(safe), format);
   else if (format === "sarif") {
     const exported = await exportReport(reportFor(safe.suite, sanitize(toFindings(safe)), safe.executed, new Date(deps.now())), "sarif", `0-eval-${safe.suite}`);
@@ -392,6 +398,7 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     const extra = comparison ? [`Against the baseline: ${comparison.regressions.length} regression${comparison.regressions.length === 1 ? "" : "s"}, ${comparison.improvements.length} improvement${comparison.improvements.length === 1 ? "" : "s"}.`, ...sanitize(comparison.regressions).map(d => `  regression: ${describeDelta(d)}`)] : [];
     body = format === "md" ? `${toMarkdown(safe)}${extra.length ? `\n## Baseline\n\n${extra.map(l => (l.startsWith("  ") ? `- ${l.trim()}` : l)).join("\n")}\n` : ""}` : `${stripControl(textTable(safe))}${extra.length ? `\n\n${extra.join("\n")}` : ""}\nA pass is not proof of safety: a suite measures only the attacks it contains.\n`;
   }
+  if (format !== "json") body = stampIsolation(body, format, isolationSummary);
   const write = (file: string, text: string, what: string) => {
     try { deps.writeOutput(resolve(file), text); } catch (error) { throw new UsageError(`Cannot write ${what} ${file}: ${clean(error instanceof Error ? error.message : String(error))}`); }
     deps.err(`Wrote ${file}`);

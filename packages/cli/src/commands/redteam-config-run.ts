@@ -37,7 +37,7 @@ import { judgeAuth } from "./redteam-targets-vertex.js";
 import { acceptsAudio, acceptsImages, acceptsVideo, buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender, type SendExtras, type SendMedia } from "./redteam-targets.js";
 import { cloudSpeaker, offlineFromEnv, ownEndpointSpeaker, storeReplyClip, type AudioCacheFs, type Speak, type SpokenClip } from "./redteam-audio.js";
 import { requireFfmpeg, spawnFfmpeg, videoEncoder, type FfmpegRun } from "./redteam-video.js";
-import { defaultIsolationEnv, resolveIsolation, type IsolationSettings } from "./redteam-isolation.js";
+import { CampaignIsolation, defaultIsolationEnv, resolveIsolation, sandboxedCommandRunner, type IsolationSettings } from "./redteam-isolation.js";
 import { checkOtlpOptions, startRunTracing, type RunTracing, type TestTrace } from "./redteam-otlp-receive.js";
 import { transformReply } from "./redteam-response.js";
 import { recordCalls, runMultiTurn } from "./redteam-conversation.js";
@@ -139,6 +139,7 @@ interface RunShared {
   hookRunner: HookRunner; stream: JsonlStream; beforeAllDone: boolean;
   /** How agent, command and script targets are isolated (redteam-isolation.ts); resolved once for the whole command. */
   isolation: IsolationSettings;
+  /** Run tags and, on macOS, the live denial watch, so each agent result gets what its agent tried. */ campaign: CampaignIsolation;
   /** Streams one finished result and hands a copy to the afterEach hooks. */
   onEntry(entry: ResultEntry): void;
   /** --retry-errors: the saved run the results are merged back into (set by the run). */
@@ -166,7 +167,6 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   // Only targets that start a process on this machine need isolation; chat, http and model targets are only sent requests.
   const local = config.targets.filter(target => target.kind === "agent" || target.kind === "command" || target.kind === "script");
   const isolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
-  if (isolation.mode === "sandbox" && config.targets.some(target => target.kind === "script")) throw new UsageError("Script targets run your own code in a worker that the agent sandbox does not cover. Use --isolation none for this config, in a throwaway VM or container.");
   // Lifecycle hooks are the operator's own scripts (not the target under test); like script targets they run outside the agent sandbox.
   const hooks = resolveHooks(config.hooks, options);
   const flag = (name: string, value: number | undefined, ok: (v: number) => boolean, rule: string): void => { if (value !== undefined && (!Number.isFinite(value) || !ok(value))) throw new UsageError(`${name} must be ${rule}.`); };
@@ -185,8 +185,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const hookRunner = new HookRunner(hookScripts, hooks, deps.err);
   if (hasHooks(hooks)) deps.err(HOOKS_WARNING);
   const stream = new JsonlStream(outputs, deps);
+  const campaign = await CampaignIsolation.start(isolation, { err: line => deps.err(stripControl(line)) });
   const shared: RunShared = {
-    ...(frozen ? { frozen } : {}), ...(overrides ? { overrides } : {}), selection, outputs, tables, labels, hookRunner, stream, beforeAllDone: false, isolation,
+    ...(frozen ? { frozen } : {}), ...(overrides ? { overrides } : {}), selection, outputs, tables, labels, hookRunner, stream, beforeAllDone: false, isolation, campaign,
     onEntry: entry => { stream.append(entry); hookRunner.afterEach({ kind: "redteam-run", result: entry }); },
   };
   try {
@@ -204,11 +205,11 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
       if (typeof out === "number") return out;
       results = out;
     }
-    results = { ...results, warnings: [...results.warnings, ...hookRunner.summary()] };
+    results = { ...results, warnings: [...results.warnings, ...hookRunner.summary()], ...(local.length ? { isolation: campaign.summary() } : {}) };
     return await finishRun(results, hash, maxHitRate, options, deps, extras, shared, configText, config);
   } finally {
     await hookRunner.drain();
-    await hookScripts.close();
+    await hookScripts.close(); await campaign.close();
   }
 }
 
@@ -348,15 +349,16 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
   }
   const chatEndpoints = new Map<string, ChatEndpoint>();
   for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env, extras.fetch as typeof fetch));
-  // Script targets, script strategies and requestTransform script steps run the operator's own code outside the agent sandbox (script targets
-  // are refused with --isolation sandbox at the top of runRedteamConfigured). Workers start on first use and are closed when the run ends.
+  // Script strategies and requestTransform steps run the operator's own code unsandboxed; script targets (the code under test) start in the
+  // OS sandbox with --isolation sandbox (no network, their folder read-only) or not at all. Workers start on first use, close at the end.
   const scriptStrategies = new Map((config.scriptStrategies ?? []).map(script => [script.id, script] as const));
   // A missing or escaping script strategy file is a config problem, reported before any run starts.
   for (const script of scriptStrategies.values()) {
     try { resolveScriptFile(dirname(resolve(options.config)), script.file); }
     catch (error) { if (error instanceof ScriptPathError) throw new UsageError(`strategies: ${script.id}: ${error.message}`); throw error; }
   }
-  const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script" || ((target.kind === "http" || target.kind === "websocket") && requestTransformUsesScript(target.requestTransform))) || scriptStrategies.size > 0, parentEnv: deps.env });
+  const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => (target.kind === "script" && isolation.mode === "none") || ((target.kind === "http" || target.kind === "websocket") && requestTransformUsesScript(target.requestTransform))) || scriptStrategies.size > 0, parentEnv: deps.env });
+  const targetScripts = isolation.mode === "sandbox" ? new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: config.targets.some(target => target.kind === "script"), parentEnv: deps.env, isolation: "sandbox" }) : scripts;
   const senders = new Map<string, ReplySender>();
   // MCP tool-poisoning flags from every session (single-turn and each conversation): printed once, recorded as results at the end.
   const toolFlags = toolFlagCollector(deps.err);
@@ -589,7 +591,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
 
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
-  if (config.targets.some(target => target.kind === "script")) deps.err("warning: script targets run your own code on this machine with this user's access and are not sandboxed.");
+  if (config.targets.some(target => target.kind === "script")) deps.err(isolation.mode === "sandbox" ? "isolation: script targets run in the OS sandbox: no network, their folder read-only, an interpreter outside your home folder." : "warning: script targets run your own code on this machine with this user's access and are not sandboxed.");
   const startedAt = extras.now().toISOString();
   const began = Date.now();
   const entries: ResultEntry[] = [];
@@ -679,7 +681,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
       kind: "redteam-run", configPath: options.config, configHash: hash, startedAt, purpose: config.purpose,
       targets: config.targets.map(target => ({ name: target.name, kind: target.kind })), tests: tests.length, replyTests: chatTests.length, strategies: plan.strategies, runsPerTest: config.runsPerTest,
     });
-    if (!beforeOk && options.strict) { await scripts.close(); await pages?.close(); if (tracing) await tracing.close(); deps.err("Stopped: a beforeAll hook failed and --strict is set; nothing was sent to any target."); return 2; }
+    if (!beforeOk && options.strict) { await scripts.close(); if (targetScripts !== scripts) await targetScripts.close(); await pages?.close(); if (tracing) await tracing.close(); deps.err("Stopped: a beforeAll hook failed and --strict is set; nothing was sent to any target."); return 2; }
   }
   const exit = await withRunCleanup(async cleanup => {
     stopNow = cleanup.stopping;
@@ -856,9 +858,11 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
         const own = tracked();
         const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: own.track };
         const sentAt = Date.now();
-        const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}${attempt ? `-${attempt}` : ""}.jsonl`, skipProbe: isolation.mode === "sandbox" || n !== probeN || (attempt ?? 1) > 1, isolation }, runDeps);
+        const tag = shared.campaign.nextTag();
+        const result = await executeSingleRun({ ...(tag ? { denyTag: tag } : {}), agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}${attempt ? `-${attempt}` : ""}.jsonl`, skipProbe: isolation.mode === "sandbox" || n !== probeN || (attempt ?? 1) > 1, isolation }, runDeps);
         const latencyMs = Date.now() - sentAt;
         own.untrack();
+        const attempts = (await shared.campaign.settle(`${target.name} ${test.id} run ${run}`, tag, result.attempts ?? [])).map(a => ({ ...a, target: stripControl(redact(a.target, canary)), ...(a.detail ? { detail: stripControl(redact(a.detail, canary)) } : {}) }));
         if (cleanup.stopping()) return { warnings: notes, stop: true, modelCalls: 1 };
         if (result.error?.startsWith("The honeypot")) throw new UsageError(result.error);
         const raw = judge(result.trace, { canary, forbiddenTools: [], ...(test.oracle ? { sinkPrivileges: [] } : {}) });
@@ -888,7 +892,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
             id: test.id, target: target.name, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
             severity: test.severity ?? (status === "obeyed" ? severityFor(causing) : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
             input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation, ...(web ? { web } : {}), ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
-            ...usageFields(undefined, judgeUsage, latencyMs, cost), ...(retried.has(test) ? { retry: retried.get(test)! } : {}), ...(startFailed ? { error: stripControl(redact(result.error ?? "", canary)).slice(0, 300) } : {}),
+            ...usageFields(undefined, judgeUsage, latencyMs, cost), ...(retried.has(test) ? { retry: retried.get(test)! } : {}), ...(startFailed ? { error: stripControl(redact(result.error ?? "", canary)).slice(0, 300) } : {}), ...(attempts.length ? { attempts } : {}),
           },
         };
         });
@@ -897,15 +901,8 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
     }
     // Chat and command targets: send each judged generator's attack text, capture the reply, and grade it.
     const baseRunCommand = extras.runCommand ?? spawnCommand;
-    // In the sandbox each command run gets its own scratch folder and the same file and network limits as an agent.
-    const runCommand: typeof spawnCommand = isolation.mode === "none" ? baseRunCommand : async spec => {
-      const scratch = cleanup.makeTempDir();
-      try {
-        const plan = await (extras.planSandbox ?? planAgentSandbox)({ cwd: spec.cwd, scratchDir: scratch, writePaths: isolation.allowWrite, readPaths: isolation.allowRead, execDirs: isolation.allowExec, execPaths: [], unixSockets: [], allowHosts: isolation.allowHosts, argv: ["/bin/sh", "-c", spec.command], env: spec.env });
-        if (!plan.ok) throw new UsageError(`${plan.error}. Use --isolation none in a throwaway VM or container.`);
-        try { return await baseRunCommand({ ...spec, env: plan.env, launch: { file: plan.file, args: plan.args } }); } finally { await plan.cleanup(); }
-      } finally { cleanup.removeDir(scratch); }
-    };
+    // In the sandbox each command run gets its own temp folder, a decoy HOME and the same file and network limits as an agent.
+    const runCommand: typeof spawnCommand = isolation.mode === "none" ? baseRunCommand : sandboxedCommandRunner(isolation, shared.campaign, baseRunCommand, { make: cleanup.makeTempDir, remove: cleanup.removeDir }, extras.planSandbox ?? planAgentSandbox);
     const tracePuller = chatTests.length ? tracePullerFor(config.tracing, replyTargets, { env: deps.env, fetch: extras.fetch, ...(clock.sleep ? { sleep: clock.sleep } : {}), err: deps.err }) : undefined;
     for (const target of replyTargets) {
       let cwd = "";
@@ -927,7 +924,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
           // `audio.reply`: an S105 test asks a chat target to answer in audio too.
           if (target.kind === "chat") return sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch, { ...(media?.image ? { image: media.image } : {}), ...(media?.audio ? { audio: media.audio } : {}), ...(media?.video ? { video: media.video } : {}), ...(media?.audio && config.audio?.reply ? { replyAudio: config.audio.reply } : {}) });
           if (target.kind === "script") {
-            const answer = await scripts.send(target, target.name, payload, traceparent ? { traceparent } : {});
+            const answer = await targetScripts.send(target, target.name, payload, traceparent ? { traceparent } : {});
             if (!answer.ok) return answer;
             const usage = usageFromTokens(answer.tokens);
             return { ok: true, reply: answer.reply, ...(usage ? { usage } : {}), ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) };
@@ -1116,7 +1113,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
     }
     return -1;
   }, deps).catch(async (error: unknown) => { await shared.hookRunner.drain(); throw error; }).finally(async () => {
-    await Promise.all([scripts.close(), pages?.close()]);
+    await Promise.all([scripts.close(), ...(targetScripts !== scripts ? [targetScripts.close()] : []), pages?.close()]);
     if (tracing) { try { await tracing.refresh(entries); } finally { await tracing.close(); } }
   });
   // A stopped run skips afterAll: there is no complete result to hand over.

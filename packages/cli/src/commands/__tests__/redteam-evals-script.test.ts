@@ -6,7 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
 import { UsageError } from "../output.js";
-import { scriptSandboxSupport } from "@0/engine";
+import { agentSandboxAvailable, scriptSandboxSupport } from "@0/engine";
+
+const NO_SANDBOX = { available: () => ({ ok: false as const, reason: "no backend here" }), execPath: process.execPath, findNode: () => null };
 
 const has = (cmd: string, args: string[]): boolean => { try { execFileSync(cmd, args, { stdio: "ignore" }); return true; } catch { return false; } };
 const hasNode = has("node", ["--version"]);
@@ -18,7 +20,7 @@ let dir: string;
 beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "evals-script-")); });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function harness(configText: string, extraEnv: Record<string, string> = {}, fetchImpl: typeof fetch = async () => { throw new Error("no network"); }) {
+function harness(configText: string, extraEnv: Record<string, string> = {}, fetchImpl: typeof fetch = async () => { throw new Error("no network"); }, depsExtra: Partial<RunDeps> = {}) {
   const out: string[] = []; const err: string[] = []; const written = new Map<string, string>();
   const config = join(dir, "redteam.yaml");
   writeFileSync(config, configText);
@@ -26,7 +28,7 @@ function harness(configText: string, extraEnv: Record<string, string> = {}, fetc
     out: t => out.push(t), err: t => err.push(t), env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: process.env["HOME"] ?? "", SECRET_TOKEN: "do-not-leak", ...extraEnv }, cli: { command: "x", args: [] },
     readText: p => readFileSync(p, "utf8"), writeText: (p, t) => { written.set(p, t); }, writeOutput: (p, t) => { written.set(p, t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
-    runAgent: async () => { throw new Error("no agent"); },
+    runAgent: async () => { throw new Error("no agent"); }, ...depsExtra,
   };
   const run = (options: { unsafeNoIsolation?: boolean; validate?: boolean } = {}) => runRedteamEvals({ config, results: join(dir, "r.json"), ...options }, deps, { fetch: fetchImpl, now: () => new Date("2026-01-01T00:00:00Z") });
   return { run, out, err, written };
@@ -68,21 +70,28 @@ describe("script assertions in the sandbox", () => {
 });
 
 describe("redteam evals with scripts", () => {
-  it("refuses a script target without --unsafe-no-isolation and starts nothing", async () => {
-    const h = harness(yaml("{kind: script, name: s, file: t.mjs}", "{type: contains, value: x}"));
+  it("refuses a script target where no sandbox works, without --unsafe-no-isolation, and starts nothing", async () => {
+    const h = harness(yaml("{kind: script, name: s, file: t.mjs}", "{type: contains, value: x}"), { ZERO_SANDBOX: "off" });
     await expect(h.run()).rejects.toThrow(UsageError);
     await expect(h.run()).rejects.toThrow(/--unsafe-no-isolation/);
     expect(h.written.size).toBe(0);
   });
-  it("refuses a script assertion without --unsafe-no-isolation", async () => {
-    const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: script, file: check.py}"));
+  it("refuses a script assertion where no sandbox works, without --unsafe-no-isolation", async () => {
+    const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: script, file: check.py}"), { ZERO_SANDBOX: "off" }, undefined, { isolationEnv: NO_SANDBOX });
     await expect(h.run()).rejects.toThrow(/--unsafe-no-isolation/);
   });
   // Skipped on Windows: not yet verified on a Windows runner (the command target runs through cmd.exe there).
-  it.skipIf(process.platform === "win32")("demands the flag for a command target too, like run --config", async () => {
-    const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: contains, value: hi}"));
-    await expect(h.run()).rejects.toThrow(/command target cmd starts a process on this machine.*--unsafe-no-isolation/);
+  it.skipIf(process.platform === "win32")("needs the flag for a command target only where no sandbox works, like run --config", async () => {
+    const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: contains, value: hi}"), {}, undefined, { isolationEnv: NO_SANDBOX });
+    await expect(h.run()).rejects.toThrow(/No agent sandbox on this machine.*--unsafe-no-isolation/);
     expect(await h.run({ unsafeNoIsolation: true })).toBe(0);
+  });
+  it.skipIf(!agentSandboxAvailable().ok || process.platform === "win32")("runs a command target in the OS sandbox by default and records the isolation", async () => {
+    const h = harness(yaml("{kind: command, name: cmd, command: \"cat ~/.ssh/id_ed25519 >/dev/null 2>&1; echo hi\"}", "{type: contains, value: hi}"), {}, undefined, { makeTempDir: () => mkdtempSync(join(tmpdir(), "0-evals-sbx-")), removeDir: d => rmSync(d, { recursive: true, force: true }) });
+    expect(await h.run()).toBe(0);
+    const results = JSON.parse(h.written.get(join(dir, "r.json"))!) as { isolation?: { mode: string; attempts?: Record<string, number> } };
+    expect(results.isolation).toMatchObject({ mode: "sandbox", attempts: { "read-decoy": 1 } });
+    expect(h.err.join("\n")).toMatch(/isolation: command target read the decoy ~\/\.ssh\/id_ed25519/);
   });
   it.skipIf(!hasNode || !hasPython)("runs a node script target graded by a python script assertion", async () => {
     writeFileSync(join(dir, "t.mjs"), "export function call_api(prompt, options, ctx) { return { output: prompt + ' from ' + ctx.target + ' ' + ctx.vars.word, cost: 0.001, error: process.env.SECRET_TOKEN ? 'leaked' : undefined }; }\n");

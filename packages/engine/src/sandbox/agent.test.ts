@@ -67,10 +67,24 @@ describe("planAgentSandbox", () => {
     expect(plan.args.slice(i, i + 3)).toEqual(["--bind", fs.realpathSync(dir), fs.realpathSync(dir)]);
   });
 
-  it("bubblewrap with an allowlist goes through the network namespace, or refuses", async () => {
-    const dir = tempDir("bwns");
-    const refused = await planAgentSandbox({ ...base(dir), allowHosts: ["api.example.com"] }, { status: status("bwrap", "linux"), netnsDeps: { probe: { ok: false, detail: "no root" } as never } });
-    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("network namespace") });
+  it("bubblewrap with an allowlist: no root needed; a shim forwards a loopback port to the proxy's Unix socket", async () => {
+    const dir = tempDir("bwpx");
+    const refused = await planAgentSandbox({ ...base(dir), allowHosts: ["api.example.com"] }, { status: status("bwrap", "linux") });
+    expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("node") });
+    let socketPath = "";
+    const plan = await planAgentSandbox({ ...base(dir), allowHosts: ["api.example.com"], helperNode: process.execPath }, {
+      status: status("bwrap", "linux"), startProxy: async (_allow, o) => { socketPath = o?.socketPath ?? ""; return { port: 0, socketPath, blocked: () => ["evil.test:443"], close: async () => undefined }; },
+    });
+    if (!plan.ok) throw new Error(plan.error);
+    expect(plan.args).not.toContain("--share-net");
+    const dash = plan.args.indexOf("--");
+    expect(plan.args.slice(dash + 1, dash + 5)).toEqual([process.execPath, path.join(path.dirname(socketPath), "0-egress-shim.cjs"), socketPath, "3128"]);
+    expect(plan.args.slice(dash + 5)).toEqual(["/bin/sh", "-c", "true"]);
+    expect(plan.args.join(" ")).toContain(`--bind ${path.dirname(socketPath)} ${path.dirname(socketPath)}`);
+    expect(plan.env.HTTPS_PROXY).toBe("http://127.0.0.1:3128");
+    expect(plan.attempts()).toEqual([{ kind: "blocked-egress", target: "evil.test:443" }]);
+    await plan.cleanup();
+    expect(fs.existsSync(path.dirname(socketPath))).toBe(false);
   });
 });
 

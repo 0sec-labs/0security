@@ -36,6 +36,11 @@ export function bwrapArgs(policy: ResolvedSandbox, options: BwrapOptions): strin
     else if (kind === "symlink") { const target = layout.readlink(p); if (target) args.push("--symlink", target, p); }
   };
 
+  // Overlays first, so the mounts below can sit inside them (the agent's folder inside a decoy home, for example).
+  for (const o of policy.overlays ?? []) {
+    if (o.kind === "tmpfs") args.push("--tmpfs", o.dest);
+    else args.push("--bind", o.source, o.dest);
+  }
   for (const p of policy.process ? TOP_PROGRAM_DIRS : TOP_LIBRARY_DIRS) mountDir(p);
   for (const p of [...ETC_ALWAYS, ...(policy.network ? ETC_NETWORK : [])]) if (layout.kind(p) !== null) ro(p);
   if (!policy.process) for (const p of policy.execAllow) if (layout.kind(p) !== null) ro(p);
@@ -44,6 +49,14 @@ export function bwrapArgs(policy: ResolvedSandbox, options: BwrapOptions): strin
   for (const p of policy.readPaths) ro(p);
   args.push("--bind", policy.scratchDir, policy.scratchDir);
   for (const p of policy.writePaths) args.push("--bind", p, p);
+  // Secrets found inside the mounted folders: an empty folder over a folder, /dev/null over a file (both read-only).
+  for (const m of policy.masks ?? []) {
+    if (m.dir) args.push("--tmpfs", m.path, "--remount-ro", m.path);
+    else args.push("--ro-bind", "/dev/null", m.path);
+  }
+  // bwrap builds the sandbox on an empty, writable tmpfs root (the parents of every mount point live there). Make it read-only, so a
+  // write outside scratch, HOME and --allow-write fails instead of landing in a private copy that looks like the real path.
+  if (policy.readOnlyRoot) args.push("--remount-ro", "/");
   args.push("--chdir", options.cwd, "--");
   return args;
 }
