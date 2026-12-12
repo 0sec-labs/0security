@@ -3,7 +3,13 @@
 import { featureMode, hasFeature, requireFeature } from "@0/enterprise";
 
 export {
+  DELETE_FINDINGS_PERMISSION,
+  FINDINGS_RETENTION_ENV,
   INGEST_LIMITS,
+  RETENTION_INTERVAL_MS,
+  canDeleteFindings,
+  findingsRetentionDays,
+  retentionCutoff,
   IngestError,
   WRITE_FINDINGS_SCOPE,
   ingestDigest,

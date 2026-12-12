@@ -1,6 +1,6 @@
 // Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 import { describe, expect, it } from "vitest";
-import { INGEST_LIMITS, IngestError, ingestDigest, ingestFingerprint, parseIngestBody, parseIngestLabels, summarizeOrg, suppressionReasonError, triageHistoryAction } from "./findings-server.js";
+import { INGEST_LIMITS, IngestError, canDeleteFindings, findingsRetentionDays, retentionCutoff, ingestDigest, ingestFingerprint, parseIngestBody, parseIngestLabels, summarizeOrg, suppressionReasonError, triageHistoryAction } from "./findings-server.js";
 
 const params = (query: string) => new URLSearchParams(query);
 
@@ -60,5 +60,22 @@ describe("summarizeOrg", () => {
     expect(summary).toMatchObject({ total: 3, open: 2, bySeverity: { high: 2, low: 1, critical: 0 }, byStatus: { new: 2, suppressed: 1, accepted: 0 } });
     expect(summary.byRepo[0]).toMatchObject({ repo: "a/b", total: 2, open: 1 });
     expect(summary.suppressions).toEqual([expect.objectContaining({ fingerprint: "g", reason: "because" })]);
+  });
+});
+
+describe("retention and delete rules", () => {
+  it("reads findingsRetentionDays from the environment only", () => {
+    expect(findingsRetentionDays({})).toBeUndefined();
+    expect(findingsRetentionDays({ ZERO_FINDINGS_RETENTION_DAYS: " " })).toBeUndefined();
+    expect(findingsRetentionDays({ ZERO_FINDINGS_RETENTION_DAYS: "90" })).toBe(90);
+    for (const bad of ["0", "-1", "1.5", "3651", "ninety", "1e3"]) expect(() => findingsRetentionDays({ ZERO_FINDINGS_RETENTION_DAYS: bad })).toThrow(/whole number of days/);
+  });
+  it("puts the cutoff that many days back", () => {
+    expect(retentionCutoff(2, 10 * 86_400_000)).toBe(8 * 86_400_000);
+  });
+  it("lets only the owner permission or the single-user console delete", () => {
+    expect(canDeleteFindings(null)).toBe(true);
+    expect(canDeleteFindings({ permissions: ["findings.read", "findings.triage", "settings.write"] })).toBe(true);
+    expect(canDeleteFindings({ permissions: ["findings.read", "findings.triage"] })).toBe(false);
   });
 });

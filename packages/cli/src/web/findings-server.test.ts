@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { osecDB } from "@0/engine/storage";
+import { listAudit, osecDB } from "@0/engine/storage";
 
 // The license state is the only thing replaced: "full" is a valid license, "read-only" is past the grace period, "none" is no key.
 const license = vi.hoisted(() => ({ mode: "none" as "full" | "read-only" | "none" }));
@@ -24,11 +24,17 @@ import { handleFindingsIngest } from "./findings-ingest.js";
 import { handleFindingFamilyRequest } from "./finding-family-routes.js";
 import { handleFindingsOrgRequest, parseFindingsOrgPath } from "./findings-org-routes.js";
 import { errorStatusCode, json } from "./dashboard-http.js";
+import { handleFindingsDeleteRequest, parseFindingsDeletePath, pruneFindingsServer } from "./findings-delete.js";
+import { configureAudit } from "./audit.js";
+import type { TeamIdentity } from "./team-auth.js";
 
 let directory: string, dbPath: string, server: Server, base: string, store: FindingsAccessTokenStore;
+/** The signed-in browser account for the delete routes; null is the single-user console. */
+let account: TeamIdentity | null = null;
 
 beforeEach(async () => {
   license.mode = "none";
+  account = null;
   directory = mkdtempSync(join(tmpdir(), "0-findings-server-"));
   dbPath = join(directory, "findings.db");
   new osecDB(dbPath).close();
@@ -37,6 +43,8 @@ beforeEach(async () => {
   server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     try {
+      const removal = parseFindingsDeletePath(req.method ?? "GET", url.pathname);
+      if (removal) { const reply = await handleFindingsDeleteRequest(url, removal, { dbPath, account, actor: "operator (browser)" }); json(res, reply.status, reply.data); return; }
       const org = parseFindingsOrgPath(url.pathname);
       if (org) { await handleFindingsOrgRequest(req, res, url, org, dbPath); return; }
       const family = /^\/api\/finding-family\/([^/]+)\/(triage|workflow)$/.exec(url.pathname);
@@ -51,7 +59,7 @@ beforeEach(async () => {
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-afterEach(async () => { await new Promise(done => server.close(done)); rmSync(directory, { recursive: true, force: true }); });
+afterEach(async () => { configureAudit(null); await new Promise(done => server.close(done)); rmSync(directory, { recursive: true, force: true }); });
 
 const sarif = (...rules: string[]) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "foxguard", rules: rules.map(id => ({ id })) } }, results: rules.map((ruleId, index) => ({ ruleId, level: "error", message: { text: `problem ${ruleId}` }, locations: [{ physicalLocation: { artifactLocation: { uri: `src/${ruleId}.ts` }, region: { startLine: index + 3 } } }] })) }] });
 const writeKey = () => { license.mode = "full"; const token = store.create({ name: "ci-main", scopes: ["write:findings"] }, "owner").token; return token; };
@@ -227,5 +235,97 @@ describe("triage reason and history", () => {
     expect((await triage(fingerprint, { triageStatus: "suppressed" })).status).toBe(200);
     const db = new osecDB(dbPath, { readOnly: true });
     try { expect(db.listFindingHistory(fingerprint).map(row => row.action)).toEqual(["open"]); } finally { db.close(); }
+  });
+});
+
+describe("redaction on ingest", () => {
+  const stored = () => { const db = new osecDB(dbPath); try { return JSON.stringify(db.listOrgFindings().map(row => db.getFinding(row.id))); } finally { db.close(); } };
+  it("removes secret-shaped strings from SARIF and findings JSON before storing", async () => {
+    const write = writeKey();
+    const github = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+    const aws = "AKIA" + "ABCDEFGHIJKLMNOP";
+    const log = JSON.parse(sarif("R1"));
+    log.runs[0].results[0].message.text = `Token ${github} committed`;
+    expect((await send("/api/v1/findings/ingest?repo=acme/api", write, JSON.stringify(log))).status).toBe(201);
+    const body = JSON.stringify({ findings: [{ title: `Key ${aws}`, severity: "high", description: "db password=hunter2hunter2", evidence: { request: "GET https://api.example/x?api_key=s3cr3tValue123456789012345 HTTP/1.1\nAuthorization: Bearer abcdefghijklmnop", response: "postgres://admin:pa55word@db.internal/app" } }] });
+    expect((await send("/api/v1/findings/ingest?repo=acme/api&source=json", write, body)).status).toBe(201);
+    const text = stored();
+    for (const secret of [github, aws, "hunter2hunter2", "s3cr3tValue123456789012345", "abcdefghijklmnop", "pa55word"]) expect(text).not.toContain(secret);
+    expect(text).toContain("REDACTED");
+  });
+});
+
+describe("delete and retention", () => {
+  const owner = (scope: string[] | null = null): TeamIdentity => ({ workspaceId: "w", userId: "o", displayName: "Olive", role: "owner", roleName: "owner", permissions: ["findings.read", "findings.triage", "settings.write"], scope });
+  const remove = (path: string) => fetch(`${base}${path}`, { method: "DELETE" });
+  const rows = () => { const db = new osecDB(dbPath); try { return db.listOrgFindings(); } finally { db.close(); } };
+  const seed = async () => {
+    const write = writeKey();
+    await send("/api/v1/findings/ingest?repo=acme/api", write, sarif("R1", "R2"));
+    await send("/api/v1/findings/ingest?repo=acme/web", write, sarif("R3"));
+  };
+
+  it("deletes one finding and writes an audit row", async () => {
+    await seed();
+    configureAudit(dbPath);
+    const target = rows().find(row => row.repo === "acme/api")!;
+    const reply = await remove(`/api/findings/${encodeURIComponent(target.id)}`);
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toMatchObject({ deleted: { kind: "finding", id: target.id, repo: "acme/api", findings: 1 } });
+    expect(rows().map(row => row.fingerprint)).not.toContain(target.fingerprint);
+    expect(rows()).toHaveLength(2);
+    expect(listAudit({}, { dbPath }).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "findings.delete", subject: "acme/api", outcome: "ok", detail: expect.objectContaining({ kind: "finding", fingerprint: target.fingerprint }) })]));
+    expect((await remove(`/api/findings/${encodeURIComponent(target.id)}`)).status).toBe(404);
+  });
+
+  it("deletes every finding of one repository", async () => {
+    await seed();
+    configureAudit(dbPath);
+    const reply = await remove("/api/findings?repo=acme/api");
+    expect(await reply.json()).toMatchObject({ deleted: { kind: "repo", repo: "acme/api", findings: 2, uploads: 1 } });
+    expect(rows().map(row => row.repo)).toEqual(["acme/web"]);
+    expect(listAudit({}, { dbPath }).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "findings.delete", subject: "acme/api" })]));
+    expect((await remove("/api/findings?repo=acme/api")).status).toBe(404);
+    for (const bad of ["/api/findings", "/api/findings?repo=bad", "/api/findings?repo=acme/api&x=1"]) expect((await remove(bad)).status).toBe(400);
+  });
+
+  it("answers 404 for a finding or repository outside the account's scope and deletes nothing", async () => {
+    await seed();
+    account = owner(["acme/web"]);
+    const other = rows().find(row => row.repo === "acme/api")!;
+    expect((await remove(`/api/findings/${encodeURIComponent(other.id)}`)).status).toBe(404);
+    expect((await remove("/api/findings?repo=acme/api")).status).toBe(404);
+    expect(rows()).toHaveLength(3);
+    const own = rows().find(row => row.repo === "acme/web")!;
+    expect((await remove(`/api/findings/${encodeURIComponent(own.id)}`)).status).toBe(200);
+  });
+
+  it("needs the owner permission and a license, and still deletes after expiry", async () => {
+    await seed();
+    account = { ...owner(), role: "editor", roleName: "editor", permissions: ["findings.read", "findings.triage"] };
+    expect((await remove("/api/findings?repo=acme/api")).status).toBe(403);
+    account = owner();
+    license.mode = "none";
+    expect((await remove("/api/findings?repo=acme/api")).status).toBe(403);
+    license.mode = "read-only";
+    expect((await remove("/api/findings?repo=acme/api")).status).toBe(200);
+  });
+
+  it("does not delete a finding a local scan saved", async () => {
+    const db = new osecDB(dbPath);
+    try { const scan = db.createScan({ target: "https://t.example", depth: "quick", format: "json" } as never); db.saveFinding(scan, { id: "local-1", fingerprint: "l1", templateId: "x", title: "t", description: "d", category: "xss", severity: "low", evidence: { request: "", response: "" }, timestamp: Date.now(), status: "discovered" } as never); }
+    finally { db.close(); }
+    license.mode = "full";
+    expect((await remove("/api/findings/local-1")).status).toBe(404);
+  });
+
+  it("prunes findings not seen within the retention period", async () => {
+    await seed();
+    configureAudit(dbPath);
+    expect(await pruneFindingsServer(dbPath, 30, Date.now() - 30 * 86_400_000)).toMatchObject({ findings: 0 });
+    expect(rows()).toHaveLength(3);
+    expect(await pruneFindingsServer(dbPath, 30, Date.now() + 1000)).toMatchObject({ findings: 3, families: 3 });
+    expect(rows()).toHaveLength(0);
+    expect(listAudit({}, { dbPath }).events).toEqual(expect.arrayContaining([expect.objectContaining({ action: "findings.prune", actor: "retention" })]));
   });
 });

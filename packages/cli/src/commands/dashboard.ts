@@ -32,6 +32,8 @@ import { ServiceAccountStore, type ServiceAccountPolicy } from "../web/service-a
 import { handleServiceAccountAdminRequest, handleServiceAccountApiRequest } from "../web/service-account-routes.js";
 import { FindingsReadApi, handleFindingsReadRequest } from "../web/findings-read-api.js";
 import { handleFindingsIngest } from "../web/findings-ingest.js";
+import { handleFindingsDeleteRequest, parseFindingsDeletePath, pruneFindingsServer } from "../web/findings-delete.js";
+import { RETENTION_INTERVAL_MS, findingsRetentionDays, retentionCutoff } from "../findings-server-bridge.js";
 import { configureOutboundWebhooks, DeliveryLog, OutboundWebhookDispatcher, OutboundWebhookStore } from "../web/outbound-webhooks.js";
 import { engagementMarkdown } from "../web/engagement-report.js";
 import { createWorkspaceServices } from "../web/workspace-services.js";
@@ -56,7 +58,7 @@ import { resolveCliEntrypoint } from "../web/dashboard-daemon.js";
 import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-api.js";
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
-import { audit, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus } from "../web/audit.js";
+import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus } from "../web/audit.js";
 import { openHaRuntime, type HaRuntimeHandle } from "../ha-bridge.js";
 import { startAuditPush } from "../audit-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
@@ -337,6 +339,17 @@ export function registerDashboardCommand(program: Command): void {
         const reapIdleMs = Number(process.env["ZERO_REAP_IDLE_RESUMED_MS"]);
         if (Number.isFinite(reapIdleMs) && reapIdleMs >= 1_000) {
           setInterval(() => { void consoleGateway.reapIdleResumed(reapIdleMs).catch(() => undefined); }, Math.min(60_000, Math.floor(reapIdleMs / 2))).unref();
+        }
+        // Findings server retention (ZERO_FINDINGS_RETENTION_DAYS, env only): hourly, removes ingested findings not seen for that many days.
+        const findingsRetention = findingsRetentionDays();
+        if (findingsRetention !== undefined) {
+          const pruneFindings = () => {
+            if (ha && !ha.isLeader()) return;
+            void pruneFindingsServer(opts.dbPath, findingsRetention, retentionCutoff(findingsRetention))
+              .catch(error => console.error(chalk.yellow(`  Findings retention job failed: ${error instanceof Error ? error.message : String(error)}`)));
+          };
+          pruneFindings();
+          setInterval(pruneFindings, RETENTION_INTERVAL_MS).unref();
         }
         runningThreads = () => consoleGateway.activeThreadCount() + (workflows.hasActiveWork() ? 1 : 0);
         startupGateway = consoleGateway; startupOperator = operator; startupWorkflows = workflows; startupGitHub = github; startupSentinels = sentinels;
@@ -645,6 +658,14 @@ export function registerDashboardCommand(program: Command): void {
                 if (!engineRequest && typeof input.args.sessionId === "string") assertTeamConsoleMutation(req, input.args.sessionId, teamAuth, collaboration, consoleGateway);
                 json(res, 200, await engine.invoke(input.name, input.args));
                 return;
+              }
+              const findingsDelete = parseFindingsDeletePath(req.method ?? "GET", requestUrl.pathname);
+              if (findingsDelete) {
+                if (engineRequest) throw new WebRequestError("This action is only available from the browser console.", 403);
+                const account = teamAuth.enabled ? teamAuth.resolveSession(req) : null;
+                if (teamAuth.enabled && !account) throw new TeamAuthError("Sign in to this workspace.");
+                const reply = await handleFindingsDeleteRequest(requestUrl, findingsDelete, { dbPath: opts.dbPath, account, actor: auditActor({ engineRequest, teamEnabled: teamAuth.enabled, ...(account ? { displayName: account.displayName, userId: account.userId } : {}) }) });
+                json(res, reply.status, reply.data); return;
               }
               if (/^\/api\/findings\/[^/]+\/impact-assessment$/.test(requestUrl.pathname)) {
                 const input = req.method === "POST" || req.method === "DELETE" ? await readJson(req) : undefined;
