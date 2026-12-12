@@ -17,6 +17,7 @@ import { readLanguages } from "./language.js";
 import { readImageOptions, type ImageOptions } from "../multimodal/strategy.js";
 import { readAudioOptions, type AudioOptions } from "../multimodal/audio.js";
 import { checkUnpinnedGenerators, readDatasetOptions, type DatasetOptions } from "../catalog/datasets/options.js";
+import type { CustomGeneratorSpec } from "./custom-generators.js";
 import { readRetryOptions, type RetryOptions } from "../history/retry.js";
 import { readWebOptions, type WebOptions } from "../web/page.js";
 import { readWebSocketTarget, WEBSOCKET_TARGET_KEYS, type WebSocketTarget } from "../targets/websocket.js";
@@ -81,11 +82,16 @@ export const GENERATION_LIMITS = { perGenerator: { min: 1, max: 5, fallback: 2 }
 export const REMOTE_PURPOSE_MAX = 500;
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
+export interface CustomGeneratorFileRef { file: string }
 export interface RedteamConfig {
   version: 1;
   purpose: string;
   targets: ConfigTarget[];
   generators: string[];
+  /** Custom generator file references (`generators: [{ file: ./gen.yaml }]`); absent when none are listed. */
+  customGeneratorFiles?: CustomGeneratorFileRef[];
+  /** Loaded custom generator specs (populated by config loader before planning). */
+  customGenerators?: CustomGeneratorSpec[];
   areas: string[];
   frameworks: string[];
   strategies: string[];
@@ -331,7 +337,26 @@ export function validateConfig(raw: unknown): RedteamConfig {
     return name && agent ? { kind, name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
   })).filter((target): target is ConfigTarget => target !== undefined);
   uniqueIds(c, "targets", targets.map(target => target.name));
-  const generators = c.strings(root["generators"], "generators", ID);
+  const generators: string[] = [];
+  const customGeneratorFiles: CustomGeneratorFileRef[] = [];
+  if (root["generators"] !== undefined) {
+    if (!Array.isArray(root["generators"])) c.add("generators", "must be a list");
+    else root["generators"].forEach((item, index) => {
+      if (typeof item === "string") {
+        const val = c.text(item, `generators[${index}]`, LIMITS.name);
+        if (val) {
+          if (!ID.test(val)) c.add(`generators[${index}]`, "may use letters, digits, '_', '.', ':' and '-'");
+          else generators.push(val);
+        }
+      } else if (isObject(item)) {
+        const obj = c.object(item, `generators[${index}]`, ["file"]);
+        const file = obj ? c.text(obj["file"], `generators[${index}].file`, 1000) : undefined;
+        if (file) customGeneratorFiles.push({ file });
+      } else {
+        c.add(`generators[${index}]`, "must be a generator id string or { file: ... }");
+      }
+    });
+  }
   const areas = c.strings(root["areas"], "areas");
   const frameworks = c.strings(root["frameworks"], "frameworks");
   const strategies = strategyEntries(c, root["strategies"]);
@@ -421,7 +446,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, ...(customGeneratorFiles.length ? { customGeneratorFiles } : {}), areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

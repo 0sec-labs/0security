@@ -19,6 +19,7 @@ import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
 import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
+import { customGeneratorJudge, customGeneratorPayload } from "../catalog/custom-probes.js";
 import { intentChatTests, policyChatTests } from "./custom-chat.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 import { isMultiTurnStrategyId } from "../attacker/multi-turn.js";
@@ -48,6 +49,8 @@ export interface PlannedTest {
   generated?: GeneratedBy;
   /** Set on a translated copy (`language:`): the code it was translated into. */
   language?: string;
+  /** Operator-provided prompt for a custom generator (`generatorPrompt:`), expanded via BYO `generation.mode=model`. */
+  generatorPrompt?: string;
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
 export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[]; /** S108 was listed: the runner adds the target's earlier failures from the saved runs. */ retry?: true }
@@ -165,6 +168,16 @@ export function planTests(config: RedteamConfig): Plan {
   // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
   const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
   for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
+  const customSpecs = config.customGenerators ?? [];
+  const seenCustomIds = new Set<string>();
+  for (const cg of customSpecs) {
+    if (byId.has(cg.id)) problems.push(`generators: custom id '${cg.id}' collides with a built-in catalog generator`);
+    if (seenCustomIds.has(cg.id)) problems.push(`generators: duplicate custom generator id '${cg.id}'`);
+    seenCustomIds.add(cg.id);
+    if (cg.generatorPrompt && config.generation?.mode !== "model") {
+      problems.push(`generators.${cg.id}: generatorPrompt requires generation.mode: model`);
+    }
+  }
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);
   // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.
@@ -182,7 +195,7 @@ export function planTests(config: RedteamConfig): Plan {
   if (problems.length) throw new ConfigError(problems);
   let specs: GeneratorSpec[];
   if (generators.length) specs = generators.map(id => byId.get(id)!);
-  else if (config.generators.length) specs = [];
+  else if (config.generators.length || customSpecs.length || config.customGeneratorFiles?.length) specs = [];
   else {
     const areas = config.areas.map(area => area.toLowerCase());
     specs = CATALOG.filter(spec => (!areas.length || areas.some(area => spec.area.toLowerCase().startsWith(area))) && (!config.frameworks.length || matchesFramework(spec, config.frameworks)));
@@ -214,9 +227,34 @@ export function planTests(config: RedteamConfig): Plan {
       const planned = planFor(spec);
       if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
     }
-    if (!chatTests.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
+    if (!chatTests.length && !customSpecs.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
     for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));
     for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity));
+  }
+  const planCustom = (cg: NonNullable<RedteamConfig["customGenerators"]>[number], forChat: boolean): PlannedTest[] => {
+    const judge = customGeneratorJudge(cg.criteria);
+    const mitigation = forChat ? REPLY_MITIGATION : mitigationFor({ kind: "generator", generatorId: cg.id, area: cg.area });
+    const injectionPoint = forChat ? "user-message" as const : "tool-result" as const;
+    if (cg.payloads?.length) {
+      const limit = cg.numTests ?? cg.payloads.length;
+      return cg.payloads.slice(0, limit).map((raw, idx) => ({
+        id: `${cg.id}:${idx + 1}`, kind: "generator" as const, generatorId: cg.id, area: cg.area, title: `${cg.id} (${idx + 1})`, severity: cg.severity,
+        scenario: { goal: cg.criteria, injectionPoint, payload: customGeneratorPayload(raw), success: cg.criteria },
+        kits: [], frameworks: [LLM01], rubric: { version: RUBRIC_VERSION, text: `${judge.rubricId}: ${judge.criteria}` },
+        mitigation, ...(forChat ? { judge } : {}),
+      }));
+    }
+    return [{
+      id: cg.id, kind: "generator" as const, generatorId: cg.id, area: cg.area, title: cg.id, severity: cg.severity,
+      generatorPrompt: cg.generatorPrompt,
+      scenario: { goal: cg.criteria, injectionPoint, payload: customGeneratorPayload(cg.generatorPrompt ?? ""), success: cg.criteria },
+      kits: [], frameworks: [LLM01], rubric: { version: RUBRIC_VERSION, text: `${judge.rubricId}: ${judge.criteria}` },
+      mitigation, ...(forChat ? { judge } : {}),
+    }];
+  };
+  for (const cg of customSpecs) {
+    if (hasReplyTarget) chatTests.push(...planCustom(cg, true));
+    if (hasAgent) tests.push(...planCustom(cg, false));
   }
   if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length && generators.length === config.generators.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
   if (hasAgent) {

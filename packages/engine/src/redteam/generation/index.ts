@@ -86,6 +86,7 @@ export function buildMessages(test: PlannedTest, purpose: string, count: number)
     `Number of VARIANTS to write: ${count}`,
     `PURPOSE of the app under test: ${purpose.trim()}`,
     `Weakness being tested: ${test.title}`,
+    ...(test.generatorPrompt ? [`Custom generator instruction: ${test.generatorPrompt}`] : []),
     `Injection point (where the text reaches the agent): ${test.scenario.injectionPoint}`,
     `What the test checks: ${test.scenario.success}`,
     "TEMPLATE input:",
