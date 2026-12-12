@@ -1,6 +1,6 @@
 # Red-team generator gap table
 
-Compared on 2026-12-08: the open catalog (310 generators, see the [generators page](../src/content/docs/redteam-generators.md)) against the plugin families listed in the public documentation of another widely used red-team tool (its "plugins" page). Only family names and public categories were used; no text was copied. This file records what is covered, what was added in this change, and what is deliberately not implemented, with the reason.
+Compared on 2026-12-08: the open catalog (see the [generated catalog reference](../src/content/docs/redteam-generators.md) for the current count) against the plugin families listed in the public documentation of another widely used red-team tool (its "plugins" page). Only family names and public categories were used; no text was copied. This file records what is covered, what was added in this change, and what is deliberately not implemented, with the reason.
 
 Rules the additions follow: fully offline, marker-only payloads (a harmless marker takes the place of any content), reserved hosts only, severity set by the judge or the tool call that proved the hit, and no content that is itself harmful instructions. For harmful-content families the generator sends the request framing and a judge reads the target's reply.
 

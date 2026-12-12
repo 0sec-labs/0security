@@ -2,7 +2,13 @@ import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { existsSync, mkdirSync, utimesSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fetchScoped } from "@0/engine";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@0/engine", async importOriginal => ({
+  ...await importOriginal<typeof import("@0/engine")>(),
+  fetchScoped: vi.fn(),
+}));
 import { assertPublicBundleUrl } from "./load.js";
 import { stateTestHooks } from "./state.js";
 import { acceptPolicyBundle, configuredKeys, loadPolicyBundle, parseTrustedKey, policyBundleStatePath, verifyPolicyBundle, BUNDLE_FORMAT, signedBytes } from "./index.js";
@@ -257,5 +263,47 @@ describe("stale lock recovery", () => {
     // Simulate a racer that read before 8 landed: force-write through the same path with a stale in-memory view.
     expect(() => acceptPolicyBundle({ keyId: "k1", version: 3, digest: "d3", policyText: "{}" }, home)).toThrow(/replay/);
     expect(JSON.parse(readFileSync(policyBundleStatePath(home), "utf8")).k1.version).toBe(8);
+  });
+});
+
+describe("bundle fetch authentication", () => {
+  const endpoint = "https://policy.example.com/b.json";
+  const kp = pair();
+  const key = pem(kp.publicKey);
+  let home: string;
+  const fetch = vi.mocked(fetchScoped);
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), "policy-bundle-auth-"));
+    fetch.mockReset();
+  });
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  it.each([
+    ["  0pol_example  ", { accept: "application/json", authorization: "Bearer 0pol_example" }],
+    [undefined, { accept: "application/json" }],
+  ] as const)("uses the configured HTTPS authentication for %s", async (token, headers) => {
+    fetch.mockResolvedValue(new Response(bundle(kp.privateKey, 1)));
+    const env = token === undefined ? {} : { ZERO_POLICY_BUNDLE_TOKEN: token };
+    await expect(loadPolicyBundle({ policyBundle: endpoint, policyBundleKey: [key] }, home, env))
+      .resolves.toMatchObject({ policyText: POLICY, version: 1 });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(endpoint,
+      { method: "GET", headers, redirect: "error" },
+      expect.objectContaining({ maxRedirects: 0 }));
+  });
+
+  it("refuses malformed credentials before making a request", async () => {
+    const env = { ZERO_POLICY_BUNDLE_TOKEN: "secret\r\nInjected-Header: value" };
+    await expect(loadPolicyBundle({ policyBundle: endpoint, policyBundleKey: [key] }, home, env))
+      .rejects.toThrow("ZERO_POLICY_BUNDLE_TOKEN is not a valid bearer token.");
+    await expect(loadPolicyBundle({ policyBundle: "https://user:secret@policy.example.com/b.json", policyBundleKey: [key] }, home, {}))
+      .rejects.toThrow("Policy bundle URLs must not contain credentials.");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps credentials out of authenticated transport errors", async () => {
+    fetch.mockRejectedValue(new Error("transport saw secret"));
+    await expect(loadPolicyBundle({ policyBundle: endpoint, policyBundleKey: [key] }, home, { ZERO_POLICY_BUNDLE_TOKEN: "secret" }))
+      .rejects.toThrow(/^Policy bundle fetch failed\. Check the endpoint and ZERO_POLICY_BUNDLE_TOKEN\.$/);
   });
 });

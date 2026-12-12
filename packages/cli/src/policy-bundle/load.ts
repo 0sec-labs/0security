@@ -64,12 +64,18 @@ async function readSource(source: string, env: NodeJS.ProcessEnv): Promise<strin
     try { url = new URL(source); } catch { throw new PolicyBundleError("Policy bundle URL is not valid."); }
     if (url.protocol !== "https:") throw new PolicyBundleError("Policy bundle URLs must use https.");
     assertPublicBundleUrl(url);
+    if (url.username || url.password) throw new PolicyBundleError("Policy bundle URLs must not contain credentials. Use ZERO_POLICY_BUNDLE_TOKEN.");
+    const token = env.ZERO_POLICY_BUNDLE_TOKEN?.trim();
+    if (token && !/^[A-Za-z0-9._~+/=-]+$/.test(token)) throw new PolicyBundleError("ZERO_POLICY_BUNDLE_TOKEN is not a valid bearer token.");
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (token) headers.authorization = `Bearer ${token}`;
     try {
-      const res = await fetchScoped(url.href, { method: "GET", headers: { accept: "application/json" } }, { baseUrl: PUBLIC_BASE, allowPublicNetwork: true, maxResponseBytes: MAX_BUNDLE_BYTES, timeoutMs: 15_000, maxRedirects: 0, validateUrl: u => { if (!u.startsWith("https://")) throw new Error("https only"); } });
+      const res = await fetchScoped(url.href, { method: "GET", headers, redirect: "error" }, { baseUrl: PUBLIC_BASE, allowPublicNetwork: true, maxResponseBytes: MAX_BUNDLE_BYTES, timeoutMs: 15_000, maxRedirects: 0, validateUrl: u => { if (!u.startsWith("https://")) throw new Error("https only"); } });
       if (!res.ok) throw new PolicyBundleError(`Policy bundle fetch failed with HTTP ${res.status}.`);
       return await res.text();
     } catch (error) {
       if (error instanceof PolicyBundleError) throw error;
+      if (token) throw new PolicyBundleError("Policy bundle fetch failed. Check the endpoint and ZERO_POLICY_BUNDLE_TOKEN.");
       throw new PolicyBundleError(`Policy bundle fetch failed: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`);
     }
   }
