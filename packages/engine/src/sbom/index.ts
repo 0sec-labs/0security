@@ -9,9 +9,10 @@ export { checkBomLicenses, judgeComponent, leafText, licensesToSarif, mergePolic
 export { advisoriesToSarif, advisoriesToText, componentLabel, fixAdvice, sortAdvisories, usageSummary } from "./check-report.js";
 export { checkOutdated, outdatedToText, OUTDATED_CAP, type OutdatedNote, type OutdatedResult } from "./outdated.js";
 export { analyzeMaven, parseXml, type Unresolved } from "./maven.js";
-export { bumpJavaDependency, parseDependencyFinding, type BumpEdit, type BumpRequest, type BumpResult } from "./java-bump.js";
+export { bumpJavaDependency, parseDependencyFinding, type BuildTool, type BumpEdit, type BumpRequest, type BumpResult } from "./java-bump.js";
+export { assessResolvedVersion, parseResolutionOutput, planResolutionCheck, resolutionCheckCommand, writeRefreshedLockfiles, type ResolutionCheckPlan, type ResolutionOutput, type ResolvedVersionVerdict } from "./java-bump-check.js";
 export { parseCatalog, parseGradleBuild, parseVersionCatalog } from "./gradle.js";
-export { buildToolEnv, mergeComponents, parseDependencyReport, parseGradleTree, parseMavenTree, ResolveFailedError, resolveJvmDependencies, RESOLVE_TIMEOUT_MS, type ResolveOptions, type ResolveResult } from "./resolve.js";
+export { buildToolEnv, mergeComponents, parseDependencyReport, parseGradleTree, parseMavenTree, ResolveFailedError, resolveJvmDependencies, MAVEN_TREE_GOAL, RESOLVE_TIMEOUT_MS, type ResolveOptions, type ResolveResult } from "./resolve.js";
 export { attachJavaUsage, scanIsComplete, scanLimitText, type AdvisoryUsage, type AdvisoryUsageStatus, type UsageLocation, type UsageScan } from "./advisory-usage.js";
 export { javaUsageToText, parseImports, scanJavaUsage, type JavaSymbolHit, type JavaUsageOptions, type JavaImport, type JavaUsage, type JavaUsageReport, type JavaUsageVerdict } from "./java-usage.js";
 export { checkSlopsquat, editDistance, lookalikeOf, slopsquatFails, slopsquatSarifParts, slopsquatToText, SLOPSQUAT_CAP, SLOPSQUAT_NEW_DAYS, type SlopFinding, type SlopOptions, type SlopResult } from "./slopsquat.js";

@@ -119,7 +119,7 @@ describe.skipIf(process.platform === "win32")("resolveJvmDependencies with fake 
     expect(result.tools).toEqual(["mvn"]);
     expect(result.components.map(component => component.name)).toContain("com.google.guava/guava");
     const call = readFileSync(log, "utf8");
-    expect(call).toContain("-o dependency:tree -DoutputType=text");
+    expect(call).toContain("-o org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputType=text");
     expect(call).toContain("[]"); // the key was filtered out of the tool's environment
     expect(call).not.toContain("must-not-reach-the-tool");
   });

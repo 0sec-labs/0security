@@ -419,7 +419,15 @@ Repeat the fetch with `p=2` and so on while `paging.total` is larger. Severities
 
 Each finding is one package and one advisory, with severity, fixed version and lockfile. A malicious package is critical. The fix raises the package to the lowest fixed version in the manifest, never lowers a version, and refreshes the lockfile with your package manager when installed. It changes nothing else. When no change is possible or the advisory names no fixed version, no pull request opens; an advisory note is printed (and is `advisory` in `--format json`).
 
-For Maven or Gradle, `sbom generate --resolve --allow-build-tools` resolves transitive packages. It runs your `mvn` or `gradle`, which evaluates the project's build, so it asks first; see [sbom generate](/commands/#resolve-maven-and-gradle-dependencies). A Maven fix edits the version where it is set (pom, property or `dependencyManagement`); Gradle, the version catalog or a literal. When the repository sets the version, the edit needs no model and the pull request says so. When it comes from a parent POM or BOM outside the repository, a variable, a range or a transitive package, a model makes the change with the `java-dependency-fix` skill; check it with `--test "mvn -q test"`.
+For Maven or Gradle, `sbom generate --resolve --allow-build-tools` resolves transitive packages. It runs your `mvn` or `gradle`, which evaluates the project's build, so it asks first; see [sbom generate](/commands/#resolve-maven-and-gradle-dependencies). A Maven or Gradle fix needs no model when the repository sets the version, and the pull request says so:
+
+- A declared version is edited where it is set: a literal, a property, a `dependencyManagement` entry (including one in a BOM module of the repository), a Gradle literal or a version catalog entry.
+- A transitive package (declared nowhere in the repository) is pinned: Maven gets a `dependencyManagement` entry in the root `pom.xml`, Gradle a `constraints {}` entry in each build file that declares `implementation` or `api` dependencies. No direct dependency is added.
+- When the advisory names no fixed version, nothing is changed, no model is asked and no pull request opens; the advisory note says what to do instead.
+
+When the version comes from a parent POM or BOM outside the repository, a variable or a range, a model makes the change with the `java-dependency-fix` skill; check it with `--test "mvn -q test"`.
+
+After a direct edit, the build tool confirms it took effect wherever your checks run (with `--test` or `--sandbox`; nothing extra runs without them): 0 runs `mvn dependency:tree` (dependency plugin 3.8.1) or `gradle dependencies` for each project, and every resolved version of the package must be the fixed version or newer. Existing `gradle.lockfile` files are refreshed with `--write-locks` first and committed with the edit. If the build still resolves the old version, for example because a module does not inherit the root POM or an imported BOM wins, nothing is committed, no pull request opens and the advisory note gives the reason. If the check cannot run (no network, the tool fails), it counts as a failed check and the pull request is a draft. With `--sandbox-setup` or `--sandbox-profile java`, the build resolves once with the network on before your setup, and the check runs again with the network off before the tests. Without a check, the pull request says the resolved version was not checked.
 
 To estimate whether your code calls the vulnerable part, run the experimental `dependency-reachability` skill with the advisories as context:
 
@@ -552,7 +560,7 @@ The first run pulls the image if it is not local; a full Docker VM disk makes th
 Limits:
 
 - The sandbox is Docker's isolation; a flaw in Docker is outside it.
-- Setup, canary and offline test were run on a one-module Maven project with a JUnit 5 test on Docker through Colima. Gradle, multi-module builds and private registries were not run.
+- Setup, canary and offline test were run on a one-module Maven project with a JUnit 5 test on Docker through Colima. A transitive pin on a three-module Maven reactor with an in-repository BOM was run end to end with `--sandbox-profile java` on Docker (online resolve, setup, canary, offline resolution check, offline `verify`). Gradle in a sandbox and private registries were not run; the Gradle constraint and lockfile refresh were run with real Gradle 9 on this machine.
 - Disk use inside the container is not limited. Files the checks write are not in the commit. Private-repository credentials are not passed in.
 - `--sandbox smolvm` runs checks in an offline microVM on a Linux KVM host with the operator-approved image (`ZERO_SMOLVM_IMAGE`) and takes no `--sandbox-image`, `--sandbox-network` or `--sandbox-setup`.
 - `findings burndown` does not take `--sandbox`.

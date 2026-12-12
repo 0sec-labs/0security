@@ -14,6 +14,12 @@ import { join, relative } from "node:path";
 import type { Component } from "./parsers.js";
 
 export const RESOLVE_TIMEOUT_MS = 10 * 60 * 1000;
+/**
+ * The dependency plugin goal, pinned. Maven 3.9 binds `dependency:tree` to plugin 3.7.0, which ignores `-DappendOutput=true`:
+ * in a multi-module reactor every module overwrites the output file and only the last module's tree survives (checked with
+ * real mvn 3.9 on `fixtures/jvm/maven-reactor-bom`). 3.8.1 appends as documented.
+ */
+export const MAVEN_TREE_GOAL = "org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree";
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MAX_GRADLE_PROJECTS = 25;
 const MAX_PROJECT_DEPTH = 4;
@@ -202,7 +208,7 @@ export async function resolveJvmDependencies(folder: string, options: ResolveOpt
     const scratch = await mkdtemp(join(tmpdir(), "0-sbom-mvn-"));
     try {
       const file = join(scratch, "tree.txt");
-      const args = ["-B", "-ntp", ...(options.offline ? ["-o"] : []), ...(options.mavenSettings ? ["-s", options.mavenSettings] : []), "dependency:tree", "-DoutputType=text", `-DoutputFile=${file}`, "-DappendOutput=true"];
+      const args = ["-B", "-ntp", ...(options.offline ? ["-o"] : []), ...(options.mavenSettings ? ["-s", options.mavenSettings] : []), MAVEN_TREE_GOAL, "-DoutputType=text", `-DoutputFile=${file}`, "-DappendOutput=true"];
       await runTool("mvn", args, folder, options);
       const text = await readFile(file, "utf8").catch(() => "");
       const components = parseMavenTree(text);
