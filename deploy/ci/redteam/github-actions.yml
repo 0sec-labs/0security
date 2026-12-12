@@ -1,9 +1,11 @@
 # Gate pull requests on `0security redteam evals` (prompt evals against your chat, http or command targets) and `redteam run --config` (your agent against the honeypot).
-# Offline by default: the job talks only to the endpoints your redteam.yaml names, through the variables you set on the step. Nothing goes to 0security.
+# Offline: ZERO_OFFLINE keeps hosted generation off, so the job talks only to the endpoints your redteam.yaml names, through the variables you set on the step. Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # Set the target variables as repository secrets. A pull request from a fork gets no secrets, so it is skipped.
 # On a pull request each job writes a markdown summary (pass rate, regressions against the last saved run, top failing categories),
 # and the comment job posts both as one sticky comment that it updates on every push. Only that job can write to the pull request.
+# This template compares with the last run saved on main. To compare with the pull request's base commit instead, and to skip
+# pull requests that touch none of your prompt files, use the 0 action in config mode (evals-config, redteam-config, paths, compare-ref: base).
 name: 0 redteam gate
 on:
   pull_request:
@@ -13,6 +15,7 @@ permissions:
   contents: read
 env:
   VERSION: 0.49.0 # Pin the CLI
+  ZERO_OFFLINE: "1" # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
 jobs:
   evals:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

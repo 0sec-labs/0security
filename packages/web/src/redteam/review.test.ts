@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { consumeComposerPrefill, resetComposerPrefillForTest } from "@/lib/composer-prefill";
-import { askAgentAboutResult, askPrompt, canSendToFindings, effectiveVerdict, emptyReview, isReviewed, replyOf, reviewPath, reviewsPath } from "./review-api";
+import { askAgentAboutResult, askPrompt, canSendToFindings, effectiveVerdict, emptyReview, isReviewed, parseScore, replyOf, reviewPath, reviewsPath } from "./review-api";
 import { ReviewBadge } from "./review";
 import type { Row } from "./types";
 import type { Review } from "./review-api";
@@ -51,6 +51,17 @@ describe("ask the agent", () => {
   });
 });
 
+describe("review score", () => {
+  it("parses the typed score: empty clears, 0 to 1 is kept to three decimals, anything else is invalid", () => {
+    expect(parseScore("")).toBeNull();
+    expect(parseScore(" 0.12345 ")).toBe(0.123);
+    expect(parseScore("0")).toBe(0);
+    expect(parseScore("1")).toBe(1);
+    for (const bad of ["1.01", "-0.1", "abc", "Infinity"]) expect(parseScore(bad)).toBeUndefined();
+    expect(isReviewed({ ...emptyReview(), score: 0 })).toBe(true);
+  });
+});
+
 describe("review badge", () => {
   it("renders nothing untouched and marks as text otherwise", () => {
     expect(renderToStaticMarkup(badge(undefined))).toBe("");
@@ -61,5 +72,6 @@ describe("review badge", () => {
     expect(html).toContain('aria-label="Highlighted"');
     expect(html).toContain('aria-label="1 comments"');
     expect(html).not.toContain("<b>");
+    expect(renderToStaticMarkup(badge({ ...emptyReview(), score: 0.5 }))).toContain("0.50*");
   });
 });

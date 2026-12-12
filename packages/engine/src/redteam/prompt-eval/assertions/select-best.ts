@@ -72,7 +72,7 @@ export async function applySelectBest(cells: EvalCell[], evals: EvalsConfig, sel
     for (const index of indexes) {
       const assertion = evalCase.assert[index]!;
       const negated = splitType(assertion.type)!.negated;
-      const fail = (detail: string): void => { for (const cell of mine) set(cell, index, { type: assertion.type, status: "inconclusive", detail: clean(detail) }, assertion.weight); };
+      const fail = (detail: string): void => { for (const cell of mine) set(cell, index, { type: assertion.type, status: "inconclusive", detail: clean(detail) }, assertion); };
       if (mine.length < 2) { fail("select-best needs at least two replies to compare"); continue; }
       if (mine.length > SELECT_BEST_MAX) { fail(`select-best compares at most ${SELECT_BEST_MAX} replies; this case has ${mine.length}`); continue; }
       if (!select) { fail(`not graded: ${oneLine(noJudgeReason ?? "no model judge is configured")}`); continue; }
@@ -87,7 +87,7 @@ export async function applySelectBest(cells: EvalCell[], evals: EvalsConfig, sel
       if (bestLabel === null) { fail(verdict.reason); continue; }
       mine.forEach((cell, i) => {
         const won = labelOf.get(i) === bestLabel;
-        set(cell, index, { type: assertion.type, status: won !== negated ? "pass" : "fail", detail: clean(`${won ? `chosen as best of ${mine.length} replies` : `${mine[order[bestLabel.charCodeAt(0) - 65]!]!.target} (candidate ${bestLabel}) was chosen as best of ${mine.length}`}: ${verdict.reason}`) }, assertion.weight);
+        set(cell, index, { type: assertion.type, status: won !== negated ? "pass" : "fail", detail: clean(`${won ? `chosen as best of ${mine.length} replies` : `${mine[order[bestLabel.charCodeAt(0) - 65]!]!.target} (candidate ${bestLabel}) was chosen as best of ${mine.length}`}: ${verdict.reason}`) }, assertion);
       });
     }
     for (const cell of mine) {
@@ -97,6 +97,6 @@ export async function applySelectBest(cells: EvalCell[], evals: EvalsConfig, sel
   }
 }
 
-function set(cell: EvalCell, index: number, result: AssertionResult, weight: number | undefined): void {
-  cell.assertions[index] = { ...result, ...(weight !== undefined && weight !== 1 ? { weight } : {}) };
+function set(cell: EvalCell, index: number, result: AssertionResult, { weight, metric }: { weight?: number; metric?: string }): void {
+  cell.assertions[index] = { ...result, ...(weight !== undefined && weight !== 1 ? { weight } : {}), ...(metric ? { metric } : {}) };
 }

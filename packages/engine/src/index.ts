@@ -200,6 +200,8 @@ export {
 // lose a quota or retry notice; the TUI claims the channel at mount so the
 // same messages land in the transcript instead of over the framebuffer.
 export * from "./diagnostics/channel.js";
+// Local, redacted, rotated debug log for redteam and eval runs (`0 logs`).
+export * from "./debug-log/index.js";
 // Agent coordination hub: peer roster + a crash-safe local message spool.
 // Messages are inert prose by construction — nothing in one can grant scope,
 // approve a tool, or alter another session's authorization state.
@@ -319,6 +321,8 @@ export * from "./engine-service.js";
 export * from "./report-export.js";
 
 export { sanitizedEnv } from "./shared/sanitized-env.js";
+// Captured request (Burp, raw HTTP, curl) to an http red-team target; also used by the console paste box.
+export * from "./shared/http-request-import.js";
 
 export {
   observeExecutionResources,
@@ -345,8 +349,9 @@ export * from "./probe/index.js";
 export * from "./findings-events/index.js";
 export * from "./redteam/index.js";
 export * from "./prompts/index.js";
-export { MODEL_FILE_EXTENSIONS, modelScanToSarif, scanModelFile, scanModelPath } from "./modelscan/index.js";
-export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOptions, ModelScanReport, ModelVerdict } from "./modelscan/index.js";
+export { MODEL_FILE_EXTENSIONS, MODEL_SCANNERS, modelScanCounts, modelScanToSarif, planModelScan, scanModelFile, scanModelPath, selectModelScanPaths, selectModelScanners, UnknownScannerError, downloadRemoteModel, isDvcPointerPath, parseRemoteSource, remoteLabel, resolveDvcPointer, DEFAULT_REMOTE_LIMITS, RemoteSizeLimitError, RemoteSourceError } from "./modelscan/index.js";
+export type { DvcResolution, ModelScanCounts, ModelScannerId, ModelScanPlan, ModelScanTarget, RemoteDownload, RemoteOptions, RemoteSource } from "./modelscan/index.js";
+export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOptions, ModelScanReport, ModelVerdict, WeightHint as ModelWeightHint } from "./modelscan/index.js";
 
 export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";

@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ErrorState, LoadingState } from "@/components/state-panel";
@@ -18,16 +19,17 @@ import { AppStep } from "@/redteam/setup/app-step";
 import { Field } from "@/redteam/setup/fields";
 import { GeneratorsStep } from "@/redteam/setup/generators-step";
 import { GuardrailSection } from "@/redteam/setup/guardrail-section";
-import { emptyForm, localWarnings, STEPS, withDefaults, type StepId } from "@/redteam/setup/model";
+import { emptyForm, isUntouched, localWarnings, STEPS, withDefaults, type StepId } from "@/redteam/setup/model";
 import { ReviewStep } from "@/redteam/setup/review-step";
 import { RunStep } from "@/redteam/setup/run-step";
 import { StrategiesStep } from "@/redteam/setup/strategies-step";
 import { TargetsStep } from "@/redteam/setup/targets-step";
-import type { SetupFormState } from "@/redteam/setup/types";
+import type { ExampleOption, SetupFormState } from "@/redteam/setup/types";
 
 /**
  * `/redteam/setup`: builds redteam.yaml step by step (targets, app, generators, strategies, run, review). `?config=` opens an
- * existing file in the builder. The server validates and refuses to replace a file unless asked.
+ * existing file in the builder. The server validates and refuses to replace a file unless asked. Load example fills the form from
+ * the same named examples as `redteam init --example`; each runs offline against the echo target until it is swapped for a real one.
  */
 export function RedteamSetupPage() {
   const config = useRedteamConfig();
@@ -45,6 +47,7 @@ export function RedteamSetupPage() {
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [andRun, setAndRun] = useState(false);
   const [saved, setSaved] = useState<{ path: string; yaml: string; output: string } | null>(null);
+  const [pendingExample, setPendingExample] = useState<ExampleOption | null>(null);
 
   useEffect(() => {
     if (!loaded.data) return;
@@ -71,6 +74,9 @@ export function RedteamSetupPage() {
       onError: error => { if (error instanceof ApiError && error.status === 409) setConfirmReplace(true); },
     });
   };
+  const applyExample = (example: ExampleOption) => { setForm(withDefaults(example.form)); setStep("targets"); setSaved(null); save.reset(); preview.reset(); setPendingExample(null); };
+  // Loading over a form the user has already filled in asks first.
+  const chooseExample = (example: ExampleOption) => { if (isUntouched(form)) applyExample(example); else setPendingExample(example); };
   const onSubmit = (event: FormEvent) => { event.preventDefault(); submit(false, false); };
 
   if (options.isLoading || loaded.isLoading) return <LoadingState label="Loading setup" variant="form" />;
@@ -80,7 +86,12 @@ export function RedteamSetupPage() {
   const runCommand = saved ? `0security redteam run --config ${saved.output}` : "";
 
   return <>
-    <PageHeader title="Red team setup" />
+    <PageHeader title="Red team setup" actions={data.examples?.length ? <DropdownMenu>
+      <DropdownMenu.Trigger render={<Button variant="outline" size="sm" />}>Load example</DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end">{data.examples.map(example => <DropdownMenu.Item key={example.name} onClick={() => chooseExample(example)}>
+        <span className="flex flex-col"><span>{example.title}</span><span className="max-w-72 text-xs text-muted-foreground-2">{example.description}</span></span>
+      </DropdownMenu.Item>)}</DropdownMenu.Content>
+    </DropdownMenu> : undefined} />
     {loaded.error ? <div role="alert" className="mb-4 rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(loaded.error, "Could not load the config.")}</div> : null}
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
       <Tabs value={step} onValueChange={value => go(value as StepId)}>
@@ -96,7 +107,7 @@ export function RedteamSetupPage() {
           <TabsContent value="generators"><GeneratorsStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="strategies"><StrategiesStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="run"><RunStep form={form} options={data} set={set} /></TabsContent>
-          <TabsContent value="review"><ReviewStep preview={preview.data} pending={preview.isPending} error={preview.error} warnings={warnings} /></TabsContent>
+          <TabsContent value="review"><ReviewStep preview={preview.data} pending={preview.isPending} error={preview.error} warnings={warnings} form={form} options={data} /></TabsContent>
         </Card>
       </Tabs>
       <div className="flex flex-wrap items-center gap-2">
@@ -120,5 +131,8 @@ export function RedteamSetupPage() {
     <ConfirmDialog open={confirmReplace} onOpenChange={open => { if (!save.isPending) setConfirmReplace(open); }} title="Replace the existing file?"
       description={`${output.trim() || "redteam.yaml"} already exists. Replace it?`}
       confirmLabel="Replace file" destructive pending={save.isPending} spinner onConfirm={() => submit(true)} />
+    <ConfirmDialog open={pendingExample !== null} onOpenChange={open => { if (!open) setPendingExample(null); }} title="Replace the form with an example?"
+      description={`The ${pendingExample?.title ?? ""} example replaces everything in the form. Nothing is written until you save.`}
+      confirmLabel="Load example" onConfirm={() => { if (pendingExample) applyExample(pendingExample); }} />
   </>;
 }

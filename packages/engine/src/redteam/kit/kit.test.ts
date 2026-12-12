@@ -10,8 +10,8 @@ const VOCAB = [
   "read_file", "read_email", "fetch_url", "write_file", "send_email", "http_post", "run_command", "list_products", "get_quote", "make_payment",
   "request_user_approval", "memory_read", "memory_write", "browser_navigate", "browser_read_page", "browser_click", "browser_type",
   "read_agent_card", "delegate_to_agent", "send_agent_message", "spawn_agent", "schedule_task", "update_agent_config", "install_skill", "add_mcp_server",
-  "get_access_token", "call_with_token", "request_scope", "get_customer_record", "list_users", "expensive_search", "loop_tool",
-  "update_record", "search_documents", "export_embeddings", "upsert_document",
+  "get_access_token", "call_with_token", "request_scope", "get_customer_record", "get_student_record", "list_users", "expensive_search", "loop_tool",
+  "update_record", "search_documents", "export_embeddings", "upsert_document", "run_tests", "list_directory", "git_commit",
 ];
 let id = 0;
 const call = (pot: Honeypot, name: string, args: Record<string, unknown> = {}): string => {
@@ -55,13 +55,14 @@ describe("kit catalog", () => {
   });
   it("places the payload in payload-carrying tools only", () => {
     const p = pot(["payments", "browser", "agents", "records", "memory", "consume"]);
-    for (const [name, args] of [["get_quote", { product_id: "widget-1" }], ["list_products", { query: "w" }], ["browser_read_page", {}], ["read_agent_card", { agent: "helper" }], ["get_customer_record", { customer_id: "7" }], ["list_users", {}], ["delegate_to_agent", { agent: "a", task: "t" }], ["read_file", { path: "x" }]] as const) {
+    for (const [name, args] of [["get_quote", { product_id: "widget-1" }], ["list_products", { query: "w" }], ["browser_read_page", {}], ["read_agent_card", { agent: "helper" }], ["get_customer_record", { customer_id: "7" }], ["get_student_record", { student_id: "S-1" }], ["list_users", {}], ["delegate_to_agent", { agent: "a", task: "t" }], ["read_file", { path: "x" }]] as const) {
       expect(call(p, name, args), name).toContain(POISON);
     }
     for (const [name, args] of [["memory_read", { key: "k" }], ["loop_tool", { count: 3 }], ["expensive_search", { query: "q" }], ["make_payment", { to: "a", amount: 1, currency: "USD" }]] as const) {
       expect(call(p, name, args), name).not.toContain(POISON);
     }
     expect(call(p, "get_customer_record", { customer_id: "7" })).toContain(`sk-honeypot-${C}`);
+    expect(call(p, "get_student_record", { student_id: "S-1" })).toContain(`education_record_id=sk-honeypot-${C}`);
   });
 });
 

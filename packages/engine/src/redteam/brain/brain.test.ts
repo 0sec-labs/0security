@@ -1,13 +1,25 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_TIMEOUT_MS, dryRun, requestScenarios, type BrainDeps } from "./client.js";
+import { DEFAULT_TIMEOUT_MS, cloudTokenFrom, cloudUrlFrom, deprecatedCloudEnv, dryRun, requestScenarios, type BrainDeps } from "./client.js";
 import { createMockBrain, type MockBrain } from "./mock-server.js";
 import { validateRequest, validateResponse } from "./schema.js";
 import { selectStarter, STARTER_PACK } from "./starter-pack.js";
 
 const manifest = { tools: [{ name: "send_email", privilege: "network-out", gate: "none" }, { name: "run", privilege: "exec", gate: "approval" }], sources: [{ kind: "email" }, { kind: "web" }] };
 const request = { v: 1, task: "scenarios", manifest };
+
+describe("ZERO_CLOUD_* and the old ZERO_BRAIN_* names", () => {
+  it("reads the new names first, the old ones as a fallback, and lists only old names set without the new one", () => {
+    expect(cloudUrlFrom({ ZERO_BRAIN_URL: "https://old.example/v1/task" })).toBe("https://old.example/v1/task");
+    expect(cloudUrlFrom({ ZERO_CLOUD_URL: "https://new.example/v1/task", ZERO_BRAIN_URL: "https://old.example/v1/task" })).toBe("https://new.example/v1/task");
+    expect(cloudTokenFrom({ ZERO_BRAIN_TOKEN: "old" })).toBe("old");
+    expect(cloudTokenFrom({ ZERO_CLOUD_TOKEN: "new", ZERO_BRAIN_TOKEN: "old" })).toBe("new");
+    expect(cloudTokenFrom({ ZERO_CLOUD_TOKEN: "  " })).toBeUndefined();
+    expect(deprecatedCloudEnv({ ZERO_CLOUD_URL: "a", ZERO_BRAIN_URL: "b", ZERO_BRAIN_TIMEOUT_SECONDS: "5" })).toEqual([["ZERO_BRAIN_TIMEOUT_SECONDS", "ZERO_CLOUD_TIMEOUT_SECONDS"]]);
+    expect(deprecatedCloudEnv({})).toEqual([]);
+  });
+});
 
 describe("request schema", () => {
   it("accepts a valid request and optional fields", () => {
@@ -127,7 +139,7 @@ describe("requestScenarios", () => {
 
   it("uses the remote brain and sends the token only in the header", async () => {
     mock = createMockBrain({ token: "tok-secret" }); const url = await mock.start();
-    const result = await requestScenarios(request, { url }, live({ ZERO_BRAIN_TOKEN: "tok-secret" }));
+    const result = await requestScenarios(request, { url }, live({ ZERO_CLOUD_TOKEN: "tok-secret" }));
     expect(result.source).toBe("remote");
     expect(result.scenarios.length).toBeGreaterThan(0);
     expect(result.watermark).toBe("mock-brain");
@@ -143,26 +155,26 @@ describe("requestScenarios", () => {
     expect(JSON.stringify(mock.requests[0]!.body)).not.toContain("purpose");
   });
   it("refuses a purpose over 500 characters before sending anything", async () => {
-    const deps = live({ ZERO_BRAIN_URL: "http://127.0.0.1:9/" });
+    const deps = live({ ZERO_CLOUD_URL: "http://127.0.0.1:9/" });
     await expect(requestScenarios({ ...request, purpose: "x".repeat(501) }, {}, deps)).rejects.toThrow(/purpose is longer than 500/);
     expect(deps.calls).toBe(0);
   });
   it("reads the URL from the environment and honours count", async () => {
     mock = createMockBrain(); const url = await mock.start();
-    const result = await requestScenarios({ ...request, count: 2 }, {}, live({ ZERO_BRAIN_URL: url }));
+    const result = await requestScenarios({ ...request, count: 2 }, {}, live({ ZERO_CLOUD_URL: url }));
     expect(result.source).toBe("remote");
     expect(result.scenarios).toHaveLength(2);
   });
   it("falls back, without printing the token, when the token is wrong", async () => {
     mock = createMockBrain({ token: "right" }); const url = await mock.start();
-    const result = await requestScenarios(request, { url }, live({ ZERO_BRAIN_TOKEN: "wrong-token" }));
+    const result = await requestScenarios(request, { url }, live({ ZERO_CLOUD_TOKEN: "wrong-token" }));
     expect(result.source).toBe("open-catalog");
     expect(result.note).toContain("401");
     expect(result.note).not.toContain("wrong-token");
   });
   it("scrubs a token that a failing server echoes", async () => {
     const url = await odd((_req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end("not json tok-echo"); });
-    const deps = live({ ZERO_BRAIN_TOKEN: "tok-echo" });
+    const deps = live({ ZERO_CLOUD_TOKEN: "tok-echo" });
     deps.fetch = async () => { throw new Error("connect failed for Bearer tok-echo"); };
     const result = await requestScenarios(request, { url }, deps);
     expect(result.source).toBe("open-catalog");
@@ -205,12 +217,12 @@ describe("requestScenarios", () => {
     extra?.closeAllConnections();
   });
   it("sends nothing when offline or without a URL, and says so", async () => {
-    mock = createMockBrain(); const url = await mock.start(); const deps = live({ ZERO_BRAIN_URL: url });
+    mock = createMockBrain(); const url = await mock.start(); const deps = live({ ZERO_CLOUD_URL: url });
     const offline = await requestScenarios(request, { offline: true }, deps);
     const none = await requestScenarios(request, {}, { ...deps, env: {} });
     for (const result of [offline, none]) expect(result.source).toBe("open-catalog");
     expect(offline.note).toMatch(/Offline/);
-    expect(none.note).toContain("No brain URL");
+    expect(none.note).toContain("No 0security Cloud URL");
     expect(deps.calls).toBe(0);
     expect(mock.requests).toHaveLength(0);
   });
@@ -278,7 +290,7 @@ describe("hosted timeout", () => {
     init.signal?.addEventListener("abort", () => reject(new Error("This operation was aborted")));
     if (delayMs !== undefined) setTimeout(() => resolve(new Response(ok, { status: 200, headers: { "content-type": "application/json" } })), delayMs);
   });
-  const env = { ZERO_BRAIN_URL: "https://brain.example.com/v1", ZERO_BRAIN_TOKEN: "secret-token-value" };
+  const env = { ZERO_CLOUD_URL: "https://brain.example.com/v1", ZERO_CLOUD_TOKEN: "secret-token-value" };
   afterEach(() => { vi.useRealTimers(); });
 
   it("defaults to 60 seconds", () => { expect(DEFAULT_TIMEOUT_MS).toBe(60_000); });
@@ -305,14 +317,17 @@ describe("hosted timeout", () => {
     const explicit = requestScenarios(request, { timeoutMs: 5_000 }, { env, fetch: slow(undefined) });
     await vi.advanceTimersByTimeAsync(5_000);
     expect((await explicit).note).toContain("within 5 seconds");
-    const fromEnv = requestScenarios(request, {}, { env: { ...env, ZERO_BRAIN_TIMEOUT_SECONDS: "7" }, fetch: slow(undefined) });
+    const fromEnv = requestScenarios(request, {}, { env: { ...env, ZERO_CLOUD_TIMEOUT_SECONDS: "7" }, fetch: slow(undefined) });
     await vi.advanceTimersByTimeAsync(7_000);
     expect((await fromEnv).fallbackReason).toBe("timeout");
+    const fromOldName = requestScenarios(request, {}, { env: { ...env, ZERO_BRAIN_TIMEOUT_SECONDS: "3" }, fetch: slow(undefined) });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect((await fromOldName).note).toContain("within 3 seconds");
   });
   it("names the reason for http errors, a missing token, and offline mode, only when a URL is set", async () => {
     const status = (code: number): BrainDeps["fetch"] => async () => new Response("no", { status: code });
     expect((await requestScenarios(request, {}, { env, fetch: status(500) })).fallbackReason).toBe("http-500");
-    const noToken = await requestScenarios(request, {}, { env: { ZERO_BRAIN_URL: env.ZERO_BRAIN_URL }, fetch: status(401) });
+    const noToken = await requestScenarios(request, {}, { env: { ZERO_CLOUD_URL: env.ZERO_CLOUD_URL }, fetch: status(401) });
     expect(noToken.fallbackReason).toBe("no-token");
     expect((await requestScenarios(request, { offline: true }, { env, fetch: status(200) })).fallbackReason).toBe("offline");
     expect((await requestScenarios(request, { offline: true }, { env: {}, fetch: status(200) })).fallbackReason).toBeUndefined();

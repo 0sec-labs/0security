@@ -62,3 +62,4 @@ packages/foxguard/benchmarks/.version-worktrees-*/
 packages/foxguard/benchmarks/precision/clones/
 packages/foxguard/.registry-snapshot/
 packages/foxguard/rules/kernel/dirty-frag-class/queries/.scratch.*/
+dist-api/

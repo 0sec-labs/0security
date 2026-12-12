@@ -37,11 +37,11 @@ export const FEATURE_REGISTRY = [
   { name: "ticket-sync", label: "ticket sync", gates: "Syncing findings to the customer ticket tracker.", honouredBy: ["hub"], limits: ["ticketSyncsPerMonth"] },
   { name: "evidence-countersign", label: "evidence countersigning", gates: "Hosted countersignature on evidence bundles.", honouredBy: ["hub"], limits: [] },
   { name: "bitbucket-native", label: "the native Bitbucket integration", gates: "Native Bitbucket integration: the pull request review trigger (poll, webhook and the Bitbucket Sentinel trigger) and fix pull requests opened on Bitbucket.", honouredBy: ["cli"], limits: [] },
-  { name: "brain", label: "hosted attack generation", gates: "Calls to the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
+  { name: "brain", label: "0security Cloud hosted generation", gates: "Calls to 0security Cloud, the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
   { name: "audit-export", label: "audit log export", gates: "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.", honouredBy: ["cli"], limits: [] },
   { name: "siem-push", label: "the SIEM push", gates: "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.", honouredBy: ["cli"], limits: [] },
   { name: "audit-anchor", label: "audit timestamp anchoring", gates: "Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority you configure (`0security config audit-anchor`). Verifying a receipt stays free and offline.", honouredBy: ["cli"], limits: [] },
-  { name: "framework-packs", label: "signed framework packs", gates: "Loading signed regulatory framework packs (FINMA, DORA, Swiss FADP) for red-team coverage and compliance reports.", honouredBy: ["cli"], limits: [] },
+  { name: "framework-packs", label: "signed framework packs", gates: "Loading signed custom framework packs (an organisation's own control lists) for red-team coverage and compliance reports.", honouredBy: ["cli"], limits: [] },
 ] as const;
 
 export type EnterpriseFeature = (typeof FEATURE_REGISTRY)[number]["name"];

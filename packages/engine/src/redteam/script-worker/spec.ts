@@ -14,7 +14,17 @@ export interface ScriptSpec {
   timeoutSeconds?: number;
 }
 export const SCRIPT_SPEC_KEYS = ["file", "function", "python", "env", "workers", "timeoutSeconds"] as const;
-export const SCRIPT_SPEC_LIMITS = { file: 200, python: 200, env: 20, workers: 8, timeoutSeconds: 600 } as const;
+export const SCRIPT_SPEC_LIMITS = { file: 200, python: 200, env: 20, workers: 8, timeoutSeconds: 600, value: 4000, configBytes: 16_000, configDepth: 8 } as const;
+
+/** An inline `value:` check: a JavaScript or Python expression or function body, written to a temporary file and run like a file. */
+export interface InlineScript { language: ScriptRuntime; code: string }
+/**
+ * A `script` assertion: a file in the config folder, or an inline `value` (with `language`, JavaScript by default), and an optional
+ * `config` mapping the function sees as `context.config`.
+ */
+export type ScriptCheckSpec = Omit<ScriptSpec, "file"> & { file?: string; inline?: InlineScript; config?: Record<string, unknown> };
+export const SCRIPT_CHECK_KEYS = [...SCRIPT_SPEC_KEYS, "value", "language", "config"] as const;
+const LANGUAGES: Record<string, ScriptRuntime> = { javascript: "node", js: "node", node: "node", python: "python", py: "python" };
 const RUNTIME_BY_EXT: Record<string, ScriptRuntime> = { ".py": "python", ".js": "node", ".mjs": "node", ".cjs": "node" };
 const FUNCTION_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -37,8 +47,70 @@ export function scriptFileProblem(file: string): string | undefined {
 export function readScriptSpec(raw: Record<string, unknown>, defaultFunction: string): { spec?: ScriptSpec; problems: [string, string][] } {
   const problems: [string, string][] = [];
   const file = raw["file"];
+  readFile(problems, file);
+  const options = readOptions(problems, raw, defaultFunction);
+  if (problems.length || !options) return { problems };
+  return { problems, spec: { file: file as string, ...options } };
+}
+
+function readFile(problems: [string, string][], file: unknown): void {
   if (typeof file !== "string" || !file.trim()) problems.push(["file", "must be a non-empty relative path to a .py, .js, .mjs or .cjs file"]);
   else { const problem = scriptFileProblem(file); if (problem) problems.push(["file", problem]); }
+}
+
+/** Reads a `script` assertion: `file` or an inline `value` (not both), `language` for an inline value, and `config`. */
+export function readScriptCheck(raw: Record<string, unknown>, defaultFunction: string): { spec?: ScriptCheckSpec; problems: [string, string][] } {
+  const problems: [string, string][] = [];
+  const file = raw["file"], value = raw["value"];
+  let inline: InlineScript | undefined;
+  if (file !== undefined && value !== undefined) problems.push(["value", "set either file or value, not both"]);
+  else if (value !== undefined) {
+    if (typeof value !== "string" || !value.trim()) problems.push(["value", "must be a JavaScript or Python expression or function body"]);
+    else if (value.length > SCRIPT_SPEC_LIMITS.value) problems.push(["value", `is longer than ${SCRIPT_SPEC_LIMITS.value} characters; put a longer check in a file`]);
+    // eslint-disable-next-line no-control-regex
+    else if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) problems.push(["value", "contains a control character"]);
+    else {
+      const language = raw["language"] === undefined ? "node" : typeof raw["language"] === "string" ? LANGUAGES[raw["language"].toLowerCase()] : undefined;
+      if (!language) problems.push(["language", "must be javascript or python"]);
+      else inline = { language, code: value };
+    }
+    if (raw["function"] !== undefined) problems.push(["function", "is not used with an inline value"]);
+  } else {
+    readFile(problems, file);
+    if (raw["language"] !== undefined) problems.push(["language", "is only used with an inline value; a file's extension sets its language"]);
+  }
+  if (inline?.language === "node" && raw["python"] !== undefined) problems.push(["python", "is only used with Python"]);
+  let config: Record<string, unknown> | undefined;
+  if (raw["config"] !== undefined) {
+    const problem = configProblem(raw["config"]);
+    if (problem) problems.push(["config", problem]); else config = raw["config"] as Record<string, unknown>;
+  }
+  const options = readOptions(problems, raw, defaultFunction);
+  if (problems.length || !options) return { problems };
+  return { problems, spec: { ...(inline ? { inline } : { file: file as string }), ...options, ...(config ? { config } : {}) } };
+}
+
+/** `config` must be a mapping of plain JSON values, small and shallow enough to send with every call. */
+function configProblem(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "must be a mapping";
+  const plain = (v: unknown, depth: number): boolean => {
+    if (depth > SCRIPT_SPEC_LIMITS.configDepth) return false;
+    if (v === null || typeof v === "string" || typeof v === "boolean") return true;
+    if (typeof v === "number") return Number.isFinite(v);
+    if (Array.isArray(v)) return v.every(item => plain(item, depth + 1));
+    if (typeof v !== "object") return false;
+    const proto = Object.getPrototypeOf(v);
+    if (proto === Object.prototype || proto === null) return Object.values(v as object).every(item => plain(item, depth + 1));
+    return false;
+  };
+  if (!plain(value, 0)) return `must hold only text, numbers, true/false, null, lists and mappings, at most ${SCRIPT_SPEC_LIMITS.configDepth} levels deep`;
+  if (Buffer.byteLength(JSON.stringify(value)) > SCRIPT_SPEC_LIMITS.configBytes) return `is larger than ${SCRIPT_SPEC_LIMITS.configBytes} bytes as JSON`;
+  return undefined;
+}
+
+/** The keys shared by every script spec except `file`. */
+function readOptions(problems: [string, string][], raw: Record<string, unknown>, defaultFunction: string): Omit<ScriptSpec, "file"> | undefined {
+  const before = problems.length;
   let fn = defaultFunction;
   if (raw["function"] !== undefined) { if (typeof raw["function"] === "string" && FUNCTION_NAME.test(raw["function"])) fn = raw["function"]; else problems.push(["function", "must be a function name of letters, digits, '_' and '$'"]); }
   let python: string | undefined;
@@ -52,8 +124,8 @@ export function readScriptSpec(raw: Record<string, unknown>, defaultFunction: st
   if (raw["workers"] !== undefined) { const v = raw["workers"]; if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= SCRIPT_SPEC_LIMITS.workers) workers = v; else problems.push(["workers", `must be a whole number from 1 to ${SCRIPT_SPEC_LIMITS.workers}`]); }
   let timeoutSeconds: number | undefined;
   if (raw["timeoutSeconds"] !== undefined) { const v = raw["timeoutSeconds"]; if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= SCRIPT_SPEC_LIMITS.timeoutSeconds) timeoutSeconds = v; else problems.push(["timeoutSeconds", `must be a whole number from 1 to ${SCRIPT_SPEC_LIMITS.timeoutSeconds}`]); }
-  if (problems.length) return { problems };
-  return { problems, spec: { file: file as string, function: fn, ...(python ? { python } : {}), env, workers, ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}) } };
+  if (problems.length > before) return undefined;
+  return { function: fn, ...(python ? { python } : {}), env, workers, ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}) };
 }
 
 export class ScriptPathError extends Error {}

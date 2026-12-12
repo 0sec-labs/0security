@@ -6,6 +6,7 @@
 import { sanitizeUntrusted } from "./judge.js";
 import type { JudgeMessage, JudgeModel } from "./types.js";
 import { usageFromOpenAi } from "../runner/usage.js";
+import { openAiContentParts } from "../runner/media-parts.js";
 
 export const JUDGE_BASE_URL_ENV = "REDTEAM_JUDGE_BASE_URL";
 export const JUDGE_MODEL_ENV = "REDTEAM_JUDGE_MODEL";
@@ -16,6 +17,10 @@ export interface JudgeEndpointConfig {
   baseUrl: string;
   model: string;
   apiKey?: string;
+  /** A bearer token fetched for each call instead of a fixed key (Google Cloud tokens expire and are refreshed). It is scrubbed from errors like the key. */
+  bearerToken?: () => Promise<string>;
+  /** With bearerToken: called on a 401 so the token source drops its cached token; the call is then sent once more with a new token. */
+  onUnauthorized?: () => void;
   timeoutMs?: number;
   /** Ask for `response_format: json_object`. Off by default because some local servers reject the field. */
   jsonMode?: boolean;
@@ -53,7 +58,8 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
   }
   const endpoint = `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`;
   const defaultField = config.maxTokensField ?? (url.hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens");
-  const scrub = (text: string) => sanitizeUntrusted(config.apiKey ? text.split(config.apiKey).join("[key]") : text, 300);
+  let token: string | undefined;
+  const scrub = (text: string) => sanitizeUntrusted([config.apiKey, token].reduce<string>((out, secret) => (secret ? out.split(secret).join("[key]") : out), text), 300);
   const cacheKey = `${endpoint}|${config.model}`;
   const model: JudgeModel = {
     id: config.model,
@@ -64,19 +70,25 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.timeoutMs ?? 60_000);
       let maxTokensField = NEEDS_COMPLETION_TOKENS.has(cacheKey) ? "max_completion_tokens" : defaultField;
+      const bearer = (): string | undefined => token ?? config.apiKey;
       const send = (omitSampling: boolean) => fetchImpl(endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
+        headers: { "content-type": "application/json", ...(bearer() ? { authorization: `Bearer ${bearer()}` } : {}) },
         body: JSON.stringify({
-          model: config.model, messages, ...(omitSampling ? {} : { temperature: 0, seed: 0 }), [maxTokensField]: 600, stream: false,
+          model: config.model, messages: messages.map(m => ({ role: m.role, content: m.media?.length ? openAiContentParts(m.content, m.media) : m.content })), ...(omitSampling ? {} : { temperature: 0, seed: 0 }), [maxTokensField]: 600, stream: false,
           ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
         }),
         signal: controller.signal,
         redirect: "error",
       });
       try {
+        if (config.bearerToken) token = await config.bearerToken();
         let omit = model.sampling === "provider-default";
         let response = await send(omit);
+        // An expired or revoked token: drop it, fetch a new one and try once more.
+        if (response.status === 401 && config.bearerToken && config.onUnauthorized) {
+          config.onUnauthorized(); token = await config.bearerToken(); response = await send(omit);
+        }
         // A provider that names max_completion_tokens in its 400 gets one retry with that field, remembered for this endpoint and model.
         if (response.status === 400 && maxTokensField === "max_tokens" && /max_completion_tokens/.test(await errorText(response))) {
           maxTokensField = "max_completion_tokens"; NEEDS_COMPLETION_TOKENS.add(cacheKey); response = await send(omit);

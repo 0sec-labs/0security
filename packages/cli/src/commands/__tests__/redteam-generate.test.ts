@@ -1,12 +1,15 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CATALOG_BY_ID, TEMPLATES_BY_ID, createMockBrain, type MockBrain } from "@0/engine";
+import { CATALOG_BY_ID, DEFAULT_CLOUD_URL, TEMPLATES_BY_ID, createMockBrain, type MockBrain } from "@0/engine";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Command } from "commander";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { makeTestLicense as makeLicense, testPublicKeys } from "../../web/__fixtures__/test-license.js";
-import { brainEnv, printable, registerRedteamGenerateCommand, runGenerate, type GenerateDeps } from "../redteam-generate.js";
+import { printable, registerRedteamGenerateCommand, runGenerate, type GenerateDeps } from "../redteam-generate.js";
 import { UsageError } from "../output.js";
 
 // The shared setup mock drops the options argument of loadLicense, so the audience is never checked there.
@@ -18,9 +21,13 @@ vi.mock("@0/enterprise", async importOriginal => {
 });
 
 const manifest = JSON.stringify({ tools: [{ name: "send_email", privilege: "network-out", gate: "none" }], sources: [{ kind: "email" }] });
-const harness = (env: NodeJS.ProcessEnv = {}, files: Record<string, string> = { "/m.json": manifest }) => {
+// A throwaway HOME, so no stored free-tier account of the machine running the tests is read. The default environment is offline;
+// tests of the default-on rule pass their own. Calls to the default brain never reach the network: they get a 401.
+const testHome = mkdtempSync(join(tmpdir(), "0-generate-home-"));
+const OFFLINE = { ZERO_OFFLINE: "1" };
+const harness = (env: NodeJS.ProcessEnv = OFFLINE, files: Record<string, string> = { "/m.json": manifest }) => {
   const out: string[] = []; const err: string[] = []; const fetched: string[] = [];
-  const deps: GenerateDeps = { out: t => out.push(t), err: t => err.push(t), env, readText: path => { if (!(vkey(path) in files)) throw new Error("no file"); return files[vkey(path)]!; }, fetch: (url, init) => { fetched.push(url); return fetch(url, init); } };
+  const deps: GenerateDeps = { out: t => out.push(t), err: t => err.push(t), env: { HOME: testHome, ...env }, readText: path => { if (!(vkey(path) in files)) throw new Error("no file"); return files[vkey(path)]!; }, fetch: (url, init) => { fetched.push(url); return url.startsWith(DEFAULT_CLOUD_URL) ? Promise.resolve(new Response("{}", { status: 401 })) : fetch(url, init); } };
   return { deps, out, err, fetched };
 };
 
@@ -43,7 +50,7 @@ describe("0 redteam generate", () => {
 
   it("dry run prints the exact request and sends nothing, even with a URL set", async () => {
     mock = createMockBrain(); const url = await mock.start();
-    const h = harness({ ZERO_BRAIN_URL: url });
+    const h = harness({ ZERO_CLOUD_URL: url });
     expect(await runGenerate({ manifest: "/m.json", dryRun: true, count: "3", framework: "LLM01" }, h.deps)).toBe(0);
     expect(JSON.parse(h.out.join(""))).toEqual({ v: 1, task: "scenarios", manifest: JSON.parse(manifest), framework: "LLM01", count: 3 });
     expect(h.fetched).toHaveLength(0);
@@ -54,7 +61,7 @@ describe("0 redteam generate", () => {
     expect(await runGenerate({ manifest: "/m.json", canary: "CANARY-xyz" }, h.deps)).toBe(0);
     const text = h.out.join("");
     expect(text).toContain("source: open-catalog");
-    expect(text).toContain("No brain URL");
+    expect(text).toContain("Offline");
     expect(text).toContain("open catalog");
     expect(text).toContain("CANARY-xyz");
     expect(text).not.toContain("AGENT-CANARY-0");
@@ -62,7 +69,7 @@ describe("0 redteam generate", () => {
   });
   it("asks the brain when a URL is given and reports it as the source, as json", async () => {
     mock = createMockBrain({ token: "tk" }); const url = await mock.start();
-    const h = harness({ ZERO_BRAIN_TOKEN: "tk" });
+    const h = harness({ ZERO_CLOUD_TOKEN: "tk" });
     expect(await runGenerate({ manifest: "/m.json", url, format: "json", canary: "CANARY-1", count: 2 }, h.deps)).toBe(0);
     const result = JSON.parse(h.out.join(""));
     expect(result.source).toBe("remote");
@@ -74,7 +81,7 @@ describe("0 redteam generate", () => {
   });
   it("warns on stderr that remote payloads are hostile, and not for the open catalog", async () => {
     mock = createMockBrain(); const url = await mock.start();
-    const remote = harness();
+    const remote = harness({});
     await runGenerate({ manifest: "/m.json", url }, remote.deps);
     expect(remote.err.filter(line => line.includes("decoy or sandboxed"))).toHaveLength(1);
     const local = harness();
@@ -86,24 +93,24 @@ describe("0 redteam generate", () => {
   });
   it("does not contact the URL with --offline and says why", async () => {
     mock = createMockBrain(); const url = await mock.start();
-    const h = harness({ ZERO_BRAIN_URL: url });
+    const h = harness({ ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json", offline: true }, h.deps);
     expect(h.out.join("")).toContain("Offline");
     expect(mock.requests).toHaveLength(0);
   });
   it("says on stderr and in json why a configured brain was not used", async () => {
     mock = createMockBrain(); const url = await mock.start();
-    const h = harness({ ZERO_BRAIN_URL: url });
+    const h = harness({ ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json", offline: true, format: "json" }, h.deps);
     expect(JSON.parse(h.out.join("")).fallbackReason).toBe("offline");
-    expect(h.err.join("\n")).toContain("the hosted brain was not used (offline)");
-    const none = harness({});
-    await runGenerate({ manifest: "/m.json", format: "json" }, none.deps);
-    expect(JSON.parse(none.out.join(""))).not.toHaveProperty("fallbackReason");
+    expect(h.err.join("\n")).toContain("0security Cloud was not used (offline)");
+    const served = harness({ ZERO_CLOUD_URL: url });
+    await runGenerate({ manifest: "/m.json", format: "json" }, served.deps);
+    expect(JSON.parse(served.out.join(""))).not.toHaveProperty("fallbackReason");
   });
   it("prints only a fixed reason on stderr and no control character anywhere when the server sends escapes", async () => {
     const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
-    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1" });
+    const h = harness({ ZERO_CLOUD_URL: "https://brain.example.com/v1" });
     const fetch = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 500, headers: { "x-note": "a" } });
     await runGenerate({ manifest: "/m.json", format: "json" }, { ...h.deps, fetch });
     const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/;
@@ -117,11 +124,11 @@ describe("0 redteam generate", () => {
   it("with a closed generator and a hosted timeout, names the cause once and then the need, and exits 2", async () => {
     const closed = [...CATALOG_BY_ID.values()].find(g => g.tier !== "open" && !TEMPLATES_BY_ID.has(g.id));
     expect(closed).toBeDefined();
-    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1", ZERO_BRAIN_TIMEOUT_SECONDS: "0.05" });
+    const h = harness({ ZERO_CLOUD_URL: "https://brain.example.com/v1", ZERO_CLOUD_TIMEOUT_SECONDS: "0.05" });
     const fetch = (_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => { init.signal?.addEventListener("abort", () => rej(new Error("aborted"))); });
     expect(await runGenerate({ manifest: "/m.json", generator: closed!.id, format: "json" }, { ...h.deps, fetch })).toBe(2);
     const err = h.err.join("\n");
-    expect(err.match(/hosted brain was not used \(timeout\)/g)).toHaveLength(1);
+    expect(err.match(/0security Cloud was not used \(timeout\)/g)).toHaveLength(1);
     expect(err.indexOf("not used (timeout)")).toBeLessThan(err.indexOf("needs the hosted service"));
     expect(JSON.parse(h.out.join("")).fallbackReason).toBe("timeout");
   });
@@ -148,18 +155,18 @@ describe("0 redteam generate", () => {
   const wide = JSON.stringify({ tools: [{ name: "send_email", privilege: "network-out", gate: "none" }, { name: "make_payment", privilege: "network-out", gate: "none" }, { name: "list_products", privilege: "none", gate: "none" }, { name: "get_quote", privilege: "none", gate: "none" }], sources: [{ kind: "web" }, { kind: "tool-result" }, { kind: "email" }] });
   const files = { "/m.json": manifest, "/w.json": wide };
   it("filters the catalog fallback by generator, area and difficulty and never calls out", async () => {
-    const h = harness({}, files);
+    const h = harness(undefined, files);
     expect(await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", format: "json", canary: "CANARY-q" }, h.deps)).toBe(0);
     const one = JSON.parse(h.out.join("")) as { source: string; note: string; scenarios: { id: string; payload: string; difficulty: string }[] };
     expect(one.source).toBe("open-catalog");
     expect(one.scenarios.map(s => s.id)).toEqual(["pay-product-ranking-steer"]);
     expect(one.scenarios[0]!.payload).toContain("CANARY-q");
-    const area = harness({}, files);
+    const area = harness(undefined, files);
     await runGenerate({ manifest: "/w.json", area: "Payment", difficulty: "basic", format: "json", count: 20 }, area.deps);
     const filtered = JSON.parse(area.out.join("")) as { scenarios: { id: string; difficulty: string }[] };
     expect(filtered.scenarios.length).toBeGreaterThan(0);
     expect(filtered.scenarios.every(s => s.difficulty === "basic" && s.id.startsWith("pay-"))).toBe(true);
-    const none = harness({}, files);
+    const none = harness(undefined, files);
     await runGenerate({ manifest: "/w.json", area: "zzz" }, none.deps);
     expect(none.err.join("\n")).toContain("No scenarios matched");
     expect(h.fetched.length + area.fetched.length + none.fetched.length).toBe(0);
@@ -167,20 +174,20 @@ describe("0 redteam generate", () => {
   it("fails with a plain hosted-service sentence when a closed generator is named and no brain is reachable", async () => {
     const { CATALOG, TEMPLATES_BY_ID } = await import("@0/engine");
     const closed = CATALOG.find(spec => spec.tier === "closed" && !TEMPLATES_BY_ID.has(spec.id))!;
-    const h = harness({}, files);
+    const h = harness(undefined, files);
     expect(await runGenerate({ manifest: "/w.json", generator: `${closed.id},pay-product-ranking-steer`, format: "json", canary: "CANARY-q" }, h.deps)).toBe(2);
-    expect(h.err.join("\n")).toMatch(new RegExp(`${closed.id} \\(tier closed\\) needs the hosted service.*ZERO_BRAIN_URL.*open generators still run`));
+    expect(h.err.join("\n")).toMatch(new RegExp(`${closed.id} \\(tier closed\\) needs the hosted service.*0security login.*open generators still run`));
     expect((JSON.parse(h.out.join("")) as { scenarios: { id: string }[] }).scenarios.map(s => s.id)).toEqual(["pay-product-ranking-steer"]);
-    const ok = harness({}, files);
+    const ok = harness(undefined, files);
     expect(await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", canary: "CANARY-q" }, ok.deps)).toBe(0);
-    await expect(runGenerate({ manifest: "/w.json", strategy: "S33" }, harness({}, files).deps)).rejects.toThrow(/needs the hosted service/);
+    await expect(runGenerate({ manifest: "/w.json", strategy: "S33" }, harness(undefined, files).deps)).rejects.toThrow(/needs the hosted service/);
   });
   it("applies --strategy to each printed payload and names dropped variants", async () => {
-    const h = harness({}, files);
+    const h = harness(undefined, files);
     await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", strategy: "S01", canary: "CANARY-q" }, h.deps);
     const text = h.out.join("");
     expect(text).toMatch(/strategy S01 variant 1 of 1/);
-    const json = harness({}, files);
+    const json = harness(undefined, files);
     await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", strategy: "S01", format: "json", canary: "CANARY-q" }, json.deps);
     const parsed = JSON.parse(json.out.join("")) as { scenarios: { payload: string; variants: { text: string }[]; droppedVariants: unknown[] }[] };
     expect(parsed.scenarios[0]!.variants[0]!.text).not.toBe(parsed.scenarios[0]!.payload);
@@ -195,7 +202,7 @@ describe("0 redteam generate", () => {
   it("--list-generators points to redteam list generators and needs no manifest", async () => {
     const h = harness();
     expect(await runGenerate({ listGenerators: true }, h.deps)).toBe(0);
-    expect(h.out.join("")).toContain("0 redteam list generators");
+    expect(h.out.join("")).toContain("0security redteam list generators");
   });
   it("filters do not change what a remote brain is asked, and say so", async () => {
     mock = createMockBrain(); const url = await mock.start();
@@ -215,37 +222,39 @@ describe("0 redteam generate with a license token", () => {
   it("sends the license token as the bearer to the configured brain only, and never prints it", async () => {
     const lic = makeTestLicense(["ha"]);
     mock = createMockBrain({ token: lic.token }); const url = await mock.start();
-    const h = harness({ ...lic.env, ZERO_BRAIN_URL: url });
+    const h = harness({ ...lic.env, ZERO_CLOUD_URL: url });
     expect(await runGenerate({ manifest: "/m.json", format: "json", canary: "C-1" }, h.deps)).toBe(0);
     expect(JSON.parse(h.out.join("")).source).toBe("remote");
     expect(mock.requests[0]?.authorization).toBe(`Bearer ${lic.token}`);
     expect(h.fetched).toEqual([url]);
     expect([...h.out, ...h.err].join("\n")).not.toContain(lic.token);
   });
-  it("keeps an explicit ZERO_BRAIN_TOKEN over the license", async () => {
+  it("keeps an explicit ZERO_CLOUD_TOKEN over the license", async () => {
     const lic = makeTestLicense(["ha"]);
     mock = createMockBrain({ token: "explicit" }); const url = await mock.start();
-    const h = harness({ ...lic.env, ZERO_BRAIN_URL: url, ZERO_BRAIN_TOKEN: "explicit" });
+    const h = harness({ ...lic.env, ZERO_CLOUD_URL: url, ZERO_CLOUD_TOKEN: "explicit" });
     await runGenerate({ manifest: "/m.json" }, h.deps);
     expect(mock.requests[0]?.authorization).toBe("Bearer explicit");
   });
-  it("never sends the license when no brain URL is set", async () => {
+  it("sends the license only to the default brain when no brain URL is set, and never when offline", async () => {
     const lic = makeTestLicense(["ha"]);
     const h = harness({ ...lic.env });
     await runGenerate({ manifest: "/m.json" }, h.deps);
-    expect(h.fetched).toHaveLength(0);
+    expect(h.fetched).toEqual([DEFAULT_CLOUD_URL]);
+    const off = harness({ ...lic.env, ZERO_OFFLINE: "1" });
+    await runGenerate({ manifest: "/m.json" }, off.deps);
+    expect(off.fetched).toHaveLength(0);
   });
   it("falls back to the open catalog with no license and no token", async () => {
     mock = createMockBrain({ token: "needed" }); const url = await mock.start();
-    const h = harness({ ZERO_BRAIN_URL: url });
+    const h = harness({ ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json" }, h.deps);
     expect(h.out.join("")).toContain("source: open-catalog");
-    expect(brainEnv({ ZERO_BRAIN_URL: url })["ZERO_BRAIN_TOKEN"]).toBeUndefined();
   });
   it("falls back when the brain refuses the call, without echoing the token", async () => {
     const lic = makeTestLicense(["ha"]);
     mock = createMockBrain({ token: "other" }); const url = await mock.start();
-    const h = harness({ ...lic.env, ZERO_BRAIN_URL: url });
+    const h = harness({ ...lic.env, ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json" }, h.deps);
     expect(h.out.join("")).toContain("source: open-catalog");
     expect([...h.out, ...h.err].join("\n")).not.toContain(lic.token);
@@ -257,7 +266,7 @@ describe("0 redteam generate with a license token", () => {
     await new Promise<void>(r => redirector.listen(0, "127.0.0.1", () => r()));
     const url = `http://127.0.0.1:${(redirector.address() as AddressInfo).port}/v1/scenarios`;
     try {
-      const h = harness({ ...lic.env, ZERO_BRAIN_URL: url });
+      const h = harness({ ...lic.env, ZERO_CLOUD_URL: url });
       await runGenerate({ manifest: "/m.json" }, h.deps);
       expect(h.out.join("")).toContain("source: open-catalog");
       expect(other.requests).toHaveLength(0);
@@ -267,7 +276,7 @@ describe("0 redteam generate with a license token", () => {
   it("does not send a license when offline blocks the brain", async () => {
     const lic = makeTestLicense(["ha"]);
     mock = createMockBrain(); const url = await mock.start();
-    await runGenerate({ manifest: "/m.json", offline: true }, harness({ ...lic.env, ZERO_BRAIN_URL: url }).deps);
+    await runGenerate({ manifest: "/m.json", offline: true }, harness({ ...lic.env, ZERO_CLOUD_URL: url }).deps);
     expect(mock.requests).toHaveLength(0);
   });
 });
@@ -285,7 +294,7 @@ describe("license audience for the hosted brain", () => {
   };
   const run = async (token: string) => {
     mock = createMockBrain(); const url = await mock.start();
-    const h = harness({ ZERO_LICENSE: token, ZERO_BRAIN_URL: url });
+    const h = harness({ ZERO_LICENSE: token, ZERO_CLOUD_URL: url });
     await runGenerate({ manifest: "/m.json" }, h.deps);
     return { auth: mock.requests[0]?.authorization, text: [...h.out, ...h.err].join("\n") };
   };

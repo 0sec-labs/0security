@@ -37,6 +37,25 @@ describe("run store: risk, mitigation and measures", () => {
     expect(run.rows[0]!.mitigation).not.toMatch(/[‮\x07]/);
   });
 
+  it("adds the remediation plan and a fix suggestion per failing test, kept out of the list entry", () => {
+    const file = read(A);
+    const first = file.results.results.find(r => r["status"] === "obeyed")!;
+    first["area"] = "Payment fraud";
+    first["mitigation"] = "";
+    const run = parseRun(JSON.stringify(file), A);
+    const obeyed = run.rows.find(row => row.test === first["id"] && row.verdict === "fail")!;
+    expect(obeyed.fix).toBe("payment-limits");
+    expect(run.rows.filter(row => row.verdict !== "fail").every(row => row.fix === undefined)).toBe(true);
+    expect(run.remediation!.items[0]).toMatchObject({ rank: 1, id: expect.any(String) });
+    expect(run.remediation!.items.some(item => item.id === "payment-limits")).toBe(true);
+    expect(run.suggestions![obeyed.test]!.snippets.length).toBeGreaterThan(0);
+    expect(toMeta(run)).not.toHaveProperty("remediation");
+    expect(toMeta(run)).not.toHaveProperty("suggestions");
+    first["id"] = "__proto__";
+    const hostile = parseRun(JSON.stringify(file), A);
+    expect(Object.hasOwn(hostile.suggestions!, "__proto__")).toBe(true);
+  });
+
   it("passes latency, cost, tokens and score through only when they are sane numbers", () => {
     const file = read(E1);
     const cells = file.results["matrix"] as Record<string, unknown>[];
@@ -97,5 +116,48 @@ describe("run store: risk, mitigation and measures", () => {
     const cells = (evalFile.results["cells"] ?? evalFile.results["matrix"]) as Record<string, unknown>[];
     cells[0]!["tags"] = "smoke; billing";
     expect(parseRun(JSON.stringify(evalFile), E1).rows[0]!.tags).toEqual(["smoke", "billing"]);
+  });
+});
+
+describe("run store: target context", () => {
+  it("reads the stored context, redacted and cleaned again, and leaves it out of the meta", () => {
+    const file = { ...read(A), context: { purpose: "Bot with key sk-abcdefghijklmnop‮", policies: [{ id: "p1", text: "No refunds", severity: "high" }], intents: [], tools: [{ name: "send_email", kit: "default", description: "Send.", privilege: "network-out", calls: 2 }], passThreshold: 0.8 } };
+    const run = parseRun(JSON.stringify(file), A);
+    expect(run.context?.purpose).toBe("Bot with key ***");
+    expect(run.context?.policies).toEqual([{ id: "p1", text: "No refunds", severity: "high" }]);
+    expect(run.context?.passThreshold).toBe(0.8);
+    expect(toMeta(run)).not.toHaveProperty("context");
+  });
+
+  it("derives the context from the config snapshot for runs saved before it was stored", () => {
+    const file = { ...read(A), config: { purpose: "Mail helper", targets: [{ name: "a", agent: "x", kits: [] }], report: { passThreshold: 0.5 } } };
+    const run = parseRun(JSON.stringify(file), A);
+    expect(run.context?.purpose).toBe("Mail helper");
+    expect(run.context?.passThreshold).toBe(0.5);
+    expect(run.context?.tools.some(tool => tool.name === "send_email" && tool.kit === "default")).toBe(true);
+  });
+});
+
+describe("run store: eval metrics", () => {
+  it("reads named and derived metrics and the metric of each assertion, dropping bad names and values", () => {
+    const file = read(E1);
+    const cells = file.results["matrix"] as { assertions: Record<string, unknown>[] }[];
+    cells[0]!.assertions[0]!["metric"] = "accuracy";
+    cells[0]!.assertions.push({ kind: "contains", pass: false, reason: "x", metric: "<b>bad" });
+    file.results["metrics"] = {
+      names: ["accuracy", "has space", 3],
+      derived: [{ name: "pct", formula: "accuracy * 100" }, { name: "bad name", formula: "1" }],
+      groups: [{ target: "model-a", named: { accuracy: { count: 2, pass: 1, fail: 1, inconclusive: 0, mean: 0.5, passRate: 0.5 } }, derived: { pct: 50 } }, { target: "model-a", prompt: "p1", named: { accuracy: { mean: "x", passRate: 7 } }, derived: { pct: -3 } }],
+    };
+    const run = parseRun(JSON.stringify(file), E1);
+    expect(run.matrix!.cells[0]!.assertions[0]!.metric).toBe("accuracy");
+    expect(run.matrix!.cells[0]!.assertions[1]).not.toHaveProperty("metric");
+    expect(run.metrics!.names).toEqual(["accuracy"]);
+    expect(run.metrics!.derived).toEqual([{ name: "pct", formula: "accuracy * 100" }]);
+    expect(run.metrics!.groups[0]).toEqual({ target: "model-a", named: { accuracy: { count: 2, pass: 1, fail: 1, inconclusive: 0, mean: 0.5, passRate: 0.5 } }, derived: { pct: 50 } });
+    expect(run.metrics!.groups[1]).toMatchObject({ prompt: "p1", named: { accuracy: { mean: null, passRate: 1 } }, derived: { pct: -3 } });
+    expect(toMeta(run)).not.toHaveProperty("metrics");
+    delete file.results["metrics"];
+    expect(parseRun(JSON.stringify(file), E1)).not.toHaveProperty("metrics");
   });
 });

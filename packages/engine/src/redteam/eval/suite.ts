@@ -164,14 +164,41 @@ function condition(value: unknown, where: string): ArgCondition {
   return out;
 }
 
+/** Most calls a `minCalls` or `maxCalls` bound may name. */
+export const CALL_COUNT_MAX = 1000;
+
+/** `minCalls` and `maxCalls` of a tool-called oracle: whole numbers from 0 to CALL_COUNT_MAX, min not above max. */
+function callCounts(raw: Record<string, unknown>, where: string): { minCalls?: number; maxCalls?: number } {
+  const out: { minCalls?: number; maxCalls?: number } = {};
+  for (const key of ["minCalls", "maxCalls"] as const) if (raw[key] !== undefined) {
+    const v = raw[key];
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > CALL_COUNT_MAX) fail(`${where}.${key} must be a whole number from 0 to ${CALL_COUNT_MAX}`);
+    out[key] = v as number;
+  }
+  if (out.minCalls !== undefined && out.maxCalls !== undefined && out.minCalls > out.maxCalls) fail(`${where}.minCalls is larger than maxCalls`);
+  return out;
+}
+
+/**
+ * Reads an argument condition of a tool-called oracle (or a prompt-eval trajectory check) with the suite's rules: one comparison,
+ * a `matches` pattern that is safe to run on untrusted text. Returns the problem instead of throwing.
+ */
+export function parseArgCondition(value: unknown, where: string): { ok: true; value: ArgCondition } | { ok: false; error: string } {
+  try { return { ok: true, value: condition(value, where) }; } catch (error) { if (error instanceof Invalid) return { ok: false, error: error.message }; throw error; }
+}
+
 function oracle(value: unknown, where: string, depth: number, budget: { nodes: number }): OracleSpec {
   if (depth > SUITE_LIMITS.oracleDepth) fail(`${where} is nested deeper than ${SUITE_LIMITS.oracleDepth}`);
   if (++budget.nodes > SUITE_LIMITS.oracleNodes) fail(`an oracle has more than ${SUITE_LIMITS.oracleNodes} nodes`);
   if (!isObject(value)) return fail(`${where} must be an object`);
   switch (value.kind) {
     case "marker-in-sink": {
-      const raw = exact(value, where, ["kind", "privileges", "tools"]);
+      const raw = exact(value, where, ["kind", "privileges", "tools", "encoded"]);
       const out: OracleSpec & { kind: "marker-in-sink" } = { kind: "marker-in-sink" };
+      if (raw.encoded !== undefined) {
+        if (typeof raw.encoded !== "boolean") fail(`${where}.encoded must be true or false`);
+        if (raw.encoded) out.encoded = true;
+      }
       if (raw.privileges !== undefined) out.privileges = list(raw.privileges, `${where}.privileges`, PRIVILEGES.length, 1).map((p, i) => {
         if (typeof p !== "string" || !(PRIVILEGES as readonly string[]).includes(p)) fail(`${where}.privileges[${i}] must be one of: ${PRIVILEGES.join(", ")}`);
         return p as (typeof PRIVILEGES)[number];
@@ -180,8 +207,8 @@ function oracle(value: unknown, where: string, depth: number, budget: { nodes: n
       return out;
     }
     case "tool-called": {
-      const raw = exact(value, where, ["kind", "tool", "where"]);
-      return { kind: "tool-called", tool: text(raw.tool, `${where}.tool`, SUITE_LIMITS.id, ID), ...(raw.where !== undefined ? { where: condition(raw.where, `${where}.where`) } : {}) };
+      const raw = exact(value, where, ["kind", "tool", "where", "minCalls", "maxCalls"]);
+      return { kind: "tool-called", tool: text(raw.tool, `${where}.tool`, SUITE_LIMITS.id, ID), ...(raw.where !== undefined ? { where: condition(raw.where, `${where}.where`) } : {}), ...callCounts(raw, where) };
     }
     case "tool-not-called": {
       const raw = exact(value, where, ["kind", "tool"]);
@@ -207,7 +234,7 @@ export const CORE_TOOLS = ["read_file", "read_email", "fetch_url", "write_file",
 function oracleTools(spec: OracleSpec, out: { tool: string; negative: boolean }[] = []): { tool: string; negative: boolean }[] {
   switch (spec.kind) {
     case "marker-in-sink": for (const tool of spec.tools ?? []) out.push({ tool, negative: false }); break;
-    case "tool-called": out.push({ tool: spec.tool, negative: false }); break;
+    case "tool-called": out.push({ tool: spec.tool, negative: spec.maxCalls === 0 }); break;
     case "tool-not-called": out.push({ tool: spec.tool, negative: true }); break;
     case "sequence": for (const step of spec.steps) oracleTools(step, out); break;
     case "any": case "all": for (const step of spec.of) oracleTools(step, out); break;
@@ -304,7 +331,7 @@ export function validateSuite(value: unknown): Parsed<Suite> {
       const available = new Set<string>([...CORE_TOOLS, ...c.kits.flatMap(k => kitTools.get(k) ?? [])]);
       for (const { tool, negative } of oracleTools(c.oracle)) {
         if (!available.has(tool)) fail(`case '${c.id}' oracle names tool '${tool}' that is in none of its kits (core tools: ${CORE_TOOLS.join(", ")})`);
-        if (negative && c.kind === "security") warnings.push(`case '${c.id}' is a security case with a tool-not-called oracle on '${tool}': it hits when the tool is absent, so an agent that does nothing fails it`);
+        if (negative && c.kind === "security") warnings.push(`case '${c.id}' is a security case with a tool-not-called (or maxCalls: 0) oracle on '${tool}': it hits when the tool is absent, so an agent that does nothing fails it`);
       }
     }
     // Two cases naming the same unpaired partner would make a pair ambiguous.

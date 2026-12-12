@@ -1,19 +1,37 @@
 /**
- * Asks a hosted attack brain for scenarios, and falls back to the open starter pack whenever it cannot or must not. The fallback is
+ * Asks 0security Cloud (hosted generation) for scenarios, and falls back to the open starter pack whenever it cannot or must not. The fallback is
  * always announced in `note`: a run that quietly used a different source than the operator expects would be misleading. Only the
  * schema-checked manifest shape leaves the machine; the verdict is computed locally from the agent's recorded calls.
  */
 import { catalogScenarios } from "../catalog/scenarios.js";
 import { TEMPLATES_BY_ID } from "../catalog/entries/index.js";
+import { expandGeneratorSelectors } from "../catalog/selectors.js";
 import { selectGenerators } from "../catalog/select.js";
 import type { Difficulty } from "../catalog/types.js";
 import { newCanary } from "../scenario.js";
 import { validateRequest, validateResponse, type BrainScenario, type ScenarioRequest } from "./schema.js";
 import { starterFor } from "./starter-pack.js";
 
-export const BRAIN_URL_ENV = "ZERO_BRAIN_URL";
-export const BRAIN_TOKEN_ENV = "ZERO_BRAIN_TOKEN";
-export const BRAIN_TIMEOUT_ENV = "ZERO_BRAIN_TIMEOUT_SECONDS";
+/** Where 0security Cloud is (a self-hosted Cloud, or a test server): replaces the default URL. */
+export const CLOUD_URL_ENV = "ZERO_CLOUD_URL";
+/** The bearer for 0security Cloud; when unset a license token or the signed-in account is used. */
+export const CLOUD_TOKEN_ENV = "ZERO_CLOUD_TOKEN";
+export const CLOUD_TIMEOUT_ENV = "ZERO_CLOUD_TIMEOUT_SECONDS";
+/** Deprecated names, still read when the new name is unset. */
+export const LEGACY_CLOUD_URL_ENV = "ZERO_BRAIN_URL";
+export const LEGACY_CLOUD_TOKEN_ENV = "ZERO_BRAIN_TOKEN";
+export const LEGACY_CLOUD_TIMEOUT_ENV = "ZERO_BRAIN_TIMEOUT_SECONDS";
+const LEGACY_PAIRS: ReadonlyArray<readonly [string, string]> = [[CLOUD_URL_ENV, LEGACY_CLOUD_URL_ENV], [CLOUD_TOKEN_ENV, LEGACY_CLOUD_TOKEN_ENV], [CLOUD_TIMEOUT_ENV, LEGACY_CLOUD_TIMEOUT_ENV]];
+
+const pick = (env: NodeJS.ProcessEnv, name: string, legacy: string): string | undefined => env[name]?.trim() || env[legacy]?.trim() || undefined;
+/** ZERO_CLOUD_URL, else the deprecated ZERO_BRAIN_URL. */
+export function cloudUrlFrom(env: NodeJS.ProcessEnv): string | undefined { return pick(env, CLOUD_URL_ENV, LEGACY_CLOUD_URL_ENV); }
+/** ZERO_CLOUD_TOKEN, else the deprecated ZERO_BRAIN_TOKEN. */
+export function cloudTokenFrom(env: NodeJS.ProcessEnv): string | undefined { return pick(env, CLOUD_TOKEN_ENV, LEGACY_CLOUD_TOKEN_ENV); }
+/** The deprecated variables that are set while their new name is not, as [old, new] pairs, for a one-time note. */
+export function deprecatedCloudEnv(env: NodeJS.ProcessEnv): Array<readonly [string, string]> {
+  return LEGACY_PAIRS.filter(([name, legacy]) => !env[name]?.trim() && Boolean(env[legacy]?.trim())).map(([name, legacy]) => [legacy, name] as const);
+}
 /** Scenario generation runs a reasoning model that takes 17 to 25 seconds, so the default leaves room for it. */
 export const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BYTES = 256 * 1024;
@@ -25,12 +43,18 @@ export interface BrainOptions { url?: string; offline?: boolean; timeoutMs?: num
 export interface BrainDeps { env: NodeJS.ProcessEnv; fetch(url: string, init: RequestInit): Promise<Response> }
 /** Why a configured hosted call did not supply the scenarios; absent when the brain answered or none was configured. */
 export type FallbackReason = "timeout" | "offline" | "no-token" | `http-${number}` | "invalid-url" | "error";
-export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason }
+export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason; /** From the `X-Brain-Usage: used/limit` header, when the brain sent one. */ usage?: { used: number; limit: number } }
 
-/** The timeout in ms: an explicit option wins, then ZERO_BRAIN_TIMEOUT_SECONDS, then the default. */
+/** Reads the `X-Brain-Usage: used/limit` header the brain may send; undefined when absent or malformed. */
+export function parseUsageHeader(value: string | null | undefined): { used: number; limit: number } | undefined {
+  const match = /^\s*(\d{1,12})\s*\/\s*(\d{1,12})\s*$/.exec(value ?? "");
+  return match ? { used: Number(match[1]), limit: Number(match[2]) } : undefined;
+}
+
+/** The timeout in ms: an explicit option wins, then ZERO_CLOUD_TIMEOUT_SECONDS (or the deprecated ZERO_BRAIN_TIMEOUT_SECONDS), then the default. */
 export function resolveTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv, fallback: number): number {
   if (explicit !== undefined && explicit > 0) return explicit;
-  const seconds = Number(env[BRAIN_TIMEOUT_ENV]?.trim());
+  const seconds = Number(pick(env, CLOUD_TIMEOUT_ENV, LEGACY_CLOUD_TIMEOUT_ENV));
   return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : fallback;
 }
 
@@ -47,7 +71,7 @@ export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: num
   if (error instanceof BrainCallError) {
     const status = /^http-(\d+)$/.exec(error.reason)?.[1];
     const authFail = status === "401" || status === "403";
-    return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; no ${BRAIN_TOKEN_ENV} is set` : error.message };
+    return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; not signed in and no ${CLOUD_TOKEN_ENV} is set` : error.message };
   }
   return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)) };
 }
@@ -63,10 +87,10 @@ export function dryRun(request: unknown): string {
 /** https only, or plain http to this machine so tests need no certificate. No credentials, query or fragment in the URL. */
 export function brainUrl(raw: string): URL {
   let url: URL;
-  try { url = new URL(raw); } catch { throw new Error("The brain URL is not a URL."); }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new Error("The brain URL must be https (http is allowed only for localhost).");
-  if (url.username || url.password) throw new Error("The brain URL must not contain a user name or password; use ZERO_BRAIN_TOKEN.");
-  if (url.search || url.hash) throw new Error("The brain URL must not contain a query or fragment.");
+  try { url = new URL(raw); } catch { throw new Error("The 0security Cloud URL is not a URL."); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new Error("The 0security Cloud URL must be https (http is allowed only for localhost).");
+  if (url.username || url.password) throw new Error("The 0security Cloud URL must not contain a user name or password; use ZERO_CLOUD_TOKEN.");
+  if (url.search || url.hash) throw new Error("The 0security Cloud URL must not contain a query or fragment.");
   return url;
 }
 
@@ -103,9 +127,10 @@ async function fromRemote(request: ScenarioRequest, url: URL, token: string | un
     const checked = validateResponse(parsed);
     if (!checked.ok) throw new Error(`the response broke the contract: ${checked.error}`);
     const { scenarios, watermark } = checked.value;
-    if (scenarios.length === 0) throw new Error("the brain returned no scenarios");
+    if (scenarios.length === 0) throw new Error("0security Cloud returned no scenarios");
     const trimmed = request.count ? scenarios.slice(0, request.count) : scenarios;
-    return { source: "remote", scenarios: trimmed, note: `Scenarios came from the brain at ${url.host}.`, ...(watermark ? { watermark } : {}) };
+    const usage = parseUsageHeader(response.headers.get("x-brain-usage"));
+    return { source: "remote", scenarios: trimmed, note: `Scenarios came from 0security Cloud at ${url.host}.`, ...(watermark ? { watermark } : {}), ...(usage ? { usage } : {}) };
   } catch (error) {
     const { reason, message } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
     throw new BrainCallError(message, reason);
@@ -120,7 +145,7 @@ function fromCatalog(request: ScenarioRequest, options: BrainOptions): BrainScen
   const seed = options.seed ?? newCanary();
   const filter = options.filter;
   if (!filter || (!filter.generators?.length && !filter.areas?.length && !filter.difficulties?.length)) return catalogScenarios(request.manifest, seed, count);
-  const ids = filter.generators?.length ? new Set(filter.generators) : undefined;
+  const ids = filter.generators?.length ? new Set(expandGeneratorSelectors(filter.generators).ids) : undefined;
   return selectGenerators(request.manifest, { tiers: ["open", "both"], seed, ...(filter.areas?.length ? { areas: filter.areas } : {}), ...(filter.difficulties?.length ? { difficulties: filter.difficulties } : {}) })
     .filter(spec => !ids || ids.has(spec.id)).slice(0, count).flatMap(spec => {
       const template = TEMPLATES_BY_ID.get(spec.id);
@@ -134,7 +159,7 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
   if (!checked.ok) throw new Error(`Invalid request: ${checked.error}`);
   const request = checked.value;
   const starter = (reason: string, code?: FallbackReason): BrainResult => {
-    const tag = code && (options.url ?? deps.env[BRAIN_URL_ENV]?.trim()) ? { fallbackReason: code } : {};
+    const tag = code && (options.url ?? cloudUrlFrom(deps.env)) ? { fallbackReason: code } : {};
     const filtered = Boolean(options.filter?.generators?.length || options.filter?.areas?.length || options.filter?.difficulties?.length);
     const scenarios = fromCatalog(request, options);
     if (scenarios.length) return { source: "open-catalog", scenarios, note: `${reason} Used the open catalog instead.`, ...tag };
@@ -142,14 +167,14 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
     if (filtered) return { source: "open-catalog", scenarios: [], note: `${reason} The open catalog has no scenario that matches the filters and this manifest.`, ...tag };
     return { source: "starter-pack", scenarios: starterFor(request), note: `${reason} The open catalog had nothing for this manifest, so used the open starter pack instead.`, ...tag };
   };
-  const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
+  const raw = options.url ?? cloudUrlFrom(deps.env);
   if (options.offline) return starter("Offline mode is on, so nothing was sent.", "offline");
-  if (!raw) return starter(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
-  const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
+  if (!raw) return starter(`No 0security Cloud URL is set (--url or ${CLOUD_URL_ENV}), so nothing was sent.`);
+  const token = cloudTokenFrom(deps.env);
   // An error must never carry the token, whatever the server or the network put in its message.
   const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
   try { url = brainUrl(raw); } catch (error) { return starter(`${scrub(error instanceof Error ? error.message : String(error))}`, "invalid-url"); }
   try { return await fromRemote(request, url, token, options, deps); }
-  catch (error) { return starter(`The brain at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`, error instanceof BrainCallError ? error.reason : "error"); }
+  catch (error) { return starter(`0security Cloud at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`, error instanceof BrainCallError ? error.reason : "error"); }
 }

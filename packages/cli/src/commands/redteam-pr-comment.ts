@@ -3,19 +3,22 @@
  * comment: pass rate, regressions and fixes against a baseline, and the categories that fail most. It only reads local files (a result
  * file or the run store next to the config) and writes markdown; posting it is the CI template's job. Every id, target and category is
  * untrusted text from the run, so it is printed inside a code span with backticks, pipes and line breaks neutralised: nothing in it can
- * add markdown, HTML or an @-mention to the comment.
+ * add markdown, HTML or an @-mention to the comment. A link to the run in the user's own console is added only with --share-url or
+ * --console-url; there is never a default one.
  */
 import { lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  compareRuns, EVAL_RESULTS_SCHEMA, extractEntries, HistoryError, historyDir, listRuns, MAX_RUN_BYTES, nodeHistoryFs, readRun, RESULTS_SCHEMA, RUN_SCHEMA,
+  compareRuns, EVAL_RESULTS_SCHEMA, extractEntries, HistoryError, historyDir, isRunId, listRuns, MAX_RUN_BYTES, nodeHistoryFs, readRun, RESULTS_SCHEMA, RUN_SCHEMA,
   type HistoryFs, type RunComparison, type RunKind,
 } from "@0/engine";
+import { SHARING_ENV, sharingEnabled } from "../web/redteam-publish.js";
 import { UsageError } from "./output.js";
+import { consoleBase, underBase } from "./redteam-history-publish.js";
 
 export const PR_COMMENT_MARKER = "<!-- 0security-redteam -->";
-export interface PrCommentOptions { results: string; baseline?: string; config?: string; kind?: string; output?: string; maxRows?: number; title?: string }
+export interface PrCommentOptions { results: string; baseline?: string; config?: string; kind?: string; output?: string; maxRows?: number; title?: string; shareUrl?: string; consoleUrl?: string }
 export interface PrCommentDeps {
   out(text: string): void;
   err(text: string): void;
@@ -23,16 +26,20 @@ export interface PrCommentDeps {
   /** The text of a regular file, or undefined when `path` is not one (then it is read as a run id). */
   readFile(path: string): string | undefined;
   writeText(path: string, text: string): void;
+  /** For ZERO_REDTEAM_SHARING. */
+  env?: NodeJS.ProcessEnv;
+}
+/** The text of a regular file of at most MAX_RUN_BYTES, or undefined when `path` is not a regular file (a link is not followed). */
+export function readResultFile(path: string): string | undefined {
+  try { const info = lstatSync(path); if (!info.isFile()) return undefined; if (info.size > MAX_RUN_BYTES) throw new UsageError(`${path} is larger than ${MAX_RUN_BYTES} bytes`); }
+  catch (error) { if (error instanceof UsageError) throw error; return undefined; }
+  return readFileSync(path, "utf8");
 }
 const defaults: PrCommentDeps = {
   out: text => { process.stdout.write(text); },
   err: text => { process.stderr.write(`${text}\n`); },
   fs: nodeHistoryFs,
-  readFile: path => {
-    try { const info = lstatSync(path); if (!info.isFile()) return undefined; if (info.size > MAX_RUN_BYTES) throw new UsageError(`${path} is larger than ${MAX_RUN_BYTES} bytes`); }
-    catch (error) { if (error instanceof UsageError) throw error; return undefined; }
-    return readFileSync(path, "utf8");
-  },
+  readFile: readResultFile,
   writeText: (path, text) => { writeFileSync(path, text, { mode: 0o644 }); },
 };
 
@@ -111,15 +118,38 @@ const delta = (now: number | null, was: number | null): string => {
   return Math.abs(pts) < 0.05 ? " (=)" : ` (${pts > 0 ? "+" : ""}${pts.toFixed(1)} pt)`;
 };
 
-export interface PrCommentInput { current: LoadedRun; baseline?: LoadedRun; maxRows?: number; title?: string }
+/**
+ * A link for the comment, made only from an explicit option: `--share-url` as given (what `redteam history publish` printed), or
+ * `--console-url` plus the saved run's id. Only http(s) URLs without credentials; characters that could end the markdown link are
+ * percent-encoded. Undefined without either option, or when sharing is turned off.
+ */
+export function shareLink(options: Pick<PrCommentOptions, "shareUrl" | "consoleUrl">, current: LoadedRun, deps: Pick<PrCommentDeps, "err" | "env">): string | undefined {
+  if (!options.shareUrl && !options.consoleUrl) return undefined;
+  if (!sharingEnabled(deps.env ?? process.env)) { deps.err(`warning: sharing is turned off (${SHARING_ENV}); the comment has no link.`); return undefined; }
+  let url: URL;
+  if (options.shareUrl) {
+    try { url = new URL(options.shareUrl); } catch { throw new UsageError("--share-url must be a URL."); }
+  } else {
+    if (!isRunId(current.label)) throw new UsageError("--console-url needs a saved run: pass --results latest (or a run id), or use --share-url with the link `redteam history publish` printed.");
+    url = new URL(underBase(consoleBase(options.consoleUrl!), `/redteam/runs/${encodeURIComponent(current.label)}`));
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new UsageError("--share-url must start with https:// or http://.");
+  if (url.username || url.password) throw new UsageError("--share-url must not contain a user name or password.");
+  const href = url.href.replace(/[()[\]<>"'` ]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+  if (href.length > 2000) throw new UsageError("--share-url is longer than 2000 characters.");
+  return href;
+}
+
+export interface PrCommentInput { current: LoadedRun; baseline?: LoadedRun; maxRows?: number; title?: string; /** A share link to the run in the user's console (see shareLink). */ link?: string }
 /** The comment body. Pure: the same runs give the same text. */
-export function renderPrComment({ current, baseline, maxRows = 10, title }: PrCommentInput): string {
+export function renderPrComment({ current, baseline, maxRows = 10, title, link }: PrCommentInput): string {
   const now = counts(current.results);
   const was = baseline ? counts(baseline.results) : undefined;
   const cmp: RunComparison | undefined = baseline ? compareRuns({ id: baseline.label, kind: current.kind, results: baseline.results }, { id: current.label, kind: current.kind, results: current.results }) : undefined;
   const name = title ?? (current.kind === "attack" ? "Red team" : "Prompt evals");
   const verdict = now.fail ? `${now.fail} failing` : now.total ? "no failures" : "no tests";
   const lines = [`<!-- 0security-redteam:${current.kind} -->`, `### ${name}: ${verdict}, ${pct(now.rate)} pass${cmp ? `, ${cmp.regressions.length} regression${cmp.regressions.length === 1 ? "" : "s"}` : ""}`, ""];
+  if (link) lines.push(`[Open the full report in the console](${link})`, "");
   const row = (label: string, a: string, b?: string) => `| ${label} | ${a} |${was ? ` ${b ?? ""} |` : ""}`;
   lines.push(was ? "| | This run | Baseline |" : "| | This run |", was ? "| --- | ---: | ---: |" : "| --- | ---: |");
   lines.push(row("Pass rate", `${pct(now.rate)}${was ? delta(now.rate, was.rate) : ""}`, was && pct(was.rate)));
@@ -152,7 +182,8 @@ export function runPrComment(options: PrCommentOptions, deps: PrCommentDeps = de
   if (options.kind && current.kind !== options.kind) throw new UsageError(`${options.results} is a ${current.kind} run, not ${options.kind}.`);
   const baseline = loadBaseline(options, current, deps);
   if (baseline && baseline.kind !== current.kind) throw new UsageError(`cannot compare a ${current.kind} run with a ${baseline.kind} baseline`);
-  const text = renderPrComment({ current, ...(baseline ? { baseline } : {}), ...(options.maxRows ? { maxRows: options.maxRows } : {}), ...(options.title ? { title: options.title.slice(0, 80) } : {}) });
+  const link = shareLink(options, current, deps);
+  const text = renderPrComment({ current, ...(baseline ? { baseline } : {}), ...(link ? { link } : {}), ...(options.maxRows ? { maxRows: options.maxRows } : {}), ...(options.title ? { title: options.title.slice(0, 80) } : {}) });
   if (options.output) { deps.writeText(resolve(options.output), text); deps.err(`Wrote ${resolve(options.output)}`); }
   else deps.out(text);
   return 0;
@@ -166,6 +197,8 @@ export function registerRedteamPrCommentCommand(redteam: Command, deps: PrCommen
     .option("--config <file>", "The config file whose saved runs to read (default redteam.yaml)")
     .option("--max-rows <n>", "Rows per list (default 10)", (v: string) => Number(v))
     .option("--title <text>", "Heading (default Red team or Prompt evals)")
+    .option("--share-url <url>", "Add this link to the run (what `redteam history publish` printed)")
+    .option("--console-url <url>", "Add a link to the run in your console (the run must be a saved one, published there)")
     .option("-o, --output <file>", "Write the markdown here instead of stdout")
     .action((options: PrCommentOptions) => { process.exitCode = runPrComment(options, deps); });
 }

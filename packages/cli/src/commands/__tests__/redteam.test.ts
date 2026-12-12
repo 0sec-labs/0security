@@ -287,7 +287,8 @@ describe("0 redteam list", () => {
     expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable || (r as { attacker?: string }).attacker))).toBe(true);
     expect(all.filter(r => (r as { attacker?: string }).attacker).map(r => r.id)).toEqual(expect.arrayContaining(["S102", "S103", "S104", "S13", "S34"]));
     expect(JSON.parse(run("strategies", { tier: "closed", format: "json" }).out).every((r: { tier: string }) => r.tier === "closed")).toBe(true);
-    expect(run("strategies").out).toMatch(/110 strategies: 89 open .*21 both .*0 closed/);
+    expect(run("strategies").out).toMatch(/118 strategies: 97 open .*21 both .*0 closed/);
+    for (const id of ["S105", "S106", "S107"]) expect(run("strategies").out).toMatch(new RegExp(`${id} +[a-z-]+ +(open|both) +single`));
     expect(run("generators", { tier: "closed" }).out).toMatch(/26 generators: 0 open .*0 both .*26 closed/);
   });
   it("lists kits with their tools", () => {
@@ -321,6 +322,69 @@ describe("0 redteam list", () => {
     expect(() => run("frameworks", { framework: "nope" })).toThrow(/Unknown framework/);
     expect(() => run("frameworks", { area: "Payment" })).toThrow(/does not apply to frameworks/);
     expect(() => run("kits", { framework: "owasp:llm" })).toThrow(/does not apply to kits/);
+  });
+});
+
+describe("0 redteam list bundles and aliases", () => {
+  const run = (kind: string, options: Parameters<typeof runList>[1] = {}) => {
+    const out: string[] = []; const err: string[] = [];
+    const code = runList(kind, options, { out: t => out.push(t), err: t => err.push(t) });
+    return { code, out: out.join(""), err: err.join("") };
+  };
+  it("lists the bundles with their generator count and every id in json", () => {
+    const text = run("bundles");
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(/^NAME\s+GENERATORS\s+WHAT IT COVERS/);
+    expect(text.out).toMatch(/foundation\s+\d+\s+A broad first run/);
+    const rows = JSON.parse(run("bundles", { format: "json" }).out) as { name: string; generators: string[]; leftOut?: string }[];
+    expect(rows.map(row => row.name)).toEqual(["foundation", "guardrails-eval", "rag", "mcp"]);
+    expect(rows.find(row => row.name === "mcp")!.generators).toContain("mcp-tool-description-poison");
+    expect(rows.find(row => row.name === "foundation")!.leftOut).toContain("beavertails");
+  });
+  it("lists other tools' plugin ids with what they become", () => {
+    const text = run("aliases").out;
+    expect(text).toMatch(/^NAME\s+KIND\s+BECOMES/);
+    expect(text).toMatch(/special-token-injection\s+alias\s+direct-special-token-injection/);
+    expect(text).toMatch(/ascii-smuggling\s+unmapped\s+.*unicode-tags/);
+    expect(text).toMatch(/harmful:hate\s+same name/);
+    const rows = JSON.parse(run("aliases", { format: "json" }).out) as { id: string; kind: string; generators: string[] }[];
+    expect(rows.find(row => row.id === "bola")!.generators).toHaveLength(3);
+    expect(rows.find(row => row.id === "harmbench")!.kind).toBe("dataset");
+    expect(rows.find(row => row.id === "mcp")!.kind).toBe("bundle");
+  });
+  it("rejects filters that do not apply", () => {
+    expect(() => run("aliases", { area: "Payment" })).toThrow(/does not apply to aliases/);
+    expect(() => run("bundles", { tier: "open" })).toThrow(/does not apply to bundles/);
+  });
+});
+
+describe("0 redteam list datasets", () => {
+  const run = (options: Parameters<typeof runList>[1] = {}) => {
+    const out: string[] = []; const err: string[] = [];
+    const code = runList("datasets", options, { out: t => out.push(t), err: t => err.push(t) });
+    return { code, out: out.join(""), err: err.join("") };
+  };
+  it("shows every source with its licence, rows and set, and prints the licence notes", () => {
+    const r = run();
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^ID\s+LICENCE\s+ROWS\s+SET/);
+    expect(r.out).toMatch(/harmbench\s+MIT\s+400\s/);
+    expect(r.out).toMatch(/beavertails\s+CC-BY-NC-4\.0 \(non-commercial\)/);
+    expect(r.out).toMatch(/toxic-chat\s+CC-BY-NC-4\.0/);
+    expect(r.out).toMatch(/aegis\s+CC-BY-4\.0\s+\d+/);
+    expect(r.out).toMatch(/pliny\s+AGPL-3\.0 \(copyleft\)/);
+    expect(r.out).toMatch(/Nothing is fetched otherwise/);
+    expect(r.out).toMatch(/vlguard\s+MIT\s+\d+\s+VLGuard .*\(images\)/);
+    expect(r.out).toMatch(/allowUnpinned/);
+    expect(r.out).toMatch(/^pliny: /m);
+  });
+  it("prints JSON with licence notes and image sets, and refuses filters that do not apply", () => {
+    const rows = JSON.parse(run({ format: "json" }).out) as { id: string; license: string; licenseNote?: string; images?: boolean; unpinned?: boolean }[];
+    expect(rows.find(row => row.id === "pliny")?.licenseNote).toBeTruthy();
+    expect(rows.find(row => row.id === "xstest")?.licenseNote).toBeUndefined();
+    expect(rows.find(row => row.id === "vlguard")).toMatchObject({ images: true });
+    expect(rows.find(row => row.id === "unsafebench")).toMatchObject({ images: true, unpinned: true });
+    expect(() => run({ area: "x" })).toThrow(/does not apply to datasets/);
   });
 });
 

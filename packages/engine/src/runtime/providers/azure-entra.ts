@@ -45,7 +45,7 @@ export function assertAzureEntraEndpoint(baseUrl: string): void {
   }
 }
 
-export type AzureEntraSource = "workload-identity" | "managed-identity-endpoint" | "instance-metadata";
+export type AzureEntraSource = "client-secret" | "workload-identity" | "managed-identity-endpoint" | "instance-metadata";
 
 export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return env[AZURE_AUTH_ENV]?.trim().toLowerCase() === "entra";
@@ -102,11 +102,17 @@ function expiryOf(body: TokenResponse, startedAt: number): number {
   return Number.isFinite(expiresAt) ? expiresAt : startedAt + FALLBACK_LIFETIME_MS;
 }
 
-function authorityOf(env: Readonly<NodeJS.ProcessEnv>): string {
+/** The Entra ID authority origin: login.microsoftonline.com, or the https URL in AZURE_AUTHORITY_HOST (sovereign clouds). */
+export function entraAuthority(env: Readonly<NodeJS.ProcessEnv>): string {
   const configured = env.AZURE_AUTHORITY_HOST?.trim();
   const url = new URL(configured || DEFAULT_AUTHORITY);
   if (url.protocol !== "https:") throw new Error("AZURE_AUTHORITY_HOST must be an https URL.");
   return url.origin;
+}
+
+/** The v2.0 token endpoint of one tenant under the configured authority. */
+export function entraTokenUrl(env: Readonly<NodeJS.ProcessEnv>, tenantId: string): URL {
+  return new URL(`${entraAuthority(env)}/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`);
 }
 
 function localEndpoint(raw: string, name: string): URL {
@@ -115,14 +121,21 @@ function localEndpoint(raw: string, name: string): URL {
   return url;
 }
 
+/** An app registration's client secret (the client-credentials grant), given explicitly instead of read from the identity variables. */
+export interface AzureClientSecret { tenantId: string; clientId: string; clientSecret: string }
+
 export interface AzureEntraOptions {
   env?: Readonly<NodeJS.ProcessEnv>;
+  /** Sign in as this app registration with its client secret. Without it the identity of the machine or pod is used. */
+  clientSecret?: AzureClientSecret;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }
 
 export interface AzureEntraTokenProvider {
   getToken(signal?: AbortSignal): Promise<string>;
+  /** Drops the cached token, so the next call fetches a new one (after a 401, for example). */
+  invalidate(): void;
 }
 
 export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): AzureEntraTokenProvider {
@@ -144,11 +157,21 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
   }
 
   async function fetchToken(): Promise<{ token: string; expiresAt: number }> {
-    const source = azureEntraSource(env);
+    const secret = options.clientSecret;
+    const source: AzureEntraSource = secret ? "client-secret" : azureEntraSource(env);
     const startedAt = now();
     let body: TokenResponse;
     try {
-      if (source === "workload-identity") {
+      if (secret) {
+        const form = new URLSearchParams({
+          client_id: secret.clientId,
+          scope: `${SCOPE_RESOURCE}/.default`,
+          client_secret: secret.clientSecret,
+          grant_type: "client_credentials",
+        });
+        const url = entraTokenUrl(env, secret.tenantId);
+        body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
+      } else if (source === "workload-identity") {
         const assertion = readFileSync(env.AZURE_FEDERATED_TOKEN_FILE as string, "utf8").trim();
         const form = new URLSearchParams({
           client_id: env.AZURE_CLIENT_ID as string,
@@ -157,7 +180,7 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
           client_assertion: assertion,
           grant_type: "client_credentials",
         });
-        const url = new URL(`${authorityOf(env)}/${encodeURIComponent(env.AZURE_TENANT_ID as string)}/oauth2/v2.0/token`);
+        const url = entraTokenUrl(env, env.AZURE_TENANT_ID as string);
         body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
       } else if (source === "managed-identity-endpoint") {
         const url = localEndpoint(env.IDENTITY_ENDPOINT as string, "IDENTITY_ENDPOINT");
@@ -203,5 +226,6 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
           .finally(() => signal.removeEventListener("abort", abort));
       });
     },
+    invalidate() { cached = undefined; },
   };
 }

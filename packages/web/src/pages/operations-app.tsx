@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  ExtensionsPage, PromptPage, PromptsPage, RedteamRunPage, RedteamRunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { matchShortcut } from "@/lib/shortcuts";
@@ -113,6 +113,12 @@ export function OperationsApp() {
             <Route path="/redteam" element={<RedteamRunsPage />} />
             <Route path="/redteam/setup" element={<RedteamSetupPage />} />
             <Route path="/redteam/runs/:id" element={<RedteamRunPage />} />
+            <Route path="/redteam/prompts" element={<RedteamPromptsPage />} />
+            <Route path="/redteam/prompts/:hash" element={<RedteamPromptPage />} />
+            <Route path="/redteam/datasets" element={<RedteamDatasetsPage />} />
+            <Route path="/redteam/datasets/:hash" element={<RedteamDatasetPage />} />
+            <Route path="/redteam/models" element={<ModelScansPage />} />
+            <Route path="/redteam/models/:id" element={<ModelScanPage />} />
             <Route path="/prompts" element={<PromptsPage />} />
             <Route path="/prompts/:name" element={<PromptPage />} />
             <Route path="/findings/:fingerprint" element={findings} />

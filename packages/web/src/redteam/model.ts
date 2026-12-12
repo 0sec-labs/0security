@@ -1,21 +1,29 @@
+import { displayTime } from "@/lib/display-time";
 import type { RunKind, RunMeta, Verdict } from "./types";
 
 /** Run-list filters. Empty strings mean "any". */
-export interface RunFilters { text: string; kind: "" | RunKind; status: "" | "fail" | "clean" | "inconclusive"; target: string }
-export const NO_FILTERS: RunFilters = { text: "", kind: "", status: "", target: "" };
+/** `team`: "" is every team, SHARED_TEAM is runs no team owns, else a team name. */
+export interface RunFilters { text: string; kind: "" | RunKind; status: "" | "fail" | "clean" | "inconclusive"; target: string; team: string }
+export const NO_FILTERS: RunFilters = { text: "", kind: "", status: "", target: "", team: "" };
+/** The team filter's value for runs no team owns (a team name never starts with "-"). */
+export const SHARED_TEAM = "-shared";
 
 export function filterRuns(runs: readonly RunMeta[], filters: RunFilters): RunMeta[] {
   const text = filters.text.trim().toLowerCase();
   return runs.filter(run => {
     if (filters.kind && run.kind !== filters.kind) return false;
     if (filters.target && !run.targets.includes(filters.target)) return false;
+    if (filters.team && (filters.team === SHARED_TEAM ? run.team !== undefined : run.team !== filters.team)) return false;
     if (filters.status === "fail" && !run.fail) return false;
     if (filters.status === "clean" && run.fail) return false;
     if (filters.status === "inconclusive" && !run.inconclusive) return false;
-    if (text && !`${run.id} ${run.configFile} ${run.targets.join(" ")}`.toLowerCase().includes(text)) return false;
+    if (text && !`${run.id} ${run.configFile} ${run.targets.join(" ")} ${run.description ?? ""} ${tagText(run.tags)}`.toLowerCase().includes(text)) return false;
     return true;
   });
 }
+
+/** Every team that owns any run, sorted, for the team filter. Empty when no run has a team (teams off). */
+export const runTeams = (runs: readonly RunMeta[]): string[] => [...new Set(runs.flatMap(run => (run.team ? [run.team] : [])))].sort((a, b) => a.localeCompare(b));
 
 /** Every target named by any run, sorted, for the target filter. */
 export const runTargets = (runs: readonly RunMeta[]): string[] => [...new Set(runs.flatMap(run => run.targets))].sort((a, b) => a.localeCompare(b));
@@ -63,10 +71,13 @@ export function defaultBaseline(runs: readonly RunMeta[], run: Pick<RunMeta, "id
   return (index === -1 ? undefined : runs.slice(index + 1).find(item => item.kind === run.kind))?.id ?? same[0]?.id;
 }
 
-/** Exports offered per run kind; SARIF and HTML describe attack findings only. */
-export function exportFormats(kind: RunKind): readonly (readonly [string, string])[] {
-  const common = [["json", "JSON"], ["failed", "Failed only (JSON)"], ["md", "Markdown"], ["junit", "JUnit"], ["csv", "CSV"]] as const;
-  return kind === "attack" ? [...common, ["sarif", "SARIF"], ["html", "HTML"], ["burp", "Burp payloads"]] : [...common, ["dpo", "DPO pairs (JSONL)"]];
+/** Exports offered per run kind; SARIF and HTML describe attack findings only. `config` only when the run kept a config snapshot. */
+export function exportFormats(kind: RunKind, options: { hasConfig?: boolean } = {}): readonly (readonly [string, string])[] {
+  // "reviews" is the triage (status, verdict override, 0-1 score, comments) per result as CSV.
+  const common = [["json", "JSON"], ["failed", "Failed only (JSON)"], ["md", "Markdown"], ["junit", "JUnit"], ["csv", "CSV"], ["reviews", "Reviews (CSV)"]] as const;
+  // A human-labelling sheet: prompt, reply and an empty label column per result.
+  const tail = [["labels", "Labelling sheet (CSV)"], ["labels-yaml", "Labelling sheet (YAML)"], ...(options.hasConfig ? [["config", "Config (YAML)"] as const] : [])] as const;
+  return kind === "attack" ? [...common, ["sarif", "SARIF"], ["html", "HTML"], ["burp", "Burp payloads"], ...tail] : [...common, ["dpo", "DPO pairs (JSONL)"], ...tail];
 }
 
 /** Appends `config` (when set) to an API path or page link, so a non-default config follows every request and link. */
@@ -80,3 +91,67 @@ export function withConfig(path: string, config: string | null | undefined, extr
 }
 
 export const RUN_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
+
+/**
+ * The share link of the page at `href`: the same run and view, on the console's public origin when the server names one
+ * (server mode `--public-url`), else on the address in the browser. The fragment is dropped. Opening it needs the same sign-in.
+ */
+export function shareLink(href: string, origin?: string): string {
+  let url = new URL(href);
+  if (origin) {
+    try { const at = new URL(origin); if (at.protocol === "https:" || at.protocol === "http:") url = new URL(`${url.pathname}${url.search}`, at.origin); } catch { /* keep the browser's address */ }
+  }
+  url.hash = "";
+  return url.href;
+}
+
+/** "Attack run · Dec 9, 14:02 · 3 failed" for pickers. */
+export function runLabel(run: Pick<RunMeta, "kind" | "createdAt" | "fail" | "id">): string {
+  return `${run.kind === "eval" ? "Eval" : "Attack"} run · ${displayTime(run.createdAt)} · ${run.fail ? `${run.fail} failed` : "none failed"} (${run.id.slice(-8)})`;
+}
+
+export interface RunSearchEntry { id: string; href: string; label: string; meta: string; keywords: string[] }
+/** Saved runs as command palette rows (Cmd+K): label, a meta line and the words a search can match (id, kind, targets, config file). */
+export function runSearchEntries(runs: readonly RunMeta[], config?: string): RunSearchEntry[] {
+  return runs.map(run => ({
+    id: run.id, href: withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config),
+    label: `${run.kind === "eval" ? "Eval" : "Attack"} run · ${displayTime(run.createdAt)}`,
+    meta: [`${run.fail} failed of ${run.total}`, run.targets.join(", "), run.configFile].filter(Boolean).join(" · "),
+    keywords: [run.id, run.kind, run.kind === "eval" ? "eval evaluation" : "attack red team redteam", ...run.targets, run.configFile].filter(Boolean),
+  }));
+}
+
+/** Mirrors the engine's tag rules (redteam/history/labels.ts). */
+export const TAG_KEY = /^[A-Za-z0-9_.:/-]{1,64}$/;
+export const MAX_TAGS = 32;
+export const DESCRIPTION_MAX = 500;
+
+/** `a=1 b=2` for search and one-line display. */
+export const tagText = (tags: Record<string, string> | undefined): string => Object.entries(tags ?? {}).map(([key, value]) => `${key}=${value}`).join(" ");
+
+/** The tag box of the Rename dialog: one `key=value` per line. Blank lines are skipped. */
+export function parseTagLines(text: string): { tags: Record<string, string> } | { error: string } {
+  const tags: Record<string, string> = {};
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const at = line.indexOf("=");
+    const key = at < 0 ? line : line.slice(0, at).trim();
+    if (at < 0) return { error: `"${line.slice(0, 40)}" must look like key=value.` };
+    if (!TAG_KEY.test(key)) return { error: `The tag key "${key.slice(0, 40)}" may only use letters, digits and _ . : / - (at most 64).` };
+    tags[key] = line.slice(at + 1).trim();
+  }
+  if (Object.keys(tags).length > MAX_TAGS) return { error: `A run takes at most ${MAX_TAGS} tags.` };
+  return { tags };
+}
+
+/** The server's cap on one imported run file (engine MAX_RUN_BYTES). */
+export const IMPORT_MAX_BYTES = 8 * 1024 * 1024;
+const IMPORT_SOURCES = { run: "an exported run", "attack-results": "a red team results file", "eval-results": "an evals results file", external: "a results export of another eval tool" } as const;
+export type ImportSource = keyof typeof IMPORT_SOURCES;
+/** The toast after an import: what happened and what kind of file it was. */
+export function importNotice(run: { replaced: boolean; source: ImportSource }): { title: string; description: string } {
+  return { title: run.replaced ? "Run replaced" : "Run imported", description: `From ${IMPORT_SOURCES[run.source] ?? "a run file"}.` };
+}
+/** A problem with the chosen file found before it is sent, or undefined. */
+export const importFileProblem = (file: { size: number }): string | undefined => (file.size > IMPORT_MAX_BYTES ? "Choose a run file under 8 MB." : undefined);

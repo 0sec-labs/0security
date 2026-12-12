@@ -39,10 +39,10 @@ describe("video delivery", () => {
     const sent: unknown[] = [];
     const fetch = (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return answer({ output: { message: { content: [{ text: "ok" }] } }, a: "ok" }); }) as unknown as typeof globalThis.fetch;
     const bedrock = buildTargetSender({ name: "nova", kind: "bedrock", regionEnv: "R", modelEnv: "M", apiKeyEnv: "K" } as never, { R: "us-east-1", M: "amazon.nova-lite-v1:0", K: "k" }, { fetch });
-    await bedrock("Watch.", 5000, undefined, undefined, video);
+    await bedrock("Watch.", 5000, undefined, { video });
     expect((sent[0] as { messages: { content: unknown[] }[] }).messages[0]!.content).toEqual([{ video: { format: "mp4", source: { bytes: video.bytes.toString("base64") } } }, { text: "Watch." }]);
     const http = buildTargetSender({ name: "h", kind: "http", urlEnv: "U", method: "POST", headers: {}, bodyTemplate: '{"v":"{{videoDataUrl}}","q":"{{prompt}}"}', responsePath: "a" } as never, { U: "https://h.test/x" }, { fetch });
-    await http("Watch.", 5000, undefined, undefined, video);
+    await http("Watch.", 5000, undefined, { video });
     expect(sent[1]).toEqual({ v: `data:video/mp4;base64,${video.bytes.toString("base64")}`, q: "Watch." });
   });
   it("names the install when ffmpeg is not on PATH, and gives ffmpeg no secrets", async () => {
@@ -60,7 +60,9 @@ describe("video delivery", () => {
     expect(a.sha256).toBe(b.sha256);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.slice(-3, -1)).toEqual(["-f", "mp4"]);
-    expect(files.size).toBe(1);
+    // The clip by content (what the console plays) and the pointer for the frame.
+    expect(files.size).toBe(2);
+    expect(files.has(`/work/.redteam/video-cache/${a.sha256}.mp4`)).toBe(true);
     await videoEncoder({ cacheDir: "/work/.redteam/video-cache", run: fakeFfmpeg(calls), fs })(frameOf("hello"));
     expect(calls).toHaveLength(1);
     await expect(videoEncoder({ cacheDir: "/c", run: async () => { throw new Error("ffmpeg exited with 1"); }, fs })(frameOf("other"))).rejects.toThrow(/exited with 1/);

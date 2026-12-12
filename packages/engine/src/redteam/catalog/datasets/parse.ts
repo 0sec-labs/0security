@@ -64,7 +64,7 @@ export function parsePinnedRows(ext: string, body: string, split?: (text: string
   return rows.filter(row => !Object.values(row).some(value => value.includes("\0")));
 }
 
-/** Markdown split at h1-h4 headings, as Promptfoo splits L1B3RT4S: one row per multi-line section, the heading as its category. */
+/** Markdown split at h1-h4 headings, as the published L1B3RT4S files are commonly split: one row per multi-line section, the heading as its category. */
 export function markdownSections(body: string): PinnedRow[] {
   const rows: PinnedRow[] = []; let heading = ""; let lines: string[] = [];
   const flush = () => { const section = lines.join("\n").trim(); if (section.includes("\n")) rows.push({ section, heading: heading.replace(/[\u2028\u2029]/g, " ").trim() }); lines = []; };

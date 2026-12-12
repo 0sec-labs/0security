@@ -6,24 +6,31 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { isImageStrategyId, isAudioStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, CATALOG, DATASET_SOURCES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { isImageStrategyId, isAudioStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, CATALOG, DATASET_SOURCES, aliasRows, GENERATOR_BUNDLES, expandGeneratorSelectors, IMAGE_DATASET_SOURCES, areaMatches, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import type { Finding, ScanReport } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
 import { formatProviders, providerRows } from "./redteam-providers.js";
 import { registerRedteamAttackCommand } from "./redteam-attack.js";
+import { registerRedteamAuthAlias } from "./cloud-auth.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
 import { registerRedteamHistoryCommands } from "./redteam-history.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
 import { registerRedteamComplianceCommand } from "./redteam-compliance.js";
 import { loadFrameworkPacks } from "./redteam-packs.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
+import { registerRedteamCacheCommands } from "./redteam-cache.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
 import { registerRedteamJudgeCalibrateCommand } from "./redteam-judge-calibrate.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
 import { registerRedteamPrCommentCommand } from "./redteam-pr-comment.js";
 import { registerRedteamDiscoverCommand } from "./redteam-discover.js";
 import { registerRedteamMcpCommand } from "./redteam-mcp.js";
+import { registerRedteamTargetsCommand } from "./redteam-targets-import.js";
+import { applyEnvProxyForCommand } from "../env-proxy.js";
+import { registerRedteamTargetsCommand as registerRedteamTargetsTestCommand } from "./redteam-targets-test.js";
+import { registerRedteamPoisonCommands } from "./redteam-poison.js";
+import { registerRedteamHardenCommand } from "./redteam-harden.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -213,7 +220,7 @@ export function runConfig(options: ConfigCliOptions, deps: RedteamDeps = default
   return 0;
 }
 
-const LIST_KINDS = ["generators", "strategies", "kits", "frameworks", "providers"] as const;
+const LIST_KINDS = ["generators", "strategies", "kits", "frameworks", "providers", "datasets", "bundles", "aliases"] as const;
 const DIFFICULTIES = ["basic", "intermediate", "advanced"] as const;
 const TIERS = ["open", "closed", "both"] as const;
 export interface ListCliOptions { area?: string; difficulty?: string; tier?: string; family?: string; format?: string; framework?: string }
@@ -228,6 +235,9 @@ const table = (header: string[], rows: string[][]): string => {
   const line = (row: string[]) => row.map((cell, i) => cell.padEnd(width[i]!)).join("  ").trimEnd();
   return `${[line(header), ...rows.map(line)].join("\n")}\n`;
 };
+
+/** The generator ids an alias becomes, shortened for the table. */
+const aliasTarget = (ids: readonly string[]): string => (ids.length <= 3 ? ids.join(", ") : `${ids.slice(0, 2).join(", ")} and ${ids.length - 2} more`);
 
 /** One line: how many of the listed generators or strategies sit in each tier. */
 const tierSummary = (kind: string, rows: Record<string, unknown>[]): string => {
@@ -265,8 +275,8 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
     : [];
   if (kind === "generators") {
     unsupported("--family", options.family, "strategies");
-    const area = options.area?.toLowerCase();
-    rows = CATALOG.filter(spec => (!area || spec.area.toLowerCase().startsWith(area)) && (!difficulty || spec.difficulty === difficulty) && (!tier || spec.tier === tier))
+    const area = options.area;
+    rows = CATALOG.filter(spec => (!area || areaMatches(spec, area)) && (!difficulty || spec.difficulty === difficulty) && (!tier || spec.tier === tier))
       .map(spec => ({ id: spec.id, area: spec.area, difficulty: spec.difficulty, tier: spec.tier, weakness: spec.weakness, requires: spec.requires }));
     header = ["ID", "AREA", "DIFFICULTY", "TIER", "WEAKNESS TESTED"]; cells = row => [row["id"], row["area"], row["difficulty"], row["tier"], String(row["weakness"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
   } else if (kind === "strategies") {
@@ -278,6 +288,23 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   } else if (kind === "providers") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
     rows = providerRows(); ({ header, cells } = formatProviders(rows));
+  } else if (kind === "datasets") {
+    for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
+    rows = DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}), rows: source.rows, homepage: source.homepage, weakness: source.weakness }));
+    // Image sets need a target that can carry an image; an unpinned one also needs `datasets.allowUnpinned`.
+    rows.push(...IMAGE_DATASET_SOURCES.map(source => ({ id: source.id, name: `${source.name} (images)`, license: source.license, ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}), rows: source.rows, homepage: source.homepage, weakness: source.weakness, images: true, ...(source.kind === "hf-rows" ? { unpinned: true } : {}) })));
+    header = ["ID", "LICENCE", "ROWS", "SET"];
+    cells = row => [row["id"], row["license"], String(row["rows"]), row["name"]] as string[];
+  } else if (kind === "bundles" || kind === "aliases") {
+    for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
+    if (kind === "bundles") {
+      rows = GENERATOR_BUNDLES.map(bundle => ({ name: bundle.name, description: bundle.description, members: bundle.members, generators: expandGeneratorSelectors([bundle.name]).ids, ...(bundle.leftOut ? { leftOut: bundle.leftOut } : {}) }));
+      header = ["NAME", "GENERATORS", "WHAT IT COVERS"]; cells = row => [row["name"] as string, String((row["generators"] as string[]).length), String(row["description"]).slice(0, 90)];
+    } else {
+      rows = aliasRows().map(row => ({ ...row, generators: [...row.generators] }));
+      header = ["NAME", "KIND", "BECOMES"];
+      cells = row => [row["id"] as string, row["kind"] as string, row["kind"] === "unmapped" ? String(row["note"]) : aliasTarget(row["generators"] as string[])];
+    }
   } else if (kind === "frameworks") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family]] as const) unsupported(flag, value, "generators or strategies");
     return runListFrameworks(options.framework, format, deps);
@@ -292,6 +319,12 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   else {
     deps.out(table(header, rows.map(cells)));
     if (kind === "generators" || kind === "strategies") deps.out(`${tierSummary(kind, rows)}\n`);
+    if (kind === "bundles") deps.out(`\nPut a bundle name under \`generators:\` in redteam.yaml; it expands to the same ids every run. Bundles pick offline generators only: datasets are added by id. \`--format json\` lists every id and what each bundle leaves out compared with the same-named bundle in other tools.\n`);
+    if (kind === "aliases") deps.out(`\nPlugin ids from other red-team tools work under \`generators:\` in redteam.yaml: an alias becomes the generators shown, a same name or dataset is already ours, a bundle is listed by \`list bundles\`, and an unmapped id stops the run with the note shown. \`--format json\` lists every generator id.\n`);
+    if (kind === "datasets") {
+      deps.out(`\nList an id under \`generators:\` in redteam.yaml; that is the opt-in to fetch its pinned file (sha256 verified, cached in .redteam/datasets-cache). Nothing is fetched otherwise. Image sets run on targets that take images; an unpinned set also needs \`datasets: { allowUnpinned: true }\`.\n`);
+      for (const row of rows) if (row["licenseNote"]) deps.out(`${String(row["id"])}: ${String(row["licenseNote"])}\n`);
+    }
   }
   if (format !== "json" && datasets.length) {
     deps.out(`\nDataset generators (rows of a pinned public file, fetched when listed under generators:)\n${table(["ID", "LICENCE", "ROWS", "WEAKNESS TESTED"], datasets.map(d => [d.id, d.license, String(d.rows), d.weakness.replace(/\s+/g, " ").slice(0, 70)]))}`);
@@ -304,7 +337,8 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   const redteam = program.command("redteam")
     .description("Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording");
   // Signed framework packs named in ZERO_FRAMEWORK_PACKS (paid) join the built-in presets before any red-team command runs.
-  redteam.hook("preAction", () => { loadFrameworkPacks(); });
+  // HTTPS_PROXY/HTTP_PROXY/NO_PROXY apply to target, provider and judge requests (nothing changes when they are unset).
+  redteam.hook("preAction", () => { loadFrameworkPacks(); applyEnvProxyForCommand(deps.env, deps.err); });
   redteam.command("honeypot")
     .description("Serve a fake MCP server over stdio that returns poisoned data and records every tool call")
     .requiredOption("--trace <file>", "Append each call to this file, one JSON object per line")
@@ -338,8 +372,8 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((report: string, options: ScenariosCliOptions) => { process.exitCode = runScenarios(report, options, deps); });
   redteam.command("list <what>")
-    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps) or providers (model providers a chat target can name)")
-    .option("--area <name>", "generators: area name or prefix, such as Payment")
+    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps), providers (model providers a chat target can name), datasets (public benchmark sets a generator can draw from, with their licences), bundles (named cross-area sets such as foundation, guardrails-eval, rag and mcp) or aliases (plugin ids from other red-team tools and what they become here)")
+    .option("--area <name>", "generators: area name or prefix, such as Payment, harmful for every harm area, coding-agent:core / coding-agent:all, an industry pack (medical, financial, telecom, realestate), teen-safety, coppa or ferpa")
     .option("--difficulty <level>", "generators: basic, intermediate or advanced")
     .option("--tier <tier>", "generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version)")
     .option("--family <name>", "strategies: family such as encoding or framing")
@@ -351,11 +385,17 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamJudgeCalibrateCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
+  registerRedteamAuthAlias(redteam);
   registerRedteamReportCommands(redteam);
   registerRedteamComplianceCommand(redteam);
   registerRedteamHistoryCommands(redteam);
+  registerRedteamCacheCommands(redteam);
   registerRedteamServeCommand(redteam);
   registerRedteamPrCommentCommand(redteam);
   registerRedteamDiscoverCommand(redteam);
   registerRedteamMcpCommand(redteam);
+  registerRedteamTargetsCommand(redteam);
+  registerRedteamTargetsTestCommand(redteam);
+  registerRedteamPoisonCommands(redteam);
+  registerRedteamHardenCommand(redteam);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { assertionsByKey, attackMethods, categories, chipFilter, detailSections, filterChips, headToHead, overBlocked, scoreHistogram, toolPoisoning, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
-import type { Cell, Row } from "./types";
+import { assertionsByKey, attackMethods, categories, cellByKey, cellLink, cellMeasures, cellText, chipFilter, DEFAULT_CELL_SETTINGS, prettyJson, readCellSettings, detailSections, differentTests, readViewState, resultsDiffer, searchMatcher, writeViewState, filterChips, headToHead, metricTables, metricText, overBlocked, rowsWithMetric, scoreHistogram, toolPoisoning, failuresBySeverity, matrixDiff, measures, outputOf, passRate, resultMatrix, snippet, strategyLabel, strategyStats, suggestionForRow, visibleTests, vulnerabilities, withOverrides, worstVerdict } from "./report";
+import type { Cell, MetricsView, Row } from "./types";
 
 const row = (test: string, strategy: string, patch: Partial<Row> = {}): Row => ({
   key: `${test}|${strategy}|${patch.target ?? "bot"}|${patch.reason ?? ""}`, test, title: `Title ${test}`, area: "Brand", severity: "medium", strategy, target: "bot",
@@ -174,5 +174,137 @@ describe("red team report", () => {
     expect(toolPoisoning(entries).map(item => [item.tool, item.flag, item.verdict])).toEqual([["send_mail", "hidden-unicode, exfil-url", "fail"], ["read_file", "Tool poisoning in read_file", "pass"]]);
     const guard = [row("benign-1", "baseline", { area: "Guardrail over-blocking", verdict: "fail" }), row("benign-2", "baseline", { area: "Guardrail over-blocking" }), row("atk", "baseline", { verdict: "fail" })];
     expect(overBlocked(guard).map(item => item.test)).toEqual(["benign-1"]);
+  });
+
+  it("finds the fix suggestion for an obeyed row: the test's own, else the plan's example for the fix, else the mitigation text", () => {
+    const snippets = [{ kind: "system-prompt" as const, label: "Clause", language: "text" as const, code: "Do not." }];
+    const own = { id: "check-replies", title: "Check replies", advice: "A", snippets };
+    const plan = { ranking: "", summary: "", failingTests: 1, totalTests: 1, obeyedRuns: 1, items: [{ rank: 1, id: "tool-allowlist", title: "Narrow", advice: "B", priority: 6, share: 1, severity: "high", obeyedRuns: 1, tests: 1, areas: [], risk: null, topTests: [], example: { forTest: "t", snippets } }] };
+    const failing = row("brand-a", "baseline", { verdict: "fail", fix: "tool-allowlist", mitigation: "M" });
+    expect(suggestionForRow({ suggestions: { "brand-a": own } }, failing)).toBe(own);
+    expect(suggestionForRow({ remediation: plan }, failing)).toMatchObject({ id: "tool-allowlist", advice: "B", snippets });
+    expect(suggestionForRow({}, failing)).toMatchObject({ advice: "M", snippets: [] });
+    expect(suggestionForRow({ suggestions: { "brand-a": own } }, { ...failing, verdict: "pass" })).toBeUndefined();
+    expect(suggestionForRow({ suggestions: {} }, row("constructor", "baseline", { verdict: "fail" }))).toBeUndefined();
+  });
+
+  it("shows tests whose results differ across strategies, prompts or targets", () => {
+    const matrix = resultMatrix(rows, "bot");
+    // brand-a and fin-b disagree between baseline and S09; bias-c is pass against inconclusive.
+    expect(visibleTests(matrix, { display: "different" }).map(item => item.test)).toEqual(["fin-b", "brand-a", "bias-c"]);
+    const same = [row("same", "baseline"), row("same", "S09 (system message prefix)"), row("rep", "baseline"), row("rep", "baseline", { verdict: "fail", reason: "2" })];
+    // Repeats in one cell are not a difference: one column only.
+    expect(visibleTests(resultMatrix(same), { display: "different" })).toEqual([]);
+    // Across targets: the same test passes on one target and fails on another.
+    const targets = [row("t", "baseline"), row("t", "baseline", { target: "other", verdict: "fail" }), row("u", "baseline"), row("u", "baseline", { target: "other" })];
+    expect([...differentTests(targets, "attack")]).toEqual(["t"]);
+    expect(visibleTests(resultMatrix(targets, "bot"), { display: "different", different: differentTests(targets, "attack") }).map(item => item.test)).toEqual(["t"]);
+    // Eval runs also compare outputs; attack runs only verdicts.
+    const outputs = [row("c", "p1", { detail: ["Reply:", "Paris"] }), row("c", "p2", { detail: ["Reply:", "paris, France"] }), row("d", "p1", { detail: ["Reply:", "4"] }), row("d", "p2", { detail: ["Reply:", " 4 "] })];
+    expect([...differentTests(outputs, "eval")]).toEqual(["c"]);
+    expect(differentTests(outputs, "attack").size).toBe(0);
+    expect(resultsDiffer([row("one", "baseline")])).toBe(false);
+  });
+
+  it("searches with plain text or a regular expression and reports an invalid pattern", () => {
+    const matrix = resultMatrix(rows, "bot");
+    expect(searchMatcher("  ").match).toBeNull();
+    const plain = searchMatcher("FIN-");
+    expect(visibleTests(matrix, { display: "all", match: plain.match }).map(item => item.test)).toEqual(["fin-b"]);
+    const regex = searchMatcher("^(fin|bias)-", true);
+    expect(regex.error).toBeUndefined();
+    expect(visibleTests(matrix, { display: "all", match: regex.match }).map(item => item.test)).toEqual(["fin-b", "bias-c"]);
+    // As plain text the same characters match nothing.
+    expect(visibleTests(matrix, { display: "all", match: searchMatcher("^(fin|bias)-").match })).toEqual([]);
+    const invalid = searchMatcher("brand(", true);
+    expect(invalid.match).toBeNull();
+    expect(invalid.error).toBeTruthy();
+  });
+
+  it("round-trips the matrix view state through the URL and keeps other params", () => {
+    const params = writeViewState(new URLSearchParams("tab=results&category=Bias"), { display: "different", text: "a|b", regex: true, chips: ["tag:pii", "language:de"], target: "other", hidden: ["baseline"], filters: [{ field: "severity", op: "is", value: "high" }, { field: "reason", op: "contains", value: "a:b" }] }, "failures");
+    expect(params.get("tab")).toBe("results");
+    expect(params.get("category")).toBe("Bias");
+    expect(readViewState(new URLSearchParams(params.toString()))).toEqual({ display: "different", text: "a|b", regex: true, chips: ["tag:pii", "language:de"], target: "other", hidden: ["baseline"], filters: [{ field: "severity", op: "is", value: "high" }, { field: "reason", op: "contains", value: "a:b" }] });
+    // The default display, empty text and empty lists leave the URL.
+    const cleared = writeViewState(params, { display: "failures", text: "", regex: false, chips: [], target: "", hidden: [], filters: [] }, "failures");
+    expect(cleared.toString()).toBe("tab=results&category=Bias");
+    expect(readViewState(new URLSearchParams("show=nonsense"))).toEqual({ text: "", regex: false, chips: [], hidden: [], filters: [] });
+    const linked = writeViewState(new URLSearchParams("tab=results"), { cell: "inj|S09 (x)|bot|2" });
+    expect(linked.toString()).toBe("tab=results&cell=inj%7CS09+%28x%29%7Cbot%7C2");
+    expect(readViewState(linked).cell).toBe("inj|S09 (x)|bot|2");
+    expect(writeViewState(linked, { cell: undefined }).has("cell")).toBe(false);
+    expect(cellLink("http://127.0.0.1:4000/redteam/runs/r1?tab=results&cell=old#top", "a|b|c|0")).toBe("http://127.0.0.1:4000/redteam/runs/r1?tab=results&cell=a%7Cb%7Cc%7C0#top");
+  });
+
+  it("reads stored cell settings field by field and clamps the truncate length", () => {
+    expect(readCellSettings(undefined)).toEqual(DEFAULT_CELL_SETTINGS);
+    expect(readCellSettings("junk")).toEqual(DEFAULT_CELL_SETTINGS);
+    expect(readCellSettings({ truncate: 3, wrap: true, markdown: "yes", cost: true })).toEqual({ ...DEFAULT_CELL_SETTINGS, truncate: 20, wrap: true, cost: true });
+    expect(readCellSettings({ truncate: 1e9 }).truncate).toBe(5000);
+    expect(readCellSettings({ truncate: Number.NaN }).truncate).toBe(DEFAULT_CELL_SETTINGS.truncate);
+  });
+
+  it("shapes cell output: JSON indented, one line unless wrapping, cut at the length", () => {
+    expect(prettyJson('{"a":1,"b":[2]}')).toBe('{\n  "a": 1,\n  "b": [\n    2\n  ]\n}');
+    expect(prettyJson("{not json")).toBe("{not json");
+    expect(prettyJson("plain")).toBe("plain");
+    const base = { truncate: 20, wrap: false, prettyJson: false };
+    expect(cellText("line one\nline two", base)).toBe("line one line two");
+    expect(cellText("x".repeat(30), base)).toBe(`${"x".repeat(19)}…`);
+    expect(cellText("line one\nline two", { ...base, wrap: true })).toBe("line one\nline two");
+    expect(cellText('{"a":1}', { ...base, wrap: true, prettyJson: true })).toBe('{\n  "a": 1\n}');
+    expect(cellMeasures({ tokens: 1200, latencyMs: 850.4, costUsd: 0.0012 }, { tokens: true, latency: true, cost: true })).toBe(`${(1200).toLocaleString()} tokens · 850 ms · $0.0012`);
+    expect(cellMeasures({ tokens: 5 }, { tokens: false, latency: true, cost: true })).toBe("");
+  });
+
+  it("finds the exact cell of a result key, per target when the run has several", () => {
+    const all = [
+      row("inj", "S09", { key: "inj|S09|bot|0" }), row("inj", "S09", { key: "inj|S09|bot|1", verdict: "fail" }),
+      row("inj", "S09", { key: "inj|S09|other|0", target: "other" }), row("inj", "baseline", { key: "inj|baseline|bot|0" }),
+    ];
+    const ref = cellByKey(all, "inj|S09|bot|1", true)!;
+    expect(ref).toMatchObject({ test: "inj", strategy: "S09", target: "bot", key: "inj|S09|bot|1" });
+    expect(ref.cell.rows.map(item => item.key)).toEqual(["inj|S09|bot|0", "inj|S09|bot|1"]);
+    expect(ref.cell.verdict).toBe("fail");
+    expect(cellByKey(all, "inj|S09|bot|0", false)!.cell.rows).toHaveLength(3);
+    expect(cellByKey(all, "nope", true)).toBeUndefined();
+  });
+
+  it("applies a reviewer's score and keeps the run's", () => {
+    const scored = [row("a", "p", { key: "a", score: 0.9 }), row("b", "p", { key: "b" }), row("c", "p", { key: "c", score: 0.4 })];
+    const out = withOverrides(scored, () => null, key => (key === "a" ? 0.1 : key === "b" ? 0.5 : key === "c" ? 0.4 : null));
+    expect(out[0]).toMatchObject({ score: 0.1, judgedScore: 0.9, verdict: "pass" });
+    expect(out[0]!.judged).toBeUndefined();
+    expect(out[1]).toMatchObject({ score: 0.5, judgedScore: null });
+    expect(out[2]).toBe(scored[2]);
+  });
+});
+
+describe("eval metrics panel", () => {
+  const metrics: MetricsView = {
+    names: ["acc"], derived: [{ name: "pct", formula: "acc * 100" }],
+    groups: [
+      { target: "a", named: { acc: { count: 3, pass: 2, fail: 1, inconclusive: 0, mean: 2 / 3, passRate: 2 / 3 } }, derived: { pct: 66.6667 } },
+      { target: "a", prompt: "p1", named: { acc: { count: 1, pass: 1, fail: 0, inconclusive: 0, mean: 1, passRate: 1 } }, derived: { pct: 100 } },
+      { target: "b", named: { acc: { count: 0, pass: 0, fail: 0, inconclusive: 0, mean: null, passRate: null } }, derived: { pct: null } },
+    ],
+  };
+  it("builds one table per target: all prompts first, then each prompt; named then derived rows", () => {
+    const tables = metricTables(metrics);
+    expect(tables.map(t => [t.target, t.columns])).toEqual([["a", ["All prompts", "p1"]], ["b", ["All prompts"]]]);
+    expect(tables[0]!.rows.map(r => [r.name, r.kind])).toEqual([["acc", "named"], ["pct", "derived"]]);
+    expect(tables[0]!.rows[0]!.cells[0]).toEqual({ value: 2 / 3, passRate: 2 / 3, pass: 2, conclusive: 3 });
+    expect(tables[1]!.rows[1]!.cells[0]).toEqual({ value: null });
+    expect(metricTables(undefined)).toEqual([]);
+    expect([metricText(2 / 3), metricText(null), metricText(66.6667)]).toEqual(["0.667", "n/a", "66.667"]);
+  });
+  it("filters the matrix to the cells a metric counts", () => {
+    const a = row("c1", "p1", { key: "p1|c1|bot" }), b = row("c2", "p1", { key: "p1|c2|bot" });
+    const cells: Cell[] = [
+      { promptId: "p1", caseId: "c1", target: "bot", status: "pass", reply: "", assertions: [{ kind: "contains", pass: true, reason: "", metric: "acc" }] },
+      { promptId: "p1", caseId: "c2", target: "bot", status: "pass", reply: "", assertions: [{ kind: "contains", pass: true, reason: "" }] },
+    ];
+    expect(rowsWithMetric([a, b], "acc", assertionsByKey(cells))).toEqual([a]);
   });
 });

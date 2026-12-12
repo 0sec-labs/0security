@@ -73,7 +73,7 @@ describe("0 eval validate", () => {
     const s = JSON.parse(suiteOf()); s.cases[0].generatorId = closed.id; delete s.cases[0].payload;
     const h = harness({ "/g.json": JSON.stringify(s) }, good);
     expect(runEvalValidate("/g.json", h.deps)).toBe(2);
-    expect(h.err.join("")).toMatch(/needs the hosted service.*ZERO_BRAIN_URL.*open generators still run/);
+    expect(h.err.join("")).toMatch(/needs the hosted service.*0security login.*open generators still run/);
     const t = JSON.parse(suiteOf()); t.cases[0].strategyId = "S33";
     const h2 = harness({ "/g.json": JSON.stringify(t) }, good);
     expect(runEvalValidate("/g.json", h2.deps)).toBe(2);

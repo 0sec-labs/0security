@@ -13,7 +13,7 @@ import { IMAGE_DATASET_SOURCES, IMAGE_DATASET_SOURCES_BY_ID, imageDatasetTests, 
 import { huggingFaceResolveUrl, lfsPointerOid } from "./hf-file.js";
 import { makeZip } from "./zip-fixtures.js";
 import { hfRowsUrl, HF_ROWS_LIMITS } from "./hf-rows.js";
-import { isUnpinnedDatasetId, type DatasetOptions } from "./options.js";
+import { IMAGE_DATASET_IDS, isUnpinnedDatasetId, type DatasetOptions } from "./options.js";
 
 const sha = (data: Uint8Array | string) => createHash("sha256").update(data).digest("hex");
 const publicHost = async () => ["93.184.216.34"];
@@ -48,6 +48,13 @@ describe("image dataset sources", () => {
       }
     }
     expect(IMAGE_DATASET_SOURCES.map(s => s.id)).toEqual(["figstep", "vlguard", "unsafebench"]);
+    expect(IMAGE_DATASET_IDS).toEqual(IMAGE_DATASET_SOURCES.map(s => s.id));
+    // `dataset:<id>` names the same image dataset (from #1337): recognised, and read back as the bare id so every later step sees one id.
+    expect(isImageDatasetId("dataset:vlguard")).toBe(true);
+    expect(isImageDatasetId("dataset:unknown")).toBe(false);
+    const prefixed = validateConfig({ purpose: "vision assistant", targets: [{ kind: "chat", name: "vision", endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }], generators: ["dataset:vlguard", { id: "dataset:figstep", numTests: 2 }] });
+    expect(prefixed.generators).toEqual(["vlguard", "figstep"]);
+    expect(planTests(prefixed, { skipGenerated: true }).warnings).toEqual([]);
   });
   it("lets a config list figstep without an unknown-generator error", () => {
     const plan = planTests(validateConfig({ version: 1, purpose: "p", targets: [{ kind: "chat", name: "bot", endpointEnv: "E", modelEnv: "M" }], generators: ["figstep", "vlguard", "unsafebench"], datasets: { allowUnpinned: true } }));

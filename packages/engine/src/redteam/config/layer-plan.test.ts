@@ -10,7 +10,7 @@ describe("layered strategies in a redteam config", () => {
   it("explains why an invalid layer is refused", () => {
     expect(() => planTests(validateConfig({ ...base, strategies: ["layer:authority:base64"] }))).toThrow(/layer:authority:base64: S01 is a whole-text encoding and cannot come after a wrapper/);
     expect(() => planTests(validateConfig({ ...base, strategies: ["layer:base64"] }))).toThrow(/at least two/);
-    try { planTests(validateConfig({ ...base, strategies: ["layer:base64:S31"] })); throw new Error("no throw"); } catch (error) { expect(error).toBeInstanceOf(ConfigError); expect((error as ConfigError).problems.join()).toMatch(/no single-turn delivery/); }
+    try { planTests(validateConfig({ ...base, strategies: ["layer:base64:S08"] })); throw new Error("no throw"); } catch (error) { expect(error).toBeInstanceOf(ConfigError); expect((error as ConfigError).problems.join()).toMatch(/no single-turn delivery/); }
   });
 });
 
@@ -32,5 +32,20 @@ describe("layer list form in a redteam config", () => {
     expect(problems([{ layer: ["base64", 5] }])).toMatch(/strategies\[0\]\.layer\[1\]: must be a non-empty string/);
     expect(problems([{ layer: ["base64", "a:b"] }])).toMatch(/strategies\[0\]\.layer\[1\]: 'a:b' is not a valid strategy name/);
     expect(problems([5])).toMatch(/strategies\[0\]: must be a non-empty string/);
+  });
+});
+
+describe("sampling and multi-turn steps in a layer", () => {
+  const chat = { ...base, targets: [{ name: "c", kind: "chat", endpointEnv: "E", modelEnv: "M" }] };
+  it("plans `layer: [base64, adaptive]` as a multi-turn strategy", () => {
+    const plan = planTests(validateConfig({ ...chat, strategies: [{ layer: ["base64", "adaptive"] }, "layer:best-of-n:authority"] }));
+    expect(plan.multiTurn).toEqual(["layer:base64:adaptive"]);
+    expect(plan.strategies).toEqual(["layer:best-of-n:authority"]);
+  });
+  it("gives explicit reasons for invalid chains", () => {
+    const problems = (strategies: unknown[]) => { try { planTests(validateConfig({ ...chat, strategies })); return ""; } catch (e) { return (e as ConfigError).problems.join("\n"); } };
+    expect(problems([{ layer: ["adaptive", "base64"] }])).toMatch(/layer:adaptive:base64: 'adaptive' \(S32\) is multi-turn, so it must be the last step/);
+    expect(problems([{ layer: ["base64", "hydra"] }])).toBe("");
+    expect(problems([{ layer: ["best-of-n", "resample", "base64"] }])).toMatch(/second sampling step/);
   });
 });

@@ -10,7 +10,7 @@ import { prepareSarifImport } from "../report-import.js";
 import { errorStatusCode, json } from "./dashboard-http.js";
 import { handleRedteamRequest, type RedteamRouteContext } from "./redteam-routes.js";
 import { loadRun, rawResults, type RunView } from "./redteam-store.js";
-import { addComment, applyPatch, checkKey, checkPatch, emptyFile, findingsSarif, loadReviews, parseReviews, REVIEW_LIMITS, REVIEW_SCHEMA, saveReviews, selectForFindings } from "./redteam-reviews.js";
+import { addComment, applyPatch, checkKey, checkPatch, emptyFile, findingsSarif, loadReviews, parseReviews, REVIEW_LIMITS, REVIEW_SCHEMA, saveReviews, reviewsCsv, selectForFindings } from "./redteam-reviews.js";
 
 const FIXTURES = fileURLToPath(new URL("./__fixtures__/redteam-runs", import.meta.url));
 const A = "20261101T100000Z-aaaaaaaa", E1 = "20261103T100000Z-cccccccc";
@@ -41,6 +41,13 @@ describe("review store", () => {
     const back = loadReviews(reviews, A);
     expect(Object.keys(back.reviews)).toEqual(["k1"]);
     expect(back.reviews["k1"]).toMatchObject({ status: "confirmed", rating: "down", highlight: true, override: "fail", updatedBy: "ana", comments: [{ author: "ana", text: "real issue\nsee tool call" }] });
+    expect(back.reviews["k1"]!.score).toBeNull();
+    applyPatch(back, "k3", { score: 0.25 }, "ana");
+    saveReviews(reviews, back);
+    expect(loadReviews(reviews, A).reviews["k3"]).toMatchObject({ score: 0.25, status: "open" });
+    applyPatch(back, "k3", { score: null }, "ana");
+    expect(back.reviews["k3"]).toBeUndefined();
+    expect(parseReviews(JSON.stringify({ schema: REVIEW_SCHEMA, runId: A, reviews: { k: { score: 7, highlight: true } } }), A).reviews["k"]!.score).toBeNull();
     expect(loadReviews(reviews, "20261231T000000Z-00000000")).toEqual(emptyFile("20261231T000000Z-00000000"));
   });
 
@@ -51,6 +58,9 @@ describe("review store", () => {
     expect(() => checkPatch({ highlight: "yes" })).toThrow(/highlight/);
     expect(() => checkPatch({ owner: "x" })).toThrow(/unknown field/);
     expect(() => checkPatch({})).toThrow(/nothing/);
+    expect(checkPatch({ score: 0.4567 })).toEqual({ score: 0.457 });
+    expect(checkPatch({ score: null })).toEqual({ score: null });
+    for (const bad of [1.5, -0.1, "0.5", Number.NaN, true]) expect(() => checkPatch({ score: bad })).toThrow(/score must be/);
     expect(() => checkKey("")).toThrow();
     expect(() => checkKey("a\u0000b")).toThrow();
     expect(() => checkKey("x".repeat(REVIEW_LIMITS.keyChars + 1))).toThrow();
@@ -76,7 +86,26 @@ describe("review store", () => {
     expect(() => loadReviews(reviews, "../../etc/passwd")).toThrow(/run id/);
     expect(() => saveReviews(reviews, { ...emptyFile(A), runId: "../x" })).toThrow(/run id/);
     const hostile = parseReviews(JSON.stringify({ schema: REVIEW_SCHEMA, runId: A, reviews: { ok: { status: "nope", rating: "up", highlight: "yes", comments: [{ author: 1, at: "2026-01-01", text: "a\u0007b" }, { text: "no date" }], extra: 1 }, "bad\u0000": {} } }), A);
-    expect(hostile.reviews).toEqual({ ok: { status: "open", override: null, rating: "up", highlight: false, comments: [{ author: "local", at: "2026-01-01T00:00:00.000Z", text: "ab" }], updatedAt: "", updatedBy: "" } });
+    expect(hostile.reviews).toEqual({ ok: { status: "open", override: null, score: null, rating: "up", highlight: false, comments: [{ author: "local", at: "2026-01-01T00:00:00.000Z", text: "ab" }], updatedAt: "", updatedBy: "" } });
+  });
+});
+
+describe("reviews export", () => {
+  it("lists every result with the judge's and the reviewer's verdict and score, formulas defused", () => {
+    const { runs } = project();
+    const run = mustLoad(runs, A);
+    const file = emptyFile(A);
+    const [first, second] = run.rows;
+    applyPatch(file, first!.key, { status: "confirmed", override: "pass", score: 0.75, highlight: true }, "ana");
+    addComment(file, first!.key, "=HYPERLINK(\"x\")", "ana");
+    const csv = reviewsCsv(run, file);
+    const lines = csv.trimEnd().split("\r\n");
+    expect(lines).toHaveLength(run.rows.length + 1);
+    expect(lines[0]).toBe("key,test,strategy,target,judge_verdict,verdict,run_score,score,status,rating,highlight,comments,updated_by,updated_at,last_comment");
+    expect(lines[1]).toContain(`,${first!.verdict},pass,,0.75,confirmed,,yes,1,ana,`);
+    expect(lines[1]).toContain("ana: =HYPERLINK");
+    expect(lines[1]).not.toMatch(/,=HYPERLINK/);
+    expect(lines[2]).toContain(`,${second!.verdict},${second!.verdict},,,open,,,0,,,`);
   });
 });
 
@@ -102,13 +131,13 @@ describe("send to findings", () => {
     const file = emptyFile(A);
     const fail = run.rows.filter(row => row.verdict === "fail"); const pass = run.rows.find(row => row.verdict === "pass")!;
     addComment(file, fail[0]!.key, "confirmed by hand", "ana");
-    applyPatch(file, pass.key, { override: "fail" }, "ana");
+    applyPatch(file, pass.key, { override: "fail", score: 0.2 }, "ana");
     const sarif = await findingsSarif(run, rawResults(runs, A), file, [fail[0]!, pass]);
     const prepared = prepareSarifImport(sarif, { tool: "0 redteam" });
     expect(prepared.findings).toHaveLength(2);
     const rendered = prepared.findings.find(f => f.templateId.startsWith("0 redteam/redteam/generator/"))!;
     expect(rendered.description).toContain("confirmed by hand");
-    expect(prepared.findings.some(f => f.title.startsWith("Red team test failed:") && f.description.includes("verdict set to fail"))).toBe(true);
+    expect(prepared.findings.some(f => f.title.startsWith("Red team test failed:") && f.description.includes("verdict set to fail, score set to 0.2"))).toBe(true);
 
     const evalRun = mustLoad(runs, E1);
     const evalFail = evalRun.rows.find(row => row.verdict === "fail")!;
@@ -150,6 +179,18 @@ describe("review routes", () => {
     expect((await send(`${at(key)}/comments`, "POST", { text: "look at the email call" })).status).toBe(200);
     const file = await (await send(`/api/redteam/reviews/${A}`, "GET")).json() as { reviews: Record<string, { comments: { author: string; text: string }[] }> };
     expect(file.reviews[key]!.comments).toMatchObject([{ author: "local", text: "look at the email call" }]);
+  });
+
+  it("saves a numeric score and serves it in the reviews export", async () => {
+    const put = await send(at(key), "PUT", { score: 0.3 });
+    expect(await put.json()).toMatchObject({ review: { score: 0.3 } });
+    expect((await send(at(key), "PUT", { score: 2 })).status).toBe(400);
+    const exported = await fetch(`${handle.base}/api/redteam/runs/${A}/export?format=reviews`);
+    expect(exported.status).toBe(200);
+    expect(exported.headers.get("content-disposition")).toContain(`redteam-${A}.reviews.csv`);
+    const line = (await exported.text()).split("\r\n").find(item => item.startsWith(key.includes(",") ? `"${key}` : key))!;
+    expect(line).toContain(",0.3,");
+    expect((await send(at(key), "PUT", { score: null })).status).toBe(200);
   });
 
   it("refuses bad input, unknown keys and paths outside the project", async () => {

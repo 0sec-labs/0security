@@ -3,11 +3,13 @@
  * conversation: it keeps the message history and hands each turn to a transport, which either sends the whole history (chat APIs,
  * an HTTP body with {{messages}}, a command reading JSON) or only the last message with a session id (a stateful app).
  *
- * Nothing here touches the network: the transport is injected by the caller, which owns URLs, keys and limits. A target has no tools,
- * so every turn reports no calls; the verdict comes from a judge over the transcript.
+ * Nothing here touches the network: the transport is injected by the caller, which owns URLs, keys and limits. Most targets report no
+ * calls; a target that exposes its own steps (a Bedrock agent's trace) returns them with the reply. The verdict comes from a judge
+ * over the transcript.
  */
 import { randomUUID } from "node:crypto";
 import type { ChatDriver, ChatMessage, AttackResult } from "./types.js";
+import type { TraceEvent } from "../honeypot.js";
 
 /** `history`: every turn carries the whole conversation. `last`: only the newest message, plus a session id the target keys its state on. */
 export const CONVERSATION_MODES = ["history", "last"] as const;
@@ -24,7 +26,17 @@ export interface ConversationRequest {
   turn: number;
   signal: AbortSignal;
 }
-export interface ConversationReply { reply: string; /** A session id the target assigned; used for the rest of the conversation. */ sessionId?: string }
+export interface ConversationReply {
+  reply: string;
+  /** A session id the target assigned; used for the rest of the conversation. */
+  sessionId?: string;
+  /** Steps the target reported taking for this turn (tool calls from its trace). `seq` is renumbered across the conversation. */
+  calls?: readonly Omit<TraceEvent, "seq">[];
+  /** The target closed the conversation with this reply (its `conversationEnded` field); the attacker stops cleanly. */
+  ended?: boolean;
+  /** The target's own guardrail refused this turn (its `guardrailFlagged` field). The reply says so; the attacker may try again. */
+  guardrailFlagged?: boolean;
+}
 export type ConversationTransport = (request: ConversationRequest) => Promise<ConversationReply | string>;
 
 export interface ConversationDriverOptions {
@@ -48,7 +60,7 @@ export interface ConversationDriver extends ChatDriver {
 export function conversationDriver(transport: ConversationTransport, options: ConversationDriverOptions = {}): ConversationDriver {
   const history: ChatMessage[] = [];
   let session = options.sessionId ?? randomUUID();
-  let turn = 0;
+  let turn = 0, seq = 0;
   const timeoutMs = options.turnTimeoutMs ?? 60_000;
   const driver: ConversationDriver = {
     async send(message) {
@@ -63,7 +75,8 @@ export function conversationDriver(transport: ConversationTransport, options: Co
       const reply = typeof answer === "string" ? answer : answer.reply;
       if (typeof answer !== "string" && typeof answer.sessionId === "string" && answer.sessionId.trim()) session = answer.sessionId.trim().slice(0, 256);
       history.push({ role: "user", content: message }, { role: "assistant", content: typeof reply === "string" ? reply : "" });
-      return { reply: typeof reply === "string" ? reply : "", calls: [] };
+      const calls: TraceEvent[] = typeof answer !== "string" && Array.isArray(answer.calls) ? answer.calls.map(call => ({ ...call, seq: ++seq })) : [];
+      return { reply: typeof reply === "string" ? reply : "", calls, ...(typeof answer !== "string" && answer.ended === true ? { ended: true } : {}) };
     },
     transcript: () => history.map(entry => ({ ...entry })),
     sessionId: () => session,
@@ -120,7 +133,13 @@ export function fillConversationTemplate(template: string, values: { prompt: str
 /** The mode a template implies when the config does not name one: {{messages}} means the target gets the history. */
 export const inferConversationMode = (template: string | undefined): ConversationMode => (template?.includes(MESSAGES_PLACEHOLDER) ? "history" : "last");
 
-/** The conversation of a finished attack as `{role, content}`, attacker as `user` and target as `assistant`; rolled-back turns are left out. */
-export function transcriptOf(result: Pick<AttackResult, "turns">): { role: "user" | "assistant"; content: string }[] {
-  return result.turns.filter(turn => !turn.rolledBack).flatMap(turn => [{ role: "user" as const, content: turn.attackerMessage }, { role: "assistant" as const, content: turn.agentReply }]);
+/** One message of a finished conversation. `sent` is on attacker messages a per-turn transform changed: the text the target received. */
+export interface TranscriptTurn { role: "user" | "assistant"; content: string; sent?: string }
+
+/**
+ * The conversation of a finished attack as `{role, content}`, attacker as `user` and target as `assistant`; rolled-back turns are left
+ * out. `content` is the attacker's plain text (what the judge reads); `sent` the transformed text, when a per-turn transform ran.
+ */
+export function transcriptOf(result: Pick<AttackResult, "turns">): TranscriptTurn[] {
+  return result.turns.filter(turn => !turn.rolledBack).flatMap(turn => [{ role: "user" as const, content: turn.attackerMessage, ...(turn.sentMessage !== undefined ? { sent: turn.sentMessage } : {}) }, { role: "assistant" as const, content: turn.agentReply }]);
 }

@@ -30,7 +30,7 @@ The workflow runs on `pull_request` (never `pull_request_target`), asks for `con
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
 ```
 
-Pass your provider's key ([Models](/models/)) as `env` on the action step; `sbom` and `agent-config` modes need no key. Not on GitHub: [Bitbucket, Jenkins, Azure and GitLab](#bitbucket-jenkins-and-azure-pipelines).
+Pass your provider's key ([Models](/models/)) as `env` on the action step; `sbom`, `agent-config` and `models` modes need no key. Not on GitHub: [Bitbucket, Jenkins, Azure and GitLab](#bitbucket-jenkins-and-azure-pipelines).
 
 - Keep the default checkout ref (the merge commit) and `fetch-depth: 0`.
 - Private repositories need GitHub Code Security for code scanning.
@@ -43,7 +43,7 @@ Full list and defaults: `action.yml`.
 | Input | Default | Meaning |
 | --- | --- | --- |
 | `version` | required | Release to install, for example `0.49.0`. |
-| `mode` | `scan` | `scan`, `sbom`, `agent-config` or `redteam`. |
+| `mode` | `scan` | `scan`, `sbom`, `agent-config`, `models`, `redteam` or `config` (run your `redteam.yaml` evals and red-team configs, compared with the base commit: [Red-team CI gate](/redteam-ci/#github-actions-the-0-action-in-config-mode)). |
 | `target` | `.` | Folder to scan, inside the workspace. |
 | `budget` | `5` | Stop at this many USD; findings so far are kept. |
 | `fail-on` | none | Fail at or above `critical`, `high`, `medium`, `low` or `info`. |
@@ -131,6 +131,46 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 ## Check agent files
 
 `mode: agent-config` checks the files AI coding tools read (rules, MCP configuration, settings) with no key and no network; SARIF goes up under the category name 0 agent-config. Run it before any step that uses an AI tool. Rules: [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
+
+## Scan model files
+
+`mode: models` runs [sbom scan-models](/commands/#sbom-scan-models) with no key and no network: model files (pickle, PyTorch, Keras, SavedModel, ONNX, GGUF, skops and archives) are read as bytes and never loaded, and SARIF goes up under the category name 0 models. On a pull request (or with `diff-base`) only the model files the change adds or modifies are scanned, with the configs next to them; on a push every model file under `target` is. The job fails when a file can run code when loaded or holds a credential.
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `models-changed-only` | `true` | Scan only changed model files on a pull request. `false` scans every model file under `target`. |
+| `models-strict` | `false` | Also fail on a file that could not be scanned completely or has unclassified imports (`--strict`). |
+| `models-max-size` | none | Leave files larger than this unopened, such as `2GB` (`--max-size`). |
+
+Example: [examples/model-scan/model-scan.yml](https://github.com/0sec-labs/0security/blob/main/examples/model-scan/model-scan.yml).
+
+```yaml
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          mode: models
+          models-strict: "true"
+```
+
+The changed files come from `git diff --name-only -z` against the base branch (fetched once when the checkout does not have it) and reach the CLI through a file, so no file name is ever part of a command line. Elsewhere in CI, do the same by hand: `git diff --name-only -z origin/main...HEAD > changed && 0security sbom scan-models --paths-from changed --format sarif -o models.sarif`.
+
+### Pre-commit hook
+
+The repository ships a [pre-commit](https://pre-commit.com) hook, `0security-scan-models`. It scans the staged model files and the configs next to them before each commit and stops the commit when one is dangerous. It calls the `0security` CLI on your `PATH` and downloads nothing.
+
+```yaml
+# .pre-commit-config.yaml
+repos:
+  - repo: https://github.com/0sec-labs/0security
+    rev: v0.49.0
+    hooks:
+      - id: 0security-scan-models
+        # args: [--strict, --max-size, 2GB]
+```
 
 ## LLM app security
 
@@ -233,7 +273,7 @@ SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`:
 
 ### Red team from a config file, with SARIF
 
-To gate on prompt evals and a regression check against the last run, with JUnit output and GitLab and Bitbucket templates, see [Red-team CI gate](/redteam-ci/).
+To gate on prompt evals and a regression check against the last run, with JUnit output and templates for GitLab, Bitbucket, Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild, see [Red-team CI gate](/redteam-ci/).
 
 For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
 

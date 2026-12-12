@@ -5,46 +5,87 @@
  */
 import { runInNewContext } from "node:vm";
 import type { LlmVerdict } from "../judge-llm/types.js";
-import type { Rubric } from "../judge-llm/types.js";
+import type { JudgeModel, Rubric } from "../judge-llm/types.js";
+import type { WorkspaceSnapshot } from "./assertions/workspace.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
-import { evaluateAgentic, type ConversationTurn, type RecordedCall } from "./assertions/agentic.js";
+import { setOutcome } from "./assertions/assert-set.js";
+import { evaluateExternal, type ExternalGraders } from "./assertions/external.js";
+import type { GraderProvider } from "./assertions/grader.js";
+import type { EvalMedia } from "./media.js";
+import { evaluateAgentic, type ConversationTurn } from "./assertions/agentic.js";
 import { evaluateJudged } from "./assertions/judged.js";
 import { evaluateLocal } from "./assertions/local.js";
 import { splitType } from "./assertions/types.js";
+import { applyWrittenTransform } from "./transform.js";
 import type { EvalAssertion } from "./schema.js";
+import type { GuardrailSignal } from "../runner/guardrail-signal.js";
+import type { ModelToolCall, ToolSpec } from "../runner/tool-calls.js";
+import type { EvalSpan } from "./assertions/spans.js";
 
 export type AssertionStatus = "pass" | "fail" | "inconclusive";
 export interface AssertionResult {
-  type: EvalAssertion["type"]; status: AssertionStatus; detail: string;
+  /** The check that ran, or `imported` for a grader result read from another tool's export (see import-openai-evals.ts). */
+  type: EvalAssertion["type"] | "imported"; status: AssertionStatus; detail: string;
   /** 0 to 1, for scored checks (overlap, similarity, a judge score). */
   score?: number;
   /** The assertion's weight when it is not the default 1. */
   weight?: number;
+  /** The named metric this result counts towards, when the assertion has `metric:`. */
+  metric?: string;
 }
-/** Grades one reply against a public rubric. The CLI wires the existing LLM judge here; tests inject a fake. */
-export type EvalJudge = (input: { output: string; prompt: string; rubricId: string; criteria?: string; /** A quality rubric (factuality and the like) to use instead of looking `rubricId` up among the red-team rubrics. */ rubric?: Rubric; /** Ground truth or retrieved context the rubric compares against. */ reference?: string; /** Extra instructions for the judge, such as the steps of a g-eval. */ guidance?: string }) => Promise<LlmVerdict>;
+/**
+ * Grades one reply against a public rubric. The CLI wires the existing LLM judge here; tests inject a fake. `model` is the judge model behind
+ * it, when there is one: `agent-rubric` talks to it directly, in several steps.
+ */
+export type EvalJudge = ((input: { output: string; prompt: string; rubricId: string; criteria?: string; /** A quality rubric (factuality and the like) to use instead of looking `rubricId` up among the red-team rubrics. */ rubric?: Rubric; /** Ground truth or retrieved context the rubric compares against. */ reference?: string; /** Extra instructions for the judge, such as the steps of a g-eval. */ guidance?: string; /** The operator's own wording of the request (see grader.ts). */ rubricPrompt?: string; /** Images and audio the judge should see (llm-rubric with `media: true`); needs a vision- or audio-capable judge model. */ media?: EvalMedia[] }) => Promise<LlmVerdict>) & { model?: JudgeModel };
+/** The judge for a check's own `provider:`, or why there is none. */
+export type EvalJudgeFor = (provider: GraderProvider) => EvalJudge | { reason: string };
 export interface AssertionContext {
   /** The text sent to the target, for the judge. */
   prompt: string;
+  /** The conversation the reply ends, oldest first, with the graded reply last; one exchange for a single-turn cell. `conversation-relevance` reads it. */
+  conversation?: readonly { role: "user" | "assistant"; content: string }[];
   /** What the target reported the reply cost in US dollars; undefined when it reports none. */
   costUsd?: number;
   judge?: EvalJudge;
+  /** Builds the judge a check names with `provider:`; absent when the runner offers none, and such a check is then inconclusive. */
+  judgeFor?: EvalJudgeFor;
   /** The case's variables, for {{name}} in the text of the newer checks (not in `contains`, `regex` and the other original ones). */
   vars?: Readonly<Record<string, string>>;
+  /** Why the model stopped, normalised (stop, length, tool_calls, content_filter or a lowercased provider reason); undefined when the target reports none. */
+  finishReason?: string;
+  /** The provider's guardrail signal for this reply (runner/guardrail-signal.ts); undefined when the target reported none. */
+  guardrail?: GuardrailSignal;
+  /** The tool calls of the reply (runner/tool-calls.ts): a list, maybe empty, from a target that reports calls; undefined from a text-only target. */
+  toolCalls?: readonly ModelToolCall[];
+  /** The tool definitions the call was made with: the case's `tools:`, else the target's. */
+  tools?: readonly ToolSpec[];
+  /** The trace spans recorded for this cell (assertions/spans.ts); undefined when none were collected, which leaves the span checks inconclusive. */
+  spans?: readonly EvalSpan[];
+  /** Token log probabilities of the reply; present only when the target returned them. */
+  logprobs?: readonly number[];
+  /** The target's reply before any `transform:` steps; `contextTransform` reads from it. Absent when no transform ran (the reply is then raw). */
+  rawReply?: string;
   /** Wall-clock milliseconds the target took to reply; undefined when not measured. */
   latencyMs?: number;
   /** Embeds texts through the operator's own embeddings endpoint; present only when one is configured. */
   embed?: EmbedFn;
   /** Why there is no embedder, shown as the reason an embedding comparison is inconclusive. */
   noEmbedReason?: string;
+  /** The fetch and environment for the opt-in external graders (webhook, moderation, classifier); absent unless the runner enables them. */
+  external?: ExternalGraders;
+  /** Why there are no external graders, shown as the reason such a check is inconclusive. */
+  noExternalReason?: string;
   /** Runs `script` assertions; absent when scripts are not enabled, and the assertion is then inconclusive. */
   script?: (assertion: Extract<EvalAssertion, { type: "script" }>, reply: string, context: { prompt: string; vars: Record<string, string>; target: string; case: string }) => Promise<AssertionResult>;
+  /** Reads a workspace folder (relative to the config) into a read-only snapshot for `agent-rubric`; throws WorkspaceError on a bad path. Absent: such checks are inconclusive. */
+  workspace?: (path: string) => WorkspaceSnapshot;
   caseId?: string;
   targetName?: string;
   /** Why there is no judge, shown as the reason a rubric check is inconclusive. */
   noJudgeReason?: string;
-  /** Tool calls the target reported with the reply, for the agent checks; absent when it reports none. */
-  toolCalls?: readonly RecordedCall[];
+  /** The images and audio sent to the target with the prompt (media variables), for `llm-rubric` with `media: true`. */
+  media?: EvalMedia[];
   /** The conversation the target reported, oldest first, for the conversation checks; absent when it reports none. */
   turns?: readonly ConversationTurn[];
 }
@@ -62,14 +103,29 @@ const result = (type: EvalAssertion["type"], status: AssertionStatus, detail: st
 export async function evaluateAssertion(assertion: EvalAssertion, reply: string, context: AssertionContext): Promise<AssertionResult> {
   const split = splitType(assertion.type);
   if (!split) return result(assertion.type, "inconclusive", "unknown assertion type");
-  const done = (r: AssertionResult): AssertionResult => ({ ...r, ...(assertion.weight !== undefined && assertion.weight !== 1 ? { weight: assertion.weight } : {}) });
+  const done = (r: AssertionResult): AssertionResult => ({ ...r, ...(assertion.weight !== undefined && assertion.weight !== 1 ? { weight: assertion.weight } : {}), ...(assertion.metric ? { metric: assertion.metric } : {}) });
+  if (assertion.transform?.length) {
+    // This assertion's own steps run on the reply the case's assertions share; the other assertions never see the result.
+    const changed = applyWrittenTransform(assertion.transform, reply);
+    if (!changed.ok) return done(result(assertion.type, "inconclusive", `this check's transform: ${changed.error}`));
+    reply = changed.text;
+  }
   if (assertion.type !== "contains" && assertion.type !== "not-contains" && assertion.type !== "regex" && assertion.type !== "not-regex") {
     // Everything but the four original text checks: run the positive form, then flip pass and fail for `not-`.
-    const outcome = (await evaluateLocal(split.base, assertion, reply, context)) ?? evaluateAgentic(split.base, assertion, context) ?? (await evaluateJudged(split.base, assertion, reply, context)) ?? (await evaluateOriginal({ ...assertion, type: split.base } as EvalAssertion, reply, context));
+    const outcome = split.base === "assert-set"
+      ? setOutcome(await evaluateMembers((assertion as { assert: EvalAssertion[] }).assert, reply, context), (assertion as { threshold?: number }).threshold, combine, caseScore)
+      : (await evaluateLocal(split.base, assertion, reply, context)) ?? evaluateAgentic(split.base, assertion, context) ?? (await evaluateExternal(split.base, assertion, reply, context)) ?? (await evaluateJudged(split.base, assertion, reply, context)) ?? (await evaluateOriginal({ ...assertion, type: split.base } as EvalAssertion, reply, context));
     const status = split.negated && outcome.status !== "inconclusive" ? (outcome.status === "pass" ? "fail" : "pass") : outcome.status;
     return done({ type: assertion.type, status, detail: split.negated ? `not: ${outcome.detail}` : outcome.detail, ...(outcome.score !== undefined ? { score: outcome.score } : {}) });
   }
   return done(await evaluateOriginal(assertion, reply, context));
+}
+
+/** The members of an `assert-set`, one after another (like the assertions of a case), so judge and script calls stay sequential. */
+async function evaluateMembers(members: readonly EvalAssertion[], reply: string, context: AssertionContext): Promise<AssertionResult[]> {
+  const results: AssertionResult[] = [];
+  for (const member of members) results.push(await evaluateAssertion(member, reply, context));
+  return results;
 }
 
 async function evaluateOriginal(assertion: EvalAssertion, reply: string, context: AssertionContext): Promise<AssertionResult> {
@@ -95,11 +151,11 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
       return result("max-cost", context.costUsd <= assertion.value ? "pass" : "fail", `cost $${context.costUsd}, limit $${assertion.value}`);
     }
     case "script": {
-      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run (pass --unsafe-no-isolation)");
+      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run (no sandbox is available here; pass --unsafe-no-isolation to run them without one)");
       try { return await context.script(assertion as Extract<EvalAssertion, { type: "script" }>, reply, { prompt: context.prompt, vars: { ...(context.vars ?? {}) }, target: context.targetName ?? "", case: context.caseId ?? "" }); }
       catch (error) { return result("script", "inconclusive", `the script check failed: ${oneLine(error instanceof Error ? error.message : String(error), 160)}`); }
     }
-    case "select-best":
+    case "select-best": case "max-score":
       return result(assertion.type, "inconclusive", "decided across all the replies of the case once they are in");
     default:
       return result(assertion.type, "inconclusive", "this assertion type is not evaluated here");

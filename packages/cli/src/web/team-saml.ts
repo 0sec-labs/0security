@@ -81,7 +81,7 @@ export function roleFromGroups(groups: readonly string[], map: Readonly<Record<s
  */
 export class TeamSaml {
   private provider?: { value: Promise<SamlServiceProvider>; loaded: number };
-  private readonly tickets = new Map<string, { userId: string; role: Role; binding: string; expires: number }>();
+  private readonly tickets = new Map<string, { userId: string; role: Role; binding: string; expires: number; groups?: string[] }>();
 
   constructor(readonly config: SamlConfig, private readonly deps: TeamSamlDeps) {}
 
@@ -138,17 +138,18 @@ export class TeamSaml {
     for (const [id, ticket] of this.tickets) if (ticket.expires <= t) this.tickets.delete(id);
     if (this.tickets.size >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429, "pending_full");
     const ticket = randomBytes(32).toString("base64url");
-    this.tickets.set(ticket, { userId: member.id, role, binding, expires: t + TICKET_MS });
+    const groups = this.config.groupAttribute ? (identity.attributes[this.config.groupAttribute] ?? []).slice(0, 1000) : [];
+    this.tickets.set(ticket, { userId: member.id, role, binding, expires: t + TICKET_MS, ...(groups.length ? { groups } : {}) });
     return { redirect: `${new URL(this.config.acsUrl).pathname.replace(/acs$/, "complete")}?ticket=${ticket}` };
   }
 
   /** Spend the ticket. The browser must be the one that began the sign-in. */
-  complete(ticket: string | null, req: Pick<IncomingMessage, "headers">): { userId: string; role: Role; clearCookie: string } {
+  complete(ticket: string | null, req: Pick<IncomingMessage, "headers">): { userId: string; role: Role; clearCookie: string; groups?: string[] } {
     const entry = ticket ? this.tickets.get(ticket) : undefined;
     if (ticket) this.tickets.delete(ticket);
     const cookie = parseCookie(req.headers.cookie, SAML_COOKIE);
     if (!entry || entry.expires <= this.deps.now() || cookie !== entry.binding) throw new TeamAuthError("Invalid or expired SSO sign-in", 401, "browser_mismatch");
-    return { userId: entry.userId, role: entry.role, clearCookie: this.deps.cookie(SAML_COOKIE, "", 0) };
+    return { userId: entry.userId, role: entry.role, clearCookie: this.deps.cookie(SAML_COOKIE, "", 0), ...(entry.groups ? { groups: entry.groups } : {}) };
   }
 
   async metadata(): Promise<string> {

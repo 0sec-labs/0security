@@ -94,7 +94,7 @@ describe("redteam mcp", () => {
     const client = await connect(new RedteamMcpServer({ root: project() }));
     expect(client.getServerVersion()).toMatchObject({ name: "0security-redteam" });
     const { tools } = await client.listTools();
-    expect(tools.map((tool: { name: string }) => tool.name)).toEqual(["list_generators", "list_strategies", "validate_config", "plan", "run", "get_job", "cancel_job", "list_runs", "get_run", "compare", "report"]);
+    expect(tools.map((tool: { name: string }) => tool.name)).toEqual(["list_generators", "list_strategies", "validate_config", "plan", "run", "get_job", "cancel_job", "list_runs", "get_run", "compare", "report", "run_evals", "test_target", "run_assertion", "generate_cases", "redteam_generate"]);
     expect(tools.find((tool: { name: string }) => tool.name === "run").inputSchema).toMatchObject({ type: "object", additionalProperties: false, properties: { unsafeNoIsolation: { type: "boolean" } } });
     const open = data(await client.callTool({ name: "list_generators", arguments: { tier: "open" } }));
     expect(open.count).toBeGreaterThan(10);

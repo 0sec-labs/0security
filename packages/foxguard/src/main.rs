@@ -36,6 +36,7 @@ fn main() {
         Some(Command::Sca(args)) => run_sca(&args),
         Some(Command::SemgrepReadiness(args)) => run_semgrep_readiness(&args),
         Some(Command::Graph(args)) => run_graph(&args),
+        Some(Command::Lsp) => foxguard::lsp::run_stdio(),
         Some(Command::Internal(args)) => run_internal(&args),
         None => run_scan(&cli.scan),
     };

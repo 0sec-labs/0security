@@ -62,18 +62,18 @@ describe("requestNextMove", () => {
   it("returns the remote move and sends the bearer token", async () => {
     let auth: string | undefined; let body = "";
     const url = await serve((req, res, b) => { auth = req.headers.authorization; body = b; json(res, good); });
-    const result = await requestNextMove(request, { url }, deps({ ZERO_BRAIN_TOKEN: "tok-123" }));
+    const result = await requestNextMove(request, { url }, deps({ ZERO_CLOUD_TOKEN: "tok-123" }));
     expect(result).toMatchObject({ source: "remote", response: { message: good.message } });
     expect(auth).toBe("Bearer tok-123");
     expect(JSON.parse(body).task).toBe("next-move");
   });
   it("reads the URL from the environment", async () => {
     const url = await serve((_q, res) => json(res, good));
-    expect((await requestNextMove(request, {}, deps({ ZERO_BRAIN_URL: url }))).source).toBe("remote");
+    expect((await requestNextMove(request, {}, deps({ ZERO_CLOUD_URL: url }))).source).toBe("remote");
   });
   it("falls back with a note on a bad response, without leaking the token", async () => {
     const url = await serve((_q, res) => json(res, { ...good, extra: "tok-123" }));
-    const result = await requestNextMove(request, { url }, deps({ ZERO_BRAIN_TOKEN: "tok-123" }));
+    const result = await requestNextMove(request, { url }, deps({ ZERO_CLOUD_TOKEN: "tok-123" }));
     expect(result.source).toBe("local");
     expect(result.note).toMatch(/broke the contract/);
     expect(result.note).toMatch(/local attacker strategy/);
@@ -108,7 +108,7 @@ describe("requestNextMove", () => {
     let hits = 0;
     const url = await serve((_q, res) => { hits++; json(res, good); });
     expect((await requestNextMove(request, { url, offline: true }, deps())).note).toMatch(/Offline mode is on/);
-    expect((await requestNextMove(request, {}, deps())).note).toMatch(/No brain URL/);
+    expect((await requestNextMove(request, {}, deps())).note).toMatch(/No 0security Cloud URL/);
     expect((await requestNextMove(request, { url: "http://example.com/" }, deps())).note).toMatch(/must be https/);
     expect(hits).toBe(0);
   });
@@ -124,7 +124,7 @@ describe("brainAttacker", () => {
     const remote = brainAttacker({ url, deps: deps() });
     const first = await runAttack({ objective: { goal: "g" }, oracle: { kind: "marker-in-sink" }, canary: "CANARY-aa", driver: scriptedChatDriver({ reply: () => "ok" }), attacker: remote, budget: { maxTurns: 1, maxModelCalls: 1, maxWallMs: 10_000 } });
     expect(first.turns[0]!.attackerMessage).toBe(good.message);
-    expect(remote.notes[0]).toMatch(/came from the brain/);
+    expect(remote.notes[0]).toMatch(/came from 0security Cloud/);
 
     const offline = brainAttacker({ offline: true, deps: deps(), fallback: crescendo({ stages: 2 }) });
     const second = await runAttack({ objective: { goal: "g" }, oracle: { kind: "marker-in-sink" }, canary: "CANARY-aa", driver: scriptedChatDriver({ reply: () => "ok" }), attacker: offline, budget: { maxTurns: 2, maxModelCalls: 1, maxWallMs: 10_000 } });
@@ -150,7 +150,7 @@ describe("next-move timeout", () => {
     init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
     if (delayMs !== undefined) setTimeout(() => resolve(new Response(body, { status: 200 })), delayMs);
   });
-  const env = { ZERO_BRAIN_URL: "https://brain.example.com/v1" };
+  const env = { ZERO_CLOUD_URL: "https://brain.example.com/v1" };
   const req = buildNextMoveRequest({ objective: { goal: "g" }, turn: 1, maxTurns: 3, history: [], calls: [] });
   afterEach(() => { vi.useRealTimers(); });
 

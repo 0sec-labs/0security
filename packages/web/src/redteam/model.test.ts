@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultBaseline, exportFormats, filterRuns, NO_FILTERS, rateText, runTargets, trendSeries, withConfig } from "./model";
+import { defaultBaseline, exportFormats, filterRuns, NO_FILTERS, rateText, runLabel, runSearchEntries, runTargets, runTeams, SHARED_TEAM, shareLink, trendSeries, withConfig, importFileProblem, importNotice, parseTagLines, tagText } from "./model";
 import type { RunMeta } from "./types";
 
 const run = (id: string, patch: Partial<RunMeta> = {}): RunMeta => ({
@@ -22,6 +22,15 @@ describe("red team run list", () => {
     expect(filterRuns(runs, { ...NO_FILTERS, status: "inconclusive" })).toHaveLength(2);
     expect(filterRuns(runs, { ...NO_FILTERS, text: " OTHER/" }).map(item => item.id)).toEqual(["20261201T100000Z-00000001"]);
     expect(runTargets(runs)).toEqual(["agent", "bot"]);
+  });
+
+  it("filters by owning team, and by runs no team owns", () => {
+    const tagged = [run("20261201T100000Z-00000001", { team: "payments" }), run("20261202T100000Z-00000002", { team: "search" }), run("20261203T100000Z-00000003")];
+    expect(runTeams(tagged)).toEqual(["payments", "search"]);
+    expect(runTeams(runs)).toEqual([]);
+    expect(filterRuns(tagged, { ...NO_FILTERS, team: "search" }).map(item => item.id)).toEqual(["20261202T100000Z-00000002"]);
+    expect(filterRuns(tagged, { ...NO_FILTERS, team: SHARED_TEAM }).map(item => item.id)).toEqual(["20261203T100000Z-00000003"]);
+    expect(filterRuns(tagged, NO_FILTERS)).toHaveLength(3);
   });
 
   it("draws one series per kind, oldest first, without inconclusive-only runs", () => {
@@ -48,8 +57,14 @@ describe("red team run list", () => {
 
 describe("red team results", () => {
   it("offers SARIF and HTML only for attack runs", () => {
-    expect(exportFormats("eval").map(([format]) => format)).toEqual(["json", "failed", "md", "junit", "csv", "dpo"]);
+    expect(exportFormats("eval").map(([format]) => format)).toEqual(["json", "failed", "md", "junit", "csv", "reviews", "dpo", "labels", "labels-yaml"]);
     expect(exportFormats("attack").map(([format]) => format)).toContain("sarif");
+  });
+
+  it("offers the config export only when the run kept a config snapshot", () => {
+    expect(exportFormats("attack").map(([format]) => format)).not.toContain("config");
+    expect(exportFormats("attack", { hasConfig: true }).at(-1)).toEqual(["config", "Config (YAML)"]);
+    expect(exportFormats("eval", { hasConfig: true }).map(([format]) => format)).toContain("config");
   });
 
   it("carries the config path through API paths and links", () => {
@@ -57,5 +72,55 @@ describe("red team results", () => {
     expect(withConfig("/api/redteam/runs", "sub dir/red team.yaml")).toBe("/api/redteam/runs?config=sub+dir%2Fred+team.yaml");
     expect(withConfig("/api/redteam/compare", "x.yaml", { a: "1", b: "2", c: undefined })).toBe("/api/redteam/compare?a=1&b=2&config=x.yaml");
     expect(withConfig("/x?tab=compare", "c.yaml")).toBe("/x?tab=compare&config=c.yaml");
+  });
+});
+
+describe("red team runs in search", () => {
+  const meta: RunMeta = { id: "20261209T140200Z-0a1b2c3d", kind: "eval", createdAt: "2026-12-09T14:02:00Z", configFile: "redteam.yaml", configHash: "h", targets: ["bot", "other"], total: 10, fail: 3, pass: 7, inconclusive: 0, rate: 0.3 };
+  it("indexes runs for the command palette with id, targets and config file as keywords", () => {
+    const [entry] = runSearchEntries([meta], "team/redteam.yaml");
+    expect(entry!.href).toBe("/redteam/runs/20261209T140200Z-0a1b2c3d?config=team%2Fredteam.yaml");
+    expect(entry!.label).toMatch(/^Eval run · /);
+    expect(entry!.meta).toBe("3 failed of 10 · bot, other · redteam.yaml");
+    expect(entry!.keywords).toEqual(expect.arrayContaining([meta.id, "eval", "bot", "other", "redteam.yaml"]));
+    expect(runSearchEntries([{ ...meta, kind: "attack" }])[0]!.href).toBe("/redteam/runs/20261209T140200Z-0a1b2c3d");
+  });
+  it("labels runs for the switcher", () => {
+    expect(runLabel({ ...meta, kind: "attack", fail: 0 })).toMatch(/^Attack run · .* · none failed \(0a1b2c3d\)$/);
+  });
+});
+
+describe("shareLink", () => {
+  it("keeps the run and view, drops the fragment and uses the public origin when the server names one", () => {
+    expect(shareLink("http://127.0.0.1:4000/redteam/runs/r1?tab=results&config=a.yaml#top")).toBe("http://127.0.0.1:4000/redteam/runs/r1?tab=results&config=a.yaml");
+    expect(shareLink("http://127.0.0.1:4000/redteam/runs/r1?tab=results", "https://console.example.com")).toBe("https://console.example.com/redteam/runs/r1?tab=results");
+    expect(shareLink("http://127.0.0.1:4000/redteam/runs/r1", "javascript:alert(1)")).toBe("http://127.0.0.1:4000/redteam/runs/r1");
+    expect(shareLink("http://127.0.0.1:4000/redteam/runs/r1", "not a url")).toBe("http://127.0.0.1:4000/redteam/runs/r1");
+  });
+});
+
+describe("run labels", () => {
+  it("parses the tag box, one key=value per line", () => {
+    expect(parseTagLines("env=prod\n\n team = red , blue \n")).toEqual({ tags: { env: "prod", team: "red , blue" } });
+    expect(parseTagLines("")).toEqual({ tags: {} });
+    expect(parseTagLines("env")).toHaveProperty("error");
+    expect(parseTagLines("bad key=1")).toHaveProperty("error");
+    expect(parseTagLines(Array.from({ length: 33 }, (_, i) => `k${i}=v`).join("\n"))).toHaveProperty("error");
+  });
+
+  it("finds runs by description and tag", () => {
+    const runs = [run("20261201T100000Z-00000001", { description: "Nightly staging", tags: { env: "staging" } }), run("20261202T100000Z-00000002")];
+    expect(filterRuns(runs, { ...NO_FILTERS, text: "nightly" })).toHaveLength(1);
+    expect(filterRuns(runs, { ...NO_FILTERS, text: "env=staging" })).toHaveLength(1);
+    expect(tagText({ a: "1", b: "2" })).toBe("a=1 b=2");
+  });
+});
+
+describe("run import", () => {
+  it("names what was imported and refuses files over the cap before sending", () => {
+    expect(importNotice({ replaced: false, source: "external" })).toEqual({ title: "Run imported", description: "From a results export of another eval tool." });
+    expect(importNotice({ replaced: true, source: "run" }).title).toBe("Run replaced");
+    expect(importFileProblem({ size: 8 * 1024 * 1024 })).toBeUndefined();
+    expect(importFileProblem({ size: 8 * 1024 * 1024 + 1 })).toMatch(/under 8 MB/);
   });
 });

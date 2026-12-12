@@ -1,0 +1,33 @@
+# Copy to .github/workflows/redteam-config.yml. It runs the 0 action in config mode on the configs in this folder:
+# prompt evals (passing/redteam.yaml) and an agent red-team run (agent/redteam.yaml). No model and no network: the
+# eval target is a command and the agent only talks to the local honeypot.
+# On a pull request that touches the paths below, the action also runs both configs as they are on the base commit
+# (reusing that run from the cache on later pushes), fails on regressions and new failing tests, and posts one sticky
+# comment with the base vs head delta. A pull request that touches none of the paths is skipped.
+name: redteam-config
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write # The sticky comment
+jobs:
+  redteam:
+    # Command and agent targets run code from the change on the runner: never for a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest # Throwaway runner: the targets run on it unsandboxed.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # The base commit for compare-ref and the paths filter, with no extra fetch
+      - uses: 0sec-labs/0security@v0.49.0
+        with:
+          version: 0.49.0 # Pin the CLI
+          mode: config
+          evals-config: examples/redteam-ci/passing/redteam.yaml
+          redteam-config: examples/redteam-ci/agent/redteam.yaml
+          paths: examples/redteam-ci/**,examples/redteam-gate/**
+          compare-ref: base
+          redteam-unsafe-no-isolation: "true"

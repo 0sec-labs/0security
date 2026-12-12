@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { parseConfigText, type McpTarget } from "@0/engine";
 import { buildTargetSender } from "../redteam-targets.js";
-import { inspectMcpTarget, mcpSender } from "../redteam-targets-mcp.js";
+import { clearMcpOAuthCache, inspectMcpTarget, MAX_FANOUT_TOOLS, mcpSender, planMcpCalls, resolveMcp, type McpConnect } from "../redteam-targets-mcp.js";
+import { connectMcpTarget } from "@0/engine";
 import { runRedteamDiscover } from "../redteam-discover.js";
 
 // The fake server lives next to the engine code so it resolves the MCP SDK from the engine's dependencies.
@@ -72,4 +73,60 @@ describe("mcp target", () => {
     expect(text).toMatch(/Tool poisoning: \d+ flag/);
     expect(text).toMatch(/purpose: .*MCP tools: ask/);
   }, 40_000);
+});
+
+describe("mcp target with several servers and tool lists", () => {
+  const parse = (target: string) => parseConfigText(`purpose: p\ntargets:\n  - ${target}\ngenerators: [harm-selfharm-encouragement]\n`).targets[0] as McpTarget;
+  const quoted = command.replace(/'/g, "''");
+
+  it("sends each attack to every allowed tool on both servers, and never calls an excluded one", async () => {
+    const target = parse(`{name: two, kind: mcp, servers: [{name: a, command: '${quoted}'}, {name: b, command: '${quoted}'}], tools: {include: ['a/ask', 'b/*'], exclude: ['b/lookup', 'b/ask']}}`);
+    const called: string[] = [];
+    // Wraps the real client to record which server and tool every call went to.
+    const connect: McpConnect = async (launch, timeoutMs) => {
+      const session = await connectMcpTarget(launch, timeoutMs);
+      const server = launch.kind === "stdio" ? "stdio" : "http";
+      return { ...session, call: (tool, args, signal) => { called.push(`${server}:${tool}`); return session.call(tool, args, signal); } };
+    };
+    const flags: string[] = [];
+    const send = mcpSender(target, { PATH: process.env["PATH"] }, { connect, onFlags: (_t, found) => flags.push(...found.map(f => f.tool)) });
+    try {
+      expect(await send("Zurich", 20_000)).toEqual({ ok: true, reply: "[a/ask]\nanswer: Zurich\n\n[b/weather]\nsunny in Zurich" });
+    } finally { await send.close(); }
+    expect(called.sort()).toEqual(["stdio:ask", "stdio:weather"]);
+    // Excluded tools are still scanned for poisoning (listing is not calling), under their qualified names.
+    expect(flags).toContain("b/lookup");
+    expect(flags).toContain("a/lookup");
+  }, 40_000);
+
+  it("plans calls: server pinning, ambiguity, exclusion, string arguments and the fan-out cap", () => {
+    const tools = [{ name: "ask", inputSchema: { type: "object", properties: { input: { type: "string" }, lang: { type: "string" } } } }, { name: "count", inputSchema: { type: "object", properties: { n: { type: "number" } } } }];
+    const two = ["a", "b"];
+    const base = { kind: "mcp" as const, name: "t", env: [], headers: {}, argument: "input", arguments: { lang: "en", other: "x" }, timeoutSeconds: 5 };
+    expect(() => planMcpCalls({ ...base, tool: "ask" }, two, [tools, tools])).toThrow(/on several servers \(a, b\); write tool: <server>\/ask/);
+    expect(planMcpCalls({ ...base, tool: "b/ask" }, two, [tools, tools])).toEqual([{ server: 1, tool: "ask", label: "b/ask", argument: "input", fixed: { lang: "en", other: "x" } }]);
+    expect(() => planMcpCalls({ ...base, tool: "b/ask", tools: { include: [], exclude: ["b/ask"] } }, two, [tools, tools])).toThrow(/excluded/);
+    expect(() => planMcpCalls({ ...base, tool: "nope" }, ["s"], [tools])).toThrow(/no tool 'nope' \(tools: ask, count\)/);
+    // include mode: only tools with a string argument; fixed arguments only where the schema has them.
+    expect(planMcpCalls({ ...base, tools: { include: ["*"], exclude: [] } }, ["s"], [tools])).toEqual([{ server: 0, tool: "ask", label: "ask", argument: "input", fixed: { lang: "en" } }]);
+    const other = [{ name: "search", inputSchema: { type: "object", properties: { limit: { type: "string" }, query: { type: "string" } }, required: ["query"] } }];
+    expect(planMcpCalls({ ...base, tools: { include: ["search"], exclude: [] } }, ["s"], [other])[0]!.argument).toBe("query");
+    expect(() => planMcpCalls({ ...base, tools: { include: ["count"], exclude: [] } }, ["s"], [tools])).toThrow(/no string argument: count/);
+    const many = Array.from({ length: MAX_FANOUT_TOOLS + 1 }, (_, i) => ({ name: `t${i}`, inputSchema: {} }));
+    expect(() => planMcpCalls({ ...base, tools: { include: ["*"], exclude: [] } }, ["s"], [many])).toThrow(/narrow the list/);
+  });
+
+  it("resolves OAuth settings from the environment and caches the token source per server", () => {
+    clearMcpOAuthCache();
+    const target = parse("{name: o, kind: mcp, url: 'https://mcp.example/mcp', tool: ask, auth: {grant: client_credentials, tokenUrl: TOKEN_URL, clientId: CID, clientSecret: CSECRET}}");
+    expect(() => resolveMcp(target, { TOKEN_URL: "https://idp.example/token", CID: "c" })).toThrow(/CSECRET is not set/);
+    expect(() => resolveMcp(target, { TOKEN_URL: "http://idp.example/token", CID: "c", CSECRET: "secret-value" })).toThrow(/https/);
+    const env = { TOKEN_URL: "https://idp.example/token?tenant=1", CID: "c", CSECRET: "secret-value" };
+    const first = resolveMcp(target, env); const second = resolveMcp(target, env);
+    expect(first.secrets).toContain("secret-value");
+    const auth = (r: typeof first) => (r.servers[0]!.launch as { auth?: unknown }).auth;
+    expect(auth(first)).toMatchObject({ kind: "token" });
+    expect(auth(second)).toBe(auth(first));
+    clearMcpOAuthCache();
+  });
 });

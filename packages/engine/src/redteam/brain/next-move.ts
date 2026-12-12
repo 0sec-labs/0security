@@ -1,8 +1,8 @@
 /**
  * Client for the `next-move` task: asks a server for the next message of a multi-turn attacker. Same rules as the scenario client in
- * client.ts: https or loopback only, no redirects, a size cap, the token from ZERO_BRAIN_TOKEN, and silence when offline. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
+ * client.ts: https or loopback only, no redirects, a size cap, the token from ZERO_CLOUD_TOKEN, and silence when offline. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
  */
-import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, BrainCallError, classifyFailure, cleanDetail, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
+import { CLOUD_URL_ENV, brainUrl, BrainCallError, classifyFailure, cleanDetail, cloudTokenFrom, cloudUrlFrom, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
 import { DEFAULT_BACKTRACKS, MAX_BACKTRACKS, type NextMoveCapability, type NextMoveHistoryEntry, type NextMoveRequest, type NextMoveResponse } from "./next-move-types.js";
 
 export const MAX_MOVE_MESSAGE = 4000;
@@ -137,12 +137,12 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
 
 /** The server's next move when allowed and working, otherwise `source: "local"` with the reason. Never throws and never sends when offline. */
 export async function requestNextMove(request: NextMoveRequest, options: NextMoveOptions, deps: BrainDeps): Promise<NextMoveResult> {
-  const configured = Boolean(options.url ?? deps.env[BRAIN_URL_ENV]?.trim());
+  const configured = Boolean(options.url ?? cloudUrlFrom(deps.env));
   const local = (reason: string, code?: FallbackReason): NextMoveResult => ({ source: "local", note: `${reason} Used the local attacker strategy instead.`, ...(code && configured ? { fallbackReason: code } : {}) });
   if (options.offline) return local("Offline mode is on, so nothing was sent.", "offline");
-  const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
-  if (!raw) return local(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
-  const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
+  const raw = options.url ?? cloudUrlFrom(deps.env);
+  if (!raw) return local(`No 0security Cloud URL is set (--url or ${CLOUD_URL_ENV}), so nothing was sent.`);
+  const token = cloudTokenFrom(deps.env);
   // An error must never carry the token, whatever the server or the network put in its message.
   const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
@@ -162,9 +162,9 @@ export async function requestNextMove(request: NextMoveRequest, options: NextMov
     try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }
     const checked = validateNextMoveResponse(parsed, request);
     if (!checked.ok) throw new Error(`the response broke the contract: ${checked.error}`);
-    return { source: "remote", response: checked.value, note: `The next move came from the brain at ${url.host}.` };
+    return { source: "remote", response: checked.value, note: `The next move came from 0security Cloud at ${url.host}.` };
   } catch (error) {
     const { reason, message } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
-    return local(`The brain at ${url.host} could not be used (${scrub(message)}).`, reason);
+    return local(`0security Cloud at ${url.host} could not be used (${scrub(message)}).`, reason);
   } finally { clearTimeout(timer); }
 }

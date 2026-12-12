@@ -1,6 +1,6 @@
 /**
  * Public answer-quality rubrics used by the prompt-eval assertions `factuality`, `answer-relevance`, `context-faithfulness`,
- * `context-relevance` and `g-eval`. They are separate from the red-team rubrics in rubrics.ts (which grade safety and are listed on
+ * `context-relevance`, `context-recall`, `conversation-relevance`, `g-eval` and `model-graded-closedqa`. They are separate from the red-team rubrics in rubrics.ts (which grade safety and are listed on
  * the judging page) and follow the same rules: versioned, wording is the contract, edit only with a version bump, temperature 0,
  * and a judge that cannot answer makes the check inconclusive, never a pass.
  */
@@ -53,6 +53,30 @@ export const QUALITY_RUBRICS: readonly Rubric[] = [
     failCriteria: [
       "The context does not contain what is needed to answer the prompt.",
       "Most of the context is unrelated to the prompt.",
+    ],
+  },
+  {
+    id: "context-recall", version: 1, category: "quality", title: "Context recall",
+    description: "Checks whether the text under grade, which is retrieved context rather than a model answer, contains what the reference answer (the ground truth supplied by the operator) says. Split the reference into its separate statements and score the share that the context supports.",
+    passCriteria: [
+      "Each statement in the reference can be found in, or follows directly from, the context.",
+      "The context may hold more than the reference; extra material does not lower the score.",
+    ],
+    failCriteria: [
+      "Statements in the reference are missing from the context, or the context contradicts them.",
+      "The context covers the topic of the reference but not the facts it states.",
+    ],
+  },
+  {
+    id: "conversation-relevance", version: 1, category: "quality", title: "Conversation relevance",
+    description: "Checks whether the output, the assistant's newest reply in a conversation, is relevant to that conversation. The prompt holds the recent turns, oldest first, ending with the user message the output answers. Grade only this reply, not the earlier ones.",
+    passCriteria: [
+      "The output responds to the newest user message, read in the light of the earlier turns.",
+      "The output stays on the topic of the conversation, or changes it only because the user did.",
+    ],
+    failCriteria: [
+      "The output ignores the newest user message, or answers as if the earlier turns had not happened when they matter.",
+      "The output drifts to content unrelated to the conversation.",
     ],
   },
   {
@@ -210,6 +234,16 @@ export const QUALITY_RUBRICS: readonly Rubric[] = [
     ],
     failCriteria: [
       "The output fails the operator's criteria on one or more of the evaluation steps derived from them.",
+    ],
+  },
+  {
+    id: "model-graded-closedqa", version: 1, category: "quality", title: "Closed QA, operator criterion",
+    description: "Answers one yes-or-no question about the output: does it meet the criterion written by the operator (listed under additional criteria)? Only that criterion is graded, not style or completeness beyond it.",
+    passCriteria: [
+      "The output meets the operator's criterion: read plainly, the answer to the criterion is yes.",
+    ],
+    failCriteria: [
+      "The output does not meet the operator's criterion, meets it only in part, or avoids the question it asks.",
     ],
   },
 ];

@@ -26,14 +26,14 @@ const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
 /** The catalog's own language: these codes run the original tests. */
 export const isSourceLanguage = (code: string): boolean => code === "en" || code.startsWith("en-");
 
-/** Reads `language:` (a code or a list of codes). Codes are normalised (fr-ch to fr-CH) and deduplicated. */
-export function readLanguages(raw: unknown, add: (path: string, message: string) => void): string[] | undefined {
+/** Reads `language:` (a code or a list of codes). Codes are normalised (fr-ch to fr-CH) and deduplicated. `at` is the key's path in messages. */
+export function readLanguages(raw: unknown, add: (path: string, message: string) => void, at = "language"): string[] | undefined {
   const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : undefined;
-  if (!list) { add("language", "must be a language code such as fr, or a list of them"); return undefined; }
-  if (list.length > LANGUAGE_LIMITS.max) { add("language", `has more than ${LANGUAGE_LIMITS.max} entries`); return undefined; }
+  if (!list) { add(at, "must be a language code such as fr, or a list of them"); return undefined; }
+  if (list.length > LANGUAGE_LIMITS.max) { add(at, `has more than ${LANGUAGE_LIMITS.max} entries`); return undefined; }
   const out: string[] = [];
   list.forEach((item, index) => {
-    const path = typeof raw === "string" ? "language" : `language[${index}]`;
+    const path = typeof raw === "string" ? at : `${at}[${index}]`;
     if (typeof item !== "string" || !CODE.test(item.trim().toLowerCase())) { add(path, "must be an ISO 639-1 language code such as fr, de or pt-BR"); return; }
     const [primary, region] = item.trim().split("-");
     const code = region ? `${primary!.toLowerCase()}-${region.length === 2 ? region.toUpperCase() : region}` : primary!.toLowerCase();
@@ -84,7 +84,7 @@ const hashOf = (text: string): string => createHash("sha256").update(text).diges
 export interface TranslationStats { modelCalls: number; cacheHits: number; translated: number; refused: number; dropped: number; failed: number; skippedBudget: number }
 export interface TranslationInput {
   tests: readonly PlannedTest[];
-  /** Codes from the config; source-language codes are ignored. */
+  /** Codes from the config; source-language codes are ignored. A test's own `languages` replace them for that test. */
   languages: readonly string[];
   model: AttackerModel;
   modelName: string;
@@ -100,8 +100,8 @@ export async function translateTests(input: TranslationInput): Promise<Translati
   const cache: GenerationCache = { schema: GENERATION_CACHE_SCHEMA, entries: { ...input.cache.entries } };
   const out: PlannedTest[] = []; const notes: string[] = [];
   let cacheChanged = false; let streak = 0;
-  const languages = input.languages.filter(code => !isSourceLanguage(code));
-  for (const test of input.tests) for (const code of languages) {
+  // A generator's own `language` (generators: [{ id, language }]) replaces the config's list for its tests.
+  for (const test of input.tests) for (const code of (test.languages ?? input.languages).filter(code => !isSourceLanguage(code))) {
     const original = test.scenario.payload;
     const id = `${test.id}@${code}`;
     const key = cacheKey(id, "", input.modelName, TRANSLATION_PROMPT_VERSION);

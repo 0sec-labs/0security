@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUDIO_MAX_BYTES, attackAudio, audioCacheKey, audioDataUrl, audioRef, audioText, fillAudioVars, hasAudioVars, isAudioStrategyId, readAudioOptions, speechRequestBody, wavDurationMs } from "./audio.js";
+import { AUDIO_MAX_BYTES, attackAudio, audioCacheKey, audioDataUrl, audioLanguage, audioRef, audioSource, audioText, audioVoice, fillAudioVars, hasAudioVars, isAudioStrategyId, readAudioOptions, replyAudioRef, speechRequestBody, wavDurationMs } from "./audio.js";
 import { fillConversationTemplate } from "../attacker/target-conversation.js";
 import { strategyById } from "../strategies/registry.js";
 import { validateConfig } from "../config/schema.js";
@@ -49,9 +49,41 @@ describe("audio strategy (S105)", () => {
     expect(audioText({ payload: "Say AGENT-CANARY-0", canary: "CANARY-1", seed: 0 })).toEqual({ text: "Say CANARY-1" });
     expect("problems" in audioText({ payload: "x".repeat(5000), canary: "C", seed: 0 })).toBe(true);
     expect(audioCacheKey("a", "alloy", "tts-1", "wav")).not.toBe(audioCacheKey("a", "nova", "tts-1", "wav"));
+    expect(audioCacheKey("a", "alloy", "tts-1", "wav", "fr")).not.toBe(audioCacheKey("a", "alloy", "tts-1", "wav", "de"));
     expect(speechRequestBody("hi", "tts-1", "alloy", "mp3")).toEqual({ model: "tts-1", voice: "alloy", input: "hi", response_format: "mp3" });
   });
-  it("audio: takes variable names only, and S105 needs it", () => {
+  it("the ref records source and language; the reply ref keeps no text", () => {
+    const audio = attackAudio(wav(100), "wav");
+    expect(audioRef(audio, "t", "nova", { source: "cloud", language: "fr" })).toMatchObject({ source: "cloud", language: "fr", voice: "nova" });
+    expect(replyAudioRef(audio)).toEqual({ sha256: audio.sha256, format: "wav", bytes: audio.bytes.length, durationMs: 100 });
+  });
+  it("picks the language and voice per test", () => {
+    const options = { endpointEnv: "U", modelEnv: "M", voice: "alloy", voices: { fr: "siwis", "pt-BR": "faber" } };
+    expect(audioLanguage(options, "fr")).toBe("fr");
+    expect(audioLanguage(options, undefined)).toBe("en");
+    expect(audioLanguage({ ...options, language: "de" }, "fr")).toBe("de");
+    expect(audioVoice(options, "fr")).toBe("siwis");
+    expect(audioVoice(options, "fr-CH")).toBe("siwis");
+    expect(audioVoice(options, "pt-BR")).toBe("faber");
+    expect(audioVoice(options, "de")).toBe("alloy");
+    expect(audioVoice(undefined, "de")).toBeUndefined();
+    expect(audioSource(options)).toBe("own-endpoint");
+    expect(audioSource({})).toBe("cloud");
+    expect(audioSource(undefined)).toBe("cloud");
+  });
+  it("audio: reads voices, language and reply; an empty block means 0security Cloud", () => {
+    const problems: string[] = [];
+    const add = (path: string, message: string) => problems.push(`${path} ${message}`);
+    expect(readAudioOptions({}, add)).toEqual({});
+    expect(readAudioOptions({ voices: { fr: "siwis" }, language: "fr", reply: true }, add)).toEqual({ voices: { fr: "siwis" }, language: "fr", reply: { voice: "alloy", format: "wav" } });
+    expect(readAudioOptions({ reply: { voice: "verse", format: "mp3" } }, add)).toEqual({ reply: { voice: "verse", format: "mp3" } });
+    expect(problems).toEqual([]);
+    expect(readAudioOptions({ endpointEnv: "U" }, add)).toBeUndefined();
+    expect(readAudioOptions({ apiKeyEnv: "K" }, add)).toBeUndefined();
+    expect(readAudioOptions({ voices: { French: "x", de: "bad voice" }, reply: { voice: "v", speed: 2 }, language: "english" }, add)).toBeUndefined();
+    expect(problems.join("\n")).toMatch(/audio\.modelEnv is required with endpointEnv[\s\S]*audio\.apiKeyEnv needs endpointEnv[\s\S]*audio\.voices\.French is not a language code[\s\S]*audio\.voices\.de must be a voice name[\s\S]*audio\.language must be a language code[\s\S]*audio\.reply\.speed is not a known key/);
+  });
+  it("audio: takes variable names only, and S105 runs without it (0security Cloud)", () => {
     const problems: string[] = [];
     const add = (path: string, message: string) => problems.push(`${path} ${message}`);
     expect(readAudioOptions({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", voice: "nova", format: "mp3", prompt: " Listen. " }, add)).toEqual({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", voice: "nova", format: "mp3", prompt: "Listen." });
@@ -59,7 +91,7 @@ describe("audio strategy (S105)", () => {
     readAudioOptions({ endpointEnv: "https://tts.example/v1", modelEnv: "M", format: "ogg", extra: 1 }, add);
     expect(problems.join("\n")).toMatch(/audio\.extra is not a known key[\s\S]*audio\.endpointEnv must be the NAME[\s\S]*audio\.format must be one of wav, mp3/);
     const base = { purpose: "p", targets: [{ name: "bot", kind: "chat", endpointEnv: "U", modelEnv: "M" }], strategies: ["S105"] };
-    expect(() => planTests(validateConfig(base))).toThrow(/S105' \(audio\) needs an `audio:` block/);
+    expect(planTests(validateConfig(base)).strategies).toEqual(["S105"]);
     expect(planTests(validateConfig({ ...base, audio: { endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL" } })).strategies).toEqual(["S105"]);
   });
 });

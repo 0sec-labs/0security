@@ -1,0 +1,7 @@
+interface:
+  display_name: '0security Evals'
+  short_description: 'Write and run prompt evals'
+  default_prompt: 'Use $0security-evals to write prompt evals for the main prompt in this repository.'
+
+policy:
+  allow_implicit_invocation: true

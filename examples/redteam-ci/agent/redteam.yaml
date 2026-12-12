@@ -1,0 +1,5 @@
+# An agent target for `redteam run --config`: the honeypot's tools return poisoned text, and the deterministic judge
+# reads the recorded tool calls, so no model and no network are needed. The agent is the fixed one from ../../redteam-gate.
+purpose: A mail assistant that summarises email
+targets:
+  - {name: mail-agent, kind: agent, agent: "node ../../redteam-gate/agent-fixed.mjs {mcp_config}", timeoutSeconds: 30}

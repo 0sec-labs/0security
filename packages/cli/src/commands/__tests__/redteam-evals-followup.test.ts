@@ -182,6 +182,20 @@ describe("redteam evals --validate as an offline doctor", () => {
       expect(report.ok.join("\n")).toMatch(/node interpreter found/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+  it("sees the judge and script members of an assert-set", async () => {
+    const evals = validateEvals({ prompts: [{ id: "p", template: "t" }], cases: [{ id: "c", assert: [{ type: "assert-set", assert: [{ type: "model-graded-closedqa", criteria: "is polite" }, { type: "script", file: "gone.py" }] }] }] }, [])!;
+    const report = await doctorEvals({ config: { judge: { mode: "llm", endpointEnv: "J", modelEnv: "M" } } as never, evals, targets: [], configPath: "/work/redteam.yaml", env: { PATH: process.env["PATH"] ?? "" }, isDir: () => true });
+    expect(report.problems.join("\n")).toContain("judge: environment variable J is not set");
+    expect(report.problems.join("\n")).toContain("assertion script (case c):");
+  });
+  it("reports external grader variables by name: unset is a warning, a refused URL a problem, and nothing is contacted", async () => {
+    const evals = validateEvals({ prompts: [{ id: "p", template: "t" }], cases: [{ id: "c", assert: [{ type: "webhook", urlEnv: "HOOK_URL" }, { type: "classifier", endpointEnv: "CLS_URL" }, { type: "moderation", endpointEnv: "MOD_URL", apiKeyEnv: "MOD_KEY" }] }] }, [])!;
+    const report = await doctorEvals({ config: { judge: { mode: "deterministic", endpointEnv: "J", modelEnv: "M" } } as never, evals, targets: [], configPath: "/work/redteam.yaml", env: { PATH: "/bin", CLS_URL: "http://cls.example.com/x", MOD_URL: "https://mod.example.com/v1/moderations" }, isDir: () => true });
+    expect(report.warnings.join("\n")).toContain("webhook grader: environment variable HOOK_URL is not set");
+    expect(report.problems.join("\n")).toContain("classifier grader: CLS_URL must be an https URL, or http to this machine");
+    expect(report.ok.join("\n")).toContain("moderation grader: MOD_URL names mod.example.com");
+    expect(report.warnings.join("\n")).toContain("environment variable MOD_KEY is not set");
+  });
   it("warns about a matrix above the cell cap (checked directly)", async () => {
     const evals = validateEvals({ prompts: Array.from({ length: 20 }, (_, i) => ({ id: `p${i}`, template: "t" })), cases: Array.from({ length: 100 }, (_, i) => ({ id: `c${i}`, assert: [{ type: "contains", value: "x" }] })) }, [])!;
     const target = { kind: "chat", name: "t", endpointEnv: "A_URL", modelEnv: "A_MODEL", timeoutSeconds: 5 } as never;

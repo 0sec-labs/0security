@@ -15,7 +15,9 @@ import { registerCommandTree } from "../tree.js";
 // ci init writes a workflow file (and with --pr a branch and a pull request) in this repository; a chat thread has no such flow.
 // license usage reads git history of repositories on disk for the yearly true-up; a chat thread has no such flow.
 // policy reads the central policy a CI runner or managed machine applies from its environment; a chat thread has no such flow.
-const CLI_ONLY = new Set<string>(["ci", "sbom", "probe", "threat-model", "evidence", "redteam", "eval", "prompts", "license", "policy"]);
+// logs reads and exports the local debug logs that redteam and eval write on this machine; a chat thread has no such flow.
+// login, whoami and logout manage the 0security Cloud account token on this machine (an email code on a terminal); a chat thread has no such flow.
+const CLI_ONLY = new Set<string>(["ci", "sbom", "probe", "threat-model", "evidence", "redteam", "eval", "prompts", "license", "policy", "logs", "login", "whoami", "logout"]);
 
 const isHidden = (command: Command): boolean => (command as unknown as { _hidden?: boolean })._hidden === true;
 

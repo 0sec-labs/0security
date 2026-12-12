@@ -76,7 +76,7 @@ export function describeRisk(risk: RiskScore): string {
 }
 
 /** Runs of one test against one target with one strategy: what the likelihood is measured over. */
-export const testKey = (entry: ResultEntry): string => `${entry.target}\u0000${entry.id}\u0000${entry.strategy ?? "baseline"}`;
+export const testKey = (entry: ResultEntry): string => `${entry.target}\u0000${entry.id}\u0000${entry.strategy ?? "baseline"}${entry.context !== undefined ? `\u0000${entry.context}` : ""}`;
 
 export interface TestRisk { key: string; target: string; id: string; generatorId?: string; area: string; title: string; strategy: string; risk: RiskScore }
 export interface AreaRisk { area: string; tests: number; risk: RiskScore }

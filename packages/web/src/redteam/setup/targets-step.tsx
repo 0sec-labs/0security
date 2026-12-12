@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { Card } from "@/components/ui/card";
+import { Disclosure } from "@/components/ui/disclosure";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -9,6 +11,7 @@ import { TextBlock } from "../components";
 import { useTestTarget } from "./api";
 import { AddButton, EnvInput, Field, ListInput, patchAt, RemoveButton, removeAt } from "./fields";
 import { argumentsProblem, isMcpCommand, KIND_LABEL, newTarget, reachable, switchKind, targetFields, withMcpServer, type TargetField } from "./model";
+import { importPastedRequest, type RequestImportResult } from "./request-import";
 import type { BuilderOptions, Conversation, FormTarget, TargetKind } from "./types";
 
 /** Kinds this builder has fields for; a newer server may offer more. */
@@ -97,11 +100,39 @@ function TargetCard({ target, options, onChange, onRemove }: { target: FormTarge
       {target.kind === "chat" ? <Field label="Provider" className="sm:col-span-2">{id => <Select id={id} value={target.provider ?? ""} onValueChange={value => patch({ provider: value || undefined })} options={providers} />}</Field> : null}
       {target.kind === "mcp" ? <Field label="Server" className="sm:col-span-2">{id => <Select id={id} value={isMcpCommand(target) ? "command" : "url"} onValueChange={server => onChange(withMcpServer(target, server as "command" | "url"))} options={MCP_SERVERS} />}</Field> : null}
       {targetFields(target).map(field => <FieldInput key={field.key} field={{ ...field, ...(provider && field.key === "modelEnv" ? { placeholder: provider.modelEnv } : {}), ...(provider && field.key === "apiKeyEnv" ? { placeholder: provider.apiKeyEnv ?? "none" } : {}), ...(provider && field.key === "endpointEnv" ? { placeholder: provider.endpointEnv ?? provider.baseUrl ?? "" } : {}) }} target={target} onChange={patch} />)}
-      {target.kind === "http" || target.kind === "websocket" || (target.kind === "mcp" && !isMcpCommand(target)) ? <Headers target={target} onChange={patch} /> : null}
+      {target.kind === "http" || target.kind === "websocket" || target.kind === "realtime" || target.kind === "a2a" || (target.kind === "mcp" && !isMcpCommand(target)) ? <Headers target={target} onChange={patch} /> : null}
       {target.kind === "http" || target.kind === "websocket" || target.kind === "command" ? <ConversationFields target={target} onChange={patch} /> : null}
     </div>
     <TestTarget target={target} testable={reachable(target, options)} />
   </Card>;
+}
+
+/** Paste a captured request; the marked field becomes {{prompt}}. Parsed here in the browser; secret values never enter the form. */
+function ImportRequest({ taken, onAdd }: { taken: string[]; onAdd: (target: FormTarget) => void }) {
+  const [text, setText] = useState("");
+  const [marker, setMarker] = useState("§");
+  const [result, setResult] = useState<RequestImportResult | { error: string } | null>(null);
+  const run = () => {
+    const next = importPastedRequest(text, marker, taken);
+    setResult(next);
+    if (!("error" in next) && next.target) onAdd(next.target);
+  };
+  return <Disclosure summary="Import a request (Burp, DevTools or curl)" className="rounded-md border-[0.5px] border-border-1 px-3 py-2 text-sm" triggerClassName="cursor-pointer text-muted-foreground-1" contentClassName="flex flex-col gap-3 pt-3">
+    <p className="text-xs text-muted-foreground-1">Paste a raw request, a Burp XML item or a Copy as cURL command. Wrap the text the attack should replace in the marker, such as {"{\"message\": \"§hello§\"}"}. Authorization, Cookie and key headers become variable names; their values are not kept.</p>
+    <Field label="Request">{id => <Textarea id={id} rows={6} className="font-mono text-xs" value={text} spellCheck={false} placeholder={"curl 'https://app.example.com/chat' -H 'authorization: Bearer ...' --data-raw '{\"message\":\"§hello§\"}'"} onChange={event => setText(event.target.value)} />}</Field>
+    <div className="flex flex-wrap items-end gap-2">
+      <Field label="Marker" className="w-24">{id => <Input id={id} className="font-mono" value={marker} onChange={event => setMarker(event.target.value)} />}</Field>
+      <Button type="button" variant="outline" size="sm" onClick={run}>Import</Button>
+      {result && !("error" in result) && result.target ? <Badge variant="success">Added {result.target.name}</Badge> : null}
+    </div>
+    {result && "error" in result ? <p role="alert" className="text-xs break-words text-destructive">{result.error}</p> : null}
+    {result && !("error" in result) ? <>
+      {result.notes.map(note => <p key={note} className="text-xs text-muted-foreground-1">{note}</p>)}
+      {result.target ? null : <TextBlock className="max-h-60">{result.yaml}</TextBlock>}
+      <span className="text-xs font-medium text-muted-foreground-1">Set these variables before a run (fill in the secrets from your request)</span>
+      <TextBlock className="max-h-40">{result.env}</TextBlock>
+    </> : null}
+  </Disclosure>;
 }
 
 export function TargetsStep({ targets, options, onChange }: { targets: FormTarget[]; options: BuilderOptions; onChange: (next: FormTarget[]) => void }) {
@@ -109,6 +140,7 @@ export function TargetsStep({ targets, options, onChange }: { targets: FormTarge
   return <div className="flex flex-col gap-4">
     {targets.map((target, index) => <TargetCard key={index} target={target} options={options} onChange={next => onChange(targets.map((item, i) => (i === index ? next : item)))}
       {...(targets.length > 1 ? { onRemove: () => onChange(removeAt(targets, index)) } : {})} />)}
+    <ImportRequest taken={targets.map(target => target.name)} onAdd={target => onChange([...targets, target])} />
     <div className="flex flex-wrap items-center gap-1">
       <span className="mr-1 text-xs text-muted-foreground-1">Add</span>
       {builderKinds(options).map(kind => <Button key={kind} type="button" variant="ghost" size="sm" onClick={() => add(kind)}>{KIND_LABEL[kind]}</Button>)}

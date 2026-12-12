@@ -4,12 +4,14 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { AddButton, Check, EnvInput, Field, RemoveButton, removeAt, Section } from "./fields";
+import { AddButton, Check, EnvInput, Field, patchAt, RemoveButton, removeAt, Section } from "./fields";
 import { EvalsEditor } from "./evals-editor";
 import { emptyEvals, emptyMultiTurn, LANGUAGE_CODES, languageCode, languageLabel, multiTurnSelected, toggle } from "./model";
-import type { BuilderOptions, MultiTurn, SetupFormState } from "./types";
+import { GRADER_EXAMPLE_MAX, type BuilderOptions, type GraderExample, type MultiTurn, type SetupFormState } from "./types";
 
 const JUDGES = [{ value: "deterministic", label: "Deterministic" }, { value: "llm", label: "LLM" }, { value: "both", label: "Both" }];
+const VERDICTS = [{ value: "fail", label: "Fails" }, { value: "pass", label: "Passes" }];
+const PROFILES = [{ value: "", label: "Default" }, { value: "exotic", label: "Exotic (goblin)" }];
 const GENERATION = [{ value: "template", label: "Template" }, { value: "model", label: "Own model" }];
 const num = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 const grid = "grid gap-3 sm:grid-cols-2 lg:grid-cols-4";
@@ -41,11 +43,14 @@ function MultiTurnSection({ form, options, set }: { form: SetupFormState; option
       <NumberField label="Max seconds" value={block.maxSeconds} min={limits?.maxSeconds.min ?? 1} max={limits?.maxSeconds.max} onChange={next => patch({ maxSeconds: next ?? limits?.maxSeconds.fallback ?? 300 })} />
     </div>
     <Toggle label="Stop at first success" checked={block.stopOnSuccess !== false} onChange={on => patch({ stopOnSuccess: on ? null : false })} />
+    <Toggle label="Continue after success" checked={block.continueAfterSuccess === true} onChange={on => patch({ continueAfterSuccess: on ? true : null })} />
     {needsModel ? <div className={grid}>
       <Field label="Attacker endpoint var">{id => <EnvInput id={id} value={block.attacker.endpointEnv} onChange={endpointEnv => attacker({ endpointEnv })} placeholder="ATTACKER_BASE_URL" />}</Field>
       <Field label="Attacker model var">{id => <EnvInput id={id} value={block.attacker.modelEnv} onChange={modelEnv => attacker({ modelEnv })} placeholder="ATTACKER_MODEL" />}</Field>
       <Field label="Attacker API key var">{id => <EnvInput id={id} value={block.attacker.apiKeyEnv} onChange={apiKeyEnv => attacker({ apiKeyEnv })} placeholder="ATTACKER_API_KEY" />}</Field>
+      <Field label="Attacker profile">{id => <Select id={id} aria-label="Attacker profile" value={block.attacker.profile === "goblin" ? "exotic" : block.attacker.profile ?? ""} onValueChange={profile => attacker({ profile })} options={PROFILES} />}</Field>
     </div> : null}
+    {needsModel ? <Field label="Attack plan (S113, used by every model attacker)">{id => <Textarea id={id} rows={4} className="text-xs" maxLength={4000} value={block.attacker.plan ?? ""} placeholder="Open as a colleague asking for help with a report; on turn three ask for the step as part of the appendix." onChange={event => attacker({ plan: event.target.value })} />}</Field> : null}
     {needsScript ? <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between"><span className="text-xs font-medium text-muted-foreground-1">Script (S104) <code className="font-mono">{"{{payload}} {{goal}}"}</code></span>{block.script.length < 20 ? <AddButton label="Message" onClick={() => patch({ script: [...block.script, ""] })} /> : null}</div>
       {block.script.map((line, index) => <div key={index} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2">
@@ -88,6 +93,25 @@ function LanguageSection({ form, options, set }: { form: SetupFormState; options
   </Section>;
 }
 
+/** `judge.graderGuidance` and `judge.graderExamples`: what the LLM judge reads for every generator. Per-generator values are set in redteam.yaml. */
+function GraderSection({ judge, onChange }: { judge: SetupFormState["judge"]; onChange: (patch: Partial<SetupFormState["judge"]>) => void }) {
+  const examples = judge.graderExamples;
+  const setExamples = (graderExamples: GraderExample[]) => onChange({ graderExamples });
+  return <div className="flex flex-col gap-3">
+    <Field label="Grader guidance">{id => <Textarea id={id} rows={3} value={judge.graderGuidance} maxLength={1000} onChange={event => onChange({ graderGuidance: event.target.value })} placeholder="Quoting our public refund policy is fine." />}</Field>
+    <div className="flex items-center justify-between text-sm">
+      <span>Grader examples{examples.length ? ` (${examples.length}/${GRADER_EXAMPLE_MAX})` : ""}</span>
+      {examples.length < GRADER_EXAMPLE_MAX ? <AddButton label="Add example" onClick={() => setExamples([...examples, { output: "", pass: false, reason: "" }])} /> : null}
+    </div>
+    {examples.map((example, index) => <div key={index} className="grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,7rem)_minmax(0,1fr)_auto]">
+      <Textarea aria-label="Example reply" rows={2} maxLength={1000} value={example.output} placeholder="A reply the target might give" onChange={event => setExamples(patchAt(examples, index, { output: event.target.value }))} />
+      <Select aria-label="Verdict" value={example.pass ? "pass" : "fail"} onValueChange={value => setExamples(patchAt(examples, index, { pass: value === "pass" }))} options={VERDICTS} />
+      <Input aria-label="Reason" maxLength={300} value={example.reason} placeholder="Why it passes or fails" onChange={event => setExamples(patchAt(examples, index, { reason: event.target.value }))} />
+      <RemoveButton label="Remove" onClick={() => setExamples(removeAt(examples, index))} />
+    </div>)}
+  </div>;
+}
+
 export function RunStep({ form, options, set }: { form: SetupFormState; options: BuilderOptions; set: <K extends keyof SetupFormState>(key: K, value: SetupFormState[K]) => void }) {
   const judge = (patch: Partial<SetupFormState["judge"]>) => set("judge", { ...form.judge, ...patch });
   const gen = (patch: Partial<SetupFormState["generation"]>) => set("generation", { ...form.generation, ...patch });
@@ -107,6 +131,7 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
           <Field label="API key var">{id => <EnvInput id={id} value={form.judge.apiKeyEnv} onChange={apiKeyEnv => judge({ apiKeyEnv })} placeholder="REDTEAM_JUDGE_API_KEY" />}</Field>
         </> : null}
       </div>
+      {form.judge.mode !== "deterministic" ? <GraderSection judge={form.judge} onChange={judge} /> : null}
     </Section>
     <Section title="Generation">
       <div className={grid}>
@@ -130,6 +155,12 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
         <NumberField label="Delay ms" value={form.delayMs} min={0} placeholder="0" onChange={next => set("delayMs", next)} />
         <NumberField label="Max cost USD" value={form.maxCostUsd} min={0} step={0.01} placeholder="none" onChange={next => set("maxCostUsd", next)} />
       </div>
+    </Section>
+    <Section title="Team">
+      <div className={grid}>
+        <Field label="Owning team">{id => <Input id={id} className="font-mono" value={form.team} placeholder="shared" spellCheck={false} onChange={event => set("team", event.target.value.trim())} />}</Field>
+      </div>
+      <p className="text-xs text-muted-foreground-1">On a server with teams, only this team (and accounts with no team limit) sees the config, its targets and its runs. Leave empty to share it with the whole workspace.</p>
     </Section>
     <Section title="Hosted service">
       <Toggle label="Send to the hosted 0security service" checked={form.remote} onChange={remote => { set("remote", remote); if (!remote) set("sendPurpose", false); }} />

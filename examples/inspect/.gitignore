@@ -1,0 +1,6 @@
+.venv/
+inspect_logs/
+redteam-results.json
+redteam-eval-results.json
+.redteam/
+__pycache__/

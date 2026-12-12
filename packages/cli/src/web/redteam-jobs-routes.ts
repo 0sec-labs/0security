@@ -15,10 +15,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent } from "./redteam-jobs.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { RUN_ID } from "./redteam-store.js";
+import { configTeam, configVisible, memberTeamsOf, teamVisible } from "./redteam-teams.js";
 
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume"]);
@@ -97,9 +98,17 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
   const method = req.method ?? "GET";
   const reading = method === "GET" || method === "HEAD";
   persistJobs(jobs, context.root);
+  const teams = memberTeamsOf(context, req);
+  // Jobs of another team answer like jobs that do not exist.
+  const visibleJob = (id: string) => { const job = jobs.get(id); return job && teamVisible(job.team, teams) ? job : undefined; };
 
   if (route === "jobs") {
-    if (reading) { json(res, 200, { jobs: jobs.list(), config: offered(context.root, url.searchParams.get("config")) }); return true; }
+    if (reading) {
+      const config = offered(context.root, url.searchParams.get("config"));
+      const shown = config.exists && !configVisible(config.path, teams) ? { ...config, exists: false } : config;
+      json(res, 200, { jobs: jobs.list().filter(job => teamVisible(job.team, teams)), config: shown });
+      return true;
+    }
     if (method !== "POST") throw new WebRequestError("Use GET to list jobs or POST to start one.", 405);
     const body = await readJsonObject<Record<string, unknown>>(req, MAX_BODY_BYTES);
     const unknown = Object.keys(body).filter(key => !BODY_KEYS.has(key));
@@ -110,9 +119,11 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const { configPath, dir } = runsLocation(context.root, (body["config"] as string | undefined) || null);
     const problem = configProblem(configPath);
     if (problem) throw new WebRequestError(problem, 400);
+    const owner = configTeam(configPath);
+    if (!configVisible(configPath, teams)) throw new WebRequestError(`${basename(configPath)} does not exist.`, 400);
     const rerun = rerunOf(body, body["kind"], dir);
     try {
-      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun });
+      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...("team" in owner && owner.team ? { team: owner.team } : {}) });
       json(res, 202, job);
     } catch (error) {
       if (!(error instanceof JobBusyError)) throw error;
@@ -126,14 +137,14 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
   const [, id, action] = one as unknown as [string, string, string | undefined];
   if (action === "cancel") {
     if (method !== "POST") throw new WebRequestError("Use POST to cancel a job.", 405);
-    const job = jobs.cancel(id);
+    const job = visibleJob(id) ? jobs.cancel(id) : undefined;
     if (!job) { json(res, 404, { error: "No such job." }); return true; }
     json(res, 200, job);
     return true;
   }
   if (!reading) throw new WebRequestError("Use GET to read a job.", 405);
-  if (action === "events") { events(req, res, jobs, id, heartbeatMs); return true; }
-  const job = jobs.get(id);
+  if (action === "events") { if (!visibleJob(id)) { json(res, 404, { error: "No such job." }); return true; } events(req, res, jobs, id, heartbeatMs); return true; }
+  const job = visibleJob(id);
   if (!job) { json(res, 404, { error: "No such job." }); return true; }
   json(res, 200, job);
   return true;

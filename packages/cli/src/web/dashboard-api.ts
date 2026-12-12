@@ -27,6 +27,7 @@ import { openSharedDb, evictSharedDb } from "./shared-db.js";
 import { findingsServiceFor } from "./findings-service.js";
 import { labelFamilies } from "./findings-ranking.js";
 import { handleFindingFamilyRequest } from "./finding-family-routes.js";
+import { handleOutboundWebhookRequest } from "./outbound-webhooks.js";
 import { handleFindingsOrgRequest, parseFindingsOrgPath } from "./findings-org-routes.js";
 import { invalidateReadCache, readThrough } from "./read-cache.js";
 import { handleSelfEditRequest } from "./self-edit-routes.js";
@@ -143,6 +144,8 @@ export async function handleWebConsoleApiRequest(
     if (metrics) { json(res, metrics.status, metrics.data); return true; }
     const auditLog = handleAuditLogRequest(path, method, requestUrl.searchParams, { teamEnabled: team?.auth.enabled === true, ...(member?.role ? { role: member.role, permissions: member.permissions } : {}) });
     if (auditLog) { json(res, auditLog.status, auditLog.data); return true; }
+    const webhooks = await handleOutboundWebhookRequest(path, method, input, requestUrl.searchParams, { teamEnabled: team?.auth.enabled === true, ...(member?.role ? { role: member.role } : {}) });
+    if (webhooks) { json(res, webhooks.status, webhooks.data); return true; }
     if (skills) {
       const catalog = await handleSkillsCatalogRequest(skillsCatalogFor(skills), path, method, input, { canWrite: !team?.auth.enabled || member?.role !== "viewer" });
       if (catalog) { json(res, catalog.status, catalog.data); return true; }

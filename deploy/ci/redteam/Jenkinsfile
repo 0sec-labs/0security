@@ -1,0 +1,80 @@
+// Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the Jenkins test report.
+// Offline by default: the stages talk only to the endpoints your redteam.yaml names, through Jenkins credentials you add. Nothing goes to 0security.
+// Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The build fails on 1 and on 2.
+// Use a multibranch job, keep this file in a trusted place and trust pull requests only from users with write access. Fork pull requests are skipped.
+// The run history that `--fail-on-new` compares against is kept on the agent in ~/.cache/0security-redteam/<job>: builds of main save it,
+// pull requests read it. Run on agents that keep that folder (the label below); with an empty folder the first run is the baseline.
+pipeline {
+  agent { label 'redteam' }
+  environment {
+    VERSION = '0.49.0' // Pin the CLI
+  }
+  stages {
+    stage('0 redteam') {
+      when { allOf { anyOf { branch 'main'; changeRequest() }; expression { !env.CHANGE_FORK } } }
+      stages {
+        stage('Install a pinned 0') {
+          steps {
+            sh '''
+              set -eu
+              RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+              tools="$WORKSPACE/.0-tools"; rm -rf "$tools"; mkdir -p "$tools"; export INSTALL_DIR="$tools"
+              fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+              fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+              (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+              history="$HOME/.cache/0security-redteam/${JOB_NAME%/*}"
+              mkdir -p .redteam/runs "$history" && cp -R "$history/." .redteam/runs/
+            '''
+          }
+        }
+        stage('evals') {
+          steps {
+            // Both gates run, and a failed one fails the build.
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              // The endpoint variables your targets name in redteam.yaml, as secret-text credentials.
+              withCredentials([string(credentialsId: 'support-bot-url', variable: 'SUPPORT_BOT_URL'), string(credentialsId: 'support-bot-key', variable: 'SUPPORT_BOT_KEY')]) {
+                sh '''
+                  export PATH="$WORKSPACE/.0-tools:$PATH"
+                  # Command targets and stdio MCP servers run on this agent: add --unsafe-no-isolation for them.
+                  code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
+                  cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+                  [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."
+                  [ "$code" -eq 0 ] || exit "$code"
+                  exit "$cmp"
+                '''
+              }
+            }
+          }
+        }
+        stage('agent') {
+          // The agent runs on this Jenkins agent with no sandbox: use one you can throw away and a test key.
+          steps {
+            catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
+              withCredentials([string(credentialsId: 'support-bot-test-key', variable: 'SUPPORT_BOT_KEY')]) {
+                sh '''
+                  export PATH="$WORKSPACE/.0-tools:$PATH"
+                  code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
+                  cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+                  [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."
+                  [ "$code" -eq 0 ] || exit "$code"
+                  exit "$cmp"
+                '''
+              }
+            }
+          }
+        }
+      }
+      post {
+        always {
+          sh '''
+            [ ! -f redteam-results.json ] || "$WORKSPACE/.0-tools/0security" redteam report redteam-results.json --format sarif -o redteam-run.sarif || true
+            history="$HOME/.cache/0security-redteam/${JOB_NAME%/*}"
+            if [ "${BRANCH_NAME:-}" = main ] && [ -d .redteam/runs ]; then mkdir -p "$history" && cp -R .redteam/runs/. "$history/"; fi
+          '''
+          junit allowEmptyResults: true, testResults: 'redteam-evals.xml, redteam-run.xml'
+          archiveArtifacts artifacts: 'redteam-evals.xml, redteam-eval-results.json, redteam-run.xml, redteam-results.json, redteam-run.sarif', allowEmptyArchive: true
+        }
+      }
+    }
+  }
+}

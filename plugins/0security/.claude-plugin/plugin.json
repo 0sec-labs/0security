@@ -1,0 +1,14 @@
+{
+  "name": "0security",
+  "displayName": "0security red teaming",
+  "version": "0.49.0",
+  "description": "Skills for red teaming and evaluating AI apps with 0security: write a redteam.yaml, set up targets, write prompt evals and triage a run. Uses the local 0security redteam MCP server; nothing is sent anywhere you did not configure.",
+  "author": {
+    "name": "0 Labs",
+    "url": "https://0.security"
+  },
+  "homepage": "https://docs.0.security/agent-plugin/",
+  "repository": "https://github.com/0sec-labs/0security",
+  "license": "MIT OR Apache-2.0",
+  "keywords": ["redteam", "evals", "llm", "security", "mcp"]
+}

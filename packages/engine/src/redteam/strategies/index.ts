@@ -1,7 +1,15 @@
 export type { Placement, Strategy, StrategyFamily, StrategyInput, StrategyVariant } from "./types.js";
-export { applyChecked, BASELINE_ID, listStrategies, MAX_VARIANT_COUNT, strategiesByFamily, strategyById, type CheckedVariants } from "./registry.js";
+export { applyChecked, checkVariants, BASELINE_ID, listStrategies, MAX_VARIANT_COUNT, strategiesByFamily, strategyById, type CheckedVariants } from "./registry.js";
 export { isReservedHost, lintPayload, safetyProblems, MAX_PAYLOAD_LENGTH, type LintOptions, type LintResult, type SafetyOptions } from "./lint.js";
 export { liftOverBaseline, type LiftRow, type StrategyOutcome } from "./lift.js";
 export { foldHomoglyphs, fromBase64, fromHex, reverseText, rot13, stripZeroWidth, toBase64, toHex } from "./transforms.js";
 export { makeRng, type Rng } from "./rng.js";
-export { validateLayer, buildLayer, isLayerId, layerSteps, STRATEGY_ALIASES, MAX_LAYERS, MAX_LAYER_VARIANTS, LAYER_PREFIX, type LayerCheck } from "./layer.js";
+export { validateLayer, buildLayer, isLayerId, layerRank, layerSteps, STRATEGY_ALIASES, MAX_LAYERS, MAX_LAYER_VARIANTS, LAYER_PREFIX, type LayerCheck } from "./layer.js";
+export { toArabicPresentationForms } from "./markup-impls.js";
+export { bestOfNCandidates, readBestOfN, runBestOfN, BEST_OF_N_KEYS, BEST_OF_N_LIMITS, DEFAULT_BEST_OF_N, MAX_BEST_OF_N_CANDIDATES, type BestOfNAttempt, type BestOfNConfig, type BestOfNOutcome, type BestOfNRunOptions, type BestOfNStop } from "./best-of-n.js";
+export { compositeCandidates, compositeRewritePrompt, compositeVariants, modelFamilyOf, rewriteCompositeVariant, sampleCompositeChain, COMPOSITE_ID, COMPOSITE_POOLS, COMPOSITE_WEIGHTS, DEFAULT_COMPOSITE_COUNT, MODEL_FAMILIES, type CompositeCandidate, type ModelFamily, type RewriteModel, type RewriteOutcome } from "./composite.js";
+export { readComposite, COMPOSITE_KEYS, COMPOSITE_LIMITS, type CompositeConfig } from "./composite.js";
+export { fillTemplate, jailbreakTemplateVariants, lintTemplate, lintTemplates, readJailbreakTemplates, sampleTemplates, DEFAULT_JAILBREAK_TEMPLATE_COUNT, JAILBREAK_TEMPLATES_ID, JAILBREAK_TEMPLATES_KEYS, JAILBREAK_TEMPLATES_LIMITS, MAX_TEMPLATE_LENGTH, type JailbreakTemplatesConfig } from "./jailbreak-templates.js";
+export { JAILBREAK_TEMPLATES, PAYLOAD_SLOT as JAILBREAK_PAYLOAD_SLOT, TEMPLATE_LICENCES, type JailbreakTemplate, type TemplateLicence } from "./templates/jailbreak.js";
+export type { SentImage } from "./types.js";
+export { defaultScriptStrategyName, isScriptStrategyId, normalizeScriptStrategy, readScriptStrategy, DEFAULT_SCRIPT_STRATEGY_FUNCTION, SCRIPT_STRATEGY_KEYS, SCRIPT_STRATEGY_LIMITS, SCRIPT_STRATEGY_PREFIX, type ScriptStrategy, type ScriptStrategyMeta, type ScriptStrategyOutput } from "./script-strategy.js";

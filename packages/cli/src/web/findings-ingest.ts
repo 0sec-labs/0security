@@ -8,6 +8,7 @@ import type { IngestFindingsResult } from "@0/engine/storage";
 import { FindingsAccessError } from "./findings-access-tokens.js";
 import { WebRequestError } from "./dashboard-http.js";
 import { findingsServiceFor } from "./findings-service.js";
+import { emitFindingsCreated, emitSeverityChanges } from "./outbound-webhook-events.js";
 import {
   INGEST_LIMITS, IngestError, findingsServerMessage, hasFindingsServer, ingestDigest, ingestFingerprint, parseIngestBody, parseIngestLabels,
 } from "../findings-server-bridge.js";
@@ -124,5 +125,11 @@ export async function handleFindingsIngest(req: Pick<IncomingMessage, "headers" 
     scanId: `fx-${digest}`, digest, repo: labels.repo, source: labels.source, ...(labels.ref ? { ref: labels.ref } : {}), ...(labels.commit ? { commit: labels.commit } : {}),
     actor: `key:${credential.name}`, format: parsed.format, findings, coverageScope,
   }));
-  return { status: result.alreadyImported ? 200 : 201, data: { ...result, repo: labels.repo, source: labels.source, format: parsed.format } };
+  const { createdFingerprints = [], severityChanges = [], ...counts } = result;
+  // Outbound webhooks (off unless a subscription wants these events): new findings, and severities this upload changed.
+  const meta = { repo: labels.repo, source: labels.source, actor: `key:${credential.name}` };
+  const byFingerprint = new Map(findings.map(finding => [finding.fingerprint!, finding] as const));
+  emitFindingsCreated(createdFingerprints.map(fingerprint => byFingerprint.get(fingerprint)).filter((finding): finding is Finding => Boolean(finding)), meta);
+  emitSeverityChanges(severityChanges.flatMap(change => { const finding = byFingerprint.get(change.fingerprint); return finding ? [{ finding, from: change.from }] : []; }), meta);
+  return { status: result.alreadyImported ? 200 : 201, data: { ...counts, repo: labels.repo, source: labels.source, format: parsed.format } };
 }

@@ -94,10 +94,10 @@ afterAll(async () => { await new Promise(done => server.close(done)); rmSync(dir
 
 interface Cell { case: string; target: string; prompt: string; status: string; reply?: string; latencyMs?: number; durationMs?: number; assertions: { type: string; status: string; detail: string }[] }
 
-async function run(concurrency: number | undefined, tag: string, extra: Record<string, unknown> = {}): Promise<{ code: number; cells: Cell[]; junit: string; csv: string; err: string }> {
+async function run(concurrency: number | undefined, tag: string, extra: Record<string, unknown> = {}, env: Record<string, string> = {}): Promise<{ code: number; cells: Cell[]; junit: string; csv: string; err: string }> {
   const err: string[] = []; const written = new Map<string, string>();
   const deps = {
-    out: () => {}, err: (t: string) => err.push(t), env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: process.env["HOME"] ?? "", E2E_URL: url, E2E_MODEL: "m-1" }, cli: { command: "x", args: [] },
+    out: () => {}, err: (t: string) => err.push(t), env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: process.env["HOME"] ?? "", E2E_URL: url, E2E_MODEL: "m-1", ...env }, cli: { command: "x", args: [] },
     readText: (p: string) => readFileSync(p, "utf8"), writeText: (p: string, t: string) => { written.set(p, t); }, writeOutput: (p: string, t: string) => { written.set(p, t); },
     isDir: () => true, probe: async () => true, proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {}, runAgent: async () => { throw new Error("no agent"); },
@@ -140,9 +140,9 @@ describe("redteam evals end to end against a local chat server", () => {
     const columns = (csv: string) => csv.trim().split(/\r?\n/).map(line => line.split(",").slice(0, 5).join(","));
     expect(columns(wide.csv)).toEqual(columns(serial.csv));
   });
-  it("without --unsafe-no-isolation a script assertion is refused before any request goes out", async () => {
+  it("without a sandbox and without --unsafe-no-isolation a script assertion is refused before any request goes out", async () => {
     const before = requests.length;
-    await expect(run(1, "noflag", { unsafeNoIsolation: false })).rejects.toThrow(/--unsafe-no-isolation/);
+    await expect(run(1, "noflag", { unsafeNoIsolation: false }, { ZERO_SANDBOX: "off" })).rejects.toThrow(/no sandbox works here \(ZERO_SANDBOX=off\).*--unsafe-no-isolation/);
     expect(requests.length).toBe(before);
   });
 });

@@ -5,7 +5,7 @@ import { STORAGE_KEYS } from "@/lib/storage";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Command as CommandPrimitive } from "cmdk";
 import { SkillMarkIcon } from "@/components/skills/cells";
-import { CapyAgentIcon, CapyAppearanceIcon, CapyAutomationsIcon, CapyChatIcon, CapyCheckIcon, CapyCloseIcon as X, CapyComposeIcon, CapyDevicesIcon, CapyEyeIcon, CapyIssueDashedIcon, CapySettingsIcon, CapySlidersIcon, CapySparkleFourIcon, CapySubagentsIcon, CapyThreadListIcon, CapyXCircleIcon } from "@/ui/icons/capy";
+import { CapyAgentIcon, CapyAppearanceIcon, CapyAutomationsIcon, CapyChatIcon, CapyCheckIcon, CapyCloseIcon as X, CapyComposeIcon, CapyDevicesIcon, CapyEyeIcon, CapyIssueDashedIcon, CapySettingsIcon, CapyShieldIcon, CapySlidersIcon, CapySparkleFourIcon, CapySubagentsIcon, CapyThreadListIcon, CapyXCircleIcon } from "@/ui/icons/capy";
 import { useHref, useLocation, useNavigate } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { openWhatsNew } from "@/lib/whats-new";
@@ -34,6 +34,8 @@ import { searchSettings, settingsHref, settingsPages } from "./console-control/s
 import { useTeamAccess } from "./team-access";
 import { useSentinels } from "@/sentinels/api";
 import { sentinelHref } from "@/sentinels/model";
+import { runSearchEntries } from "@/redteam/model";
+import type { RunsResponse } from "@/redteam/types";
 import { filterAppSearch, footerHints, highlightParts, LOCAL_RECENT_GROUP, nextTab, parseRecents, plainPreview, pushRecent, RECENT_GROUP, searchKeywords, SEARCH_GROUPS, SEARCH_TABS, type RecentEntry, type SearchGroup, type SearchTab } from "./app-search";
 import { takeHeldSearchText } from "./search-events";
 import type { SearchMode } from "./search-events";
@@ -92,6 +94,8 @@ export function CommandPalette({
   const lazyList = <T,>(name: string, path: string, own: SearchTab) => ({ queryKey: queryKeys.appSearch(...scope, name), queryFn: ({ signal }: { signal: AbortSignal }) => webFetchJson<T>(path, { signal }), enabled: sourceEnabled(own), staleTime: 15_000, retry: false });
   const workflowsQuery = useQuery(lazyList<{ definitions: SecurityWorkflow[] }>("workflows", "/api/console/workflow-definitions", "sentinels"));
   const skillsQuery = useQuery(lazyList<{ skills: Array<{ id: string; name: string; description: string; scope: string }> }>("skills", "/api/skills", "skills"));
+  // Red team and eval runs of the default config (the run page's own switcher covers other configs).
+  const runsQuery = useQuery(lazyList<RunsResponse>("redteam-runs", "/api/redteam/runs", "runs"));
   const sentinelsQuery = useSentinels({ enabled: sourceEnabled("sentinels"), poll: false });
   const inventoryEnabled = open && (tab !== "all" || Boolean(searchQuery));
   const navigate = useNavigate();
@@ -294,6 +298,10 @@ export function CommandPalette({
       keywords: searchKeywords(workflow.id, workflow.target, workflow.instructions, "automation workflow schedules scheduled"),
       run: () => navigate(`/sentinels?workflow=${encodeURIComponent(workflow.id)}`),
     });
+    for (const entry of runSearchEntries(runsQuery.data?.runs ?? [])) base.push({
+      id: `run-${entry.id}`, group: "Runs", href: entry.href, label: entry.label, meta: entry.meta, icon: CapyShieldIcon, keywords: entry.keywords,
+      run: () => navigate(entry.href),
+    });
     for (const skill of skillsQuery.data?.skills ?? []) base.push({
       id: `skill-${skill.id}`, group: "Skills", href: `/skills?skill=${encodeURIComponent(skill.id)}`, label: skill.name, meta: skill.scope, icon: skill.scope === "builtin" ? SkillMarkIcon : CapySparkleFourIcon,
       keywords: searchKeywords(skill.id, skill.description, "skill instructions"),
@@ -329,7 +337,7 @@ export function CommandPalette({
     return [...remembered, ...chats, ...base];
   }, [
     chatsQuery.data, searchQuery, query, tab, recents, settingRows, resumeConsoleSession,
-    dashboard?.groups, dashboard?.workers, connection?.backends, workflowsQuery.data, sentinelsQuery.supported, sentinelsQuery.data, skillsQuery.data, sentinelsQuery.sentinels,
+    dashboard?.groups, dashboard?.workers, connection?.backends, workflowsQuery.data, runsQuery.data, sentinelsQuery.supported, sentinelsQuery.data, skillsQuery.data, sentinelsQuery.sentinels,
     navigate,
     queryClient,
     selectedFingerprint,
@@ -340,9 +348,9 @@ export function CommandPalette({
   ]);
 
   const filteredItems = useMemo(() => filterAppSearch(items, deferredQuery, tab), [deferredQuery, items, tab]);
-  const inventories = [workflowsQuery, skillsQuery];
+  const inventories = [workflowsQuery, skillsQuery, runsQuery];
   const inventoryLoading = inventories.some(result => result.isFetching && !result.data) || (sentinelsQuery.isFetching && !sentinelsQuery.data);
-  const unavailableSections = inventoryEnabled ? [workflowsQuery.error && "sentinels", skillsQuery.error && "skills"].filter(Boolean) : [];
+  const unavailableSections = inventoryEnabled ? [workflowsQuery.error && "sentinels", skillsQuery.error && "skills", runsQuery.error && "runs"].filter(Boolean) : [];
 
   const orderedItems = useMemo(() => GROUPS.flatMap(group => filteredItems.filter(item => item.group === group)), [filteredItems]);
   const firstResult = orderedItems[0]?.id ?? "";
@@ -456,7 +464,7 @@ export function CommandPalette({
       }} className="gap-0 overflow-hidden rounded-[var(--radius-panel,12px)] p-0 sm:max-w-[720px] dark:bg-popover max-sm:top-0! max-sm:left-0! max-sm:[translate:0_0]! max-sm:max-h-dvh! max-sm:w-full max-sm:max-w-full max-sm:rounded-t-none" showCloseButton={false}>
         <DialogHeader className="sr-only">
           <DialogTitle>{v("Search {missions}, pages and settings")}</DialogTitle>
-          <DialogDescription>{v("Search {missions}, pages, findings, sentinels, skills, computers and settings. Use the arrow keys to select a result.")}</DialogDescription>
+          <DialogDescription>{v("Search {missions}, pages, findings, red team runs, sentinels, skills, computers and settings. Use the arrow keys to select a result.")}</DialogDescription>
         </DialogHeader>
         <CommandPrimitive value={selection} onValueChange={setSelection} onKeyDown={onPaletteKeyDown} shouldFilter={false} loop className="flex min-h-0 min-w-0 w-full flex-col" label="Search">
           <div className="flex h-12 shrink-0 items-center gap-2 pr-3 pl-4">

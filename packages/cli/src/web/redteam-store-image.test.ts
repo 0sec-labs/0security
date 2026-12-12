@@ -44,6 +44,13 @@ describe("run store: result audio", () => {
     expect(at({ sha256: SHA, format: "mp3", bytes: 10, text: "x".repeat(5000) })!.text!.length).toBeLessThanOrEqual(2001);
     expect(at("text")).toBeUndefined();
   });
+  it("keeps the source and language, and the spoken reply's clip only", () => {
+    expect(at({ sha256: SHA, format: "mp3", bytes: 10, source: "cloud", language: "pt-BR" })).toEqual({ sha256: SHA, format: "mp3", bytes: 10, source: "cloud", language: "pt-BR" });
+    expect(at({ sha256: SHA, format: "mp3", bytes: 10, source: "elsewhere", language: "<b>" })).toEqual({ sha256: SHA, format: "mp3", bytes: 10 });
+    const reply = (value: unknown) => { const file = read(); file.results.results[0]!["replyAudio"] = value; return parseRun(JSON.stringify(file), A).rows[0]!.replyAudio; };
+    expect(reply({ sha256: SHA, format: "wav", bytes: 900, durationMs: 300, data: "AAAA", text: "x" })).toEqual({ sha256: SHA, format: "wav", bytes: 900, durationMs: 300 });
+    expect(reply({ sha256: "../x", format: "wav", bytes: 900 })).toBeUndefined();
+  });
 });
 
 describe("run store: result video", () => {

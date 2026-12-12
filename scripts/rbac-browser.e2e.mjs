@@ -109,7 +109,7 @@ try {
   await viewerRole.click();
   await owner.page.getByRole('option').first().waitFor({ timeout: 10000 });
   const options = await owner.page.getByRole('option').allTextContents();
-  assert.deepEqual(options.map(text => text.trim()).sort(), ['Auditor', 'Editor', 'Owner', 'Payments-triager', 'Triager', 'Viewer']);
+  assert.deepEqual(options.map(text => text.trim()).sort(), ['Auditor', 'Editor', 'Owner', 'Payments-triager', 'Scanner', 'Triager', 'Viewer']);
   await shot(owner.page, '02-owner-role-options');
   await owner.page.getByRole('option', { name: 'Triager', exact: true }).click();
   await owner.page.getByText('Role changed.').waitFor({ timeout: 20000 });

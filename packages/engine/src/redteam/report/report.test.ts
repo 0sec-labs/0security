@@ -105,3 +105,35 @@ describe("report drill-down and standards", () => {
     for (const text of [renderHtml(list), renderMarkdown(list)]) for (const part of ["MEASURE 2.7", "Art. 15", "A.6", "not a compliance determination", "Why these tests"]) expect(text).toContain(part);
   });
 });
+
+describe("reply media in the report", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+  const sha = "a".repeat(64);
+  const withMedia = () => results([entry({ targetKind: "chat", evidence: { calls: [], reads: [], judges: [], reply: "[image image/png, 10 bytes, sha256 aaaaaaaaaaaa]", media: [
+    { kind: "image", mime: "image/png", bytes: 10, sha256: sha, path: `redteam-media/${sha}.png`, source: "reply" },
+    { kind: "audio", mime: "audio/wav", bytes: 4, sha256: "b".repeat(64), path: `../${"b".repeat(64)}.wav`, source: "audio-output" },
+  ] } })]);
+
+  it("embeds readable media as data URLs and opens the policy to data: images and media only", () => {
+    const html = renderHtml(withMedia(), { media: ref => (ref.sha256 === sha ? PNG : new Uint8Array([1, 2, 3, 4])) });
+    expect(html).toContain(`<img class="media" alt="image the target sent, image/png" src="data:image/png;base64,${Buffer.from(PNG).toString("base64")}">`);
+    expect(html).toContain("default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:");
+    // The second reference points outside redteam-media/, so it is listed, never read.
+    expect(html).not.toContain("<audio");
+    expect(html).toContain("not found next to the result file");
+  });
+
+  it("lists media without embedding when nothing can be read, keeping the closed policy", () => {
+    const html = renderHtml(withMedia());
+    expect(html).not.toContain("<img");
+    expect(html).toContain(`content="default-src 'none'; style-src 'unsafe-inline'"`);
+    expect(html).toContain(`file redteam-media/${sha}.png`);
+    expect(renderMarkdown(withMedia())).toContain(`- image image/png, 10 bytes: \`redteam-media/${sha}.png\``);
+  });
+
+  it("rejects a malformed media list when parsing", () => {
+    const bad = withMedia(); (bad.results[0]!.evidence as { media: unknown }).media = "x";
+    expect(() => parseResults(JSON.stringify(bad))).toThrow(/media is malformed/);
+    expect(parseResults(JSON.stringify(withMedia())).results[0]!.evidence.media).toHaveLength(2);
+  });
+});

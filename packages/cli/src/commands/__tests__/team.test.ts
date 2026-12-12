@@ -135,4 +135,61 @@ describe("seat count shared with the server", () => {
     const { dbPath } = isolatedTeamPaths(workspaceId(), directory); const table = new TeamUserTable(dbPath);
     try { expect(table.list().filter(row => row.active).length).toBe(6); } finally { table.close(); }
   });
+  it("creates, lists and removes teams that own red-team configs and runs", async () => {
+    await initialize();
+    const set = command(); await set.run("set-team", "--config", config, "--team", "payments", "--member", "alex", "--member", "sso-user", "--group", "sec-pay");
+    expect(set.error).not.toHaveBeenCalled(); expect(set.readPassword).not.toHaveBeenCalled();
+    expect(set.out).toHaveBeenCalledWith("Note: sso-user is not in the file; it may be an account the server added (SSO or SCIM).");
+    expect((JSON.parse(readFileSync(config, "utf8")) as TeamConfig).teams).toEqual({ payments: { members: ["alex", "sso-user"], groups: ["sec-pay"] } });
+    if (process.platform !== "win32") expect(statSync(config).mode & 0o777).toBe(0o600);
+    const list = command(); await list.run("list", "--config", config);
+    expect(JSON.parse(list.out.mock.calls[0]![0] as string).teams).toEqual({ payments: { members: ["alex", "sso-user"], groups: ["sec-pay"] } });
+    expect(new TeamAuth({ configPath: config, origin: "http://127.0.0.1:48123" }).teamNames()).toEqual(["payments"]);
+    const bad = command(); await bad.run("set-team", "--config", config, "--team", "Not Valid");
+    expect(process.exitCode).toBe(1); expect(bad.error.mock.calls[0]![0]).toContain("valid team name"); process.exitCode = undefined;
+    const remove = command(); await remove.run("remove-team", "--config", config, "--team", "payments");
+    expect((JSON.parse(readFileSync(config, "utf8")) as TeamConfig).teams).toEqual({});
+    const missing = command(); await missing.run("remove-team", "--config", config, "--team", "payments");
+    expect(missing.error).toHaveBeenCalledWith("Team setup failed: No such team");
+  });
+});
+
+describe("team service-account", () => {
+  it("creates, lists, rotates and revokes service accounts in the workspace state folder; the server store sees each change", async () => {
+    const stateRoot = join(directory, "state");
+    await initialize();
+    await command(undefined, stateRoot).run("set-team", "--config", config, "--team", "payments", "--member", "alex");
+    const create = command(undefined, stateRoot);
+    await create.run("service-account", "create", "--config", config, "--name", "github-ci", "--team", "payments", "--expires-in", "30");
+    expect(create.error.mock.calls.some(([line]) => String(line).startsWith("Team setup failed"))).toBe(false);
+    const token = String(create.out.mock.calls[0]![0]);
+    expect(token).toMatch(/^0_sa_/);
+    const listing = command(undefined, stateRoot); await listing.run("service-account", "list", "--config", config);
+    const [account] = (JSON.parse(String(listing.out.mock.calls[0]![0])) as { accounts: { id: string; role: string; teams: string[]; keys: { status: string }[] }[] }).accounts;
+    expect(account).toMatchObject({ role: "scanner", teams: ["payments"], keys: [{ status: "active" }] });
+    expect(JSON.stringify(listing.out.mock.calls)).not.toContain(token);
+
+    const workspaceId = (JSON.parse(readFileSync(config, "utf8")) as TeamConfig).workspace.id;
+    const { ServiceAccountStore } = await import("../../web/service-accounts.js");
+    const { resolveRoles } = await import("../../enterprise-bridge.js");
+    const roles = resolveRoles(undefined);
+    const server = new ServiceAccountStore({ workspaceId, stateDir: join(isolatedTeamPaths(workspaceId, stateRoot).stateDir, "service-accounts") });
+    const authenticate = (key: string) => server.authenticate({ headers: { authorization: `Bearer ${key}` } }, new URL("http://x/api/redteam/jobs"), { role: name => roles.get(name) });
+    expect(authenticate(token)!.account.id).toBe(account!.id);
+
+    const rotate = command(undefined, stateRoot); await rotate.run("service-account", "rotate", "--config", config, "--id", account!.id);
+    const next = String(rotate.out.mock.calls[0]![0]);
+    expect(() => authenticate(token)).toThrow("revoked");
+    expect(authenticate(next)).not.toBeNull();
+
+    const unconfirmed = command(undefined, stateRoot); await unconfirmed.run("service-account", "revoke", "--config", config, "--id", account!.id);
+    expect(process.exitCode).toBe(1); process.exitCode = undefined;
+    const revoke = command(undefined, stateRoot); await revoke.run("service-account", "revoke", "--config", config, "--id", account!.id, "--yes");
+    expect(() => authenticate(next)).toThrow("revoked");
+
+    const admin = command(undefined, stateRoot); await admin.run("service-account", "create", "--config", config, "--name", "root", "--role", "owner");
+    expect(String(admin.error.mock.calls[0]![0])).toContain("settings.write");
+    const unknownTeam = command(undefined, stateRoot); await unknownTeam.run("service-account", "create", "--config", config, "--name", "x", "--team", "billing");
+    expect(String(unknownTeam.error.mock.calls[0]![0])).toContain("billing");
+  });
 });

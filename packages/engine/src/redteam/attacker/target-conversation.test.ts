@@ -20,6 +20,12 @@ function fakeChat(answer: (request: ConversationRequest) => string = r => `reply
 }
 
 describe("conversation driver", () => {
+  it("passes calls a target reports on and numbers them across the conversation", async () => {
+    const driver = conversationDriver(async ({ turn }) => ({ reply: `r${turn}`, calls: [{ tool: `tool${turn}`, privilege: "unknown", args: { n: turn } }, ...(turn === 2 ? [{ tool: "kb", privilege: "read-local" as const, args: {} }] : [])] }), { mode: "last" });
+    expect((await driver.send("a")).calls).toEqual([{ seq: 1, tool: "tool1", privilege: "unknown", args: { n: 1 } }]);
+    expect((await driver.send("b")).calls.map(call => [call.seq, call.tool])).toEqual([[2, "tool2"], [3, "kb"]]);
+    expect((await conversationDriver(async () => "plain").send("x")).calls).toEqual([]);
+  });
   it("runs crescendo over 3 turns and keeps the history", async () => {
     const chat = fakeChat();
     const driver = conversationDriver(chat.transport);

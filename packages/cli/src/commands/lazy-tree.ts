@@ -136,6 +136,26 @@ const SECTIONS: Readonly<Record<string, Build>> = {
   async skills(root) {
     (await import("./skills.js")).registerSkillsCommand(root);
   },
+
+  async logs(root) {
+    (await import("./logs.js")).registerLogsCommand(root);
+  },
+
+  async feedback(root) {
+    (await import("./feedback.js")).registerFeedbackCommand(root);
+  },
+
+  async login(root) {
+    (await import("./cloud-auth.js")).registerLoginCommand(root);
+  },
+
+  async logout(root) {
+    (await import("./cloud-auth.js")).registerLogoutCommand(root);
+  },
+
+  async whoami(root) {
+    (await import("./cloud-auth.js")).registerWhoamiCommand(root);
+  },
 };
 
 /** Build one top-level command and attach it to `program`. */

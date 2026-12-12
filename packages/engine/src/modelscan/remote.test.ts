@@ -1,0 +1,307 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { downloadRemoteModel, dvcObjectPath, ociLayerName, parseBearerChallenge, parseBucketListing, parseDvcConfig, parseRemoteSource, RemoteSizeLimitError, RemoteSourceError, resolveDvcPointer, safeRelativePath, scanModelPath } from "./index.js";
+
+const evilPickle = Buffer.from("cos\nsystem\n(S'echo x'\ntR.", "latin1");
+const sha256 = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
+const md5 = (data: Buffer | string): string => createHash("md5").update(data).digest("hex");
+
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
+const tmp = (): string => { const dir = mkdtempSync(join(tmpdir(), "0-remote-test-")); cleanups.push(() => rmSync(dir, { recursive: true, force: true })); return dir; };
+
+type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => void;
+interface Mock { base: string; host: string; requests: Array<{ method: string; url: string; headers: IncomingMessage["headers"] }> }
+async function serve(handler: Handler): Promise<Mock> {
+  const requests: Mock["requests"] = [];
+  const server: Server = createServer((req, res) => {
+    requests.push({ method: req.method ?? "GET", url: req.url ?? "/", headers: req.headers });
+    handler(req, res, new URL(req.url ?? "/", "http://localhost"));
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  cleanups.push(() => new Promise<void>(done => { server.closeAllConnections(); server.close(() => done()); }));
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { base: `http://${host}`, host, requests };
+}
+const send = (res: ServerResponse, status: number, body: string | Buffer, headers: Record<string, string> = {}): void => { res.writeHead(status, headers); res.end(body); };
+
+describe("parseRemoteSource", () => {
+  it("reads each scheme and leaves local paths alone", () => {
+    expect(parseRemoteSource("./models/x.pkl")).toBeUndefined();
+    expect(parseRemoteSource("hf://org/model")).toEqual({ kind: "hf", repoType: "model", repo: "org/model", revision: "main" });
+    expect(parseRemoteSource("hf://datasets/org/data@refs/pr/1")).toEqual({ kind: "hf", repoType: "dataset", repo: "org/data", revision: "refs/pr/1" });
+    expect(parseRemoteSource("s3://my-bucket/path/to/model.pt")).toEqual({ kind: "s3", bucket: "my-bucket", key: "path/to/model.pt" });
+    expect(parseRemoteSource("gs://bucket-1")).toEqual({ kind: "gs", bucket: "bucket-1", key: "" });
+    expect(parseRemoteSource("oci://ghcr.io/org/model:v1")).toEqual({ kind: "oci", registry: "ghcr.io", repository: "org/model", reference: "v1" });
+    expect(parseRemoteSource("oci://docker.io/alpine")).toEqual({ kind: "oci", registry: "registry-1.docker.io", repository: "library/alpine", reference: "latest" });
+    expect(parseRemoteSource(`oci://localhost:5000/m@sha256:${"a".repeat(64)}`)?.kind).toBe("oci");
+  });
+  it("rejects malformed remote specs", () => {
+    expect(() => parseRemoteSource("hf://justone")).toThrow(RemoteSourceError);
+    expect(() => parseRemoteSource("hf://org/model@../x")).toThrow(RemoteSourceError);
+    expect(() => parseRemoteSource("s3://A_B/x")).toThrow(RemoteSourceError);
+    expect(() => parseRemoteSource("oci://org/model:v1")).toThrow("registry");
+  });
+  it("only accepts plain relative names", () => {
+    expect(safeRelativePath("a/b/model.pkl")).toBe("a/b/model.pkl");
+    for (const bad of ["../x", "a/../../x", "/etc/passwd", "C:/x", "a\\b", "", "./", "a/\0"]) expect(safeRelativePath(bad)).toBeUndefined();
+  });
+});
+
+describe("helpers", () => {
+  it("parses bucket listings with entities and continuation", () => {
+    const xml = `<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>a&amp;b/m.pkl</Key><Size>12</Size></Contents><NextContinuationToken>t&lt;1</NextContinuationToken></ListBucketResult>`;
+    expect(parseBucketListing(xml)).toEqual({ objects: [{ key: "a&b/m.pkl", size: 12 }], next: "t<1" });
+  });
+  it("names OCI layers by title or digest", () => {
+    expect(ociLayerName({ mediaType: "application/octet-stream", digest: "sha256:abc", annotations: { "org.opencontainers.image.title": "model.pkl" } })).toBe("model.pkl");
+    expect(ociLayerName({ mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: `sha256:${"b".repeat(64)}` })).toBe(`layers/${"b".repeat(16)}.tar.gz`);
+    expect(ociLayerName({ mediaType: "application/vnd.oci.image.layer.v1.tar+zstd", digest: "sha256:c" })).toBeUndefined();
+    expect(ociLayerName({ mediaType: "x", digest: "sha256:d", annotations: { "org.opencontainers.image.title": "../evil.pkl" } })).toBe("layers/d.bin");
+    expect(parseBearerChallenge('Bearer realm="https://auth.example.com/token",service="reg",scope="repository:a:pull"')).toEqual({ realm: "https://auth.example.com/token", service: "reg", scope: "repository:a:pull" });
+  });
+  it("reads DVC config sections", () => {
+    const config = parseDvcConfig("[core]\n    remote = store\n['remote \"store\"']\n    url = s3://b/p\n");
+    expect(config.get("core")?.get("remote")).toBe("store");
+    expect(config.get("remote store")?.get("url")).toBe("s3://b/p");
+    expect(dvcObjectPath("0123456789abcdef0123456789abcdef", true)).toBe("files/md5/01/23456789abcdef0123456789abcdef");
+  });
+});
+
+describe("Hugging Face", () => {
+  it("lists with pagination, downloads only scannable files with the token, and the scan finds the payload", async () => {
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/api/models/org/model/tree/main" && !url.searchParams.has("cursor")) return send(res, 200, JSON.stringify([{ type: "file", path: "evil.pkl", size: evilPickle.length }, { type: "directory", path: "sub" }]), { link: `<${"/api/models/org/model/tree/main?recursive=true&cursor=2"}>; rel="next"` });
+      if (url.pathname === "/api/models/org/model/tree/main") return send(res, 200, JSON.stringify([{ type: "file", path: "README.md", size: 5 }, { type: "file", path: "sub/notes.txt", size: 3 }]));
+      if (url.pathname === "/org/model/resolve/main/evil.pkl") return send(res, 200, evilPickle);
+      if (url.pathname === "/org/model/resolve/main/README.md") return send(res, 200, "hello");
+      send(res, 404, "");
+    });
+    const root = tmp();
+    const download = await downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base, HF_TOKEN: "hf_secret" }, tempRoot: root });
+    expect(download.label).toBe("hf://org/model@main");
+    expect(download.files.map(file => file.path).sort()).toEqual(["README.md", "evil.pkl"]);
+    expect(download.skipped).toBe(1);
+    expect(mock.requests.every(request => request.headers.authorization === "Bearer hf_secret")).toBe(true);
+    expect(mock.requests.some(request => request.url.includes("notes.txt"))).toBe(false);
+    const report = scanModelPath(download.dir);
+    expect(report.files.find(file => file.path === "evil.pkl")?.verdict).toBe("dangerous");
+    download.cleanup();
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("refuses a listed name that would leave the download folder, and removes the folder", async () => {
+    const mock = await serve((req, res) => send(res, 200, JSON.stringify([{ type: "file", path: "../../escape.pkl", size: 3 }])));
+    const root = tmp();
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base }, tempRoot: root })).rejects.toThrow("safe relative path");
+    expect(readdirSync(root)).toEqual([]);
+    expect(existsSync(join(root, "..", "escape.pkl"))).toBe(false);
+  });
+});
+
+describe("size caps", () => {
+  it("aborts before downloading when the listed sizes pass the cap", async () => {
+    const mock = await serve((req, res) => send(res, 200, JSON.stringify([{ type: "file", path: "big.safetensors", size: 10_000, lfs: { size: 10_000 } }])));
+    const root = tmp();
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base }, tempRoot: root, maxBytes: 1000 })).rejects.toBeInstanceOf(RemoteSizeLimitError);
+    expect(mock.requests).toHaveLength(1);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("stops a stream that grows past the cap even when the listing understated it", async () => {
+    let served = 0;
+    const mock = await serve((req, res, url) => {
+      if (url.pathname.startsWith("/api/")) return send(res, 200, JSON.stringify([{ type: "file", path: "model.bin", size: 10 }]));
+      res.writeHead(200); // chunked, no content-length
+      const chunk = Buffer.alloc(64 * 1024, 1);
+      const push = (): void => { if (served > 4 * 1024 * 1024 || res.destroyed) { res.end(); return; } served += chunk.length; res.write(chunk, () => setImmediate(push)); };
+      push();
+    });
+    const root = tmp();
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base }, tempRoot: root, maxBytes: 256 * 1024 })).rejects.toThrow("passed the limit");
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("refuses a file whose content-length passes the cap and caps the file count", async () => {
+    const mock = await serve((req, res, url) => {
+      if (url.pathname.startsWith("/api/")) return send(res, 200, JSON.stringify([{ type: "file", path: "a.pkl" }, { type: "file", path: "b.pkl" }]));
+      send(res, 200, Buffer.alloc(5000), { "content-length": "5000" });
+    });
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base }, tempRoot: tmp(), maxBytes: 4000 })).rejects.toThrow("passes the download limit");
+    await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch, env: { HF_ENDPOINT: mock.base }, tempRoot: tmp(), maxFiles: 1 })).rejects.toThrow("more than the limit of 1");
+  });
+});
+
+describe("S3 and GCS", () => {
+  const listing = (objects: Array<[string, number]>): string => `<?xml version="1.0"?><ListBucketResult>${objects.map(([key, size]) => `<Contents><Key>${key}</Key><Size>${size}</Size></Contents>`).join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`;
+
+  it("signs S3 requests with SigV4 from env credentials and downloads a folder", async () => {
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/models/" && url.searchParams.get("list-type") === "2") {
+        const prefix = url.searchParams.get("prefix");
+        return send(res, 200, prefix === "team/m" ? listing([["team/m/model.pkl", evilPickle.length], ["team/m/data.csv", 3]]) : prefix === "team/m/" ? listing([["team/m/model.pkl", evilPickle.length], ["team/m/data.csv", 3]]) : listing([]));
+      }
+      if (url.pathname === "/models/team/m/model.pkl") return send(res, 200, evilPickle);
+      send(res, 404, "");
+    });
+    const env = { AWS_ENDPOINT_URL_S3: mock.base, AWS_ACCESS_KEY_ID: "AKIDEXAMPLE", AWS_SECRET_ACCESS_KEY: "secret", AWS_SESSION_TOKEN: "session", AWS_REGION: "eu-west-1" };
+    const download = await downloadRemoteModel(parseRemoteSource("s3://models/team/m")!, { fetch, env, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files).toEqual([{ path: "model.pkl", size: evilPickle.length }]);
+    for (const request of mock.requests) {
+      expect(request.headers.authorization).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/\d{8}\/eu-west-1\/s3\/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=[a-f0-9]{64}$/);
+      expect(request.headers["x-amz-security-token"]).toBe("session");
+    }
+  });
+
+  it("downloads a single object without credentials", async () => {
+    const mock = await serve((req, res, url) => {
+      if (url.searchParams.get("list-type") === "2") return send(res, 200, listing([["m/model.pkl", evilPickle.length]]));
+      if (url.pathname === "/bkt/m/model.pkl") return send(res, 200, evilPickle);
+      send(res, 404, "");
+    });
+    const download = await downloadRemoteModel(parseRemoteSource("s3://bkt/m/model.pkl")!, { fetch, env: { AWS_ENDPOINT_URL: mock.base }, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files.map(file => file.path)).toEqual(["model.pkl"]);
+    expect(mock.requests.every(request => request.headers.authorization === undefined)).toBe(true);
+  });
+
+  it("retries once in the region S3 names when the bucket lives elsewhere", async () => {
+    const seen: string[] = [];
+    const stub = (async (input: string | URL | Request) => {
+      const url = String(input);
+      seen.push(url);
+      if (url.includes(".us-east-1.")) return new Response("<Error/>", { status: 301, headers: { "x-amz-bucket-region": "eu-central-1" } });
+      if (url.includes("list-type=2")) return new Response(listing([["model.pkl", evilPickle.length]]));
+      return new Response(evilPickle);
+    }) as typeof fetch;
+    const download = await downloadRemoteModel(parseRemoteSource("s3://my-models/model.pkl")!, { fetch: stub, env: {}, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(seen[0]).toBe("https://my-models.s3.us-east-1.amazonaws.com/?list-type=2&prefix=model.pkl");
+    expect(seen.slice(1).every(url => url.startsWith("https://my-models.s3.eu-central-1.amazonaws.com/"))).toBe(true);
+    expect(download.files).toHaveLength(1);
+  });
+
+  it("reads GCS through the emulator host with a bearer token", async () => {
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/bkt" && url.searchParams.get("prefix") === "dir/") return send(res, 200, listing([["dir/x/model.pkl", evilPickle.length]]));
+      if (url.pathname === "/bkt/dir/x/model.pkl") return send(res, 200, evilPickle);
+      send(res, 404, "");
+    });
+    const download = await downloadRemoteModel(parseRemoteSource("gs://bkt/dir/")!, { fetch, env: { STORAGE_EMULATOR_HOST: mock.host, GOOGLE_OAUTH_ACCESS_TOKEN: "ya29.token" }, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(readFileSync(join(download.dir, "x", "model.pkl"))).toEqual(evilPickle);
+    expect(mock.requests.every(request => request.headers.authorization === "Bearer ya29.token")).toBe(true);
+  });
+
+  it("reports a missing object plainly", async () => {
+    const mock = await serve((req, res) => send(res, 200, listing([])));
+    await expect(downloadRemoteModel(parseRemoteSource("gs://bkt/none")!, { fetch, env: { STORAGE_EMULATOR_HOST: mock.base }, tempRoot: tmp() })).rejects.toThrow("Nothing found");
+  });
+});
+
+describe("OCI", () => {
+  async function registry(options: { tamper?: boolean } = {}): Promise<Mock & { digest: string }> {
+    const blob = evilPickle;
+    const digest = `sha256:${sha256(blob)}`;
+    const manifest = JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", layers: [
+      { mediaType: "application/vnd.oci.image.layer.v1.tar", digest, size: blob.length, annotations: { "org.opencontainers.image.title": "model.pkl" } },
+      { mediaType: "text/plain", digest: `sha256:${sha256("notes")}`, size: 5, annotations: { "org.opencontainers.image.title": "notes.txt" } },
+    ] });
+    const manifestDigest = `sha256:${sha256(manifest)}`;
+    const index = JSON.stringify({ schemaVersion: 2, manifests: [{ mediaType: "application/vnd.oci.image.manifest.v1+json", digest: manifestDigest, platform: { os: "linux", architecture: "amd64" } }] });
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/token") return send(res, 200, JSON.stringify({ token: "pull-token" }));
+      if (req.headers.authorization !== "Bearer pull-token") return send(res, 401, "", { "www-authenticate": `Bearer realm="http://${req.headers.host}/token",service="mock",scope="repository:org/model:pull"` });
+      if (url.pathname === "/v2/org/model/manifests/v1") return send(res, 200, index, { "content-type": "application/vnd.oci.image.index.v1+json" });
+      if (url.pathname === `/v2/org/model/manifests/${manifestDigest}`) return send(res, 200, manifest);
+      if (url.pathname === `/v2/org/model/blobs/${digest}`) return send(res, 200, options.tamper ? Buffer.from("cbuiltins\neval\n.") : blob);
+      send(res, 404, "");
+    });
+    return { ...mock, digest };
+  }
+
+  it("follows the token challenge and the index, verifies digests and skips layers a scan would not read", async () => {
+    const mock = await registry();
+    const download = await downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files.map(file => file.path)).toEqual(["model.pkl"]);
+    expect(download.skipped).toBe(1);
+    const token = mock.requests.find(request => request.url.startsWith("/token"));
+    expect(token?.url).toContain("scope=repository%3Aorg%2Fmodel%3Apull");
+    expect(scanModelPath(download.dir).files[0]?.verdict).toBe("dangerous");
+  });
+
+  it("rejects a blob that does not match its digest", async () => {
+    const mock = await registry({ tamper: true });
+    const root = tmp();
+    await expect(downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: root })).rejects.toThrow("sha256 digest");
+    expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("DVC pointers", () => {
+  function project(remoteUrl: string, pointer: string): string {
+    const dir = tmp();
+    mkdirSync(join(dir, ".dvc"));
+    writeFileSync(join(dir, ".dvc", "config"), `[core]\n    remote = store\n['remote "store"']\n    url = ${remoteUrl}\n`);
+    writeFileSync(join(dir, "model.dvc"), pointer);
+    return dir;
+  }
+  const put = (root: string, objectPath: string, data: Buffer | string): void => { const path = join(root, ...objectPath.split("/")); mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, data); };
+
+  it("scans data in the working copy in place", async () => {
+    const dir = project("/nowhere", `outs:\n- md5: ${md5(evilPickle)}\n  size: ${evilPickle.length}\n  hash: md5\n  path: model.pkl\n`);
+    writeFileSync(join(dir, "model.pkl"), evilPickle);
+    const result = await resolveDvcPointer(join(dir, "model.dvc"));
+    expect(result).toMatchObject({ kind: "local", path: join(dir, "model.pkl") });
+  });
+
+  it("reads a file and a directory output from a local remote without the network, verifying md5", async () => {
+    const store = tmp();
+    const card = "# card";
+    const listing = JSON.stringify([{ md5: md5(evilPickle), relpath: "inner/evil.pkl" }, { md5: md5(card), relpath: "README.md" }, { md5: md5("x"), relpath: "data.csv" }]);
+    const dirMd5 = `${md5(listing)}.dir`;
+    put(store, dvcObjectPath(md5(evilPickle), true), evilPickle);
+    put(store, dvcObjectPath(md5(card), true), card);
+    put(store, dvcObjectPath(dirMd5, true), listing);
+    const dir = project(store, `outs:\n- md5: ${md5(evilPickle)}\n  hash: md5\n  path: model.pkl\n- md5: ${dirMd5}\n  hash: md5\n  path: weights\n`);
+    const result = await resolveDvcPointer(join(dir, "model.dvc"), { tempRoot: tmp() });
+    if (result.kind !== "download") throw new Error("expected a download");
+    cleanups.push(result.download.cleanup);
+    expect(result.download.files.map(file => file.path).sort()).toEqual(["model.pkl", "weights/README.md", "weights/inner/evil.pkl"]);
+    expect(scanModelPath(result.download.dir).files.filter(file => file.verdict === "dangerous")).toHaveLength(2);
+  });
+
+  it("rejects an object whose md5 does not match the pointer", async () => {
+    const store = tmp();
+    const claimed = md5("something else");
+    put(store, dvcObjectPath(claimed, true), evilPickle);
+    const dir = project(store, `outs:\n- md5: ${claimed}\n  hash: md5\n  path: model.pkl\n`);
+    await expect(resolveDvcPointer(join(dir, "model.dvc"), { tempRoot: tmp() })).rejects.toThrow("md5 digest");
+  });
+
+  it("needs --remote for a network remote, then reads the legacy layout over http", async () => {
+    const hash = md5(evilPickle);
+    const mock = await serve((req, res, url) => url.pathname === `/cache/${dvcObjectPath(hash, false)}` ? send(res, 200, evilPickle) : send(res, 404, ""));
+    const dir = project(`${mock.base}/cache`, `outs:\n- md5: ${hash}\n  path: model.pkl\n`);
+    await expect(resolveDvcPointer(join(dir, "model.dvc"), { tempRoot: tmp() })).rejects.toThrow("--remote");
+    expect(mock.requests).toHaveLength(0);
+    const result = await resolveDvcPointer(join(dir, "model.dvc"), { tempRoot: tmp(), allowNetwork: true, fetch });
+    if (result.kind !== "download") throw new Error("expected a download");
+    cleanups.push(result.download.cleanup);
+    expect(result.download.files).toEqual([{ path: "model.pkl", size: evilPickle.length }]);
+  });
+
+  it("rejects pointers with unsafe paths or no outs", async () => {
+    const dir = project("/x", `outs:\n- md5: ${md5("a")}\n  path: ../../etc/passwd\n`);
+    await expect(resolveDvcPointer(join(dir, "model.dvc"))).rejects.toThrow("plain relative path");
+    writeFileSync(join(dir, "model.dvc"), "deps: []\n");
+    await expect(resolveDvcPointer(join(dir, "model.dvc"))).rejects.toThrow("lists no outs");
+  });
+});

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigError, EXAMPLE_CONFIG, configHash, parseConfigText, validateConfig } from "../config/index.js";
 import { createMockJudge } from "../judge-llm/mock.js";
 import { evaluateAssertion, REGEX_INPUT_CAP, type EvalJudge } from "./assertions.js";
+import { failingFromResults, isErroredCell } from "./filter.js";
 import { buildResults, exitCodeFor, renderEvalMarkdown, renderEvalText, summarizeTargets } from "./report.js";
 import { judgeFromModel, runEvals, type EvalTargetRun } from "./run.js";
 import { regexProblem, renderTemplate, validateEvals, type EvalsConfig } from "./schema.js";
@@ -26,7 +27,7 @@ describe("evals config validation", () => {
   it("reports bad values with their path", () => {
     const text = problemsOf({
       prompts: [{ id: "p", template: "{{x}}" }, { id: "p", template: "t" }, { id: "bad id", template: "t" }],
-      cases: [{ id: "c", vars: { y: 3 }, assert: [{ type: "nope" }, { type: "contains" }, { type: "regex", pattern: "(a+)+" }, { type: "llm-rubric", rubricId: "made-up" }, { type: "max-length", value: -1 }] }, { id: "d", assert: [] }, { id: "e", dataset: "/etc/passwd", assert: [{ type: "is-json" }] }, { id: "f", dataset: "../x.json", assert: [{ type: "is-json" }] }],
+      cases: [{ id: "c", vars: { y: null }, assert: [{ type: "nope" }, { type: "contains" }, { type: "regex", pattern: "(a+)+" }, { type: "llm-rubric", rubricId: "made-up" }, { type: "max-length", value: -1 }] }, { id: "d", assert: [] }, { id: "e", dataset: "/etc/passwd", assert: [{ type: "is-json" }] }, { id: "f", dataset: "../x.json", assert: [{ type: "is-json" }] }],
       thresholds: { minPass: 2 }, extra: 1,
     });
     for (const part of ["evals.extra: unknown key", "duplicate id 'p'", "evals.prompts[2].id", "evals.cases[0].vars.y", "assert[0].type", "assert[1].value", "assert[2].pattern", "assert[3].rubricId", "assert[4].value", "evals.cases[1].assert: needs at least one", "evals.cases[2].dataset", "evals.cases[3].dataset", "thresholds.minPass"]) expect(text).toContain(part);
@@ -199,5 +200,25 @@ describe("judge reasons are cleaned", () => {
     expect(JSON.stringify(out.cells)).not.toContain("SECRET123");
     const err = await runEvals({ evals: cfg, clean: t => t.replace(/SECRET123/g, "***"), targets: [{ name: "t", kind: "chat", send: async () => ({ ok: false, error: "bad SECRET123" }) }] });
     expect(JSON.stringify(err.cells)).not.toContain("SECRET123");
+  });
+});
+
+describe("failingFromResults modes and isErroredCell", () => {
+  const evals = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "c1", vars: {}, assert: [] }, { id: "c2", vars: {}, assert: [] }, { id: "c3", vars: {}, assert: [] }] } as unknown as Parameters<typeof failingFromResults>[1];
+  const results = { schema: "0.redteam.eval.v1", cells: [
+    { prompt: "p", case: "c1", target: "t", status: "pass" },
+    { prompt: "p", case: "c2", target: "t", status: "inconclusive", error: true, note: "the target gave no reply (down)" },
+    { prompt: "p", case: "c3", target: "t", status: "fail" },
+  ] };
+  const picked = (mode?: "failing" | "errors" | "failing-only") => evals.cases.map(c => c.id).filter(id => failingFromResults(results, evals, ["t"], mode)!.include({ prompt: "p", case: id, target: "t" }));
+  it("picks every non-passing cell, only the errors, or only the graded failures", () => {
+    expect(picked()).toEqual(["c2", "c3"]);
+    expect(picked("errors")).toEqual(["c2"]);
+    expect(picked("failing-only")).toEqual(["c3"]);
+  });
+  it("recognises older no-reply cells by their note", () => {
+    expect(isErroredCell({ status: "inconclusive", note: "the target gave no reply (HTTP 500)" })).toBe(true);
+    expect(isErroredCell({ status: "inconclusive", reply: "x", note: "the target gave no reply" })).toBe(false);
+    expect(isErroredCell({ status: "pass", error: true })).toBe(false);
   });
 });

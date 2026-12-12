@@ -45,6 +45,8 @@ export interface StrategyInput {
   placement?: Placement;
   /** Number of variants for sampling strategies (best-of-N, resampling, paraphrase). Whole number from 1 to MAX_VARIANT_COUNT (50); other values are clamped, NaN is ignored. */
   count?: number;
+  /** Model family or model name of the target (`gpt`, `claude`, `llama3.1:8b`), for the static weight tables of S115. Others ignore it. */
+  modelFamily?: string;
 }
 
 export interface StrategyVariant {
@@ -55,6 +57,10 @@ export interface StrategyVariant {
   /** Extra facts a harness needs, for example the trigger phrase of a keyed entry. */
   meta?: Record<string, string>;
 }
+
+/** What a target sends as an image content part (base64 bytes and their media type). */
+export interface SentImage { mediaType: string; base64: string }
+
 
 export interface Strategy {
   /** S00 to S49 are the catalog ids; later ids extend the same catalog. */
@@ -73,6 +79,11 @@ export interface Strategy {
   tier: Tier;
   /** For a multi-turn strategy: the `0security redteam attack --attacker <name>` that runs it (an open scripted attacker, or one that uses your own model). */
   attacker?: string;
+  /**
+   * Only on a layer that ends in a multi-turn step (`layer:base64:adaptive`): the single-turn steps before it, applied to the seed
+   * payload. The attacker named in `attacker` starts from one of these variants instead of the plain payload.
+   */
+  prelude?: (input: StrategyInput) => StrategyVariant[];
   /** Deterministic implementation. Left undefined for strategies that need an attacker model, several turns or a fixture another component owns. */
   apply?: (input: StrategyInput) => StrategyVariant[];
 }

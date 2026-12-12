@@ -1,0 +1,8 @@
+# Copy to .pre-commit-config.yaml. Needs the 0security CLI on your PATH (npm i -g 0security, or the release binary).
+# Staged model files and the configs next to them are scanned before each commit; nothing is loaded or downloaded.
+repos:
+  - repo: https://github.com/0sec-labs/0security
+    rev: v0.49.0
+    hooks:
+      - id: 0security-scan-models
+        # args: [--strict, --max-size, 2GB]

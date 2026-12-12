@@ -1,0 +1,21 @@
+{
+  "name": "0security",
+  "owner": {
+    "name": "0 Labs"
+  },
+  "metadata": {
+    "description": "Red team and evaluate AI apps with 0security, offline by default"
+  },
+  "plugins": [
+    {
+      "name": "0security",
+      "source": "./plugins/0security",
+      "description": "Skills to write a redteam.yaml, set up targets, write prompt evals and triage runs, with the local 0security redteam MCP server",
+      "homepage": "https://docs.0.security/agent-plugin/",
+      "repository": "https://github.com/0sec-labs/0security",
+      "license": "MIT OR Apache-2.0",
+      "keywords": ["redteam", "evals", "llm", "security", "mcp"],
+      "category": "security"
+    }
+  ]
+}

@@ -19,6 +19,8 @@ const loaders = {
   skillCatalog: () => import("@/pages/skill-catalog-detail-page"),
   redteam: () => import("@/pages/redteam-page"),
   redteamSetup: () => import("@/pages/redteam-setup-page"),
+  redteamLibrary: () => import("@/pages/redteam-library-page"),
+  modelScans: () => import("@/pages/model-scan-page"),
   prompts: () => import("@/pages/prompts-page"),
 } as const;
 
@@ -54,6 +56,12 @@ export const SkillCatalogDetailPage = lazyRoute(() => loaders.skillCatalog().the
 export const RedteamRunsPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunsPage));
 export const RedteamRunPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunPage));
 export const RedteamSetupPage = lazyRoute(() => loaders.redteamSetup().then((m) => m.RedteamSetupPage));
+export const RedteamPromptsPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamPromptsPage));
+export const RedteamPromptPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamPromptPage));
+export const RedteamDatasetsPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamDatasetsPage));
+export const RedteamDatasetPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamDatasetPage));
+export const ModelScansPage = lazyRoute(() => loaders.modelScans().then((m) => m.ModelScansPage));
+export const ModelScanPage = lazyRoute(() => loaders.modelScans().then((m) => m.ModelScanPage));
 export const PromptsPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptsPage));
 export const PromptPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptPage));
 export const WebConsoleControlsPage = lazyRoute(() => loaders.controls().then((m) => m.WebConsoleControlsPage));
@@ -78,7 +86,7 @@ export function routeForPath(pathname: string): RouteName | undefined {
     case "extensions": return "extensions";
     case "findings": return "findings";
     case "computers": return "workers";
-    case "redteam": return second === "setup" ? "redteamSetup" : "redteam";
+    case "redteam": return second === "setup" ? "redteamSetup" : second === "prompts" || second === "datasets" ? "redteamLibrary" : second === "models" ? "modelScans" : "redteam";
     case "prompts": return "prompts";
     default: return undefined;
   }

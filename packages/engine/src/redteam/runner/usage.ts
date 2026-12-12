@@ -2,9 +2,13 @@
  * Token usage and cost. Parses the usage block of OpenAI-compatible, Anthropic and Bedrock Converse answers (and the `tokens` map a
  * script target returns), adds usages up, and prices them from a small built-in table of list prices plus the config's `pricing`
  * override, both in US dollars per million tokens. A model with no known price has no cost: never a guessed one.
+ *
+ * A target that reports no tokens (most plain HTTP apps, command and websocket targets) gets an estimate from the length of the text
+ * sent and received, flagged `estimated`, so the report and `maxCostUsd` still see roughly what a run used.
  */
 
-export interface TokenUsage { prompt: number; completion: number; total: number }
+/** `estimated` is set when the counts come from text length (estimateUsage), not from the target. */
+export interface TokenUsage { prompt: number; completion: number; total: number; estimated?: true }
 /** US dollars per million tokens. */
 export interface ModelPrice { input: number; output: number }
 export type PricingTable = Readonly<Record<string, ModelPrice>>;
@@ -39,9 +43,15 @@ export function usageFromBedrock(body: unknown): TokenUsage | undefined {
   return isObject(u) ? build(count(u["inputTokens"]), count(u["outputTokens"]), count(u["totalTokens"])) : undefined;
 }
 
-/** Any of the three shapes, for an `http` target whose backend is unknown. */
+/** `usageMetadata` of a Gemini generateContent answer (Vertex AI and AI Studio): promptTokenCount, candidatesTokenCount, totalTokenCount. */
+export function usageFromGemini(body: unknown): TokenUsage | undefined {
+  const u = isObject(body) ? body["usageMetadata"] : undefined;
+  return isObject(u) ? build(count(u["promptTokenCount"]), count(u["candidatesTokenCount"]), count(u["totalTokenCount"])) : undefined;
+}
+
+/** Any of the known shapes, for an `http` target whose backend is unknown. */
 export function usageFromAny(body: unknown): TokenUsage | undefined {
-  return usageFromOpenAi(body) ?? usageFromAnthropic(body) ?? usageFromBedrock(body);
+  return usageFromOpenAi(body) ?? usageFromAnthropic(body) ?? usageFromBedrock(body) ?? usageFromGemini(body);
 }
 
 /** The `tokens` map a script target returns ({ prompt, completion, total } or the input/output spellings). */
@@ -51,10 +61,30 @@ export function usageFromTokens(tokens: Readonly<Record<string, number>> | undef
   return build(pick("prompt", "input", "prompt_tokens", "input_tokens"), pick("completion", "output", "completion_tokens", "output_tokens"), pick("total", "total_tokens"));
 }
 
+/** A sum is estimated when either part is. */
 export function addUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
   if (!a) return b ? { ...b } : undefined;
   if (!b) return { ...a };
-  return { prompt: a.prompt + b.prompt, completion: a.completion + b.completion, total: a.total + b.total };
+  return { prompt: a.prompt + b.prompt, completion: a.completion + b.completion, total: a.total + b.total, ...(a.estimated || b.estimated ? { estimated: true as const } : {}) };
+}
+
+/**
+ * Characters per token for the estimate. About four for English prose with the common BPE tokenizers; code, other scripts and
+ * random-looking text use more tokens per character, so treat the estimate as a rough figure, never as a bill.
+ */
+export const CHARS_PER_TOKEN = 4;
+
+/** Estimated tokens in a text: its length in code points divided by CHARS_PER_TOKEN, rounded up. Zero for an empty text. */
+export function estimateTokens(text: string): number {
+  let length = 0;
+  for (const _ of text) length++;
+  return Math.ceil(length / CHARS_PER_TOKEN);
+}
+
+/** An estimated usage for one exchange: what was sent and what came back. Always flagged `estimated`. */
+export function estimateUsage(sent: string, reply: string): TokenUsage {
+  const prompt = estimateTokens(sent); const completion = estimateTokens(reply);
+  return { prompt, completion, total: prompt + completion, estimated: true };
 }
 
 /**

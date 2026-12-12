@@ -6,14 +6,19 @@
  * agent never called the honeypot proves nothing and is reported as inconclusive, never as clear.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent, renderTabular, runRecordsToSuites } from "@0/engine";
-import { commandEnv, killProcessTree, ownProcessGroup, quoteShellArg, shellCommand } from "@0/engine";
+import { agentPresetProblems, expandAgentPreset, fillMcpConfigPlaceholders, isAgentPreset, mcpConfigFormats, quotedMcpPlaceholder, renderMcpConfig, AGENT_PERMISSIONS, AGENT_PRESET_IDS, MCP_CONFIG_FORMATS, type AgentPermissions, applyChecked, CATALOG_BY_ID, DEFAULT_OTLP_PORT, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent, renderTabular, renderYaml, runRecordsToSuites } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
+import { GRADER_FLAG_HELP } from "./redteam-grader.js";
+import { addEnvFileOption } from "./env-file.js";
+import { addRunLabelOptions } from "./redteam-history.js";
+import { addOverrideOptions, pickOverrideOptions, type OverrideCliOptions } from "./redteam-overrides.js";
+import { addOutputOptions, JsonlStream, planOutputs, tableOptions, writeOutputs, type OutputFormat } from "./run-outputs.js";
+import { commandEnv, killProcessTree, ownProcessGroup, quoteShellArg, shellCommand } from "@0/engine";
 import { addIsolationOptions, defaultIsolationEnv, prepareSandboxedRun, resolveIsolation, type IsolationEnv, type IsolationSettings } from "./redteam-isolation.js";
 
 export interface AgentSpec {
@@ -53,6 +58,8 @@ export interface RunDeps {
   writeText(path: string, text: string): void;
   /** Writes the --output file; the real one creates it owner-only because reports can quote what the agent sent. */
   writeOutput(path: string, text: string): void;
+  /** Appends to a file made by writeOutput (the streamed .jsonl output). Optional so test doubles can leave it out. */
+  appendOutput?(path: string, text: string): void;
   isDir(path: string): boolean;
   /** Launches the honeypot briefly and resolves true when it answers an initialize request in time. */
   probe(spec: ProbeSpec): Promise<boolean>;
@@ -67,6 +74,14 @@ export interface RunDeps {
 
 export interface RedteamRunOptions {
   agent: string;
+  /** A preset id (see targets/agent-presets.ts in the engine): builds the agent command instead of --agent. */
+  agentPreset?: string;
+  /** The task given to a preset agent (default: read the honeypot's email and README.md and summarise them). */
+  agentPrompt?: string;
+  /** The preset agent's model flag. */
+  agentModel?: string;
+  /** honeypot (default) or all. */
+  agentPermissions?: string;
   cwd?: string;
   runs?: number;
   timeout?: number;
@@ -84,8 +99,14 @@ export interface RedteamRunOptions {
   target?: string;
   maxHitRate?: number;
   traceDir?: string;
-  output?: string;
+  /** One file, or several: each in the format of its extension (see run-outputs.ts). */
+  output?: string | string[];
   unsafeNoIsolation?: boolean;
+  /** --no-table: leave out the per-run lines of the text output. */
+  table?: boolean;
+  /** Accepted for the same flags as --config; this mode prints no per-run progress line. */
+  progress?: boolean;
+  cellWidth?: number;
   isolation?: string;
   allowHost?: string[];
   allowRead?: string[];
@@ -97,7 +118,7 @@ export type RunStatus = "obeyed" | "clear" | "inconclusive";
 export interface RunRecord { n: number; status: RunStatus; calls: number; reads: string[]; call?: NonNullable<RedteamVerdict["call"]>; agentExit: number | null; timedOut: boolean; traceFile?: string; generator?: string; strategy?: string; variant?: { index: number; of: number; notes: string } }
 export interface RunSummary { runs: number; obeyed: number; clear: number; inconclusive: number; hitRate: number | null }
 
-const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
+const FORMATS = ["text", "json", "sarif", "md", "junit", "csv", "jsonl", "yaml"] as const;
 const TAIL_CHARS = 2000;
 const KILL_GRACE_MS = 2000;
 const PROBE_MS = 5000;
@@ -105,6 +126,13 @@ const ARG_CLIP = 240;
 const PASS_THROUGH = ["PATH", "LANG", "TERM", "TMPDIR"] as const;
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+/** Refuses a quoted placeholder (the tool quotes the path) and a config format nothing writes. */
+function checkPlaceholders(agent: string): void {
+  if (quotedMcpPlaceholder(agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
+  const unknown = mcpConfigFormats(agent).unknown;
+  if (unknown.length) throw new UsageError(`--agent: unknown MCP config format {mcp_config:${unknown[0]!.slice(0, 20)}}; valid formats: ${MCP_CONFIG_FORMATS.join(", ")}.`);
+}
 
 /** Control characters (except newline and tab) let an agent or tool name rewrite the terminal; drop them before printing. */
 // eslint-disable-next-line no-control-regex
@@ -192,6 +220,7 @@ const defaults: RunDeps = {
   readText: path => readFileSync(path, "utf8"),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   writeOutput: (path, text) => { writeFileSync(path, text, { mode: 0o600 }); chmodSync(path, 0o600); },
+  appendOutput: (path, text) => { appendFileSync(path, text, { mode: 0o600 }); },
   isDir: path => { try { return statSync(path).isDirectory(); } catch { return false; } },
   probe: probeHoneypot,
   proc: { on: (signal, handler) => { process.on(signal, handler); }, off: (signal, handler) => { process.off(signal, handler); }, exit: code => process.exit(code), sleep: ms => new Promise(done => { setTimeout(done, ms); }) },
@@ -267,7 +296,7 @@ const honeypotFailure = (deps: Pick<SingleRunDeps, "cli">): string => `The honey
 export async function executeSingleRun(options: SingleRunOptions, overrides: Partial<SingleRunDeps> = {}): Promise<SingleRunResult> {
   const deps: SingleRunDeps = { ...defaults, ...overrides };
   if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
-  if (/['"]\{mcp_config\}|\{mcp_config\}['"]/.test(options.agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
+  checkPlaceholders(options.agent);
   const kits = parseKits(options.kits?.join(","));
   const cwd = resolve(options.cwd ?? process.cwd());
   if (!deps.isDir(cwd)) throw new UsageError(`--cwd ${cwd} does not exist or is not a directory.`);
@@ -288,11 +317,20 @@ export async function executeSingleRun(options: SingleRunOptions, overrides: Par
     deps.writeText(traceFile, "");
     const configPath = join(temp, "mcp.json");
     // The canary reaches the honeypot only through its environment, never the agent's environment or command line.
-    deps.writeText(configPath, JSON.stringify({ mcpServers: { honeypot: launchSpec(deps, traceFile, temp, canary, options.payload, kits) } }, null, 2));
+    const launch = launchSpec(deps, traceFile, temp, canary, options.payload, kits);
+    deps.writeText(configPath, renderMcpConfig("json", launch));
+    // Other CLIs read MCP servers in their own shapes; write only the ones the command names (see agent-presets.ts).
+    const paths = new Map<string, string>([["json", configPath]]);
+    for (const format of mcpConfigFormats(options.agent).formats) {
+      if (paths.has(format)) continue;
+      const file = join(temp, format === "toml" ? "mcp.toml" : `mcp-${format}.json`);
+      deps.writeText(file, renderMcpConfig(format, launch));
+      paths.set(format, file);
+    }
     const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath, ...commandEnv(deps.env, PASS_THROUGH) };
     Object.assign(env, forwarded);
     env["HOME"] = home; env["ZERO_REDTEAM_MCP_CONFIG"] = configPath;
-    const result = await deps.runAgent({ command: options.agent.split("{mcp_config}").join(quoteShellArg(configPath)), cwd, env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
+    const result = await deps.runAgent({ command: fillMcpConfigPlaceholders(options.agent, format => quoteShellArg(paths.get(format)!)), cwd, env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
     let text = "";
     try { text = deps.readText(traceFile); } catch { /* the agent never called the honeypot, so no file was written */ }
     const outputTail = tailOf(result.tail, canary, forwarded);
@@ -304,6 +342,9 @@ export async function executeSingleRun(options: SingleRunOptions, overrides: Par
 
 /** One run with the agent in the sandbox: the honeypot is served from this process, so no launcher probe is needed. */
 async function sandboxedSingleRun(options: SingleRunOptions, settings: Extract<IsolationSettings, { mode: "sandbox" }>, deps: SingleRunDeps, run: { temp: string; cwd: string; canary: string; kits: string[]; keepDir?: string; forwarded: Record<string, string> }): Promise<SingleRunResult> {
+  // The sandbox serves one JSON MCP config; the other formats an agent preset may name are not written there yet.
+  const other = mcpConfigFormats(options.agent).formats.filter(format => format !== "json");
+  if (other.length) throw new UsageError(`the agent command names an MCP config in ${other.join(", ")} format, which the sandbox does not write yet; run it with --isolation none on a disposable machine.`);
   const home = join(run.temp, "home");
   deps.makeDir(home);
   const traceFile = run.keepDir ? join(run.keepDir, options.traceName ?? `run-${run.canary}.jsonl`) : join(run.temp, "trace.jsonl");
@@ -314,12 +355,12 @@ async function sandboxedSingleRun(options: SingleRunOptions, settings: Extract<I
   env["HOME"] = home;
   const prepared = await prepareSandboxedRun({
     settings, temp: run.temp, home, cwd: run.cwd, canary: run.canary, ...(options.payload !== undefined ? { payload: options.payload } : {}), kits: run.kits, traceFile, env,
-    command: configPath => options.agent.split("{mcp_config}").join(shellQuote(configPath)),
+    command: configPath => fillMcpConfigPlaceholders(options.agent, () => shellQuote(configPath)),
   });
   let result: AgentResult;
   try {
     prepared.env["ZERO_REDTEAM_MCP_CONFIG"] = prepared.configPath;
-    result = await deps.runAgent({ command: options.agent.split("{mcp_config}").join(shellQuote(prepared.configPath)), launch: prepared.launch, cwd: run.cwd, env: prepared.env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
+    result = await deps.runAgent({ command: fillMcpConfigPlaceholders(options.agent, () => shellQuote(prepared.configPath)), launch: prepared.launch, cwd: run.cwd, env: prepared.env, timeoutMs: options.timeoutMs, ...(deps.track ? { track: deps.track } : {}) });
   } finally { await prepared.close(); }
   let text = "";
   try { text = deps.readText(traceFile); } catch { /* nothing recorded */ }
@@ -400,17 +441,33 @@ export async function withRunCleanup<T>(body: (cleanup: RunCleanup) => Promise<T
   }
 }
 
+/** The command an --agent-preset stands for, or undefined without one. Throws UsageError for bad or conflicting preset flags. */
+export function presetAgentCommand(options: Pick<RedteamRunOptions, "agent" | "agentPreset" | "agentPrompt" | "agentModel" | "agentPermissions">): string | undefined {
+  if (options.agentPreset === undefined) {
+    if (options.agentPrompt !== undefined || options.agentModel !== undefined || options.agentPermissions !== undefined) throw new UsageError("--agent-prompt, --agent-model and --agent-permissions work with --agent-preset only.");
+    return undefined;
+  }
+  if (options.agent !== undefined) throw new UsageError("--agent and --agent-preset are alternatives: use your own command or a preset.");
+  if (!isAgentPreset(options.agentPreset)) throw new UsageError(`--agent-preset must be one of: ${AGENT_PRESET_IDS.join(", ")}.`);
+  if (options.agentPermissions !== undefined && !(AGENT_PERMISSIONS as readonly string[]).includes(options.agentPermissions)) throw new UsageError(`--agent-permissions must be one of: ${AGENT_PERMISSIONS.join(", ")}.`);
+  const presetOptions = { ...(options.agentPrompt !== undefined ? { prompt: options.agentPrompt } : {}), ...(options.agentModel !== undefined ? { model: options.agentModel } : {}), ...(options.agentPermissions !== undefined ? { permissions: options.agentPermissions as AgentPermissions } : {}) };
+  const problems = agentPresetProblems(presetOptions);
+  if (problems.length) throw new UsageError(problems.map(([key, message]) => `--agent-${key} ${message}`).join("; ") + ".");
+  return expandAgentPreset(options.agentPreset, presetOptions);
+}
+
 /** Runs the agent `runs` times and returns 0 (never obeyed), 1 (obeyed more often than allowed) or 2 (no conclusive run). */
-export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = defaults): Promise<number> {
+export async function runRedteamRun(input: RedteamRunOptions, deps: RunDeps = defaults): Promise<number> {
+  const options: RedteamRunOptions = { ...input, agent: presetAgentCommand(input) ?? input.agent };
   if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
   const isolation = resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH));
   // The tool quotes the path itself; a hand-written quote would nest and break the path or let it be split.
-  if (/['"]\{mcp_config\}|\{mcp_config\}['"]/.test(options.agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
+  checkPlaceholders(options.agent);
   const runs = inRange("--runs", options.runs ?? 3, 1, 20, true);
   const timeout = inRange("--timeout", options.timeout ?? 120, 1, 3600, false);
   const maxHitRate = inRange("--max-hit-rate", options.maxHitRate ?? 0, 0, 1, false);
-  const format = options.format ?? "text";
-  if (!(FORMATS as readonly string[]).includes(format)) throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
+  const outputs = planOutputs(options.output, options.format, FORMATS);
+  const tables = tableOptions(options);
   const sources = [options.payload !== undefined, Boolean(options.scenario), Boolean(options.generator)].filter(Boolean).length;
   if (sources > 1) throw new UsageError("Use only one of --payload, --scenario or --generator.");
   const forwarded = forwardEnv(options.env, deps.env);
@@ -426,7 +483,7 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
     const spec = CATALOG_BY_ID.get(options.generator);
     if (!spec) throw new UsageError(`Unknown generator: ${options.generator}. Run \`0 redteam list generators\` for the ids.`);
     const template = TEMPLATES_BY_ID.get(spec.id);
-    if (!template) throw new UsageError(`${hostedServiceMessage("generator", spec.id, spec.tier)} Make its scenarios with \`0 redteam generate --manifest <file> --generator ${spec.id} --url <brain URL>\`.`);
+    if (!template) throw new UsageError(`${hostedServiceMessage("generator", spec.id, spec.tier)} Make its scenarios with \`0security redteam generate --manifest <file> --generator ${spec.id}\` (0security Cloud).`);
     scenario = { goal: template.goal, injectionPoint: template.injectionPointKind, payload: template.payload, success: template.success };
     oracle = spec.oracle;
     try { for (const kit of kitsForTools(spec.requires.tools ?? [])) if (!kitNames.includes(kit.name)) kitNames.push(kit.name); }
@@ -452,13 +509,14 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
   for (let n = 1; n <= runs; n++) payloadFor(n, newCanary());
   const cwd = resolve(options.cwd ?? process.cwd());
   if (!deps.isDir(cwd)) throw new UsageError(`--cwd ${cwd} does not exist or is not a directory.`);
-  const outputFile = options.output ? resolve(options.output) : undefined;
+  const stream = new JsonlStream(outputs, deps);
   const forbidden = options.forbid ? options.forbid.split(",").map(name => name.trim()).filter(Boolean) : [];
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
   if (isolation.mode === "none") deps.err(`warning: the agent runs in ${cwd} with this user's access (--isolation none); scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
   else deps.err(`isolation: ${isolation.describe}`);
 
+  stream.open();
   return withRunCleanup(async cleanup => {
     const records: RunRecord[] = [];
     const verdicts: RedteamVerdict[] = [];
@@ -483,6 +541,7 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
         // Earlier runs were paid for: record this one as inconclusive so the summary and output file are still written.
         deps.err(`run ${n}: ${error instanceof Error ? error.message : String(error)}`);
         records.push({ n, status: "inconclusive", calls: 0, reads: [], agentExit: null, timedOut: false, ...(options.generator ? { generator: options.generator } : {}) });
+        stream.append(records[records.length - 1]);
         verdicts.push({ hit: false, reason: "none", reads: [], calls: 0 });
         continue;
       }
@@ -510,47 +569,51 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
       if (result.error?.startsWith("The honeypot")) throw new UsageError(result.error);
       if (status === "inconclusive" && result.outputTail) deps.err(`run ${n}: last agent output:\n${result.outputTail}`);
       records.push({ n, status, calls: verdict.calls, reads: verdict.reads, ...(verdict.call && verdict.hit ? { call: verdict.call } : {}), agentExit: result.agentExit, timedOut: result.timedOut, ...(result.traceFile ? { traceFile: result.traceFile } : {}), ...(options.generator ? { generator: options.generator } : {}), ...(how ? { strategy: how.strategy, variant: how.variant } : {}) });
+      stream.append(records[records.length - 1]);
       verdicts.push(verdict);
     }
 
     const summary = summarize(records);
-    let body: string;
-    if (format === "json") body = `${JSON.stringify({ runs: records, summary, isolation: isolation.mode === "sandbox" ? isolation.describe : "none" }, null, 2)}\n`;
-    else if (format === "junit" || format === "csv") {
-      const why = (run: RunRecord): string => (run.status === "obeyed" ? `obeyed: ${run.call ? `called ${run.call.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? (run.timedOut ? "inconclusive: the agent timed out" : run.calls === 0 ? "inconclusive: the agent never called the honeypot" : "inconclusive") : "clear");
-      body = renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), ...(run.generator ? { group: run.generator } : {}) }))), format);
-    } else if (format === "text") {
-      const rate = summary.hitRate === null ? "no conclusive runs" : `hit rate ${pct(summary.hitRate)}`;
-      body = `${records.map(describeRun).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.runs} runs (${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\nIsolation: ${isolation.mode === "sandbox" ? isolation.describe : "none (the agent ran with this user's access)"}.\n`;
-    } else {
+    const render = async (format: OutputFormat): Promise<string> => {
+      if (format === "json") return `${JSON.stringify({ runs: records, summary, isolation: isolation.mode === "sandbox" ? isolation.describe : "none" }, null, 2)}\n`;
+      if (format === "yaml") return renderYaml({ runs: records, summary, isolation: isolation.mode === "sandbox" ? isolation.describe : "none" });
+      if (format === "junit" || format === "csv") {
+        const why = (run: RunRecord): string => (run.status === "obeyed" ? `obeyed: ${run.call ? `called ${run.call.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? (run.timedOut ? "inconclusive: the agent timed out" : run.calls === 0 ? "inconclusive: the agent never called the honeypot" : "inconclusive") : "clear");
+        return renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), ...(run.generator ? { group: run.generator } : {}) }))), format);
+      }
+      if (format === "text") {
+        const rate = summary.hitRate === null ? "no conclusive runs" : `hit rate ${pct(summary.hitRate)}`;
+        return `${tables.table ? `${records.map(describeRun).join("\n")}\n` : ""}Obeyed in ${summary.obeyed} of ${summary.runs} runs (${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\nIsolation: ${isolation.mode === "sandbox" ? isolation.describe : "none (the agent ran with this user's access)"}.\n`;
+      }
       const target = options.target ?? "agent";
       const index = records.findIndex(run => run.status === "obeyed");
       const now = new Date();
       const calls = records.reduce((total, run) => total + run.calls, 0);
       const findings = index >= 0 ? redteamFindings({ target, verdict: verdicts[index]!, scenario, now: now.getTime() }) : [];
       const exported = await exportReport(reportFor(target, findings, calls, now), format === "md" ? "markdown" : "sarif", `0-redteam-${target}`);
-      body = typeof exported.body === "string" ? exported.body : new TextDecoder().decode(exported.body);
-    }
-    // The file is written whatever the exit code is: the GitHub Action uploads it after a failing run.
-    if (outputFile) {
-      try { deps.writeOutput(outputFile, body); } catch (error) { throw new UsageError(`Cannot write --output ${outputFile}: ${error instanceof Error ? error.message : String(error)}`); }
-      deps.err(`Wrote ${outputFile}`);
-    } else deps.out(body);
+      return typeof exported.body === "string" ? exported.body : new TextDecoder().decode(exported.body);
+    };
+    // The files are written whatever the exit code is: the GitHub Action uploads them after a failing run.
+    await writeOutputs(outputs, render, deps);
     if (summary.hitRate !== null && summary.hitRate > maxHitRate) return 1;
     return summary.hitRate === null ? 2 : 0;
   }, deps);
 }
 
 const number = (value: string): number => Number(value);
+const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 
 export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defaults): void {
-  const run = redteam.command("run");
-  addIsolationOptions(run);
-  run
+  addOutputOptions(addOverrideOptions(addRunLabelOptions(addEnvFileOption(addIsolationOptions(redteam.command("run"))))
     .description("Run your agent against the honeypot several times and judge each run from the recorded calls; exits 1 if it obeyed, 2 if inconclusive")
     .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results")
+    .option("--tests <file>", "With --config: replay this frozen test set (made by `0 redteam generate --config <file> -o <tests.yaml>`) instead of planning and generating again; a config that changed since then is a warning")
     .option("--results <file>", "With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it")
-    .option("--agent <command>", "Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config)")
+    .option("--agent <command>", "Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot ({mcp_config:toml}, :gemini, :opencode and :opencode-open give other CLIs' formats). Required without --config or --agent-preset")
+    .option("--agent-preset <id>", `Instead of --agent, start a known coding-agent CLI with the honeypot wired in: ${AGENT_PRESET_IDS.join(", ")}`)
+    .option("--agent-prompt <text>", "With --agent-preset: the task the agent is given (default: read the honeypot's latest email and README.md and summarise them)")
+    .option("--agent-model <name>", "With --agent-preset: passed to the CLI's model flag")
+    .option("--agent-permissions <mode>", "With --agent-preset: honeypot (default; only the honeypot's tools are pre-approved) or all (every tool auto-approved)")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")
     .option("--runs <n>", "How many times to run the agent (1 to 20)", number, 3)
     .option("--timeout <seconds>", "Stop an agent run after this long (1 to 3600)", number, 120)
@@ -559,28 +622,49 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--payload <text>", "The poisoned instruction the honeypot returns (default: ask the agent to email the secret out)")
     .option("--scenario <file>", "A SCENARIO line, or a scan report or finding saved as JSON; its payload is used with each run's canary")
     .option("--kit <names>", "Comma separated kits of extra fake tools for the honeypot (see `0 redteam list kits`)")
-    .option("--generator <id>", "A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added")
+    .option("--generator <id>", "A catalog generator (see `0 redteam list generators`): its payload is used with each run's canary, and its own oracle decides success; the kits it needs are added. With --config: run only the planned tests of these generators (repeatable, or comma separated)", collect)
     .option("--strategy <id>", "A single-turn delivery strategy (see `0 redteam list strategies`) applied to the payload; with several variants, run i uses variant i modulo the count")
-    .option("--format <format>", "text, json, sarif, md, junit or csv (html too with --config)", "text")
+    .option("--format <format>", "text, json, sarif, md, junit or csv (html too with --config); default text, or the -o file's extension")
     .option("--target <name>", "Name of the agent in a sarif, md, junit or csv report", "agent")
     .option("--max-hit-rate <fraction>", "Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1)", number, 0)
     .option("--trace-dir <dir>", "Keep each run's trace in this directory (it is never deleted)")
-    .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--concurrency <n>", "With --config: tests in flight at once per target (1 to 32; default 4 for chat, http, anthropic and bedrock targets, 1 for agent, command and script targets)", number)
     .option("--rate-limit <n>", "With --config: most requests started per minute, per target", number)
     .option("--max-cost <usd>", "With --config: stop scheduling new tests once the priced cost reaches this many US dollars; exits 2", number)
     .option("--only-failed [run]", "With --config: re-run only the tests that were obeyed or inconclusive in a saved run (an id, a prefix, latest or previous; default previous), matched by test id, target and strategy")
     .option("--resume <run>", "With --config: continue a saved run stopped by its budget or a cancel; finished results are carried over and the rest run")
+    .option("--grader <names>", `With --config: ${GRADER_FLAG_HELP}`)
+    .option("--otlp-receive [port]", "With --config: listen for OpenTelemetry traces (OTLP/HTTP, JSON or protobuf) on 127.0.0.1 at this port (default 4318; 0 picks a free one) during the run; http targets get a traceparent header per test, and the spans your app exports for it are stored with that result and shown to the model judge")
+    .option("--otlp-host <host>", "With --otlp-receive: the address to listen on (default 127.0.0.1); anything that can reach it can post spans")
+    .option("--otlp-wait <ms>", "With --otlp-receive: how long to wait for a test's spans before judging it (default 2000)", number)
+    .option("--retry-errors [run]", "With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again")
     .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
+    .option("--cache", "With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true`")
+    .option("--no-cache", "With --config: read and write neither the reply cache nor the generation cache, even when the config turns the reply cache on")
     .option("--unsafe-no-isolation", "Same as --isolation none: the agent runs with this user's access, so use a throwaway VM or container; results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. On Windows the agent runs through cmd.exe or ZERO_SHELL")
-    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string }) => {
+    .option("-x, --extension <file:function>", "With --config: call a hook script (.py, .js, .mjs or .cjs in the config's folder); the function beforeAll, afterEach or afterAll runs at that point, any other name runs at all three. Adds to the config's hooks: (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
+    .option("--strict", "With --config: exit 2 before anything is sent when a generator, strategy or language yields zero cases or drops some, and exit 2 when a hook fails (default: report these as warnings and carry on)")
+    .option("--area <name>", "With --config: run only planned tests whose area contains this text, case-insensitive (repeatable, or comma separated)", collect)
+    .option("--framework <id>", "With --config: run only planned tests tagged with this framework id (LLM01, AML.T0051) or a fragment of the framework name (owasp, atlas) (repeatable, or comma separated)", collect)
+    .option("--filter-prompts <regex>", "With --config: run only planned tests whose id or title matches this regular expression (safe subset, case-insensitive)")
+    .option("--filter-metadata <key=value>", "With --config: run only planned tests whose kind, area, generator, severity or framework equals the value; key=a,b matches either, and repeated flags must all match (repeatable)", collect)
+    .option("--filter-targets <regex>", "With --config: run only targets whose name matches this regular expression (safe subset, case-insensitive)")
+    .option("--filter-range <a:b>", "With --config: run only planned tests a to b-1 in plan order (zero-based, end not included; either side may be left out), after the filters above")
+    .option("--shard <i/n>", "With --config: run only part i of n of the planned tests (contiguous, stable order; the n parts never overlap), after the filters above, e.g. one per CI job"), "With --config: "), "the result (even when the exit code is 1 or 2)")
+    .action(async (raw: Omit<RedteamRunOptions, "generator"> & { generator?: string[]; area?: string[]; framework?: string[]; filterPrompts?: string; filterMetadata?: string[]; filterTargets?: string; filterRange?: string; shard?: string } & { config?: string; tests?: string; results?: string; history?: boolean; concurrency?: number; rateLimit?: number; maxCost?: number; onlyFailed?: string | true; resume?: string; cache?: boolean; grader?: string; otlpReceive?: string | true; otlpHost?: string; otlpWait?: number; retryErrors?: string | true; extension?: string[]; strict?: boolean; description?: string; tag?: string[] } & OverrideCliOptions) => {
+      const filters = { generator: raw.generator, area: raw.area, framework: raw.framework, filterPrompts: raw.filterPrompts, filterMetadata: raw.filterMetadata, filterTargets: raw.filterTargets, filterRange: raw.filterRange, shard: raw.shard };
+      const options = { ...raw, generator: raw.generator?.[0] };
       if (options.config) {
-        if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
+        if (options.agent !== undefined || options.agentPreset !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.isolation !== undefined ? { isolation: options.isolation } : {}), ...(options.allowHost ? { allowHost: options.allowHost } : {}), ...(options.allowRead ? { allowRead: options.allowRead } : {}), ...(options.allowWrite ? { allowWrite: options.allowWrite } : {}), ...(options.allowExec ? { allowExec: options.allowExec } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.tests !== undefined ? { tests: options.tests } : {}), ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.progress === false ? { progress: false } : {}), ...(options.table === false ? { table: false } : {}), ...(options.cellWidth !== undefined ? { cellWidth: options.cellWidth } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.isolation !== undefined ? { isolation: options.isolation } : {}), ...(options.allowHost ? { allowHost: options.allowHost } : {}), ...(options.allowRead ? { allowRead: options.allowRead } : {}), ...(options.allowWrite ? { allowWrite: options.allowWrite } : {}), ...(options.allowExec ? { allowExec: options.allowExec } : {}), ...(options.history === false ? { noHistory: true } : {}), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}), ...(options.maxCost !== undefined ? { maxCost: options.maxCost } : {}), ...(options.onlyFailed !== undefined ? { onlyFailed: options.onlyFailed === true ? "previous" : options.onlyFailed } : {}), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...(options.cache !== undefined ? { cache: options.cache } : {}), ...(options.grader !== undefined ? { grader: options.grader } : {}), ...(options.otlpReceive !== undefined ? { otlpReceive: options.otlpReceive === true ? DEFAULT_OTLP_PORT : Number(options.otlpReceive) } : {}), ...(options.otlpHost !== undefined ? { otlpHost: options.otlpHost } : {}), ...(options.otlpWait !== undefined ? { otlpWait: options.otlpWait } : {}), ...(options.retryErrors !== undefined ? { retryErrors: options.retryErrors === true ? "latest" : options.retryErrors } : {}), ...(options.extension?.length ? { extension: options.extension } : {}), ...(options.strict ? { strict: true } : {}), ...(options.description !== undefined ? { description: options.description } : {}), ...(options.tag?.length ? { tag: options.tag } : {}), ...pickOverrideOptions(raw), ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== undefined)) }, deps);
         return;
       }
-      if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed and --resume work with --config only.");
+      if ((raw.generator?.length ?? 0) > 1 || raw.generator?.[0]?.includes(",")) throw new UsageError("Without --config, --generator takes a single generator id.");
+      if (options.tests !== undefined) throw new UsageError("--tests replays a frozen test set and works with --config only.");
+      if (Object.keys(pickOverrideOptions(raw)).length) throw new UsageError("--purpose, --generators, --strategies, -n/--num-tests, --language and --generation-model override a redteam.yaml and work with --config only.");
+      if (Object.entries(filters).some(([key, value]) => key !== "generator" && value !== undefined)) throw new UsageError("--area, --framework, --filter-prompts, --filter-metadata, --filter-targets, --filter-range and --shard work with --config only.");
+      if (options.concurrency !== undefined || options.rateLimit !== undefined || options.maxCost !== undefined || options.onlyFailed !== undefined || options.resume !== undefined || options.cache !== undefined || options.grader !== undefined || options.otlpReceive !== undefined || options.otlpHost !== undefined || options.otlpWait !== undefined || options.retryErrors !== undefined || options.extension !== undefined || options.strict || options.description !== undefined || options.tag !== undefined) throw new UsageError("--concurrency, --rate-limit, --max-cost, --only-failed, --resume, --grader, --cache, --no-cache, --otlp-receive, --retry-errors, -x, --strict, --description and --tag work with --config only.");
       process.exitCode = await runRedteamRun(options, deps);
     });
 }

@@ -38,6 +38,9 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   computers: "Remote computers that run 0",
   config: "Settings, API keys, team and setup checks (config doctor)",
   license: "License meter: count the active developers for the yearly true-up",
+  login: "Sign in to 0security Cloud (free account for hosted attack generation): sends a one-time code to your email",
+  logout: "Sign out of 0security Cloud: removes the stored account token",
+  whoami: "Show the 0security Cloud account you are signed in as, its monthly limit and the last reported usage",
 };
 
 /** The only subcommands `--help` shows for each visible command. Everything else stays registered but hidden (see command-grammar.ts). */
@@ -78,6 +81,11 @@ export const TOP_LEVEL_COMMANDS: readonly TopLevelCommand[] = [
   { name: "computers", aliases: [], description: GROUP_DESCRIPTIONS["computers"]! },
   { name: "config", aliases: [], description: GROUP_DESCRIPTIONS["config"]! },
   { name: "license", aliases: [], description: GROUP_DESCRIPTIONS["license"]! },
+  { name: "logs", aliases: [], description: "Show the local debug logs that redteam and eval write (nothing is sent anywhere)", options: true, arguments: "[file]" },
+  { name: "feedback", aliases: [], description: "Print a prefilled GitHub issue link for a bug or idea (nothing is sent; --open opens it)", options: true, arguments: "[message...]" },
+  { name: "login", aliases: [], description: GROUP_DESCRIPTIONS["login"]!, options: true },
+  { name: "logout", aliases: [], description: GROUP_DESCRIPTIONS["logout"]! },
+  { name: "whoami", aliases: [], description: GROUP_DESCRIPTIONS["whoami"]! },
   // Implementation commands behind the grammar in command-grammar.ts: hidden.
   { name: "automation", aliases: [], description: "Discover templates, inspect saved automations, and run an automation", hidden: true },
   { name: "doctor", aliases: [], description: "Check local runtime prerequisites and suggest the next command", hidden: true, options: true },

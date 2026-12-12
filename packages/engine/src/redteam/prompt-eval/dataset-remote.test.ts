@@ -13,6 +13,7 @@ import type { EvalsConfig } from "./schema.js";
 
 const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const CSV = "q,expected\nhi,hello\n";
+const shaBuf = (data: Buffer): string => createHash("sha256").update(data).digest("hex");
 let server: Server; let base = ""; const hits: { path: string; inm?: string }[] = [];
 let cacheDir = "";
 const handlers: Record<string, (req: IncomingMessage, res: ServerResponse) => void> = {
@@ -193,6 +194,81 @@ describe("against a local fake server", () => {
     expect(out.evals.cases).toHaveLength(1);
     expect(out.evals.cases[0]!.assert).toEqual([{ type: "contains", value: "hello" }]);
     expect(out.notes.join("\n")).toMatch(/third-party input, sha256 verified/);
+  });
+});
+
+describe("Google Sheets and hf:// splits through the fetch rules", () => {
+  const publicDns = { resolveHost: async () => ["93.184.216.34"] };
+  const json = (body: unknown): Awaited<ReturnType<RemoteFetch>> => ({ status: 200, headers: { get: (name: string) => name === "content-type" ? "application/json" : null }, body: new Response(JSON.stringify(body)).body });
+  it("is still blocked without allowRemote, for a sheet and for a split", async () => {
+    let calls = 0;
+    const fetch: RemoteFetch = async () => { calls++; throw new Error("must not run"); };
+    await expect(fetchRemoteDataset("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit#gid=0", { allowRemote: false, cacheDir, fetch })).rejects.toThrow(/allowRemote: true/);
+    await expect(fetchRemoteDataset("hf://datasets/org/name?split=train", { allowRemote: false, cacheDir, fetch })).rejects.toThrow(/allowRemote: true/);
+    expect(calls).toBe(0);
+  });
+  it("fetches a sheet from its CSV export URL and explains an HTML sign-in page", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds5-"));
+    try {
+      const urls: string[] = [];
+      const fetch: RemoteFetch = async url => { urls.push(url); return { status: 200, headers: { get: (name: string) => name === "content-type" ? "text/csv" : null }, body: new Response(CSV).body }; };
+      const out = await fetchRemoteDataset("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/edit#gid=42", { allowRemote: true, cacheDir: dir, fetch, ...publicDns, sha256: sha(CSV) });
+      expect(urls).toEqual(["https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOp/export?format=csv&gid=42"]);
+      expect(out).toMatchObject({ text: CSV, ext: "csv" }); expect(out.note).toMatch(/sha256 verified/);
+      const html: RemoteFetch = async () => ({ status: 200, headers: { get: (name: string) => name === "content-type" ? "text/html" : null }, body: new Response("<html>").body });
+      await expect(fetchRemoteDataset("https://docs.google.com/spreadsheets/d/1ZyXwVuTsRqPoNm/edit", { allowRemote: true, cacheDir: dir, fetch: html, ...publicDns })).rejects.toThrow(/anyone with the link/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("reads a split page by page into JSONL, pins it and then serves it from the cache", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds6-"));
+    try {
+      const urls: string[] = [];
+      const fetch: RemoteFetch = async url => {
+        urls.push(url);
+        const query = new URL(url).searchParams; const offset = Number(query.get("offset")); const length = Number(query.get("length"));
+        const count = Math.max(0, Math.min(length, 150 - offset));
+        return json({ num_rows_total: 150, rows: Array.from({ length: count }, (_, i) => ({ row_idx: offset + i, row: { q: `q${offset + i}`, expected: "ok" } })) });
+      };
+      const source = "hf://datasets/org/name?split=train&config=en";
+      const out = await fetchRemoteDataset(source, { allowRemote: true, cacheDir: dir, fetch, ...publicDns });
+      expect(out.ext).toBe("jsonl");
+      expect(out.text.trim().split("\n")).toHaveLength(150);
+      expect(JSON.parse(out.text.split("\n")[149]!)).toEqual({ q: "q149", expected: "ok" });
+      expect(urls).toEqual([
+        "https://datasets-server.huggingface.co/rows?dataset=org%2Fname&config=en&split=train&offset=0&length=100",
+        "https://datasets-server.huggingface.co/rows?dataset=org%2Fname&config=en&split=train&offset=100&length=100",
+      ]);
+      expect(out.note).toMatch(/150 rows of split train \(config en\).*not pinned/);
+      urls.length = 0;
+      const pinned = await fetchRemoteDataset(source, { allowRemote: true, cacheDir: dir, fetch, ...publicDns, sha256: sha(out.text) });
+      expect(pinned.note).toMatch(/cache hit, no request made.*sha256 verified/);
+      expect(urls).toEqual([]);
+      const limited = await fetchRemoteDataset("hf://datasets/org/name?split=train&config=en&limit=5", { allowRemote: true, cacheDir: dir, fetch, ...publicDns });
+      expect(limited.text.trim().split("\n")).toHaveLength(5);
+      expect(urls.at(-1)).toMatch(/offset=0&length=5$/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("refuses a wrong pin, an empty split and an unknown split with a hint", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds7-"));
+    try {
+      const one: RemoteFetch = async () => json({ num_rows_total: 1, rows: [{ row: { q: "a" } }] });
+      await expect(fetchRemoteDataset("hf://datasets/org/name", { allowRemote: true, cacheDir: dir, fetch: one, ...publicDns, sha256: "0".repeat(64) })).rejects.toThrow(/sha256 mismatch/);
+      const empty: RemoteFetch = async () => json({ num_rows_total: 0, rows: [] });
+      await expect(fetchRemoteDataset("hf://datasets/org/other", { allowRemote: true, cacheDir: dir, fetch: empty, ...publicDns })).rejects.toThrow(/has no rows/);
+      const missing: RemoteFetch = async () => ({ status: 404, headers: { get: () => null }, body: null });
+      await expect(fetchRemoteDataset("hf://datasets/org/name?split=nope", { allowRemote: true, cacheDir: dir, fetch: missing, ...publicDns })).rejects.toThrow(/HTTP 404 \(check the dataset name, split and config/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("end to end: a split's rows become cases", async () => {
+    const source = "hf://datasets/org/name?split=test";
+    const fetch: RemoteFetch = async () => json({ num_rows_total: 2, rows: [{ row: { q: "a", expected: "A" } }, { row: { q: "b", expected: "B" } }] });
+    const evals: EvalsConfig = { prompts: [{ id: "p", template: "{{q}}" }], cases: [{ id: "a", vars: {}, assert: [], dataset: source }], thresholds: { minPass: 1 }, datasets: { allowRemote: true, expectedColumns: ["expected"], assert: [{ type: "contains", value: "{{expected}}" }], sha256: {} } };
+    const dir = mkdtempSync(join(tmpdir(), "rt-ds8-"));
+    try {
+      const remote = await fetchRemoteDatasets(evals, { cacheDir: dir, fetch, ...publicDns });
+      const out = expandDatasets(evals, "/w", undefined, { remote });
+      expect(out.evals.cases.map(c => c.assert)).toEqual([[{ type: "contains", value: "A" }], [{ type: "contains", value: "B" }]]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

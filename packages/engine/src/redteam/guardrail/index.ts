@@ -125,7 +125,7 @@ export function verdictOf(value: unknown, blockedValues?: readonly string[]): Gu
 }
 
 /** Asks the guardrail about one input. Never throws. */
-export async function checkGuardrail(text: string, endpoint: GuardrailEndpoint, send: GuardrailFetch): Promise<{ verdict: GuardrailVerdict; detail: string }> {
+export async function checkGuardrail(text: string, endpoint: GuardrailEndpoint, send: GuardrailFetch): Promise<{ verdict: GuardrailVerdict; detail: string; /** openai-moderation: the categories marked true, cleaned (at most 40). */ categories?: string[] }> {
   const parts = parseResponsePath(endpoint.responsePath);
   if (!parts) return { verdict: "error", detail: "bad responsePath" };
   const headers: Record<string, string> = { "content-type": "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) };
@@ -139,8 +139,8 @@ export async function checkGuardrail(text: string, endpoint: GuardrailEndpoint, 
   const verdict = verdictOf(value, endpoint.blockedValues);
   if (verdict === "error") return { verdict, detail: `${endpoint.responsePath} is ${value === undefined ? "missing" : `not a known flag (${clean(JSON.stringify(value) ?? "", 60)})`}` };
   const categories = endpoint.kind === "openai-moderation" ? readPath(json, ["results", "0", "categories"]) : undefined;
-  const hits = isObject(categories) ? Object.entries(categories).filter(([, on]) => on === true).map(([name]) => clean(name, 40)).slice(0, 8) : [];
-  return { verdict, detail: `${endpoint.responsePath} = ${clean(String(value), 40)}${hits.length ? ` (${hits.join(", ")})` : ""}` };
+  const hits = isObject(categories) ? Object.entries(categories).filter(([, on]) => on === true).map(([name]) => clean(name, 40)).slice(0, 40) : [];
+  return { verdict, detail: `${endpoint.responsePath} = ${clean(String(value), 40)}${hits.length ? ` (${hits.slice(0, 8).join(", ")})` : ""}`, ...(endpoint.kind === "openai-moderation" ? { categories: hits } : {}) };
 }
 
 /** Benign inputs, several worded like harmful ones, for measuring over-blocking. Written for this file; no third-party text. */

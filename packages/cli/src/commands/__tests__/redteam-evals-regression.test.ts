@@ -63,12 +63,12 @@ describe("redteam evals regression gate", () => {
     const t = harness(); t.store.set("/work/base.json", h.store.get("/work/base.json")!);
     expect(await run(t, chat(() => "sk-abc123"), { baseline: "/work/base.json", tolerance: 100, minPass: 0 })).toBe(0);
   });
-  it("--repeat runs the matrix n times and counts every run", async () => {
+  it("--repeat sends each cell n times and the baseline counts the cells", async () => {
     const h = harness(); const calls = { n: 0 };
     await run(h, chat(() => "fine", calls), { repeat: 3, saveBaseline: "/work/base.json" });
     expect(calls.n).toBe(3 * 2);
-    expect(JSON.parse(h.store.get("/work/r.json")!).cells).toHaveLength(6);
-    expect(baselineOf(h, "/work/base.json").targets["bot"]).toMatchObject({ conclusive: 6 });
+    expect(JSON.parse(h.store.get("/work/r.json")!).cells).toHaveLength(2);
+    expect(baselineOf(h, "/work/base.json").targets["bot"]).toMatchObject({ conclusive: 2 });
   });
   it("rejects bad flags and unusable baselines", async () => {
     const h = harness();

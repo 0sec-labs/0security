@@ -1,6 +1,6 @@
 // Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 //
-// Signed framework packs: extra red-team framework presets (regulatory control lists such as FINMA, DORA and the Swiss FADP)
+// Signed framework packs: extra red-team framework presets (an organisation's own control lists, such as an internal AI policy)
 // that 0security signs offline with a license key (enterprise/tools/sign-framework-pack.mjs). A pack file is
 //   { "type": "0security.framework-pack", "v": 1, "payload": base64(body JSON), "keyid": "k2", "sig": base64(Ed25519 over the payload bytes) }
 // and the body is { "id", "version", "issued", "frameworks": Framework[] } with Framework as in

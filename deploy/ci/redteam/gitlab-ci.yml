@@ -1,5 +1,5 @@
 # Gate merge requests on `0security redteam evals` and `redteam run --config`, and show the results in GitLab's test report.
-# Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through CI/CD variables you set (masked, protected). Nothing goes to 0security.
+# Offline: ZERO_OFFLINE keeps hosted generation off, so the jobs talk only to the endpoints your redteam.yaml names, through CI/CD variables you set (masked, protected). Nothing goes to 0security.
 # Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
 # On a merge request each job writes a markdown summary, and redteam-comment posts both as one note that it updates on every push.
 # That needs REDTEAM_NOTE_TOKEN: a project access token with the api scope (masked). Without it the job prints a hint and passes.
@@ -7,6 +7,7 @@ stages: [redteam, report]
 
 variables:
   VERSION: 0.49.0 # Pin the CLI
+  ZERO_OFFLINE: "1" # Remove to let `redteam run` ask 0security Cloud for extra scenarios (see the data flow docs).
 
 .install: &install
   - RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"

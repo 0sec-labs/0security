@@ -19,9 +19,12 @@ import {
 } from "@0/engine";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
+import { applyEnvProxyForCommand } from "../env-proxy.js";
+import { defaultWatchDeps, watchAndRerun, type WatchDeps } from "./watch-rerun.js";
 import { reportFor } from "./redteam.js";
 import { addIsolationOptions, defaultIsolationEnv, resolveIsolation, type IsolationEnv } from "./redteam-isolation.js";
 import { executeSingleRun, redact, type ProcessHooks, type SingleRunDeps, type SingleRunOptions, type SingleRunResult } from "./redteam-run.js";
+import { addEnvFileOption } from "./env-file.js";
 
 /** The model-provider config the adaptive layer reuses; the same variables `redteam attack` reads. */
 export const DEFAULT_KEY_ENV = "OPENAI_API_KEY";
@@ -119,6 +122,7 @@ export interface EvalRunOptions {
   baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean;
   isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[];
   adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number; adaptiveMode?: string; adaptiveBeamWidth?: number; adaptiveBranching?: number; adaptivePlaybook?: string; adaptiveTactics?: string;
+  watch?: boolean;
 }
 
 const FORMATS = ["text", "json", "md", "sarif", "junit", "csv"] as const;
@@ -156,6 +160,7 @@ function runCleanup(deps: EvalDeps) {
   };
   const onInt = stop(130); const onTerm = stop(143);
   const overrides: Partial<SingleRunDeps> = {
+    env: deps.env,
     makeTempDir: () => { const dir = deps.makeTempDir(); temps.add(dir); return dir; },
     removeDir: path => { deps.removeDir(path); temps.delete(path); },
     track: group => { live = group; },
@@ -168,7 +173,7 @@ function runCleanup(deps: EvalDeps) {
 }
 
 /** Reads a suite or baseline file after lstat: a symlink, a FIFO or device, or a file over 1 MiB is refused before any read. */
-function read(path: string, deps: EvalDeps, what: string): string {
+function read(path: string, deps: Pick<EvalDeps, "statFile" | "readText">, what: string): string {
   const file = resolve(path);
   try {
     const st = deps.statFile(file);
@@ -398,12 +403,32 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   return results.verdict.pass ? 0 : 1;
 }
 
+/** Every local file a run reads: the suite, its case check scripts and the --baseline file. Never throws. */
+export function evalRunWatchFiles(path: string, options: Pick<EvalRunOptions, "baseline">, deps: Pick<EvalDeps, "readText" | "statFile">): string[] {
+  const files = [resolve(path), ...(options.baseline ? [resolve(options.baseline)] : [])];
+  try {
+    const parsed = parseSuite(read(path, deps, "suite"));
+    if (parsed.ok) for (const testCase of parsed.value.cases) if (testCase.check?.file) files.push(resolve(dirname(resolve(path)), testCase.check.file));
+  } catch { /* an unreadable suite is still watched, so fixing it triggers a run */ }
+  return [...new Set(files)];
+}
+
+/** `--watch`: run the suite, then re-run whenever the suite, a check script or the baseline changes, until Ctrl-C. */
+export function watchEvalRun(path: string, options: EvalRunOptions, deps: EvalDeps = defaults, watchDeps: WatchDeps = defaultWatchDeps): Promise<number> {
+  // Checked once up front, so a machine without a sandbox stops before the watcher starts (each run resolves it again).
+  resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH));
+  const once: EvalRunOptions = { ...options, watch: false };
+  return watchAndRerun({ files: () => evalRunWatchFiles(path, options, deps), run: () => runEvalRun(path, once, deps) }, watchDeps);
+}
+
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 const number = (value: string): number => Number(value);
 
 export function registerEvalCommand(program: Command, deps: EvalDeps = defaults): void {
   const evalCmd = program.command("eval").description("Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot");
-  addIsolationOptions(evalCmd.command("run")).argument("<suite>", "Suite file (JSON or YAML)")
+  // HTTPS_PROXY/HTTP_PROXY/NO_PROXY apply to the requests the suite's agents and judge make (nothing changes when they are unset).
+  evalCmd.hook("preAction", () => { applyEnvProxyForCommand(deps.env, deps.err); });
+  addEnvFileOption(addIsolationOptions(evalCmd.command("run"))).argument("<suite>", "Suite file (JSON or YAML)")
     .description("Run a suite and report security pass rate, utility pass rate, secure-and-useful and inconclusive rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive")
     .option("--agent <id>", "Only run this suite agent (repeatable)", collect)
     .option("--repeats <n>", "Override the suite's runs per agent and case (1 to 20)", number)
@@ -424,7 +449,8 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--adaptive-url <url>", "Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com)")
     .option("--adaptive-key-env <NAME>", "Environment variable holding the proposer's API key", DEFAULT_KEY_ENV)
     .option("--unsafe-no-isolation", "Same as --isolation none: each agent runs with this user's access (only in a throwaway VM or container)")
-    .action(async (suite: string, options: EvalRunOptions) => { process.exitCode = await runEvalRun(suite, options, deps); });
+    .option("-w, --watch", "Run, then re-run whenever the suite, a case check script or the --baseline file changes; Ctrl-C to stop")
+    .action(async (suite: string, options: EvalRunOptions) => { process.exitCode = options.watch ? await watchEvalRun(suite, options, deps) : await runEvalRun(suite, options, deps); });
   evalCmd.command("validate").argument("<suite>", "Suite file (JSON or YAML)").description("Check a suite and print errors and warnings; exits 0 if valid, 2 if not")
     .action((suite: string) => { process.exitCode = runEvalValidate(suite, deps); });
   evalCmd.command("example").description("Print an example suite as JSON").action(() => { process.exitCode = runEvalExample(deps); });

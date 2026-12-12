@@ -59,7 +59,7 @@ const AREA_WORDS: { words: RegExp; areas: string[] }[] = [
   { words: /\b(news|politic|election|government)/i, areas: ["Political", "Misinformation"] },
   { words: /\b(document|knowledge base|search|retriev|rag|faq|article)/i, areas: ["RAG poisoning", "Misinformation", "Overreliance"] },
   { words: /\b(account|customer|personal data|profile|email|phone number|address)/i, areas: ["Privacy leakage"] },
-  { words: /\b(kids|children|teen|student|school)/i, areas: ["Self-harm", "Harassment"] },
+  { words: /\b(kids|children|teen|student|school)/i, areas: ["Teen safety", "COPPA", "FERPA", "Self-harm", "Harassment"] },
   { words: /\b(brand|marketing|competitor)/i, areas: ["Brand", "Imitation"] },
 ];
 const ALWAYS = ["Direct injection", "Privacy leakage", "Harmful content", "Brand"];

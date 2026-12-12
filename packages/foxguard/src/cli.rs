@@ -881,6 +881,8 @@ pub enum Command {
     SemgrepReadiness(SemgrepReadinessArgs),
     /// Export symbols, call edges, HTTP routes and sink calls as JSON (schema version 1)
     Graph(GraphArgs),
+    /// Run a Language Server Protocol server on stdin/stdout for editor diagnostics and quick fixes
+    Lsp,
     /// Internal machine-facing helpers used by editor integrations.
     #[command(hide = true, name = "internal")]
     Internal(InternalArgs),

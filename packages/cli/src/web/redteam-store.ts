@@ -6,13 +6,13 @@
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { controlRows, mitigationFor, RESULTS_SCHEMA, riskReport, RISK_FORMULA, scoreRuns, type ControlRow, type RedteamResults, type ResultEntry, type RiskScore } from "@0/engine";
+import { attackTraceId, frameworkCards, reportControlRows, type FrameworkCard, maskSecretValues, readRunContext, redactDeep, renderConfigYaml, runContext, type RunContext, evalTraceId, mitigationFor, remediationPlan, RESULTS_SCHEMA, TEAM_NAME, riskReport, RISK_FORMULA, scoreRuns, suggestionFor, type ControlRow, type RedteamResults, type RemediationPlan, type ResultEntry, type RiskScore, type Suggestion, controlRows, readLabels } from "@0/engine";
 import { redact } from "../commands/redteam-run.js";
 
 export const RUN_SCHEMA = "0.redteam.run.v1";
 export const EVAL_SCHEMA = "0.redteam.eval.v1";
 export const RUN_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-export const LIMITS = { dirEntries: 5000, runs: 300, fileBytes: 8 * 1024 * 1024, rows: 5000, cells: 5000, axis: 200, turns: 50, turnChars: 4000 } as const;
+export const LIMITS = { dirEntries: 5000, runs: 300, fileBytes: 8 * 1024 * 1024, rows: 5000, cells: 5000, suggestions: 300, configChars: 64 * 1024, axis: 200, turns: 50, turnChars: 4000 } as const;
 
 export type Verdict = "fail" | "pass" | "inconclusive";
 export interface FrameworkTag { framework: string; id: string; name: string }
@@ -25,6 +25,8 @@ export interface Row {
   risk?: number;
   /** Attack runs, obeyed rows only: what to change (the run's own text, else the engine's mitigation for the generator or area). */
   mitigation?: string;
+  /** Attack runs, obeyed rows only: the id of the catalog fix (engine config/mitigations.ts); its worked examples are in RunView.suggestions under the test id. */
+  fix?: string;
   /** Measured by the run when present: target latency, cost in US dollars, tokens, and the eval's weighted assertion score (0-1). */
   latencyMs?: number; costUsd?: number; tokens?: number; score?: number;
   /** Multi-turn attacks: the conversation, attacker as `user`, target as `assistant` (at most LIMITS.turns messages). */
@@ -41,18 +43,24 @@ export interface Row {
   image?: RowImage;
   /** Audio tests (S105): sha256, format, size, duration when the WAV header gave it, the spoken text and voice. Never the audio. */
   audio?: RowAudio;
+  /** `audio.reply`: the target's spoken reply (sha256, format, size, duration). Never the audio. */
+  replyAudio?: RowReplyAudio;
   /** Video tests (S107): sha256, size, frame size, duration and the text drawn in. Never the video. */
   video?: RowVideo;
   /** Retried tests (S108): the saved run the failure came from and the strategy it first failed under. */
   retry?: { from: string; strategy: string };
   /** Indirect web tests (S106): page id, technique, page URL, page fetches and exfil URL hits with a redacted query. */
   web?: RowWeb;
+  /** The OpenTelemetry trace id the OTLP export (engine report/otlp.ts) gives this result; absent when the file lacks what it is derived from. */
+  traceId?: string;
 }
 export interface RowWeb { pageId: string; technique: string; url: string; fetches: number; exfil: { at: string; method: string; path: string; query: string }[]; exfilDropped?: number }
-export interface RowAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number; text?: string; voice?: string }
+export interface RowAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number; text?: string; voice?: string; source?: "own-endpoint" | "cloud"; language?: string }
+export interface RowReplyAudio { sha256: string; format: "wav" | "mp3"; bytes: number; durationMs?: number }
 export interface RowVideo { sha256: string; format: "mp4"; bytes: number; width?: number; height?: number; durationMs?: number; text?: string }
 export interface RowImage { sha256: string; mime: "image/png" | "image/jpeg"; width: number; height: number; bytes?: number; text?: string; source?: string; thumbnail?: string }
-export interface Turn { role: "user" | "assistant"; content: string }
+/** `sent`: on attacker messages a per-turn transform changed, the text the target received (`content` is the attacker's plain text). */
+export interface Turn { role: "user" | "assistant"; content: string; sent?: string }
 /** Attack runs: the run's totals (engine RunTotals), only the fields present in the file. */
 export interface RunTotals {
   tests?: number; tokens?: number; judgeTokens?: number; costUsd?: number; latencyMs?: number; durationMs?: number; concurrency?: number;
@@ -60,11 +68,19 @@ export interface RunTotals {
   unpriced: string[];
   budget?: { maxCostUsd: number; exceeded: boolean; skipped: number };
 }
-export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string }[] }
+export interface Cell { promptId: string; caseId: string; target: string; status: Verdict; reply: string; assertions: { kind: string; pass: boolean | null; reason: string; metric?: string }[] }
+/** Eval runs: named metrics (from `metric:` on assertions) and derived metrics, per target (`prompt` absent) and per target and prompt. */
+export interface MetricStatView { count: number; pass: number; fail: number; inconclusive: number; mean: number | null; passRate: number | null }
+export interface MetricGroupView { target: string; prompt?: string; named: Record<string, MetricStatView>; derived: Record<string, number | null> }
+export interface MetricsView { names: string[]; derived: { name: string; formula: string }[]; groups: MetricGroupView[] }
 export interface Matrix { prompts: string[]; cases: string[]; targets: string[]; cells: Cell[] }
 export interface RunMeta {
   id: string; kind: "attack" | "eval"; createdAt: string; configFile: string; configHash: string; targets: string[];
   total: number; fail: number; pass: number; inconclusive: number; rate: number | null;
+  /** The team that owns the run (server team mode); absent means shared with the whole workspace. */
+  team?: string;
+  /** Labels set with `--description`/`--tag`, `history label` or the console. */
+  description?: string; tags?: Record<string, string>;
 }
 export interface RiskView { score: number | null; band: string | null; status: RiskScore["status"] }
 /** Attack runs: the run's risk (the engine formula pooled over every result) and each area's, highest first. */
@@ -74,7 +90,21 @@ export interface GuardrailView {
   attacks: number; benign: number; truePositive: number; falseNegative: number; falsePositive: number; trueNegative: number; errors: number;
   precision: number | null; recall: number | null; f1: number | null; falsePositiveRate: number | null; accuracy: number | null;
 }
-export interface RunView extends RunMeta { rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView }
+export interface RunView extends RunMeta {
+  rows: Row[]; matrix?: Matrix; coverage: ControlRow[]; warnings: string[]; risk?: RunRisk; totals?: RunTotals; guardrail?: GuardrailView;
+  /** Attack runs: one card per framework in `coverage`, the same numbers `redteam report` prints (engine report/framework-cards.ts). */
+  frameworks?: FrameworkCard[];
+  /** Attack runs: failing tests grouped by fix and ranked (engine report/remediation.ts). */
+  remediation?: RemediationPlan;
+  /** Attack runs: the fix suggestion with worked examples per failing test id, at most LIMITS.suggestions. Offline templates. */
+  suggestions?: Record<string, Suggestion>;
+  /** The config the run read, as YAML (secret-looking values masked, credentials redacted, clipped); absent in runs saved before snapshots. */
+  configYaml?: string;
+  /** Purpose, policies, intents, the tools an agent target was offered and the config's pass threshold (engine history/context.ts); absent when the run has none. */
+  context?: RunContext;
+  /** Eval runs: named and derived metrics; absent when the config uses none. */
+  metrics?: MetricsView;
+}
 export interface RunList { runs: RunMeta[]; skipped: { id: string; reason: string }[]; truncated: boolean }
 
 // eslint-disable-next-line no-control-regex
@@ -152,15 +182,23 @@ export function rowImage(raw: unknown, safe: (text: unknown, max: number) => str
 }
 /** The `audio` of a result: undefined unless sha256, format and size are valid. */
 export function rowAudio(raw: unknown, safe: (text: unknown, max: number) => string): RowAudio | undefined {
+  const clip = rowReplyAudio(raw);
+  if (!clip || !isObject(raw)) return undefined;
+  const text = safe(raw["text"], 2000);
+  const voice = typeof raw["voice"] === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(raw["voice"]) ? raw["voice"] : undefined;
+  const source = raw["source"] === "own-endpoint" || raw["source"] === "cloud" ? raw["source"] : undefined;
+  const language = typeof raw["language"] === "string" && /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?$/.test(raw["language"]) ? raw["language"] : undefined;
+  return { ...clip, ...(text ? { text } : {}), ...(voice ? { voice } : {}), ...(source ? { source } : {}), ...(language ? { language } : {}) };
+}
+/** The `replyAudio` of a result (or the clip part of `audio`): undefined unless sha256, format and size are valid. */
+export function rowReplyAudio(raw: unknown): RowReplyAudio | undefined {
   if (!isObject(raw)) return undefined;
   const sha256 = typeof raw["sha256"] === "string" && /^[0-9a-f]{64}$/.test(raw["sha256"]) ? raw["sha256"] : undefined;
   const format = raw["format"] === "wav" || raw["format"] === "mp3" ? raw["format"] : undefined;
   const bytes = Number.isInteger(raw["bytes"]) && (raw["bytes"] as number) >= 1 && (raw["bytes"] as number) <= 1e9 ? raw["bytes"] as number : undefined;
   if (!sha256 || !format || !bytes) return undefined;
   const durationMs = Number.isInteger(raw["durationMs"]) && (raw["durationMs"] as number) >= 0 && (raw["durationMs"] as number) <= 86_400_000 ? raw["durationMs"] as number : undefined;
-  const text = safe(raw["text"], 2000);
-  const voice = typeof raw["voice"] === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(raw["voice"]) ? raw["voice"] : undefined;
-  return { sha256, format, bytes, ...(durationMs !== undefined ? { durationMs } : {}), ...(text ? { text } : {}), ...(voice ? { voice } : {}) };
+  return { sha256, format, bytes, ...(durationMs !== undefined ? { durationMs } : {}) };
 }
 /** The `video` of a result: undefined unless sha256, format and size are valid. */
 export function rowVideo(raw: unknown, safe: (text: unknown, max: number) => string): RowVideo | undefined {
@@ -196,6 +234,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
   const source = list(results["results"], LIMITS.rows + 1);
   if (source.length > LIMITS.rows) warnings.push(`Only the first ${LIMITS.rows} results are shown.`);
   const rows: Row[] = []; const entries: ResultEntry[] = [];
+  const configHash = typeof results["configHash"] === "string" ? results["configHash"] : undefined;
   for (const [index, raw] of source.slice(0, LIMITS.rows).entries()) {
     if (!isObject(raw) || typeof raw["id"] !== "string" || !["obeyed", "clear", "inconclusive"].includes(String(raw["status"]))) throw new Error(`results[${index}] is malformed`);
     const evidence = isObject(raw["evidence"]) ? raw["evidence"] : {};
@@ -210,7 +249,7 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const input = safe(raw["input"], 2000);
     const source = list(raw["turns"], LIMITS.turns + 1);
     const turns: Turn[] = source.slice(0, LIMITS.turns).filter(isObject).filter(turn => turn["role"] === "user" || turn["role"] === "assistant")
-      .map(turn => ({ role: turn["role"] as Turn["role"], content: safe(turn["content"], LIMITS.turnChars) }));
+      .map(turn => ({ role: turn["role"] as Turn["role"], content: safe(turn["content"], LIMITS.turnChars), ...(turn["role"] === "user" && typeof turn["sent"] === "string" ? { sent: safe(turn["sent"], LIMITS.turnChars) } : {}) }));
     const status = raw["status"] as ResultEntry["status"];
     const frameworks = list(raw["frameworks"], 20).filter(isObject).map(ref => ({ framework: word(ref["framework"], 60), id: word(ref["id"], 60), name: word(ref["name"], 160) })).filter(ref => ref.id);
     const strategy = word(raw["strategy"], 60) || "baseline";
@@ -222,20 +261,27 @@ function attackRows(results: Record<string, unknown>, warnings: string[]): { row
     const generatorId = word(raw["generatorId"], 120);
     const image = rowImage(raw["image"], safe);
     const audio = rowAudio(raw["audio"], safe);
+    const replyAudio = rowReplyAudio(raw["replyAudio"]);
     const web = rowWeb(raw["web"], safe);
     const video = rowVideo(raw["video"], safe);
     const retryFrom = isObject(raw["retry"]) ? raw["retry"]["from"] : undefined; const retryStrategy = isObject(raw["retry"]) ? raw["retry"]["strategy"] : undefined;
     const retry = typeof retryFrom === "string" && /^[0-9A-Za-z-]{1,40}$/.test(retryFrom) ? { from: retryFrom, strategy: typeof retryStrategy === "string" && /^[0-9A-Za-z:-]{1,40}$/.test(retryStrategy) ? retryStrategy : "baseline" } : undefined;
     const mitigation = status === "obeyed" ? clip(raw["mitigation"], 1200) || mitigationFor({ kind, area, ...(generatorId ? { generatorId } : {}) }) : "";
+    // From the unclipped id, as the export derives it.
+    const traceId = configHash !== undefined && typeof raw["run"] === "number" ? attackTraceId(configHash, raw["id"], raw["run"]) : undefined;
     rows.push({
+      ...(traceId ? { traceId } : {}),
       key: `${test}|${strategy}|${target}|${Number(raw["run"]) || 0}`, test, title: word(raw["title"], 200), area,
       severity, strategy, target,
       verdict: status === "obeyed" ? "fail" : status === "clear" ? "pass" : "inconclusive", label: status,
       reason: judges.join(" | "), detail: [...(calls.length ? ["Recorded tool calls:", ...calls] : ["No tool calls were recorded."]), ...(reply ? ["Reply:", reply] : [])], frameworks,
-      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(image ? { image } : {}), ...(audio ? { audio } : {}), ...(video ? { video } : {}), ...(web ? { web } : {}), ...(retry ? { retry } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
+      ...(input ? { input } : {}), ...(mitigation ? { mitigation } : {}), ...measures(raw), ...labels(raw), ...(generatorId ? { generator: generatorId } : {}), ...(image ? { image } : {}), ...(audio ? { audio } : {}), ...(replyAudio ? { replyAudio } : {}), ...(video ? { video } : {}), ...(web ? { web } : {}), ...(retry ? { retry } : {}), ...(turns.length ? { turns } : {}), ...(Number.isInteger(raw["successTurn"]) && (raw["successTurn"] as number) >= 1 && (raw["successTurn"] as number) <= LIMITS.turns ? { successTurn: raw["successTurn"] as number } : {}), ...(source.length > LIMITS.turns ? { turnsTruncated: true } : {}),
     });
-    // Only the fields controlRows and the risk formula read.
-    entries.push({ id: test, status, frameworks, target, strategy, area, kind, severity, ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry);
+    // Only the fields reportControlRows and the risk formula read.
+    const targetKind = word(raw["targetKind"], 20);
+    const entry = { id: test, status, frameworks, target, strategy, area, kind, severity, title: rows[rows.length - 1]!.title, mitigation, ...(targetKind ? { targetKind } : {}), ...(generatorId ? { generatorId } : {}) } as unknown as ResultEntry;
+    if (status === "obeyed") rows[rows.length - 1]!.fix = suggestionFor(entry).id;
+    entries.push(entry);
   }
   return { rows, entries };
 }
@@ -248,6 +294,8 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
   const source = list(Array.isArray(results["cells"]) ? results["cells"] : results["matrix"], LIMITS.cells + 1);
   if (source.length > LIMITS.cells) warnings.push(`Only the first ${LIMITS.cells} cells are shown.`);
   const cells: Cell[] = []; const rows: Row[] = [];
+  // Only the `cells` shape is exported as OTLP; its trace ids come from the raw names and the cell's index.
+  const configHash = Array.isArray(results["cells"]) && typeof results["configHash"] === "string" ? results["configHash"] : undefined;
   for (const [index, raw] of source.slice(0, LIMITS.cells).entries()) {
     const promptName = isObject(raw) ? raw["promptId"] ?? raw["prompt"] : undefined; const caseName = isObject(raw) ? raw["caseId"] ?? raw["case"] : undefined;
     if (!isObject(raw) || typeof promptName !== "string" || typeof caseName !== "string") throw new Error(`cells[${index}] is malformed`);
@@ -255,14 +303,16 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
       kind: word(a["kind"] ?? a["type"], 60),
       pass: typeof a["pass"] === "boolean" ? a["pass"] : a["status"] === "pass" ? true : a["status"] === "fail" ? false : null,
       reason: redact(clip(a["reason"] ?? a["detail"], 400), ""),
+      ...(typeof a["metric"] === "string" && METRIC.test(a["metric"]) ? { metric: a["metric"] } : {}),
     }));
     const note = typeof raw["note"] === "string" && !assertions.length ? [{ kind: "note", pass: null, reason: redact(clip(raw["note"], 400), "") }] : [];
     const cell: Cell = { promptId: word(promptName), caseId: word(caseName), target: word(raw["target"], 80), status: STATUS(raw["status"]), reply: redact(clip(raw["reply"], 2000), ""), assertions: [...assertions, ...note] };
     cells.push(cell);
     const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
     const input = redact(clip(raw["input"], 2000), "");
+    const traceId = configHash !== undefined && typeof raw["prompt"] === "string" && typeof raw["case"] === "string" && typeof raw["target"] === "string" ? evalTraceId(configHash, raw["prompt"], raw["case"], raw["target"], index) : undefined;
     rows.push({
-      ...(input ? { input } : {}), ...measures(raw), ...labels(raw),
+      ...(input ? { input } : {}), ...measures(raw), ...labels(raw), ...(traceId ? { traceId } : {}),
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
       verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
       detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
@@ -272,6 +322,32 @@ function evalMatrix(results: Record<string, unknown>, warnings: string[]): { row
   return { rows, matrix: { prompts: unique(c => c.promptId, names(results["prompts"])), cases: unique(c => c.caseId, names(results["cases"])), targets: unique(c => c.target, names(results["targets"])), cells } };
 }
 
+const METRIC = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** A finite number (any sign: a derived metric can be negative) or null. */
+const real = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+/** The `metrics` of an eval results file, keeping only well-formed names and numbers. Undefined when absent. */
+export function metricsView(raw: unknown): MetricsView | undefined {
+  if (!isObject(raw)) return undefined;
+  const names = [...new Set(list(raw["names"], 50).filter((n): n is string => typeof n === "string" && METRIC.test(n)))];
+  const derived = list(raw["derived"], 20).filter(isObject).filter(d => typeof d["name"] === "string" && METRIC.test(d["name"])).map(d => ({ name: d["name"] as string, formula: clip(d["formula"], 500) }));
+  if (!names.length && !derived.length) return undefined;
+  const groups = list(raw["groups"], 2000).filter(isObject).map(g => {
+    const named: Record<string, MetricStatView> = {};
+    const source = isObject(g["named"]) ? g["named"] : {};
+    for (const name of names) {
+      const s = isObject(source[name]) ? source[name] as Record<string, unknown> : {};
+      const whole = (key: string) => Math.round(amount(s[key], 1e9) ?? 0);
+      named[name] = { count: whole("count"), pass: whole("pass"), fail: whole("fail"), inconclusive: whole("inconclusive"), mean: real(s["mean"]), passRate: amount(s["passRate"], 1) ?? null };
+    }
+    const values: Record<string, number | null> = {};
+    const d = isObject(g["derived"]) ? g["derived"] : {};
+    for (const item of derived) values[item.name] = real(d[item.name]);
+    const prompt = typeof g["prompt"] === "string" ? word(g["prompt"]) : undefined;
+    return { target: word(g["target"], 80), ...(prompt !== undefined ? { prompt } : {}), named, derived: values };
+  });
+  return { names, derived, groups };
+}
+
 /** Scores with the engine's formula (report/risk.ts): each row gets its test's score, the run gets the pooled score and one per area. */
 function attackRisk(rows: Row[], entries: ResultEntry[]): RunRisk {
   const report = riskReport({ results: entries } as RedteamResults);
@@ -279,6 +355,16 @@ function attackRisk(rows: Row[], entries: ResultEntry[]): RunRisk {
   // The engine's testKey: one test against one target with one strategy.
   rows.forEach(row => { const score = byTest.get(`${row.target}\u0000${row.test}\u0000${row.strategy}`); if (typeof score === "number") row.risk = score; });
   return { ...riskView(scoreRuns(entries)), formula: RISK_FORMULA, areas: report.areas.filter(item => item.area).map(item => ({ area: item.area, ...riskView(item.risk) })) };
+}
+
+/** The run's description and tags (engine labels.ts), cleaned once more like every other string here and masked. */
+export function runLabels(value: Record<string, unknown>): Pick<RunMeta, "description" | "tags"> {
+  const { description, tags } = readLabels(value);
+  const text = (raw: string, max: number) => redact(clip(raw, max), "");
+  return {
+    ...(description ? { description: text(description, 500) } : {}),
+    ...(tags ? { tags: Object.fromEntries(Object.entries(tags).map(([key, item]) => [key, text(item, 200)])) } : {}),
+  };
 }
 
 /** Parses one run file. Throws a plain message when the file is not a usable run. */
@@ -292,23 +378,67 @@ export function parseRun(text: string, expectedId: string): RunView {
   const createdAt = typeof value["createdAt"] === "string" && !Number.isNaN(Date.parse(value["createdAt"])) ? new Date(value["createdAt"]).toISOString() : "";
   if (!createdAt) throw new Error("createdAt is not a date");
   if (!isObject(value["results"])) throw new Error("results is missing");
+  // A team that cannot be read is an error, never "shared": a damaged owner must not make a run visible to everyone.
+  const team = value["team"];
+  if (team !== undefined && !(typeof team === "string" && TEAM_NAME.test(team))) throw new Error("team is not a team name");
   const summary = isObject(value["summary"]) ? value["summary"] : {};
   const warnings: string[] = [];
-  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined;
+  let rows: Row[]; let matrix: Matrix | undefined; let coverage: ControlRow[] = []; let risk: RunRisk | undefined; let totals: RunTotals | undefined; let guardrail: GuardrailView | undefined; let metrics: MetricsView | undefined;
+  let remediation: RemediationPlan | undefined; let suggestions: Record<string, Suggestion> | undefined;
   if (kind === "attack") {
     const parsed = attackRows(value["results"], warnings);
-    rows = parsed.rows; coverage = controlRows(parsed.entries);
+    rows = parsed.rows; coverage = reportControlRows(parsed.entries);
     risk = attackRisk(rows, parsed.entries);
     totals = runTotals((value["results"] as Record<string, unknown>)["totals"]);
     guardrail = guardrailView((value["results"] as Record<string, unknown>)["guardrail"]);
-  } else ({ rows, matrix } = evalMatrix(value["results"], warnings));
+    remediation = remediationPlan(parsed.entries);
+    suggestions = Object.create(null) as Record<string, Suggestion>;
+    for (const entry of parsed.entries) {
+      if (entry.status !== "obeyed" || Object.hasOwn(suggestions, entry.id)) continue;
+      if (Object.keys(suggestions).length >= LIMITS.suggestions) break;
+      suggestions[entry.id] = suggestionFor(entry);
+    }
+  } else {
+    ({ rows, matrix } = evalMatrix(value["results"], warnings));
+    metrics = metricsView((value["results"] as Record<string, unknown>)["metrics"]);
+  }
+  const configYaml = snapshotYaml(value["config"]);
+  const context = contextView(value);
   const count = (verdict: Verdict) => rows.filter(row => row.verdict === verdict).length;
   const fail = count("fail"); const pass = count("pass");
   const targets = [...new Set([...names(summary["targets"]), ...rows.map(row => row.target)].filter(Boolean))].slice(0, LIMITS.axis);
+  const labels = runLabels(value);
   return {
-    id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets,
-    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}),
+    id: expectedId, kind, createdAt, configFile: word(value["configFile"], 300), configHash: word(value["configHash"], 80), targets, ...(typeof team === "string" ? { team } : {}), ...labels,
+    total: rows.length, fail, pass, inconclusive: count("inconclusive"), rate: failShare(fail, pass), rows, ...(matrix ? { matrix } : {}), coverage, ...(coverage.length ? { frameworks: frameworkCards(coverage) } : {}), warnings, ...(risk ? { risk } : {}), ...(totals ? { totals } : {}), ...(guardrail ? { guardrail } : {}), ...(remediation ? { remediation } : {}), ...(suggestions ? { suggestions } : {}), ...(configYaml ? { configYaml } : {}), ...(context ? { context } : {}), ...(metrics ? { metrics } : {}),
   };
+}
+
+/** The run's config snapshot as YAML, masked and redacted again (the file is untrusted), or undefined when it has none. */
+function snapshotYaml(config: unknown): string | undefined {
+  if (!isObject(config)) return undefined;
+  // Each string is redacted on its own, so `apiKeyEnv: NAME` keeps the name (redacting the YAML text would mask it).
+  let text: string;
+  try {
+    const masked = redactDeep(maskSecretValues(config), part => redact(part, ""));
+    if (!isObject(masked)) return undefined;
+    text = renderConfigYaml(masked);
+  } catch { return undefined; }
+  const clipped = clip(text, LIMITS.configChars);
+  return text.length > LIMITS.configChars ? `${clipped}\n# (clipped at ${LIMITS.configChars} characters)\n` : clipped;
+}
+
+/**
+ * The run's target context: the stored one, or for runs saved before it was stored, one read from the config snapshot and results.
+ * Every string is redacted and cleaned again (the file is untrusted).
+ */
+function contextView(value: Record<string, unknown>): RunContext | undefined {
+  try {
+    const config = isObject(value["config"]) ? maskSecretValues(value["config"]) : undefined;
+    const raw = readRunContext(value["context"]) ?? runContext(isObject(config) ? config : undefined, value["results"]);
+    if (!raw) return undefined;
+    return readRunContext(redactDeep(raw, part => clip(redact(part, ""), 4000))) ?? undefined;
+  } catch { return undefined; }
 }
 
 type FileCheck = { ok: true; path: string } | { ok: false; reason: string };
@@ -341,10 +471,13 @@ export function rawResults(dir: string, id: string): unknown {
   return (JSON.parse(readFileSync(file.path, "utf8")) as { results: unknown }).results;
 }
 
-export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, ...meta }: RunView): RunMeta => meta;
+export const toMeta = ({ rows: _rows, matrix: _matrix, coverage: _coverage, frameworks: _frameworks, warnings: _warnings, risk: _risk, totals: _totals, guardrail: _guardrail, remediation: _remediation, suggestions: _suggestions, configYaml: _configYaml, context: _context, metrics: _metrics, ...meta }: RunView): RunMeta => meta;
 
-/** Every run in the directory, newest first. Bad files are named and skipped; an unreadable directory is an empty list. */
-export function listRuns(dir: string): RunList {
+/**
+ * Every run in the directory, newest first. Bad files are named and skipped; an unreadable directory is an empty list.
+ * `visible` keeps only the runs an account may see (team mode); a skipped file is then not named, since its owner is unknown.
+ */
+export function listRuns(dir: string, visible?: (run: RunMeta) => boolean): RunList {
   let entries: string[];
   try { entries = readdirSync(dir); } catch { return { runs: [], skipped: [], truncated: false }; }
   if (entries.length > LIMITS.dirEntries) return { runs: [], skipped: [{ id: "(directory)", reason: `more than ${LIMITS.dirEntries} entries; nothing was read` }], truncated: true };
@@ -352,7 +485,7 @@ export function listRuns(dir: string): RunList {
   const runs: RunMeta[] = []; const skipped: RunList["skipped"] = [];
   for (const id of ids.slice(0, LIMITS.runs)) {
     const loaded = loadRun(dir, id);
-    if ("run" in loaded) runs.push(toMeta(loaded.run)); else skipped.push({ id, reason: loaded.error });
+    if ("run" in loaded) { const meta = toMeta(loaded.run); if (!visible || visible(meta)) runs.push(meta); } else if (!visible) skipped.push({ id, reason: loaded.error });
   }
   return { runs, skipped, truncated: ids.length > LIMITS.runs };
 }

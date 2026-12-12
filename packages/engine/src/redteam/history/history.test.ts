@@ -44,6 +44,16 @@ describe("run store", () => {
     expect(listRuns(DIR, fs).runs.map(r => r.id)).toEqual([saved.id]);
   });
 
+  it("stores the config's team with the run and refuses a run whose team is malformed", () => {
+    const fs = memFs();
+    const saved = saveRun("attack", attack([["a", "x", "clear"]]), { dir: DIR, configFile: "redteam.yaml", configHash: "h", team: "payments", fs, now: at(1), hex: "0a0b0c0d" });
+    expect(readRun(DIR, saved.id, fs).team).toBe("payments");
+    const untagged = saveRun("attack", attack([["a", "x", "clear"]]), { dir: DIR, configFile: "redteam.yaml", configHash: "h", team: "Not valid", fs, now: at(2), hex: "0a0b0c0e" });
+    expect(readRun(DIR, untagged.id, fs).team).toBeUndefined();
+    fs.files.set(untagged.path, fs.files.get(untagged.path)!.replace('"configFile"', '"team": 7, "configFile"'));
+    expect(listRuns(DIR, fs).skipped).toEqual([untagged.id]);
+  });
+
   it("summarizes eval runs with pass rate", () => {
     const s = summarizeRun("eval", { results: [{ id: "1", passed: true }, { id: "2", status: "failed" }, { id: "3" }] });
     expect(s).toMatchObject({ total: 3, failed: 1, passed: 1, inconclusive: 1, passRate: 0.5 });

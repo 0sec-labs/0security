@@ -6,11 +6,12 @@ import { emitKeypressEvents } from "node:readline";
 import { z } from "zod";
 import { hashTeamPassword, type TeamConfig } from "../web/team-auth.js";
 import { countTeamSeats } from "../web/team-setup.js";
-import { teamSeatDenial } from "../enterprise-bridge.js";
+import { parseTeams, teamSeatDenial } from "../enterprise-bridge.js";
+import { registerServiceAccountCommands } from "./team-service-accounts.js";
 
 const HAS_POSIX_PERMISSIONS = process.platform !== "win32";
 const memberSchema = z.object({ id: z.string().trim().min(1).max(160), name: z.string().trim().min(1).max(160), role: z.enum(["owner", "editor", "viewer"]), passwordHash: z.string().regex(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/).optional(), oidcSub: z.string().min(1).optional() }).strict();
-const configSchema = z.object({ workspace: z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(160) }).strict(), users: z.array(memberSchema).min(1).max(1000), oidc: z.object({ issuer: z.string().url(), clientId: z.string().min(1), clientSecretEnv: z.string().min(1).optional(), redirectUri: z.string().url(), jit: z.object({ role: z.enum(["editor", "viewer"]) }).strict().optional() }).strict().optional() }).strict();
+const configSchema = z.object({ workspace: z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(160) }).strict(), users: z.array(memberSchema).min(1).max(1000), oidc: z.object({ issuer: z.string().url(), clientId: z.string().min(1), clientSecretEnv: z.string().min(1).optional(), redirectUri: z.string().url(), jit: z.object({ role: z.enum(["editor", "viewer"]) }).strict().optional() }).strict().optional(), teams: z.record(z.string(), z.unknown()).optional() }).strict();
 interface TeamCommandDependencies { stateRoot?: string; readPassword?: () => Promise<string>; out?: (line: string) => void; error?: (line: string) => void }
 function readPrivateConfig(path: string): TeamConfig {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -20,6 +21,7 @@ function readPrivateConfig(path: string): TeamConfig {
     if (stat.size > 1024 * 1024) throw new Error("Team configuration is too large");
     const cfg = configSchema.parse(JSON.parse(readFileSync(fd, "utf8")));
     if (new Set(cfg.users.map(user => user.id)).size !== cfg.users.length) throw new Error("Team user IDs must be unique");
+    parseTeams(cfg.teams);
     return cfg;
   } finally { closeSync(fd); }
 }
@@ -47,6 +49,17 @@ async function readPassword(): Promise<string> {
     });
   } finally { process.stdin.setRawMode(priorRaw ?? false); if (priorPaused) process.stdin.pause(); }
 }
+/** Replace the configuration under its lock file: read, change, write a private temporary file and rename it over the original. */
+async function update(path: string, change: (config: TeamConfig) => Promise<void> | void): Promise<void> {
+  const lock = `${path}.lock`; const lockFD = openSync(lock, "wx", 0o600);
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    const config = readPrivateConfig(path);
+    await change(config);
+    writeNew(temporary, config); renameSync(temporary, path);
+  } finally { closeSync(lockFD); unlinkSync(lock); try { unlinkSync(temporary); } catch { /* Normally renamed or never created. */ } }
+}
+const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
 function writeNew(path: string, config: TeamConfig): void {
   const fd = openSync(path, "wx", 0o600);
   try { writeFileSync(fd, `${JSON.stringify(config, null, 2)}\n`, "utf8"); }
@@ -90,23 +103,49 @@ export function registerTeamCommand(program: Command, dependencies: TeamCommandD
   add.action(perform(async () => {
     const opts = add.opts<{ config: string; user: string; displayName: string; role: string }>();
     const member = memberSchema.parse({ id: opts.user, name: opts.displayName, role: opts.role });
-    const path = resolve(opts.config); const lock = `${path}.lock`; const lockFD = openSync(lock, "wx", 0o600);
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    try {
-      const config = readPrivateConfig(path);
+    await update(resolve(opts.config), async config => {
       // Count what the server counts: enabled accounts in its database (browser, OIDC and SCIM accounts included), plus file accounts it has not imported yet.
       const seats = countTeamSeats(config, dependencies.stateRoot);
       if (seats.ids.has(member.id)) throw new Error("That account ID already exists");
       const denial = teamSeatDenial(seats.used); if (denial) throw new Error(denial);
       member.passwordHash = await hashTeamPassword(await password());
-      config.users.push(member); writeNew(temporary, config); renameSync(temporary, path);
-      out(`Added account: ${member.id}`);
-    } finally { closeSync(lockFD); unlinkSync(lock); try { unlinkSync(temporary); } catch { /* Normally renamed or never created. */ } }
+      config.users.push(member);
+    });
+    out(`Added account: ${member.id}`);
   }));
   const list = team.command("list").description("List workspace accounts without credentials")
     .requiredOption("--config <path>", "Team configuration");
   list.action(perform(() => {
     const config = readPrivateConfig(resolve(list.opts<{ config: string }>().config));
-    out(JSON.stringify({ workspace: config.workspace, users: config.users.map(({ id, name, role }) => ({ id, name, role })) }, null, 2));
+    out(JSON.stringify({ workspace: config.workspace, users: config.users.map(({ id, name, role }) => ({ id, name, role })), ...(config.teams ? { teams: parseTeams(config.teams) } : {}) }, null, 2));
   }));
+  const setTeam = team.command("set-team").description("Create or replace a team that owns red-team configs and runs; members by account ID, groups by identity-provider group name")
+    .requiredOption("--config <path>", "Team configuration")
+    .requiredOption("--team <name>", "Team name (lowercase letters, digits, - and _)")
+    .option("--member <id>", "Account ID in the team (repeatable)", collect)
+    .option("--group <name>", "Identity-provider group whose members are in the team (repeatable)", collect);
+  setTeam.action(perform(async () => {
+    const opts = setTeam.opts<{ config: string; team: string; member?: string[]; group?: string[] }>();
+    await update(resolve(opts.config), config => {
+      const teams = { ...(parseTeams(config.teams) ?? {}), [opts.team]: { ...(opts.member?.length ? { members: opts.member } : {}), ...(opts.group?.length ? { groups: opts.group } : {}) } };
+      const checked = parseTeams(teams)!;
+      for (const id of checked[opts.team]!.members ?? []) if (!config.users.some(user => user.id === id)) out(`Note: ${id} is not in the file; it may be an account the server added (SSO or SCIM).`);
+      config.teams = checked;
+    });
+    out(`Saved team: ${opts.team}`);
+  }));
+  const removeTeam = team.command("remove-team").description("Remove a team; its configs and runs become visible only to accounts with no team limit until retagged")
+    .requiredOption("--config <path>", "Team configuration")
+    .requiredOption("--team <name>", "Team name");
+  removeTeam.action(perform(async () => {
+    const opts = removeTeam.opts<{ config: string; team: string }>();
+    await update(resolve(opts.config), config => {
+      const teams = { ...(parseTeams(config.teams) ?? {}) };
+      if (!Object.hasOwn(teams, opts.team)) throw new Error("No such team");
+      delete teams[opts.team];
+      config.teams = teams;
+    });
+    out(`Removed team: ${opts.team}`);
+  }));
+  registerServiceAccountCommands(team, { out, error }, dependencies.stateRoot, perform);
 }

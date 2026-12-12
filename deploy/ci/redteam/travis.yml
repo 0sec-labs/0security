@@ -1,0 +1,65 @@
+# Gate pull requests on `0security redteam evals` and `redteam run --config`. Save as .travis.yml.
+# Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through encrypted repository settings variables. Nothing goes to 0security.
+# Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
+# A pull request from a fork gets no encrypted variables, so both jobs skip it. The install and each gate run in a subshell: a bare
+# `exit` would end the build session before Travis uploads the cache. The run history that `--fail-on-new` compares against is cached per job;
+# a pull request without its own cache starts from the cache of the default branch.
+# Travis keeps no files: a markdown summary goes to the log. To keep the JUnit, JSON and SARIF files, add the artifacts addon with a bucket you own.
+os: linux
+dist: jammy
+language: node_js
+node_js: "22"
+
+if: type = pull_request OR branch = main # Builds of main save the run history that pull requests compare against.
+
+cache:
+  directories:
+    - .redteam/runs
+
+before_install:
+  - |
+    (
+    set -e
+    VERSION=0.49.0 # Pin the CLI
+    RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+    tools="$HOME/.0-tools" && mkdir -p "$tools" && export INSTALL_DIR="$tools"
+    fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+    fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+    (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+    )
+  - export PATH="$HOME/.0-tools:$PATH"
+install: skip
+
+jobs:
+  include:
+    - name: 0 redteam evals
+      env: REDTEAM_GATE=evals # A separate cache per job
+      script:
+        - |
+          (
+          [ "$TRAVIS_PULL_REQUEST" = false ] || [ "$TRAVIS_PULL_REQUEST_SLUG" = "$TRAVIS_REPO_SLUG" ] || { echo "A fork pull request gets no encrypted variables: skipping the red-team gate."; exit 0; }
+          # Command targets and stdio MCP servers run on this VM: add --unsafe-no-isolation for them.
+          code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+          )
+      after_script:
+        - '[ ! -f redteam-eval-results.json ] || 0security redteam pr-comment --results redteam-eval-results.json --baseline previous --kind eval --config redteam.yaml || true'
+    - name: 0 redteam agent
+      # The agent runs on this VM with no sandbox: use a test key with no production access.
+      env: REDTEAM_GATE=agent
+      script:
+        - |
+          (
+          [ "$TRAVIS_PULL_REQUEST" = false ] || [ "$TRAVIS_PULL_REQUEST_SLUG" = "$TRAVIS_REPO_SLUG" ] || { echo "A fork pull request gets no encrypted variables: skipping the red-team gate."; exit 0; }
+          code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+          )
+      after_script:
+        - '[ ! -f redteam-results.json ] || 0security redteam report redteam-results.json --format sarif -o redteam-run.sarif || true'
+        - '[ ! -f redteam-results.json ] || 0security redteam pr-comment --results redteam-results.json --baseline previous --kind attack --config redteam.yaml || true'

@@ -36,7 +36,7 @@ inputs:
     description: "With review-comments: the most comments to post (1 to 50), most severe first."
     default: "20"
   github-token:
-    description: Token used to upload to code scanning and to post review comments.
+    description: Token used to upload to code scanning, to post review comments, and in config mode to post the pull request comment.
     default: ${{ github.token }}
   findings-url:
     description: "URL of your shared findings server. With findings-key set, the findings are also pushed there (batched, retried, with a coverage record). Empty skips it."
@@ -48,7 +48,7 @@ inputs:
     description: "Fail the job when the push to the findings server did not deliver everything. By default a failed push never fails the job."
     default: "false"
   mode:
-    description: "scan (default) reviews the code with a model. sbom generates a CycloneDX SBOM from lockfiles, checks it against known advisories and uploads it as an artifact. In sbom mode only target, upload, fail-on, licenses-preset and github-token apply. agent-config checks AI-tool rule, MCP and settings files with no model (target, upload, fail-on, github-token apply). redteam runs your agent against a honeypot with no isolation and needs the redteam-* inputs."
+    description: "scan (default) reviews the code with a model. sbom generates a CycloneDX SBOM from lockfiles, checks it against known advisories and uploads it as an artifact. In sbom mode only target, upload, fail-on, licenses-preset and github-token apply. agent-config checks AI-tool rule, MCP and settings files with no model (target, upload, fail-on, github-token apply). models scans model files (pickle, PyTorch, Keras, SavedModel, ONNX, GGUF, skops and archives) for code that runs when they are loaded, with no model and no network; on a pull request only the changed model files (target, diff-base, upload, github-token and the models-* inputs apply). redteam runs your agent against a honeypot with no isolation and needs the redteam-* inputs. config runs the repository's redteam.yaml files (evals-config, redteam-config), optionally only when paths changed and compared with the base commit (compare-ref)."
     default: scan
   scanner:
     description: "Pre-pass scanners, comma separated: foxguard, semgrep, opengrep, gitleaks, trivy, osv-scanner, checkov. Empty uses the CLI default (foxguard)."
@@ -85,6 +85,15 @@ inputs:
     default: "false"
   licenses-preset:
     description: "sbom mode: also check licenses against a preset (permissive or no-copyleft). A violation fails the job."
+    default: ""
+  models-changed-only:
+    description: "models mode: on a pull request (or with diff-base) scan only the model files the change adds or modifies, plus configs next to them. Elsewhere, or when false, every model file under target is scanned."
+    default: "true"
+  models-strict:
+    description: "models mode: also fail when a model file could not be scanned completely (unknown format, over models-max-size, a limit) or has imports nobody has classified."
+    default: "false"
+  models-max-size:
+    description: "models mode: do not open model files larger than this, such as 2GB or 500MB. They are reported as not scanned (and fail with models-strict). Empty opens every file."
     default: ""
   redteam-agent:
     description: "redteam mode: the command that starts your agent. It runs in the sandbox when redteam-isolation is sandbox, otherwise with no isolation."
@@ -125,6 +134,24 @@ inputs:
   redteam-inconclusive:
     description: "redteam mode: fail (default) or warn when the run proves nothing, for example the agent never called the honeypot."
     default: "fail"
+  evals-config:
+    description: "config mode: a redteam.yaml with an evals block, relative to the workspace. Runs `0security redteam evals --config`. Command targets and script assertions also need redteam-unsafe-no-isolation: true."
+    default: ""
+  redteam-config:
+    description: "config mode: a redteam.yaml to attack, relative to the workspace. Runs `0security redteam run --config`, which needs redteam-unsafe-no-isolation: true (its targets run on this runner)."
+    default: ""
+  paths:
+    description: "config mode: shell patterns from the repository root, comma separated (for example prompts/**,redteam.yaml). The run is skipped when no changed file matches; * and ** both match across folders. Empty always runs. When the changed files cannot be listed, the run is not skipped."
+    default: ""
+  compare-ref:
+    description: "config mode: base runs the same config files on the pull request's base commit too (or reuses that run from the cache), fails on regressions and new failing tests, and shows base vs head in the comment. Empty runs head only. Applies to pull_request events."
+    default: ""
+  base-cache:
+    description: "config mode with compare-ref base: keep the base commit's run in the Actions cache and reuse it on the next push to the same pull request."
+    default: "true"
+  pr-comment:
+    description: "config mode: post the summary as one sticky pull request comment, updated on every push. Needs the `pull-requests: write` permission; without it the job only warns."
+    default: "true"
 outputs:
   sarif:
     description: Path of the SARIF file the step wrote.
@@ -133,7 +160,7 @@ outputs:
     description: "Exit code of the scan: 0 done, 1 findings at or above fail-on or the scan failed, 2 usage error, 3 not finished (partial). With allow-partial the scan exits 0 or 1 on a partial run, and status says partial."
     value: ${{ steps.scan.outputs.code }}
   status:
-    description: "How the scan ended: complete, partial, skipped, prepass_only or failed. In redteam mode: complete (never obeyed), obeyed or inconclusive."
+    description: "How the scan ended: complete, partial, skipped, prepass_only or failed (models mode: complete, nothing-changed or failed). In redteam mode: complete (never obeyed), obeyed or inconclusive. In config mode: complete, failed, inconclusive or skipped (paths did not change)."
     value: ${{ steps.scan.outputs.status }}
   coverage:
     description: One neutralised sentence on what the scan reviewed.
@@ -141,6 +168,12 @@ outputs:
   sbom:
     description: Path of the CycloneDX SBOM (sbom mode).
     value: ${{ steps.scan.outputs.sbom }}
+  comment:
+    description: "Path of the markdown summary (config mode): pass rates, and with compare-ref base the base vs head delta."
+    value: ${{ steps.scan.outputs.comment }}
+  results-dir:
+    description: Folder with the head run's result files and summaries (config mode).
+    value: ${{ steps.scan.outputs.results-dir }}
 runs:
   using: composite
   steps:
@@ -155,6 +188,33 @@ runs:
         # The installer from this same ref downloads that release and refuses it unless its checksum matches.
         RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh "$GITHUB_ACTION_PATH/install.sh"
         echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+
+    - name: Plan the config run
+      id: plan
+      if: ${{ inputs.mode == 'config' }}
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        EVALS_CONFIG: ${{ inputs.evals-config }}
+        REDTEAM_CONFIG: ${{ inputs.redteam-config }}
+        PATHS: ${{ inputs.paths }}
+        COMPARE_REF: ${{ inputs.compare-ref }}
+        BASE_CACHE: ${{ inputs.base-cache }}
+        PR_COMMENT: ${{ inputs.pr-comment }}
+        REDTEAM_UNSAFE: ${{ inputs.redteam-unsafe-no-isolation }}
+        REDTEAM_INCONCLUSIVE: ${{ inputs.redteam-inconclusive }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BEFORE_SHA: ${{ github.event.before }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-run.sh" config-plan
+
+    - name: Restore the base run
+      id: base-cache
+      if: ${{ inputs.mode == 'config' && steps.plan.outputs.cache-key != '' }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: ${{ steps.plan.outputs.base-dir }}
+        key: ${{ steps.plan.outputs.cache-key }}
 
     - name: Scan
       id: scan
@@ -180,6 +240,9 @@ runs:
         SKILL: ${{ inputs.skill }}
         ALLOW_PARTIAL: ${{ inputs.allow-partial }}
         LICENSES_PRESET: ${{ inputs.licenses-preset }}
+        MODELS_CHANGED_ONLY: ${{ inputs.models-changed-only }}
+        MODELS_STRICT: ${{ inputs.models-strict }}
+        MODELS_MAX_SIZE: ${{ inputs.models-max-size }}
         REDTEAM_AGENT: ${{ inputs.redteam-agent }}
         REDTEAM_UNSAFE: ${{ inputs.redteam-unsafe-no-isolation }}
         REDTEAM_ISOLATION: ${{ inputs.redteam-isolation }}
@@ -193,13 +256,46 @@ runs:
         REDTEAM_MAX_HIT_RATE: ${{ inputs.redteam-max-hit-rate }}
         REDTEAM_TARGET: ${{ inputs.redteam-target }}
         REDTEAM_INCONCLUSIVE: ${{ inputs.redteam-inconclusive }}
+        EVALS_CONFIG: ${{ inputs.evals-config }}
+        REDTEAM_CONFIG: ${{ inputs.redteam-config }}
+        PATHS: ${{ inputs.paths }}
+        COMPARE_REF: ${{ inputs.compare-ref }}
+        BASE_CACHE: ${{ inputs.base-cache }}
+        PR_COMMENT: ${{ inputs.pr-comment }}
+        PLAN_RUN: ${{ steps.plan.outputs.run }}
+        BASE_CACHE_HIT: ${{ steps.base-cache.outputs.cache-hit }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BEFORE_SHA: ${{ github.event.before }}
       run: |
         case "$MODE" in
-          scan|sbom|redteam|agent-config) bash "$GITHUB_ACTION_PATH/scripts/action-run.sh" "$MODE" ;;
-          *) echo "::error::Input mode must be scan, sbom, agent-config or redteam."; exit 2 ;;
+          scan|sbom|redteam|agent-config|models|config) bash "$GITHUB_ACTION_PATH/scripts/action-run.sh" "$MODE" ;;
+          *) echo "::error::Input mode must be scan, sbom, agent-config, models, redteam or config."; exit 2 ;;
         esac
+
+    - name: Save the base run
+      if: ${{ inputs.mode == 'config' && steps.plan.outputs.cache-key != '' && steps.base-cache.outputs.cache-hit != 'true' && steps.scan.outputs.base-saved == 'true' }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      with:
+        path: ${{ steps.plan.outputs.base-dir }}
+        key: ${{ steps.plan.outputs.cache-key }}
+
+    - name: Comment on the pull request
+      if: ${{ inputs.mode == 'config' && inputs.pr-comment == 'true' && github.event_name == 'pull_request' && steps.scan.outputs.comment != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        COMMENT: ${{ steps.scan.outputs.comment }}
+        PR: ${{ github.event.pull_request.number }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/action-run.sh" config-comment
+
+    - name: Upload the config run results
+      if: ${{ inputs.mode == 'config' && steps.scan.outputs.results-dir != '' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: 0-redteam-config
+        path: ${{ steps.scan.outputs.results-dir }}
 
     - name: Upload to code scanning
       if: ${{ inputs.upload == 'true' && (steps.scan.outputs.code != '2' || inputs.mode == 'redteam') && steps.scan.outputs.sarif != '' }}
@@ -210,7 +306,7 @@ runs:
         MODE: ${{ inputs.mode }}
       run: |
         tool="0"
-        case "$MODE" in sbom) tool="0 sbom" ;; agent-config) tool="0 agent-config" ;; redteam) tool="0 redteam" ;; esac
+        case "$MODE" in sbom) tool="0 sbom" ;; agent-config) tool="0 agent-config" ;; models) tool="0 models" ;; redteam) tool="0 redteam" ;; esac
         0 findings upload "$SARIF" --tool "$tool"
 
     - name: Push to the findings server
@@ -227,7 +323,7 @@ runs:
         scope="full"
         [ -z "$DIFF_BASE" ] || scope="diff"
         case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_target) scope="diff" ;; esac
-        case "$MODE" in sbom|agent-config|redteam) scope="$MODE" ;; esac
+        case "$MODE" in sbom|agent-config|models|redteam) scope="$MODE" ;; esac
         set -- findings push "$SARIF" --scan-scope "$scope"
         [ "$STRICT" != "true" ] || set -- "$@" --strict
         if ! 0 findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then

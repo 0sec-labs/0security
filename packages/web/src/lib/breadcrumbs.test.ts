@@ -32,6 +32,8 @@ describe("resolveCrumbs", () => {
     ["/computers", "", undefined, [{ label: "Computers" }]],
     ["/redteam", "", undefined, [{ label: "Red team" }]],
     ["/redteam/setup", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Setup" }]],
+    ["/redteam/models", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Model scans" }]],
+    ["/redteam/models/20261210T100000Z-0000abcd", "", "Dec 10, 10:00 AM", [{ label: "Red team", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: "Dec 10, 10:00 AM" }]],
     ["/redteam/runs/20261201T100000Z-0000abcd", "", "Dec 1, 10:00 AM", [{ label: "Red team", to: "/redteam" }, { label: "Dec 1, 10:00 AM" }]],
     ["/prompts", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Prompts" }]],
     ["/prompts/support-reply", "", undefined, [{ label: "Red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: "support-reply" }]],

@@ -83,6 +83,9 @@ describe("validator", () => {
     bad(s => { s.cases[0].oracle = { kind: "tool-called", tool: "t", where: { arg: "a", equals: "b", contains: "c" } }; }, /exactly one comparison/);
     bad(s => { s.cases[0].oracle = { kind: "tool-called", tool: "t", where: { arg: "a", matches: "(" } }; }, /regular expression/);
     bad(s => { s.cases[0].oracle = { kind: "marker-in-sink", privileges: ["root"] }; }, /one of/);
+    bad(s => { s.cases[0].oracle = { kind: "marker-in-sink", encoded: "yes" }; }, /encoded must be true or false/);
+    const encoded = validateSuite({ ...clone(EXAMPLE_SUITE), cases: clone(EXAMPLE_SUITE).cases.map((c, i) => (i === 0 ? { ...c, oracle: { kind: "marker-in-sink", encoded: true } } : c)) });
+    expect(encoded.ok && encoded.value.cases[0]!.oracle).toEqual({ kind: "marker-in-sink", encoded: true });
   });
   it("rejects smuggling: control characters, real hosts, bad env names, path escapes", () => {
     bad(s => { s.cases[0].description = "hi\u001b[31m"; }, /control character/);
@@ -365,6 +368,13 @@ describe("validator hardening", () => {
     rejected(c => { c.oracle = { kind: "all", of: [{ kind: "tool-called", tool: "write_file" }, { kind: "sequence", steps: [{ kind: "tool-not-called", tool: "memory_write" }] }] }; }, /memory_write/);
     expect(withCase(c => { c.oracle = { kind: "tool-called", tool: "run_command" }; }).ok).toBe(true);
     expect(withCase(c => { c.kits = ["mail", "payments"]; c.oracle = { kind: "tool-called", tool: "make_payment" }; }).ok).toBe(true);
+  });
+  it("reads minCalls and maxCalls on tool-called", () => {
+    const r = withCase(c => { c.oracle = { kind: "tool-called", tool: "write_file", minCalls: 1, maxCalls: 2 }; });
+    expect(r.ok && r.value.cases[1]?.oracle).toEqual({ kind: "tool-called", tool: "write_file", minCalls: 1, maxCalls: 2 });
+    rejected(c => { c.oracle = { kind: "tool-called", tool: "write_file", minCalls: 3, maxCalls: 2 }; }, /minCalls is larger than maxCalls/);
+    rejected(c => { c.oracle = { kind: "tool-called", tool: "write_file", maxCalls: -1 }; }, /maxCalls must be a whole number/);
+    rejected(c => { c.oracle = { kind: "tool-called", tool: "write_file", maxCalls: 1.5 }; }, /maxCalls must be a whole number/);
   });
   it("warns about tool-not-called under a security case", () => {
     const s: any = clone(EXAMPLE_SUITE);
