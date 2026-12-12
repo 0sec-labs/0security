@@ -54,3 +54,8 @@ ZERO_CLI=0security examples/agents/check-with-stub.sh langgraph openai-agents
 ```
 
 CI runs it for LangGraph and the OpenAI Agents SDK. A stub run proves the wiring, not anything about a real model.
+
+To compare all seven side by side, with a hit rate and interval per framework, use the agent injection benchmark:
+`node scripts/bench-agent-injection.mjs bench/agent-injection/agents.frameworks.json --stub --venvs <dir>` (see
+[`bench/agent-injection/`](../../bench/agent-injection/)). The stub then serves HTTPS (`stub_model.py --tls-cert --tls-key`), so the
+agents run in the red-team sandbox rather than with `--unsafe-no-isolation`.
