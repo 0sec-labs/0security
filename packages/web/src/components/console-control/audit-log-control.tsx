@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useSentinels } from "@/sentinels/api";
 import { QueryState } from "./control-ui";
 import { SettingsSection } from "./settings-section";
-import { AUDIT_EMPTY, auditActionLabel, auditDetailSummary, auditSubject, auditExportJson, auditLogPath, auditWhen, sortAudit, type AuditLogResponse, type AuditSort } from "./audit-log-model";
+import { AUDIT_EMPTY, auditActionLabel, auditDetailSummary, auditSubject, auditExportJson, auditLogPath, auditWhen, siemSinkSummary, sortAudit, type AuditLogResponse, type AuditSort, type SiemHealth } from "./audit-log-model";
 
 const headClass = "h-8 px-0 pr-4 text-xs font-normal text-muted-foreground-1 select-none";
 
@@ -41,6 +41,7 @@ export function AuditLogSettings() {
   const SortIcon = sort === "newest" ? CapyChevronDownIcon : CapyChevronUpIcon;
   return <div className="flex flex-col gap-10">
     <QueryState pending={log.isPending} error={log.error} retry={log.refetch} label="Loading audit log…" />
+    {log.data?.pages[0]?.siem && <SiemDeliveryCard health={log.data.pages[0].siem} />}
     {log.data && <SettingsSection id="settings-audit-log" title="Audit log" quiet
       action={<Button variant="outline" size="sm" disabled={events.length === 0} onClick={exportJson}><Download className="size-4" />Export JSON</Button>}>
       <div id="setting-audit-log-search" tabIndex={-1} className="flex items-center gap-2 border-b-[0.5px] border-border-1 p-3 outline-none">
@@ -75,4 +76,25 @@ export function AuditLogSettings() {
       {log.hasNextPage && <div className="flex justify-center p-3"><Button variant="ghost" size="sm" disabled={log.isFetchingNextPage} onClick={() => void log.fetchNextPage()}>Load older entries</Button></div>}
     </SettingsSection>}
   </div>;
+}
+
+/** Shown on a server that runs the SIEM push (ZERO_SIEM_CONFIG): per sink, whether it delivers and how far behind it is. */
+function SiemDeliveryCard({ health }: { health: SiemHealth }) {
+  return <SettingsSection id="settings-siem-delivery" title="SIEM delivery" quiet>
+    {health.paused && <p role="status" className="border-b-[0.5px] border-border-1 p-4 text-sm text-muted-foreground-1">{health.paused}</p>}
+    <Table aria-label="SIEM sinks" className="text-xs">
+      <TableHeader className="[&_tr]:border-b-[0.5px] [&_tr]:border-border-1"><TableRow className="border-b-[0.5px] border-border-1 hover:bg-transparent">
+        <TableHead className={`${headClass} pl-4`}>Sink</TableHead><TableHead className={headClass}>State</TableHead><TableHead className={headClass}>Behind</TableHead><TableHead className={headClass}>Last delivered</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{health.sinks.map(sink => {
+        const summary = siemSinkSummary(sink);
+        return <TableRow key={sink.name} className="border-b-[0.5px] border-border-1 hover:bg-secondary">
+          <TableCell className="h-[50px] pl-4 pr-4 text-sm font-medium text-foreground">{sink.name}<span className="block text-xs font-normal text-muted-foreground-2">{sink.type} · {sink.label}</span></TableCell>
+          <TableCell className="px-0 pr-4">{sink.state === "ok" ? <Badge>{summary.state}</Badge> : <Badge variant="danger">{summary.state}</Badge>}{summary.error && <span className="block break-words pt-1 text-muted-foreground-2 [overflow-wrap:anywhere]">{summary.error}</span>}</TableCell>
+          <TableCell className="px-0 pr-4 text-muted-foreground-1">{summary.behind}{sink.dropped > 0 && <span className="block text-muted-foreground-2">{sink.dropped} dropped (queue full)</span>}</TableCell>
+          <TableCell className="px-0 pr-4 text-muted-foreground-1">{sink.lastDeliveredAt ? <Tooltip content={auditWhen(sink.lastDeliveredAt).exact}><time dateTime={sink.lastDeliveredAt}>{auditWhen(sink.lastDeliveredAt).relative}</time></Tooltip> : "Not yet"}<span className="block text-muted-foreground-2">id {sink.lastDeliveredId}</span></TableCell>
+        </TableRow>;
+      })}</TableBody>
+    </Table>
+  </SettingsSection>;
 }

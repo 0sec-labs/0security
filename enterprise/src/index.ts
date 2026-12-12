@@ -76,3 +76,4 @@ export type { ComplianceControl, ComplianceControlInput, ComplianceFrameworkInpu
 export { SamlError, SamlServiceProvider, parseIdpMetadata } from "./saml/index.js";
 export type { IdpMetadata, SamlFailure, SamlIdentity, SamlSettings, SamlStart, SignatureRequirement } from "./saml/index.js";
 export * from "./ha/index.js";
+export * from "./siem/index.js";

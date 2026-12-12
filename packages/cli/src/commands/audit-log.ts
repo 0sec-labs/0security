@@ -6,6 +6,7 @@ import { VERSION } from "@0/engine/shared";
 import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, auditHashAtId, ingestAgentTrace, requestAnchor, verifyAnchorReceipt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditChainRow, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
 import { AuditRequestError, auditAnchorRefusal, auditExportRefusal, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
 import { printJson, renderTable, sinks, UsageError, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
+import { requestBackfill } from "../siem-push.js";
 
 export interface AuditLogOptions extends JsonOption { q?: string; limit?: string; before?: string }
 
@@ -338,6 +339,24 @@ export function runAuditPrune(options: AuditPruneOptions, deps: AuditPruneDeps =
   }
 }
 
+export interface SiemBackfillOptions { from?: string; sink?: string; db?: string }
+
+/** `config siem-backfill`: asks the running server's SIEM push (ZERO_SIEM_CONFIG) to send history again from an audit id. */
+export function runSiemBackfill(options: SiemBackfillOptions, deps: ConsoleCommandDeps & { dbPath?: string } = {}): void {
+  const io = sinks(deps);
+  const from = Number(options.from);
+  if (!options.from || !Number.isSafeInteger(from) || from < 1) { io.err("error: --from <id> is required: the audit event id to start from (1 for everything still in the log)."); io.exit(2); return; }
+  try {
+    const result = requestBackfill(resolveOsecDbPath(options.db ?? deps.dbPath), from, options.sink);
+    if (!result.ok) { io.err(`error: ${result.message}`); io.exit(2); return; }
+    io.out(result.message);
+    io.exit(0);
+  } catch (error) {
+    io.err(`error: ${error instanceof Error ? error.message : "Could not store the backfill request."}`);
+    io.exit(1);
+  }
+}
+
 export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDeps = {}): void {
   program.command("audit-log").description("Show the local log of privileged actions (connections, settings, extensions)")
     .option("--q <text>", "Only events whose action, subject or actor contains this text")
@@ -372,6 +391,11 @@ export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDe
     .option("--tsa-ca <pem>", "PEM file of the CA certificate(s) you trust for time-stamping; the response must chain to it. Or set ZERO_AUDIT_TSA_CA")
     .option("-o, --output <file>", "Write the receipt to this new file instead of stdout")
     .action((o: AuditAnchorOptions) => runAuditAnchor(o, deps));
+  program.command("siem-backfill").description("Re-send the audit log from an event id to the SIEM sinks of the running server (ZERO_SIEM_CONFIG; needs an enterprise license)")
+    .option("--from <id>", "First audit event id to send again (1 for everything still in the log)")
+    .option("--sink <name>", "Only this sink from the SIEM config (default: every sink)")
+    .option("--db <path>", "The server database, when it is not the default one (a team server keeps it under its team folder)")
+    .action((o: SiemBackfillOptions) => runSiemBackfill(o, deps));
   program.command("audit-prune").description("Archive audit events older than a date to a file, then remove them (retention)")
     .option("--older-than <time>", "Events older than this: a duration (365d) or a date")
     .option("--archive <file>", "New file that receives the old events before they are removed")

@@ -706,6 +706,19 @@ Options:
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 
+### 0security config siem-backfill (hidden)
+Usage: 0security config siem-backfill [options]
+
+Re-send the audit log from an event id to the SIEM sinks of the running server (ZERO_SIEM_CONFIG;
+needs an enterprise license)
+
+Options:
+  --from <id>    First audit event id to send again (1 for everything still in the log)
+  --sink <name>  Only this sink from the SIEM config (default: every sink)
+  --db <path>    The server database, when it is not the default one (a team server keeps it under
+                 its team folder)
+  -h, --help     display help for command
+
 ### 0security config team (hidden)
 Usage: 0security config team [options] [command]
 

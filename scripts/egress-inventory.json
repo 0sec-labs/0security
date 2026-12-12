@@ -632,6 +632,19 @@
       "disable": "Leave ZERO_AUDIT_SINK_URL unset."
     },
     {
+      "id": "siem-push",
+      "class": "operator",
+      "destinations": [
+        "the collectors listed in the file named by ZERO_SIEM_CONFIG: Splunk HEC, Microsoft Sentinel (the Microsoft Entra sign-in at login.microsoftonline.com or the authorityHost you set, and the Logs Ingestion endpoint you set), Datadog log intake for the site you set, Elastic, generic webhooks"
+      ],
+      "files": [
+        "enterprise/src/siem/connectors.ts"
+      ],
+      "when": "Server mode, only when ZERO_SIEM_CONFIG is set in the process environment and the license includes siem-push. Off by default. Never read from a repository, a project file or the database.",
+      "sent": "Batches of audit events (action, actor, subject, outcome, whitelisted and redacted detail, chain hashes) with a chain-proof header, and the per-sink secret the operator named by environment variable or file. Plain http is refused except to this machine; redirects are not followed.",
+      "disable": "Leave ZERO_SIEM_CONFIG unset."
+    },
+    {
       "id": "audit-anchor-tsa",
       "class": "operator",
       "destinations": [
