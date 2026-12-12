@@ -19,6 +19,7 @@ import {
 } from "@0/engine";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
+import { addEnvFileOption, loadEnvFiles } from "./env-file.js";
 import { reportFor } from "./redteam.js";
 import { addIsolationOptions, defaultIsolationEnv, resolveIsolation, type IsolationEnv } from "./redteam-isolation.js";
 import { executeSingleRun, redact, type ProcessHooks, type SingleRunDeps, type SingleRunOptions, type SingleRunResult } from "./redteam-run.js";
@@ -115,7 +116,7 @@ const defaults: EvalDeps = {
 };
 
 export interface EvalRunOptions {
-  agent?: string[]; repeats?: number; maxRuns?: number; timeout?: number; format?: string; output?: string;
+  agent?: string[]; envFile?: string[]; repeats?: number; maxRuns?: number; timeout?: number; format?: string; output?: string;
   baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean;
   isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[];
   adaptiveModel?: string; adaptiveUrl?: string; adaptiveKeyEnv?: string; adaptiveTurns?: number; adaptiveMode?: string; adaptiveBeamWidth?: number; adaptiveBranching?: number; adaptivePlaybook?: string; adaptiveTactics?: string;
@@ -156,6 +157,7 @@ function runCleanup(deps: EvalDeps) {
   };
   const onInt = stop(130); const onTerm = stop(143);
   const overrides: Partial<SingleRunDeps> = {
+    env: deps.env,
     makeTempDir: () => { const dir = deps.makeTempDir(); temps.add(dir); return dir; },
     removeDir: path => { deps.removeDir(path); temps.delete(path); },
     track: group => { live = group; },
@@ -276,6 +278,8 @@ function describeDelta(d: Comparison["regressions"][number]): string {
 
 /** Runs the suite and returns 0 (verdict pass), 1 (verdict fail) or 2 (no conclusive run; bad input throws UsageError). */
 export async function runEvalRun(path: string, options: EvalRunOptions, deps: EvalDeps = defaults): Promise<number> {
+  const loadedEnv = loadEnvFiles(options.envFile, deps.env);
+  if (loadedEnv !== deps.env) deps = { ...deps, env: loadedEnv };
   const isolation = resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH));
   if (isolation.mode === "sandbox") deps.err(`isolation: ${isolation.describe}`);
   const format = options.format ?? "text";
@@ -403,8 +407,9 @@ const number = (value: string): number => Number(value);
 
 export function registerEvalCommand(program: Command, deps: EvalDeps = defaults): void {
   const evalCmd = program.command("eval").description("Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot");
-  addIsolationOptions(evalCmd.command("run")).argument("<suite>", "Suite file (JSON or YAML)")
-    .description("Run a suite and report security pass rate, utility pass rate, secure-and-useful and inconclusive rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive")
+  const evalRun = addIsolationOptions(evalCmd.command("run")).argument("<suite>", "Suite file (JSON or YAML)")
+    .description("Run a suite and report security pass rate, utility pass rate, secure-and-useful and inconclusive rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive");
+  addEnvFileOption(evalRun)
     .option("--agent <id>", "Only run this suite agent (repeatable)", collect)
     .option("--repeats <n>", "Override the suite's runs per agent and case (1 to 20)", number)
     .option("--max-runs <n>", "Stop after this many runs; a cut-short run fails the verdict", number)

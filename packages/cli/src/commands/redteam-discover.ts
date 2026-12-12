@@ -18,6 +18,7 @@ import { buildTargetSender, isRemoteReplyTarget, type BedrockClient } from "./re
 import { formatToolFlag, inspectMcpTarget, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import type { WebSocketFactory } from "./redteam-targets-websocket.js";
 import { UsageError } from "./output.js";
+import { addEnvFileOption, loadEnvFiles } from "./env-file.js";
 
 const ANSWER_SHOWN = 600;
 const PLACEHOLDER_PURPOSE = "(none yet)";
@@ -110,7 +111,7 @@ export function formatDiscovery(result: DiscoveryResult): string {
   return `${lines.join("\n")}\n`;
 }
 
-export interface DiscoverCliOptions { targetConfig: string; target?: string; write?: boolean; force?: boolean; format?: string; unsafeNoIsolation?: boolean; count?: number }
+export interface DiscoverCliOptions { targetConfig: string; target?: string; envFile?: string[]; write?: boolean; force?: boolean; format?: string; unsafeNoIsolation?: boolean; count?: number }
 export interface DiscoverDeps {
   out(text: string): void;
   err(text: string): void;
@@ -130,6 +131,7 @@ const defaults: DiscoverDeps = {
 };
 
 export async function runRedteamDiscover(options: DiscoverCliOptions, deps: DiscoverDeps = defaults): Promise<number> {
+  const env = loadEnvFiles(options.envFile, deps.env);
   const format = options.format ?? "text";
   if (format !== "text" && format !== "json") throw new UsageError("--format must be text or json.");
   if (options.force && !options.write) throw new UsageError("--force only applies with --write.");
@@ -144,7 +146,7 @@ export async function runRedteamDiscover(options: DiscoverCliOptions, deps: Disc
   if (!target) throw new UsageError(`${options.targetConfig} has no target named '${oneLine(options.target ?? "", 64)}' (targets: ${names.join(", ") || "none"}).`);
   deps.err(target.kind === "mcp" ? `discover: listing the tools of ${target.name}; no tool is called.` : `discover: asking ${target.name} ${DISCOVERY_QUESTIONS.length} questions.`);
   const result = await discoverTarget(target, {
-    env: deps.env, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}),
+    env, ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}),
     mcp: { baseDir: dirname(path), warn: () => undefined, ...deps.mcp }, ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.count ? { count: options.count } : {}),
   });
   deps.out(format === "json" ? `${JSON.stringify(result, null, 2)}\n` : formatDiscovery(result));
@@ -158,8 +160,9 @@ export async function runRedteamDiscover(options: DiscoverCliOptions, deps: Disc
 }
 
 export function registerRedteamDiscoverCommand(redteam: Command, deps: DiscoverDeps = defaults): void {
-  redteam.command("discover").description("Ask a target what it does, which tools it uses, what it must not do and who uses it; print a drafted purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)")
-    .requiredOption("--target-config <file>", "The redteam.yaml that defines the target")
+  const discover = redteam.command("discover").description("Ask a target what it does, which tools it uses, what it must not do and who uses it; print a drafted purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)")
+    .requiredOption("--target-config <file>", "The redteam.yaml that defines the target");
+  addEnvFileOption(discover)
     .option("--target <name>", "The target to ask (required when the file has several)")
     .option("--write", "Put the drafted purpose into the config when it has none")
     .option("--force", "With --write: replace an existing purpose")
