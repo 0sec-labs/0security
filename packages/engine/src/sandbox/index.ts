@@ -11,5 +11,6 @@ export {
 export { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
 export { detectNodePermission, isNodeProgram, nodePermissionArgs, resetNodePermissionDetection, type NodePermissionSupport } from "./node-permission.js";
 export { applyEnvOps, parseEnvCall, resolveLaunch, splitEnvString, type EnvOp } from "./launcher.js";
-export { agentSandboxAvailable, planAgentSandbox, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan } from "./agent.js";
+export { agentSandboxAvailable, planAgentSandbox, newDenyTag, homeToolchains, findSecrets, HOME_TOOLCHAINS, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan } from "./agent.js";
+export { describeAttempt, plantDecoys, watchSeatbeltDenials, parseSeatbeltDenial, SANDBOX_ATTEMPT_KINDS, SEATBELT_LOG_SOURCE, type DenialWatch, type SandboxAttempt, type SandboxAttemptKind } from "./tripwire.js";
 export { parseProxyAllowlist, startConnectProxy, type ConnectProxy } from "./connect-proxy.js";

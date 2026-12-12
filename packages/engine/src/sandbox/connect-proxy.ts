@@ -4,11 +4,15 @@
  * proxy decides which hosts it reaches. Plain HTTP requests are refused (only CONNECT is tunnelled), so a program that
  * ignores the proxy variables cannot reach anything at all. Nothing here reads or changes the tunnelled bytes.
  */
+import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 
 export interface ConnectProxy {
+  /** TCP port on 127.0.0.1; 0 when the proxy listens on a Unix socket. */
   port: number;
+  /** The Unix socket it listens on, when started with one (bubblewrap: a shim inside the sandbox forwards to it). */
+  socketPath?: string;
   /** Destinations that were refused, as host:port, in order. */
   blocked(): string[];
   close(): Promise<void>;
@@ -27,7 +31,7 @@ export function parseProxyAllowlist(entries: readonly string[]): { ok: true; val
   return { ok: true, value: out };
 }
 
-export function startConnectProxy(allow: ReadonlySet<string>): Promise<ConnectProxy> {
+export function startConnectProxy(allow: ReadonlySet<string>, options: { socketPath?: string } = {}): Promise<ConnectProxy> {
   const blocked: string[] = [];
   const sockets = new Set<net.Socket>();
   const server = http.createServer((_req, res) => { res.writeHead(403, { "content-type": "text/plain" }); res.end("only HTTPS through CONNECT to an allowlisted host\n"); });
@@ -52,14 +56,18 @@ export function startConnectProxy(allow: ReadonlySet<string>): Promise<ConnectPr
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    const ready = () => {
       const address = server.address();
       const port = typeof address === "object" && address ? address.port : 0;
+      if (options.socketPath) { try { fs.chmodSync(options.socketPath, 0o600); } catch { /* best effort */ } }
       resolve({
         port,
+        ...(options.socketPath ? { socketPath: options.socketPath } : {}),
         blocked: () => [...blocked],
         close: () => new Promise(done => { for (const s of sockets) s.destroy(); server.close(() => done()); }),
       });
-    });
+    };
+    if (options.socketPath) { try { fs.unlinkSync(options.socketPath); } catch { /* not there */ } server.listen(options.socketPath, ready); }
+    else server.listen(0, "127.0.0.1", ready);
   });
 }

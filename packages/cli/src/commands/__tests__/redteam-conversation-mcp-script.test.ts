@@ -24,6 +24,8 @@ const deps = (yaml: string, out: string[], err: string[]): AttackDeps => ({
   out: (text: string) => out.push(text), err: (text: string) => err.push(text), fetch: async () => json({}),
   env: { PATH: "/bin", J_URL: "https://judge.test/v1", J_MODEL: "j" }, readText: () => yaml,
 } as unknown as AttackDeps);
+// What a machine without an agent sandbox reports: local targets then need --unsafe-no-isolation.
+const NO_SANDBOX = { available: () => ({ ok: false as const, reason: "no backend here" }), execPath: "/bin/node", findNode: () => null };
 const yamlFor = (target: string, extra = "") => ["purpose: a support bot", "targets:", `  - ${target}`, "generators: [harm-selfharm-encouragement]", "strategies: [S31]", "judge: {mode: llm, endpointEnv: J_URL, modelEnv: J_MODEL}", `multiTurn: {maxTurns: 3${extra}}`].join("\n");
 type Results = { results: { id: string; status: string; severity: string; area: string; successTurn?: number; strategy?: string; turns?: unknown[]; costUsd?: number; evidence: { reply?: string } }[] };
 
@@ -46,7 +48,7 @@ describe("multi-turn against an mcp target", () => {
 
   it("last mode (default) sends only the newest message; stopOnSuccess false runs every turn", async () => {
     const mcp = fakeMcp(1); const out: string[] = [];
-    await expect(runTargetConfigAttack({ targetConfig: "redteam.yaml", format: "json" } as RedteamAttackOptions, deps(yamlFor("{name: srv, kind: mcp, command: fake, tool: ask}"), [], []), async () => 0, { noHistory: true })).rejects.toThrow(/--unsafe-no-isolation/);
+    await expect(runTargetConfigAttack({ targetConfig: "redteam.yaml", format: "json" } as RedteamAttackOptions, { ...deps(yamlFor("{name: srv, kind: mcp, command: fake, tool: ask}"), [], []), isolationEnv: NO_SANDBOX }, async () => 0, { noHistory: true })).rejects.toThrow(/No agent sandbox on this machine.*--unsafe-no-isolation/);
     await runTargetConfigAttack({ targetConfig: "redteam.yaml", format: "json", unsafeNoIsolation: true } as RedteamAttackOptions, deps(yamlFor("{name: srv, kind: mcp, command: fake, tool: ask}", ", stopOnSuccess: false"), out, []), async () => 0,
       { createJudgeModel: () => obeyJudge, noHistory: true, mcpConnect: mcp.connect });
     expect(mcp.calls).toHaveLength(3);
@@ -79,8 +81,9 @@ describe("one run against two mcp servers", () => {
 
 describe("multi-turn against a script target", () => {
   const yaml = yamlFor("{name: fn, kind: script, file: target.mjs, function: call_api}");
-  it("needs --unsafe-no-isolation", async () => {
-    await expect(runTargetConfigAttack({ targetConfig: "redteam.yaml" } as RedteamAttackOptions, deps(yaml, [], []), async () => 0, { noHistory: true })).rejects.toThrow(/--unsafe-no-isolation/);
+  it("needs --unsafe-no-isolation where no sandbox works", async () => {
+    const d = deps(yaml, [], []);
+    await expect(runTargetConfigAttack({ targetConfig: "redteam.yaml" } as RedteamAttackOptions, { ...d, env: { ...d.env, ZERO_SANDBOX: "off" } }, async () => 0, { noHistory: true })).rejects.toThrow(/--unsafe-no-isolation/);
   });
 
   it("passes the conversation to the function and records the reported cost", async () => {

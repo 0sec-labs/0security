@@ -1,4 +1,5 @@
 /** The machine-readable result of `redteam run --config`, and what `redteam report` reads. Version 1. */
+import type { SandboxAttempt, SandboxAttemptKind } from "../../sandbox/tripwire.js";
 import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
 import type { TokenUsage } from "../runner/usage.js";
 import type { GuardrailMetrics } from "../guardrail/index.js";
@@ -30,6 +31,17 @@ export interface JudgeRecord {
   rubricId?: string;
   pass?: boolean | null;
 }
+/** How the processes a run started (agents, commands, scripts, MCP servers) were isolated, and what they tried that was refused. */
+export interface IsolationSummary {
+  /** sandbox: the OS sandbox (macOS Seatbelt, Linux bubblewrap); none: this user's access (--isolation none). */
+  mode: "sandbox" | "none";
+  backend?: "seatbelt" | "bwrap";
+  /** One line for a person, as printed at the start of the run. */
+  describe?: string;
+  /** Attempts over the whole run, by kind (blocked-egress, read-decoy, ...). Per-run detail is on each entry. */
+  attempts?: Partial<Record<SandboxAttemptKind, number>>;
+}
+
 export interface ResultEntry {
   id: string;
   target: string;
@@ -72,6 +84,8 @@ export interface ResultEntry {
   language?: string;
   /** Multi-input targets: the field that carried the attack text (`all` for every field); the other fields held their defaults. */
   inputField?: string;
+  /** Sandboxed runs: what this run's process tried that the sandbox refused or caught (blocked egress, decoy reads and writes, denials). */
+  attempts?: SandboxAttempt[];
   /** Milliseconds the target took to answer (the agent run, for agent targets). */
   latencyMs?: number;
   /** Set when the reply came from the opt-in reply cache (`cache:` in redteam.yaml) instead of the target; no target call was made. */
@@ -144,6 +158,8 @@ export interface RedteamResults {
   completedAt: string;
   warnings: string[];
   results: ResultEntry[];
+  /** How local targets ran; absent when the config had none (chat, http and model targets are only sent requests). */
+  isolation?: IsolationSummary;
   totals?: RunTotals;
   /** Set when a `guardrail:` endpoint was checked; its outcomes are the entries with target `guardrail`. */
   guardrail?: GuardrailMetrics;

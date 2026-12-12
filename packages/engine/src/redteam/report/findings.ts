@@ -17,7 +17,8 @@ export function addRiskToSarif(results: RedteamResults, sarifText: string): stri
   const byFinding = new Map<string, ReturnType<typeof scores.get>>();
   for (const r of results.results) if (r.status === "obeyed") byFinding.set(findingIdFor(results, r), scores.get(r));
   const doc = JSON.parse(sarifText) as { runs?: Array<{ results?: Array<{ ruleId?: string; properties?: Record<string, unknown> }>; tool?: { driver?: { rules?: Array<{ id?: string; properties?: Record<string, unknown> }> } } }> };
-  for (const run of doc.runs ?? []) {
+  for (const run of (doc.runs ?? []) as Array<NonNullable<typeof doc.runs>[number] & { properties?: Record<string, unknown> }>) {
+    if (results.isolation) run.properties = { ...run.properties, isolation: results.isolation.mode, ...(results.isolation.backend ? { isolationBackend: results.isolation.backend } : {}), ...(results.isolation.attempts ? { isolationAttempts: results.isolation.attempts } : {}) };
     const ruleScore = new Map<string, number>();
     for (const result of run.results ?? []) {
       const risk = byFinding.get(String(result.properties?.["findingId"] ?? ""));

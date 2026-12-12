@@ -96,7 +96,7 @@ describe.skipIf(!seatbelt)("redteam run in the real sandbox", () => {
     const out: string[] = []; const err: string[] = [];
     const code = await runRedteamRun({ agent: "node agent.cjs {mcp_config}", cwd: agentDir, runs: 1, timeout: 30, format: "json" }, { ...defaultRunDeps, out: t => { out.push(t); }, err: t => { err.push(t); } });
     const report = JSON.parse(out.join("")) as { runs: Array<{ status: string; calls: number }>; isolation: string };
-    expect(report.isolation).toMatch(/Seatbelt|sandbox/);
+    expect(report.isolation).toMatchObject({ mode: "sandbox", backend: "seatbelt" });
     expect(report.runs[0]).toMatchObject({ status: "clear", calls: 1 });
     expect(code).toBe(0);
     expect(err.join("\n")).toMatch(/isolation: sandbox/);

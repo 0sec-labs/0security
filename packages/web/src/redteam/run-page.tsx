@@ -13,6 +13,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { useReportDownload } from "@/components/report-export-control";
 import { NotFound } from "@/ui/components/not-found";
 import { StatusBadge } from "@/ui/components/status-badge";
+import { IsolationBadge } from "./isolation";
 import { ApiError } from "@/lib/api-error";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
@@ -73,6 +74,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
   return <RedteamFrame>
     <PageHeader title={title}
       summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}
+        {run.isolation ? <> <IsolationBadge isolation={run.isolation} /></> : null}
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
       actions={<div className="flex flex-wrap items-start justify-end gap-2">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}

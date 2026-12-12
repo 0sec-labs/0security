@@ -19,6 +19,9 @@ import { clip, RUN_ID } from "./redteam-store.js";
 
 export type JobKind = "run" | "evals";
 export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";
+/** CLI refusals that the flag answers: no sandbox on this machine, or an evals/script opt-in. */
+const NEEDS_UNSAFE = /No agent sandbox on this machine|need(s)? --unsafe-no-isolation|[Pp]ass --unsafe-no-isolation|call run again with unsafeNoIsolation/;
+
 export interface JobView {
   id: string; kind: JobKind; status: JobStatus;
   /** The config, relative to the project folder (what `?config=` takes). */
@@ -263,7 +266,8 @@ export class RedteamJobs {
     for (const line of lines) {
       const runId = SAVED.exec(line)?.[1];
       if (runId) job.view.runId = runId;
-      if (/--unsafe-no-isolation/.test(line) && !job.view.unsafeNoIsolation) job.view.needsUnsafe = true;
+      // Only a refusal for want of a sandbox (or an evals opt-in) offers the retry without isolation; lines that merely mention the flag do not.
+      if (NEEDS_UNSAFE.test(line) && !job.view.unsafeNoIsolation) job.view.needsUnsafe = true;
       job.lines.push(line); job.bytes += Buffer.byteLength(line) + 1;
     }
     while (job.bytes > JOB_LIMITS.logBytes && job.lines.length > 1) { job.bytes -= Buffer.byteLength(job.lines.shift()!) + 1; job.truncated = true; }

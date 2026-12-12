@@ -14,7 +14,7 @@ import {
   bodyTemplateFor, CATALOG_BY_ID, configHash, mcpStartsProcess, ConfigError, createOpenAiCompatibleJudge, DEFAULT_MULTI_TURN, nodeHistoryFs, parseConfigText, validateScript, type HistoryFs, planTests, RESULTS_SCHEMA, summarizeResults, type RedteamConfig, type RedteamResults,
   anthropicBody, anthropicReplyText, bedrockBody, buildAttacker, conversationDriver, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
   multiTurnAttackerFor, newCanary, chatMessages, chatRequestBody, chatToolCalls, replyWithToolCalls, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
-  usageFromOpenAi, usageFromAnthropic, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost, requestTransformUsesScript,
+  usageFromOpenAi, usageFromAnthropic, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost, requestTransformUsesScript, scriptSandboxSupport, connectMcpTarget,
   sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, RETRY_STRATEGY_ID, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationReply, type EvalConversation, type EvalSendResult, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type RecordedCall, type ResultEntry, type TokenUsage, type TraceEvent,
   bedrockReplyText, extractByPath, layeredObjective, perTurnTransform, ScanMemory, recordConversation, multiTurnForStrategy, strategyAppliesTo, type StrategyOptions, type ScanMemorySnapshot, usageFromBedrock, type AttackerLog, type AttackObjective,
@@ -38,6 +38,7 @@ import { browserConversation } from "./redteam-targets-browser.js";
 import { echoConversation, manualConversation, type ManualTargetOptions } from "./redteam-targets-manual.js";
 import { mcpConversation, toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { redact } from "./redteam-run.js";
+import { CampaignIsolation, defaultIsolationEnv, resolveIsolation, sandboxedCommandRunner, sandboxedMcpConnect, type IsolationSettings } from "./redteam-isolation.js";
 import { UsageError } from "./output.js";
 import { requestTransformer, withHeaders, type RequestScripts } from "./redteam-request-transform.js";
 
@@ -574,10 +575,19 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
       ...(multiTurn.numIterations && options.numIterations === undefined && (options.attacker ?? (firstMulti ? attackerNameFor(firstMulti) : undefined)) === "meta" ? { numIterations: multiTurn.numIterations } : {}),
     }, deps);
   }
-  if (target.kind === "script" && !options.unsafeNoIsolation) throw new UsageError(SCRIPT_OPT_IN_MESSAGE);
+  // Command targets and stdio MCP servers run in the OS sandbox (a fresh temp folder and decoy HOME per process), script targets in the
+  // script sandbox (no network); with --isolation none / --unsafe-no-isolation they run with this user's access.
+  const unsafe = options.unsafeNoIsolation === true || options.isolation?.trim().toLowerCase() === "none";
   const scriptedRequests = (target.kind === "http" || target.kind === "websocket") && requestTransformUsesScript(target.requestTransform);
-  if (scriptedRequests && !options.unsafeNoIsolation) throw new UsageError(`targets: ${target.name}: requestTransform has a script step: ${SCRIPT_OPT_IN_MESSAGE}`);
-  if ((target.kind === "command" || (target.kind === "mcp" && mcpStartsProcess(target))) && !options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the command runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
+  if (scriptedRequests && !unsafe) throw new UsageError(`targets: ${target.name}: requestTransform has a script step: ${SCRIPT_OPT_IN_MESSAGE}`);
+  const local = target.kind === "command" || (target.kind === "mcp" && mcpStartsProcess(target));
+  const isolation: IsolationSettings = local ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };
+  let scriptIsolation: "none" | "sandbox" = "none";
+  if (target.kind === "script" && !unsafe) {
+    const support = scriptSandboxSupport(deps.env);
+    if (!support.ok) throw new UsageError(`targets: ${target.name}: no sandbox works here (${support.reason}): ${SCRIPT_OPT_IN_MESSAGE}`);
+    scriptIsolation = "sandbox";
+  }
   if (options.attacker === "cloud" || options.attacker === "brain") throw new UsageError("--attacker cloud only runs against agent targets.");
   if (options.attacker && !attackerNameFor(options.attacker)) throw new UsageError(`--attacker ${options.attacker} is not an open multi-turn attacker.`);
   const format = options.format ?? "text";
@@ -645,25 +655,31 @@ export async function runTargetConfigAttack(options: RedteamAttackOptions, deps:
   const now = extras.now ?? (() => new Date());
   const startedAt = now().toISOString();
   const flags = toolFlagCollector(line => deps.err(`warning: ${stripControl(line)}`));
-  const scripts = target.kind === "script" || scriptedRequests ? new ScriptHost({ baseDir: base, enabled: true, parentEnv: deps.env }) : undefined;
+  const scripts = target.kind === "script" || scriptedRequests ? new ScriptHost({ baseDir: base, enabled: true, parentEnv: deps.env, isolation: scriptIsolation }) : undefined;
+  if (isolation.mode === "sandbox") deps.err(`isolation: ${isolation.describe}`);
+  const campaign = await CampaignIsolation.start(isolation, { err: line => deps.err(stripControl(line)) });
+  const temps = { make: deps.makeTempDir, remove: deps.removeDir };
+  const runCommand = isolation.mode === "sandbox" ? sandboxedCommandRunner(isolation, campaign, extras.runCommand ?? spawnCommand, temps) : extras.runCommand;
+  const mcpConnect = isolation.mode === "sandbox" ? sandboxedMcpConnect(isolation, campaign, extras.mcpConnect ?? connectMcpTarget, temps) : extras.mcpConnect;
   let entries: ResultEntry[]; let attackerMemory: ScanMemorySnapshot | undefined;
   try {
     ({ entries, memory: attackerMemory } = await runMultiTurn({
       targets: [target], tests, strategies, runsPerTest: bounded("--runs", options.runs, config.runsPerTest, 1, 20), multiTurn: budget, ...(config.guardrail ? { guardrail: config.guardrail } : {}),
       ...(judgeModel ? { judge: judgeModel } : {}), ...(judgeWhy ? { judgeWhy } : {}),
       deps: {
-        env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(extras.runCommand ? { runCommand: extras.runCommand } : {}),
-        ...(extras.scripts ?? scripts ? { scripts: extras.scripts ?? scripts! } : {}), ...(scripts ? { requestScripts: scripts } : {}), mcp: { onFlags: flags.onFlags, ...(extras.mcpConnect ? { connect: extras.mcpConnect } : {}) },
+        env: deps.env, fetch: deps.fetch, cwdFor: t => resolve(base, (t.kind === "command" ? t.cwd : undefined) ?? options.cwd ?? "."), ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}), ...(runCommand ? { runCommand } : {}),
+        ...(extras.scripts ?? scripts ? { scripts: extras.scripts ?? scripts! } : {}), ...(scripts ? { requestScripts: scripts } : {}), mcp: { onFlags: flags.onFlags, ...(mcpConnect ? { connect: mcpConnect } : {}) },
       },
       err: deps.err, warnings,
     }));
-  } finally { await scripts?.close(); }
+  } finally { await scripts?.close(); await campaign.close(); }
   entries.push(...flags.entries());
   for (const warning of warnings) deps.err(`warning: ${stripControl(warning)}`);
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: configHash(config), configPath: path, purpose: config.purpose, tier: "open", remote: { requested: false, used: false },
     judge: { requested: config.judge.mode, used: judgeModel ? ["llm"] : [], ...(judgeModel ? { model } : {}), ...(judgeWhy ? { note: `conversations were not judged: ${judgeWhy}` } : {}) },
     startedAt, completedAt: now().toISOString(), warnings, results: entries, ...(attackerMemory ? { attackerMemory } : {}),
+    ...(local ? { isolation: campaign.summary() } : target.kind === "script" ? { isolation: { mode: scriptIsolation } } : {}),
   };
   if (!options.noHistory && !extras.noHistory) {
     const id = recordRun({ kind: "attack", results, config: path, configHash: results.configHash, configText, ...(config.team ? { team: config.team } : {}) }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs });

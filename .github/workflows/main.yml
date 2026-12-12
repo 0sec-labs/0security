@@ -66,6 +66,7 @@ jobs:
       installer: ${{ steps.diff.outputs.installer }}
       netns: ${{ steps.diff.outputs.netns }}
       windows: ${{ steps.diff.outputs.windows }}
+      redsandbox: ${{ steps.diff.outputs.redsandbox }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -711,6 +712,51 @@ jobs:
           ZERO_NETNS_LIVE_DISPOSABLE: "1"
         run: bash scripts/ci-netns-live.sh
 
+  redteam-sandbox-live:
+    name: red-team sandbox (hostile agent)
+    # A hostile agent under `redteam run` in real bubblewrap (#1316): it must fail to read the home folder and the
+    # project's .env, to forge the trace and to reach an undeclared host, and the run must record the blocked egress
+    # and the decoy credential it read. Rootless (the egress shim), so no namespace or iptables changes; sudo is only
+    # for installing bubblewrap and relaxing the AppArmor userns limit on this disposable runner. Gating (part of verify).
+    # Path-gated by scripts/ci-changed.sh `redsandbox`, and always on tags.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.redsandbox == 'true')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Bootstrap pnpm
+        env:
+          ZERO_CI_CACHE_MAINTENANCE: "0"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-runner-bootstrap.sh"
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: Allow bubblewrap user namespaces on this disposable runner
+        # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor, which makes bwrap unusable.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the engine for the CLI test
+        run: pnpm --filter @0/engine build
+      - name: Agent sandbox, trace seal and the hostile-agent run
+        # ZERO_REQUIRE_REDTEAM_SANDBOX makes a runner without a working bwrap fail instead of skipping.
+        env:
+          ZERO_REQUIRE_REDTEAM_SANDBOX: "1"
+          DO_NOT_TRACK: "1"
+        run: |
+          pnpm --filter @0/engine exec vitest run src/sandbox/agent-bwrap.live.test.ts src/sandbox/agent-guards.test.ts src/redteam/honeypot-broker.test.ts
+          pnpm --filter @0/cli exec vitest run src/commands/__tests__/redteam-hostile.live.test.ts
+
   windows-sandbox-live:
     name: live windows sandbox
     # Runs the real Windows sandbox script (powershell.exe + Win32 Job Object) on a
@@ -790,7 +836,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, agent-examples, unit, docker-server, docs, rust, glibc, installer, netns-live, windows-sandbox-live]
+    needs: [changes, foxguard, build, static, engine, browser, smoke, agent-examples, unit, docker-server, docs, rust, glibc, installer, netns-live, redteam-sandbox-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -799,7 +845,7 @@ jobs:
         env:
           # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
           # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs['agent-examples'].result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }} ${{ needs['redteam-sandbox-live'].result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do

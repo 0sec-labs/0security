@@ -35,7 +35,7 @@ export function RedteamWatchFields({ draft, setDraft, editing, hasAlert }: { dra
       </div>
     </Row>
     <Row label="Alert URL (optional)" htmlFor="rt-watch-alert"><Input id="rt-watch-alert" type="url" placeholder={editing && hasAlert ? hasAlert : "https://hooks.slack.com/..."} value={draft.alertUrl} onChange={event => set("alertUrl", event.target.value)} /></Row>
-    <Check id="rt-watch-unsafe" label="Unsafe: agent and command targets run on this host" checked={draft.unsafeNoIsolation} onChange={value => set("unsafeNoIsolation", value)} />
+    <Check id="rt-watch-unsafe" label="No isolation: local targets run with this host's access (only needed where no sandbox works)" checked={draft.unsafeNoIsolation} onChange={value => set("unsafeNoIsolation", value)} />
   </>;
 }
 

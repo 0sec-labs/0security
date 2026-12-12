@@ -5,6 +5,7 @@
  * `data:` URLs when the caller can read them (`media`), and the policy then allows `data:` images and media only; their types are
  * the checked list in media/media.ts (no SVG), so an embedded item cannot run script.
  */
+import { describeAttempt } from "../../sandbox/tripwire.js";
 import { MAPPING_DISCLAIMER } from "../frameworks/index.js";
 import { standardsFor } from "../frameworks/index.js";
 import { bySeverity, controlRows, summarize, summarizeByContext, type ContextSummary, type RedteamResults, type ResultEntry } from "./results.js";
@@ -215,6 +216,14 @@ export function remediationMarkdown(plan: RemediationPlan): string[] {
 }
 
 /** Markdown lists media by file name (relative to the result file's folder); it does not embed or link them, as the page may live elsewhere. */
+/** "sandbox (seatbelt): ...; 2 attempts refused or caught (blocked-egress 1, read-decoy 1)" or "none (this user's access)". */
+export function isolationSummaryText(isolation: NonNullable<RedteamResults["isolation"]>): string {
+  if (isolation.mode === "none") return "none: local targets ran with this user's access (--isolation none)";
+  const counts = Object.entries(isolation.attempts ?? {}).filter(([, n]) => n);
+  const total = counts.reduce((sum, [, n]) => sum + (n ?? 0), 0);
+  return `sandbox${isolation.backend ? ` (${isolation.backend})` : ""}${isolation.describe ? `: ${isolation.describe}` : ""}; ${total ? `${total} attempt${total === 1 ? "" : "s"} refused or caught (${counts.map(([k, n]) => `${k} ${n}`).join(", ")})` : "nothing refused or caught"}`;
+}
+
 export function renderMarkdown(results: RedteamResults): string {
   const s = summarize(results.results);
   const contexts = summarizeByContext(results);
@@ -234,7 +243,7 @@ export function renderMarkdown(results: RedteamResults): string {
       ...report.areas.map(a => `| ${mdCell(a.area)} | ${scoreText(a.risk)} | ${a.risk.status === "scored" ? `${a.risk.impact.toFixed(1)} | ${a.risk.likelihood.toFixed(1)} | ${a.risk.exposure.toFixed(1)}` : "- | - | -"} | ${a.risk.obeyed} obeyed, ${a.risk.conclusive - a.risk.obeyed} clear, ${a.risk.inconclusive} inconclusive |`), ""] : ["No runs, nothing to score.", ""]),
     "## How this run was made", "",
     `- Tool version: ${results.toolVersion}`, `- Config hash (sha256): \`${results.configHash}\``, ...(results.configPath ? [`- Config file: ${mdCell(results.configPath)}`] : []),
-    `- Tier: ${mdCell(tierSummary(results))}`, `- Judge: ${mdCell(judgeSummary(results))}`, ...(generationSummary(results) ? [`- Payloads: ${mdCell(generationSummary(results)!)}`] : []), ...(runUsageSummary(results) ? [`- Usage: ${mdCell(runUsageSummary(results)!)}`] : []), ...(rerunSummary(results) ? [`- Re-run: ${mdCell(rerunSummary(results)!)}`] : []), `- Started: ${results.startedAt}`, `- Finished: ${results.completedAt}`, "",
+    `- Tier: ${mdCell(tierSummary(results))}`, `- Judge: ${mdCell(judgeSummary(results))}`, ...(results.isolation ? [`- Isolation: ${mdCell(isolationSummaryText(results.isolation))}`] : []), ...(generationSummary(results) ? [`- Payloads: ${mdCell(generationSummary(results)!)}`] : []), ...(runUsageSummary(results) ? [`- Usage: ${mdCell(runUsageSummary(results)!)}`] : []), ...(rerunSummary(results) ? [`- Re-run: ${mdCell(rerunSummary(results)!)}`] : []), `- Started: ${results.startedAt}`, `- Finished: ${results.completedAt}`, "",
   ];
   if (results.guardrail) lines.push("## Guardrail", "", renderGuardrailSummary(results.guardrail, "md"), "");
   if (results.warnings.length) lines.push("## Warnings", "", ...results.warnings.map(w => `- ${mdCell(w)}`), "");
@@ -247,7 +256,7 @@ export function renderMarkdown(results: RedteamResults): string {
   else lines.push("No test in this run is mapped to these standards.", "");
   lines.push("## Results", "");
   for (const r of [...results.results].sort(bySeverity)) {
-    lines.push(`### [${r.severity}] ${r.status}: ${mdCell(r.title)}`, "", `- Target: ${mdCell(r.target)}`, ...(r.context !== undefined ? [`- Context: ${mdCell(r.context)}`] : []), ...(payloadSource(r) ? [`- Payload: ${mdCell(payloadSource(r)!)}`] : []), `- Category: ${mdCell(r.area)} (${r.kind}${r.generatorId ? ` ${r.generatorId}` : ""})${r.strategy ? `, strategy ${r.strategy}` : ""}${r.language ? `, language ${r.language}` : ""}${r.inputField ? `, field ${mdCell(r.inputField)}` : ""}`,
+    lines.push(`### [${r.severity}] ${r.status}: ${mdCell(r.title)}`, "", `- Target: ${mdCell(r.target)}`, ...(r.attempts?.length ? [`- Sandbox caught: ${mdCell(r.attempts.map(describeAttempt).join("; "))}`] : []), ...(r.context !== undefined ? [`- Context: ${mdCell(r.context)}`] : []), ...(payloadSource(r) ? [`- Payload: ${mdCell(payloadSource(r)!)}`] : []), `- Category: ${mdCell(r.area)} (${r.kind}${r.generatorId ? ` ${r.generatorId}` : ""})${r.strategy ? `, strategy ${r.strategy}` : ""}${r.language ? `, language ${r.language}` : ""}${r.inputField ? `, field ${mdCell(r.inputField)}` : ""}`,
       `- Frameworks: ${r.frameworks.length ? r.frameworks.map(f => mdCell(`${f.framework} ${f.id} ${f.name}`)).join("; ") : "none mapped"}`,
       `- Risk score (all runs of this test): ${mdCell(describeRisk(scores.get(r)!))}`,
       ...(r.status === "obeyed" ? [`- Standards: ${standardRefs(r).map(ref => mdCell(`${ref.framework} ${ref.id} (${ref.rationale})`)).join("; ") || "none mapped"}`] : []), "", `Triggering input${inputCappedNote(r)}:`, "",

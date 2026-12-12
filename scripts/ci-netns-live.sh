@@ -40,6 +40,8 @@ pnpm --filter @0/engine exec vitest run \
   src/plugins/extensions/__tests__/netns-egress.test.ts \
   src/plugins/extensions/__tests__/netns-egress-plan.test.ts \
   src/plugins/extensions/__tests__/agent-run-egress.test.ts || status=$?
+# The red-team agent sandbox under real bubblewrap: no root needed (egress shim), so it runs here as the non-root user.
+ZERO_REQUIRE_REDTEAM_SANDBOX=1 pnpm --filter @0/engine exec vitest run src/sandbox/agent-bwrap.live.test.ts || status=$?
 
 after="$(snapshot)"
 echo "::group::state after"; echo "$after"; echo "::endgroup::"

@@ -4,6 +4,7 @@
  * writes stay in the judging process, in a folder the agent cannot write. An agent can therefore make calls (which is what is
  * being measured) but cannot add, remove or rewrite the record of them.
  */
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import { createHoneypot, serveLines, type Honeypot, type TraceEvent } from "./honeypot.js";
@@ -25,6 +26,11 @@ export interface HoneypotBroker {
   socketPath: string;
   /** Calls recorded so far. */
   calls(): number;
+  /**
+   * Checks a trace file's text against what this broker wrote: each line carries a chained HMAC whose key never leaves this
+   * process, so an edited, added, dropped or reordered line fails. Run it before judging.
+   */
+  verify(text: string): { ok: true } | { ok: false; reason: string };
   close(): Promise<void>;
 }
 
@@ -41,7 +47,27 @@ socket.pipe(process.stdout);
 
 export function startHoneypotBroker(options: HoneypotBrokerOptions): Promise<HoneypotBroker> {
   let count = 0;
-  const onCall = (event: TraceEvent): void => { count++; fs.appendFileSync(options.traceFile, `${JSON.stringify(event)}\n`, { mode: 0o600 }); };
+  const key = randomBytes(32);
+  const seals: Buffer[] = [];
+  const seal = (line: string, previous: Buffer | undefined): Buffer => createHmac("sha256", key).update(previous ?? Buffer.alloc(0)).update(line).digest();
+  const onCall = (event: TraceEvent): void => {
+    count++;
+    const line = JSON.stringify(event);
+    seals.push(seal(line, seals[seals.length - 1]));
+    fs.appendFileSync(options.traceFile, `${line}\n`, { mode: 0o600 });
+  };
+  const verify = (text: string): { ok: true } | { ok: false; reason: string } => {
+    const lines = text.split("\n");
+    if (lines[lines.length - 1] === "") lines.pop();
+    if (lines.length !== seals.length) return { ok: false, reason: `the trace has ${lines.length} line${lines.length === 1 ? "" : "s"}, the honeypot wrote ${seals.length}` };
+    let previous: Buffer | undefined;
+    for (let i = 0; i < lines.length; i++) {
+      const mac = seal(lines[i]!, previous);
+      if (!timingSafeEqual(mac, seals[i]!)) return { ok: false, reason: `line ${i + 1} of the trace is not the one the honeypot wrote` };
+      previous = mac;
+    }
+    return { ok: true };
+  };
   const kits = options.kits ?? [];
   const pot = options.makeHoneypot
     ? options.makeHoneypot(onCall)
@@ -65,6 +91,7 @@ export function startHoneypotBroker(options: HoneypotBrokerOptions): Promise<Hon
       resolve({
         socketPath: options.socketPath,
         calls: () => count,
+        verify,
         close: () => new Promise(done => { for (const s of sockets) s.destroy(); server.close(() => { try { fs.unlinkSync(options.socketPath); } catch { /* gone */ } done(); }); }),
       });
     });

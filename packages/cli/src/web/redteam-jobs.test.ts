@@ -125,6 +125,19 @@ describe("job table", () => {
     expect(jobs.get(job.id)!.log).toContain("Isolation is not built yet");
   });
 
+  it("asks only when the refusal is for want of a sandbox, not when a line merely mentions the flag", async () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn });
+    const sandboxed = start(jobs);
+    fake.started[0]!.process.stderr.write("isolation: sandbox (no network; ...). Use --isolation none (same as --unsafe-no-isolation) only in a throwaway VM.\n");
+    await fake.started[0]!.process.close(0);
+    expect(jobs.get(sandboxed.id)!.needsUnsafe).toBeUndefined();
+    const refused = start(jobs);
+    fake.started[1]!.process.stderr.write("error: No agent sandbox on this machine: sandbox-exec is missing. Run the agent in a throwaway VM or container you control and pass --isolation none (same as --unsafe-no-isolation).\n");
+    await fake.started[1]!.process.close(2);
+    expect(jobs.get(refused.id)).toMatchObject({ needsUnsafe: true });
+  });
+
   it("keeps a bounded tail of the output", async () => {
     const fake = fakeSpawner();
     const jobs = new RedteamJobs({ spawn: fake.spawn });
