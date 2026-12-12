@@ -495,5 +495,24 @@ The server accepts SARIF 2.1.0, `scan --format json` output or a `findings rollu
 
 A write key only sends; a read key only reads. After license grace, new uploads stop; stored findings stay readable.
 
+Before anything is stored, the server runs the engine's secret redactor over each finding's title, description, location and evidence. Known key and token shapes, credential assignments, passwords in connection strings, auth headers and secret-looking URL parameters are replaced, so a key that a scanner quoted is not kept.
+
+Findings are kept until you delete them. To remove findings that no upload has reported for a while, set a retention period in days in the server's environment (1 to 3650). This is not a console setting:
+
+```bash
+ZERO_FINDINGS_RETENTION_DAYS=180 0security --host 0.0.0.0 --server-mode
+```
+
+The server checks at startup and then every hour. A finding that a later upload reports again counts as seen then. The server also removes upload records that no remaining finding refers to.
+
+The workspace owner (the `settings.write` permission) can delete findings. Deleting still works after the license expires:
+
+```bash
+curl -X DELETE https://findings.example.com/api/findings/<finding id>      # one finding
+curl -X DELETE "https://findings.example.com/api/findings?repo=acme/api"   # everything from one repository
+```
+
+These are browser-session routes, so call them from a signed-in session. API keys cannot delete. Each delete and each retention run that removes something writes an audit log entry. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
+
 Limits: one server, one SQLite database. Every signed-in user sees every repository. A finding missing from a later upload is not marked fixed. Results from several computers are not merged.
 

@@ -64,3 +64,51 @@ describe("finding_history", () => {
     expect(() => sqlite.prepare("DELETE FROM finding_history").run()).toThrow(/append-only/);
   });
 });
+
+describe("delete and retention", () => {
+  const sqlite = () => (db as unknown as { sqlite: { prepare(s: string): { run(...a: unknown[]): unknown; get(...a: unknown[]): unknown } } }).sqlite;
+  const day = 86_400_000;
+  const old = (n: number, ageDays: number): Finding => ({ ...finding(n), timestamp: Date.now() - ageDays * day } as Finding);
+
+  it("deletes one ingested finding family and keeps the rest and the history", () => {
+    upload("fx-1", "acme/api", [finding(1), finding(2)]);
+    const target = db.listOrgFindings().find(row => row.fingerprint === "fx:1")!;
+    expect(db.deleteIngestedFinding(target.id)).toMatchObject({ fingerprint: "fx:1", repo: "acme/api", findings: 1, families: 1 });
+    expect(db.listOrgFindings().map(row => row.fingerprint)).toEqual(["fx:2"]);
+    expect(db.ingestedFinding(target.id)).toBeNull();
+    expect(db.deleteIngestedFinding(target.id)).toBeNull();
+    expect(db.listFindingHistory("fx:1")).toHaveLength(1);
+  });
+
+  it("does not delete a finding that a local scan saved", () => {
+    const scan = db.createScan({ target: "https://t.example", depth: "quick", format: "json" } as never);
+    db.saveFinding(scan, finding(9, "local-9"));
+    expect(db.deleteIngestedFinding("up-local-9")).toBeNull();
+    expect(db.getFinding("up-local-9")).toBeTruthy();
+  });
+
+  it("deletes every finding and upload of one repository only", () => {
+    upload("fx-1", "acme/api", [finding(1), finding(2)]);
+    upload("fx-2", "acme/web", [{ ...finding(3), id: "up-web-3" } as Finding]);
+    expect(db.deleteIngestedRepo("acme/api")).toEqual({ findings: 2, families: 2, uploads: 1 });
+    expect(db.listOrgFindings().map(row => row.repo)).toEqual(["acme/web"]);
+    expect(db.listRecentFindingsUploads().map(row => row.repo)).toEqual(["acme/web"]);
+    expect(db.deleteIngestedRepo("acme/api")).toEqual({ findings: 0, families: 0, uploads: 0 });
+  });
+
+  it("prunes families last seen before the cutoff and the uploads nothing refers to", () => {
+    upload("fx-1", "acme/api", [old(1, 40), old(2, 40)]);
+    upload("fx-2", "acme/api", [old(3, 1)]);
+    sqlite().prepare("UPDATE scans SET completedAt = ? WHERE id = 'fx-1'").run(new Date(Date.now() - 40 * day).toISOString());
+    expect(db.pruneIngestedFindings(Date.now() - 30 * day)).toEqual({ findings: 2, families: 2, uploads: 1 });
+    expect(db.listOrgFindings().map(row => row.fingerprint)).toEqual(["fx:3"]);
+    expect(db.listRecentFindingsUploads().map(row => row.id)).toEqual(["fx-2"]);
+  });
+
+  it("keeps a family that a newer upload still reports", () => {
+    upload("fx-1", "acme/api", [old(1, 40)]);
+    upload("fx-2", "acme/api", [{ ...finding(1), id: "up-fx:1-again" } as Finding]);
+    expect(db.pruneIngestedFindings(Date.now() - 30 * day)).toMatchObject({ findings: 0, families: 0 });
+    expect(db.listOrgFindings()).toHaveLength(1);
+  });
+});

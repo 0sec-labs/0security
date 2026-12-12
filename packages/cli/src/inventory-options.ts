@@ -7,20 +7,51 @@ import { readFileSync } from "node:fs";
 import { loadMatcherFile, loadRepoMatchers, type InventoryOptions } from "@0/engine";
 import { UsageError } from "./commands/output.js";
 
-export interface MatcherFlags { matchers?: string | undefined; repoMatchers?: boolean | undefined }
+export interface MatcherFlags {
+  matchers?: string | undefined; repoMatchers?: boolean | undefined;
+  /** Files per "other files" group (`--other-group-size`); unset keeps the default of 25. */
+  otherGroupSize?: number | undefined;
+}
 
-/** Only the matcher flags of a scan's options. */
-export const matcherFlags = (options: MatcherFlags): MatcherFlags => ({
-  ...(options.matchers !== undefined ? { matchers: options.matchers } : {}),
-  ...(options.repoMatchers ? { repoMatchers: true } : {}),
-});
+/** Files in one group of source files that hold no entry point, unless `--other-group-size` says otherwise. */
+export const DEFAULT_OTHER_GROUP_SIZE = 25;
+export const MIN_OTHER_GROUP_SIZE = 5;
+/** A batch prompt names at most 40 files of one unit (MAX_BATCH_FILES_LISTED in the engine), so a group never holds more. */
+export const MAX_OTHER_GROUP_SIZE = 40;
 
-/** The inventory options for a scan: the files in scope and the matcher flags. */
+/** The `--other-group-size` value as a number, or undefined when the flag is absent. Throws UsageError outside 5 to 40. */
+export function parseOtherGroupSize(value: string | number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const size = typeof value === "number" ? value : /^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN;
+  if (!Number.isInteger(size) || size < MIN_OTHER_GROUP_SIZE || size > MAX_OTHER_GROUP_SIZE) {
+    throw new UsageError(`--other-group-size must be a whole number from ${MIN_OTHER_GROUP_SIZE} to ${MAX_OTHER_GROUP_SIZE}.`);
+  }
+  return size;
+}
+
+/** Check `--other-group-size` before any work starts. A resume continues the units the scan saved, so a new size is refused there. */
+export function checkOtherGroupSize(value: string | undefined, resuming: boolean): void {
+  parseOtherGroupSize(value);
+  if (value !== undefined && resuming) throw new UsageError("--other-group-size applies to a new scan; --resume continues the groups the scan was planned with. Drop one of them.");
+}
+
+/** Only the inventory flags of a scan's options: the matcher flags and the other-files group size. */
+export const matcherFlags = (options: Omit<MatcherFlags, "otherGroupSize"> & { otherGroupSize?: string | number | undefined }): MatcherFlags => {
+  const otherGroupSize = parseOtherGroupSize(options.otherGroupSize);
+  return {
+    ...(options.matchers !== undefined ? { matchers: options.matchers } : {}),
+    ...(options.repoMatchers ? { repoMatchers: true } : {}),
+    ...(otherGroupSize !== undefined ? { otherGroupSize } : {}),
+  };
+};
+
+/** The inventory options for a scan: the files in scope, the matcher flags and the other-files group size. */
 export function inventoryOptions(scope: readonly string[] | undefined, flags: MatcherFlags = {}): InventoryOptions {
   return {
     ...(scope ? { only: new Set(scope) } : {}),
     ...(flags.matchers !== undefined ? { matchersFile: flags.matchers } : {}),
     ...(flags.repoMatchers ? { includeRepoMatchers: true } : {}),
+    ...(flags.otherGroupSize !== undefined ? { otherChunk: flags.otherGroupSize } : {}),
   };
 }
 
@@ -28,7 +59,7 @@ export function inventoryOptions(scope: readonly string[] | undefined, flags: Ma
  * Before any work starts, load the matcher files the flags name so a bad file is a usage error, not a failure halfway through.
  * `--repo-matchers` prints a warning: whoever can change the folder can change which code the scan looks at.
  */
-export function checkMatchers(folder: string, flags: MatcherFlags, err: (text: string) => void): void {
+export function checkMatchers(folder: string, flags: Pick<MatcherFlags, "matchers" | "repoMatchers">, err: (text: string) => void): void {
   if (flags.matchers !== undefined) {
     try { loadMatcherFile(flags.matchers); } catch (error) { throw new UsageError(`matchers file ${flags.matchers}: ${error instanceof Error ? error.message : String(error)}`); }
   }

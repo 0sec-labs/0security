@@ -44,6 +44,8 @@ export const ROUTE_RULES: readonly Rule[] = [
 
   // Findings.
   rule("read", /^\/api\/(?:dashboard|scans|findings|finding-family|findings-server|events)(?:\/|$)/, "findings.read"),
+  // Deleting findings from the findings server (one finding, or a repository with ?repo=) is the owner's, like its API keys.
+  rule("write", /^\/api\/findings(?:\/(?!export$)[^/]+)?$/, "settings.write"),
   rule("write", /^\/api\/(?:findings|finding-family)(?:\/|$)/, "findings.triage"),
 
   // Settings that belong to the owner, before the general work rules below.

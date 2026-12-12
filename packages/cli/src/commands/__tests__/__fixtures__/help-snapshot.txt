@@ -4149,6 +4149,9 @@ Options:
                                unowned code
   --batch-size <n>             Entry points one batch reviews (1 to 50); a folder with more than
                                this many is split under --batches auto (default: "8")
+  --other-group-size <n>       Source files with no entry point are reviewed in groups of this many
+                               per folder (5 to 40, default 25); larger groups mean fewer units.
+                               Applies to a new scan, not --resume
   --retries <n>                Run a batch again when it fails for a reason that may pass: a dropped
                                connection, a provider timeout, rate limit or server error (0 to 5; 0
                                turns it off). A thread that is not a batch is asked once to

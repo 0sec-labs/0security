@@ -76,7 +76,106 @@ export interface OrgFindingRow {
   lastSeen: number;
 }
 
+/** What a delete or a retention prune removed from the shared findings server. */
+export interface FindingsRemovalResult {
+  /** Finding rows removed. */
+  findings: number;
+  /** Finding families (fingerprint and repository) removed. */
+  families: number;
+  /** Upload records (`findings-server` scans) removed because nothing referred to them any more. */
+  uploads: number;
+}
+
+/** One ingested finding: the row and the family it belongs to. */
+export interface IngestedFindingRef { id: string; fingerprint: string; repo: string }
+
 export class FindingsServerRepository extends Repository {
+  /** The ingested finding with this row id, or null when there is none (a local scan finding is not one). */
+  ingestedFinding(id: string): IngestedFindingRef | null {
+    const row = this.sqlite.prepare("SELECT id, fingerprint, repo FROM findings WHERE id = ? AND repo IS NOT NULL AND fingerprint IS NOT NULL").get(id) as IngestedFindingRef | undefined;
+    return row ?? null;
+  }
+
+  /**
+   * Remove one ingested finding family: every row with the finding's fingerprint in its repository, with their verdicts,
+   * events and the work items and artifacts kept for that fingerprint. The append-only triage history stays (it holds
+   * actors, states and suppression reasons, not finding text). Null when the id is not an ingested finding.
+   */
+  deleteIngestedFinding(id: string): (FindingsRemovalResult & IngestedFindingRef) | null {
+    return this.transaction(() => {
+      const ref = this.ingestedFinding(id);
+      if (!ref) return null;
+      const ids = (this.sqlite.prepare("SELECT id FROM findings WHERE fingerprint = ? AND repo = ?").all(ref.fingerprint, ref.repo) as Array<{ id: string }>).map(row => row.id);
+      const findings = this.#removeFindingRows(ids, [ref.fingerprint]);
+      return { ...ref, findings, families: 1, uploads: 0 };
+    });
+  }
+
+  /** Remove everything the findings server holds for one repository: its findings and its upload records. */
+  deleteIngestedRepo(repo: string): FindingsRemovalResult {
+    return this.transaction(() => {
+      const rows = this.sqlite.prepare("SELECT id, fingerprint FROM findings WHERE repo = ?").all(repo) as Array<{ id: string; fingerprint: string | null }>;
+      const fingerprints = [...new Set(rows.flatMap(row => row.fingerprint ? [row.fingerprint] : []))];
+      const findings = this.#removeFindingRows(rows.map(row => row.id), fingerprints);
+      const uploads = this.#removeUnreferencedUploads("target = ?", [repo]);
+      return { findings, families: fingerprints.length, uploads };
+    });
+  }
+
+  /**
+   * Retention: remove ingested finding families last seen before `cutoffMs` (an upload that still reports a finding
+   * refreshes its last-seen time), then upload records older than the cutoff that no finding refers to any more.
+   */
+  pruneIngestedFindings(cutoffMs: number): FindingsRemovalResult {
+    return this.transaction(() => {
+      // A family goes as a whole, only when its newest row is older than the cutoff.
+      const stale = this.sqlite.prepare(
+        `SELECT fingerprint, repo FROM findings WHERE repo IS NOT NULL AND fingerprint IS NOT NULL
+          GROUP BY fingerprint, repo HAVING MAX(timestamp) < ?`,
+      ).all(cutoffMs) as Array<{ fingerprint: string; repo: string }>;
+      const select = this.sqlite.prepare("SELECT id FROM findings WHERE fingerprint = ? AND repo = ?");
+      const ids = stale.flatMap(family => (select.all(family.fingerprint, family.repo) as Array<{ id: string }>).map(row => row.id));
+      const findings = this.#removeFindingRows(ids, [...new Set(stale.map(family => family.fingerprint))]);
+      const uploads = this.#removeUnreferencedUploads("completedAt < ?", [new Date(cutoffMs).toISOString()]);
+      return { findings, families: stale.length, uploads };
+    });
+  }
+
+  #removeFindingRows(ids: readonly string[], fingerprints: readonly string[]): number {
+    const verdicts = this.sqlite.prepare("DELETE FROM verdicts WHERE findingId = ?");
+    const events = this.sqlite.prepare("DELETE FROM pipeline_events WHERE findingId = ?");
+    const edges = this.sqlite.prepare("DELETE FROM trust_graph_edges WHERE findingId = ?");
+    const finding = this.sqlite.prepare("DELETE FROM findings WHERE id = ?");
+    let removed = 0;
+    for (const id of ids) {
+      verdicts.run(id); events.run(id); edges.run(id);
+      removed += Number(finding.run(id).changes);
+    }
+    // Work items and artifacts are keyed by fingerprint. Keep them while another row (another repository) still has it.
+    const stillUsed = this.sqlite.prepare("SELECT 1 FROM findings WHERE fingerprint = ? LIMIT 1");
+    const artifacts = this.sqlite.prepare("DELETE FROM artifacts WHERE findingFingerprint = ?");
+    const workItems = this.sqlite.prepare("DELETE FROM work_items WHERE findingFingerprint = ?");
+    for (const fingerprint of fingerprints) {
+      if (stillUsed.get(fingerprint)) continue;
+      artifacts.run(fingerprint); workItems.run(fingerprint);
+    }
+    return removed;
+  }
+
+  /** Upload records (findings-server scans) matching `where` that no finding row refers to. */
+  #removeUnreferencedUploads(where: string, params: readonly unknown[]): number {
+    const ids = (this.sqlite.prepare(
+      `SELECT id FROM scans WHERE mode = 'findings-server' AND ${where} AND NOT EXISTS (SELECT 1 FROM findings WHERE findings.scanId = scans.id)`,
+    ).all(...params) as Array<{ id: string }>).map(row => row.id);
+    const sessions = this.sqlite.prepare("DELETE FROM agent_sessions WHERE scanId = ?");
+    const events = this.sqlite.prepare("DELETE FROM pipeline_events WHERE scanId = ?");
+    const attacks = this.sqlite.prepare("DELETE FROM attack_results WHERE scanId = ?");
+    const scan = this.sqlite.prepare("DELETE FROM scans WHERE id = ?");
+    let removed = 0;
+    for (const id of ids) { sessions.run(id); events.run(id); attacks.run(id); removed += Number(scan.run(id).changes); }
+    return removed;
+  }
+
   appendFindingHistory(input: FindingHistoryInput): string {
     const id = randomUUID();
     this.sqlite.prepare(

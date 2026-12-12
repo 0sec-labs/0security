@@ -158,3 +158,37 @@ export function summarizeOrg(rows: readonly OrgRow[]): OrgSummary {
     suppressions,
   };
 }
+
+/**
+ * Retention of the findings server, set only by this environment variable (whole days, 1 to 3650). Unset keeps findings until
+ * they are deleted. It is not a setting the console can change, so whoever runs the server decides it.
+ */
+export const FINDINGS_RETENTION_ENV = "ZERO_FINDINGS_RETENTION_DAYS";
+export const MAX_FINDINGS_RETENTION_DAYS = 3650;
+
+/** `findingsRetentionDays` from the environment: a number of days, or undefined to keep everything. Throws on a bad value. */
+export function findingsRetentionDays(env: Readonly<Record<string, string | undefined>> = process.env): number | undefined {
+  const raw = env[FINDINGS_RETENTION_ENV]?.trim();
+  if (!raw) return undefined;
+  const days = /^\d{1,4}$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isInteger(days) || days < 1 || days > MAX_FINDINGS_RETENTION_DAYS) {
+    throw new Error(`${FINDINGS_RETENTION_ENV} must be a whole number of days from 1 to ${MAX_FINDINGS_RETENTION_DAYS}, or unset to keep findings.`);
+  }
+  return days;
+}
+
+/** Findings last seen before this time (ms) are removed by the retention job. */
+export function retentionCutoff(days: number, now = Date.now()): number {
+  return now - days * 86_400_000;
+}
+
+/** How often the server runs the retention job. */
+export const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
+
+/** The permission a team account needs to delete findings from the server: the owner's, the same as managing API keys. */
+export const DELETE_FINDINGS_PERMISSION = "settings.write";
+
+/** Whether an account may delete findings. `null` is the single-user console without team sign-in, which is its owner. */
+export function canDeleteFindings(account: { permissions: readonly string[] } | null): boolean {
+  return account === null || account.permissions.includes(DELETE_FINDINGS_PERMISSION);
+}

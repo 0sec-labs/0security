@@ -38,18 +38,17 @@ const OPTS = {
   timeoutSeconds: Number(args["timeout"] ?? 2400),
   spendCapUsd: Number(args["spend-cap"] ?? 3),
   cli: resolve(args["cli"] ?? join(REPO, "dist/0.js")),
-  cliChunk50: args["cli-other-chunk-50"] ? resolve(args["cli-other-chunk-50"]) : "",
-  arms: (args["arms"] ?? "default,batch12,batch16,other50").split(","),
+  arms: (args["arms"] ?? "default,batch12,batch16,other40").split(","),
   dryPlan: args["dry-plan"] === "true",
   seedName: args["seed"] ?? "922",
 };
 
-/** One setting: the --batch-size flag and which CLI build (the default 25-file groups, or one patched to 50). */
+/** One setting: the --batch-size and --other-group-size flags (25 is the CLI's default group size, 40 its largest). */
 const ARMS = {
   default: { batchSize: 8, otherChunk: 25 },
   batch12: { batchSize: 12, otherChunk: 25 },
   batch16: { batchSize: 16, otherChunk: 25 },
-  other50: { batchSize: 8, otherChunk: 50 },
+  other40: { batchSize: 8, otherChunk: 40 },
 };
 
 // Category family each Benchmark category must be reported as. Matching is on the finding's category and title.
@@ -149,8 +148,11 @@ function startProxy(callsFile) {
   return new Promise(ok => server.listen(0, "127.0.0.1", () => ok({ server, calls, port: server.address().port })));
 }
 
-function planOf(cliPath, corpus, matchers, batchSize) {
-  const run = spawnSync("node", [cliPath, "scan", corpus, "--plan", "--prepass", "off", "--matchers", matchers, "--batch-size", String(batchSize), "--batches", "on"], { encoding: "utf8", env: { ...process.env, HOME: join(OPTS.out, "plan-home"), DO_NOT_TRACK: "1" } });
+/** The flag for a setting's group size; none for the default, so the default arm runs the CLI exactly as shipped. */
+const groupFlag = spec => (spec.otherChunk === 25 ? [] : ["--other-group-size", String(spec.otherChunk)]);
+
+function planOf(cliPath, corpus, matchers, spec) {
+  const run = spawnSync("node", [cliPath, "scan", corpus, "--plan", "--prepass", "off", "--matchers", matchers, "--batch-size", String(spec.batchSize), ...groupFlag(spec), "--batches", "on"], { encoding: "utf8", env: { ...process.env, HOME: join(OPTS.out, "plan-home"), DO_NOT_TRACK: "1" } });
   const text = redact(run.stdout + run.stderr);
   return { entryPoints: Number(/Entry points: (\d+)/.exec(text)?.[1] ?? NaN), otherGroups: Number(/Other units: (\d+)/.exec(text)?.[1] ?? NaN), batches: Number(/Batches: (\d+)/.exec(text)?.[1] ?? NaN), text };
 }
@@ -177,7 +179,7 @@ function score(report, key) {
 
 async function runOne({ rep, arm, corpus, matchers, key }) {
   const spec = ARMS[arm];
-  const cli = spec.otherChunk === 25 ? OPTS.cli : OPTS.cliChunk50;
+  const cli = OPTS.cli;
   const tag = `${arm}-r${rep}`;
   const dir = join(OPTS.out, "runs", tag);
   rmSync(dir, { recursive: true, force: true });
@@ -188,7 +190,7 @@ async function runOne({ rep, arm, corpus, matchers, key }) {
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
   const started = Date.now();
-  const child = spawn("node", [cli, "scan", corpus, "--prepass", "off", "--matchers", matchers, "--batches", "on", "--batch-size", String(spec.batchSize), "--concurrency", String(OPTS.concurrency),
+  const child = spawn("node", [cli, "scan", corpus, "--prepass", "off", "--matchers", matchers, "--batches", "on", "--batch-size", String(spec.batchSize), ...groupFlag(spec), "--concurrency", String(OPTS.concurrency),
     "--timeout", String(OPTS.timeoutSeconds), "--format", "json", "-o", reportFile], {
     env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, "c"), XDG_DATA_HOME: join(home, "d"), XDG_STATE_HOME: join(home, "s"), DO_NOT_TRACK: "1",
       OPENAI_BASE_URL: `http://127.0.0.1:${proxy.port}/v1`, ZERO_SELECTED_PROVIDER: "openai", ZERO_MODEL: OPTS.model, OPENAI_MODEL: OPTS.model },
@@ -238,9 +240,9 @@ async function main() {
   const plans = {};
   for (const arm of OPTS.arms) {
     const spec = ARMS[arm];
-    const cli = spec.otherChunk === 25 ? OPTS.cli : OPTS.cliChunk50;
-    if (!cli || !existsSync(cli)) { console.error(`arm ${arm} needs a CLI build with other-file groups of ${spec.otherChunk} (--cli-other-chunk-50)`); process.exit(2); }
-    plans[arm] = planOf(cli, dir, matchers, spec.batchSize);
+    if (!spec) { console.error(`unknown arm ${arm} (known: ${Object.keys(ARMS).join(", ")})`); process.exit(2); }
+    if (!existsSync(OPTS.cli)) { console.error(`no CLI build at ${OPTS.cli} (--cli)`); process.exit(2); }
+    plans[arm] = planOf(OPTS.cli, dir, matchers, spec);
     console.log(`plan ${arm}: batch size ${spec.batchSize}, ${plans[arm].entryPoints} entry points, ${plans[arm].otherGroups} other groups, ${plans[arm].batches} batches`);
   }
   if (OPTS.dryPlan) return;
@@ -265,7 +267,7 @@ async function main() {
       results.push(r);
       writeFileSync(join(OPTS.out, "spend.json"), JSON.stringify({ spentUsd: spent, runs: results.length }));
       console.log(`${arm} r${rep}: ${r.status}, recall ${r.recall?.toFixed(3) ?? "n/a"}, ${r.calls} calls (${r.callsFailed} failed), ${((r.inputTokens + r.outputTokens) / 1e6).toFixed(2)}M tokens, $${r.costUsd.toFixed(3)}, ${r.seconds.toFixed(0)}s; spent so far $${spent.toFixed(3)}`);
-      writeFileSync(join(OPTS.out, "results.json"), JSON.stringify({ options: { ...OPTS, cli: undefined, cliChunk50: undefined }, plans: Object.fromEntries(Object.entries(plans).map(([k, v]) => [k, { ...v, text: undefined }])), results }, null, 1));
+      writeFileSync(join(OPTS.out, "results.json"), JSON.stringify({ options: { ...OPTS, cli: undefined }, plans: Object.fromEntries(Object.entries(plans).map(([k, v]) => [k, { ...v, text: undefined }])), results }, null, 1));
     }
   }
   const table = summarize(results, plans);

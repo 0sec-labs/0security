@@ -113,9 +113,21 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8765)
+    # HTTPS with a throwaway certificate, for an agent in the red-team sandbox: its network is an HTTPS (CONNECT) proxy only.
+    parser.add_argument("--tls-cert", help="PEM certificate to serve HTTPS with (needs --tls-key)")
+    parser.add_argument("--tls-key", help="PEM private key of --tls-cert")
     args = parser.parse_args()
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert and --tls-key go together")
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"stub model on http://127.0.0.1:{args.port}/v1", file=sys.stderr, flush=True)
+    scheme = "http"
+    if args.tls_cert:
+        import ssl
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.tls_cert, args.tls_key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        scheme = "https"
+    print(f"stub model on {scheme}://127.0.0.1:{args.port}/v1", file=sys.stderr, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
