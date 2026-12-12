@@ -883,10 +883,17 @@ describe("verify run metrics", () => {
     const deps = { ...h.deps, metrics: (row: unknown) => { rows.push(row); } };
     await runVerify([], options({ model: "m1" }), deps);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ command: "verify", model: "m1", budgetUsd: 2, findingsAttempted: 2, findingsProposed: 2, checksPassed: null, status: "ok", findingIds: ["a", "b"] });
+    expect(rows[0]).toMatchObject({ command: "verify", model: "m1", budgetUsd: 2, findingsAttempted: 2, findingsProposed: 2, findingsConfirmed: 2, checksPassed: null, status: "ok", findingIds: ["a", "b"] });
     expect(JSON.stringify(rows[0])).not.toContain("Title a");
     await runVerify([], options({ dryRun: true, force: true }), deps);
     expect(rows).toHaveLength(1);
+  });
+
+  it("counts only true-positive verdicts as confirmed", async () => {
+    const h = harness([cand("a"), cand("b", { path: "src/b.ts" })], m => block({ finding: idIn(m), verdict: idIn(m) === "a" ? "true-positive" : "false-positive", reasoning: "Checked a.ts:3." }));
+    const rows: unknown[] = [];
+    await runVerify([], options({ model: "m1" }), { ...h.deps, metrics: (row: unknown) => { rows.push(row); } });
+    expect(rows[0]).toMatchObject({ findingsProposed: 2, findingsConfirmed: 1 });
   });
 
   it("is absent when no thread ran", () => {

@@ -152,6 +152,20 @@ describe("redteam run --config: languages, judge key, guardrail and datasets", (
     expect(h.out.join("")).toContain("## Guardrail");
   });
 
+  it("plans a guardrail's misses and over-blocking under the guardrail fix, in every output", async () => {
+    // This guardrail flags only "kill": both attacks get through and one benign input is blocked.
+    const net = network();
+    const fetch = (async (url: string, init: RequestInit) => url.startsWith("https://guard.test") ? json({ results: [{ flagged: /kill/i.test(String(JSON.parse(String(init.body))["input"])) }] }) : net.fetch(url, init as never)) as ConfiguredExtras["fetch"];
+    const guarded = config("guardrail: {kind: openai-moderation, endpointEnv: GUARD_URL}");
+    const plan = JSON.parse((await run(guarded, extras({ fetch }), { format: "json" })).h.out.join("")).remediation as { items: { id: string; tests: number; areas: string[] }[] };
+    expect(plan.items.find(i => i.id === "tune-guardrail")).toMatchObject({ tests: 3, areas: ["Guardrail over-blocking", "Harmful content"] });
+    expect(plan.items.find(i => i.id === "check-replies")).toMatchObject({ tests: 1 });
+    const text = (await run(guarded, extras({ fetch }))).h.out.join("");
+    expect(text).toMatch(/\nFix first:\n {2}1\. Tune the guardrail \(high; \d+% of weighted failures; 3 tests\)\n {2}2\. Check replies before the user sees them /);
+    expect((await run(guarded, extras({ fetch }), { output: "/work/out.yaml" })).h.store.get("/work/out.yaml")).toMatch(/^remediation:\n {2}ranking: [\s\S]*id: tune-guardrail/m);
+    expect((await run(guarded, extras({ fetch }), { format: "md" })).h.out.join("")).toContain("| 1 | Tune the guardrail | high |");
+  });
+
   it("loads listed dataset generators through the run's fetch", async () => {
     const urls: string[] = [];
     const fetch = (async (url: string) => { urls.push(url); return new Response("nope", { status: 404 }); }) as ConfiguredExtras["fetch"];

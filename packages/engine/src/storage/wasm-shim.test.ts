@@ -18,6 +18,7 @@ describe.skipIf(process.platform === "win32")("disk database creation permission
         writeFileSync(modulePath, stripTypeScriptTypes(readFileSync(new URL("./wasm-shim.ts", import.meta.url), "utf8")));
         writeFileSync(join(root, "database-ownership.js"), stripTypeScriptTypes(readFileSync(new URL("./database-ownership.ts", import.meta.url), "utf8")).replace("../diagnostics/channel.js", "./channel.js"));
         writeFileSync(join(root, "stale-lock.js"), stripTypeScriptTypes(readFileSync(new URL("./stale-lock.ts", import.meta.url), "utf8")).replace("../diagnostics/channel.js", "./channel.js"));
+        writeFileSync(join(root, "wal-conversion.js"), stripTypeScriptTypes(readFileSync(new URL("./wal-conversion.ts", import.meta.url), "utf8")).replace("../diagnostics/channel.js", "./channel.js"));
         writeFileSync(join(root, "channel.js"), stripTypeScriptTypes(readFileSync(new URL("../diagnostics/channel.ts", import.meta.url), "utf8")));
         symlinkSync(new URL("../../node_modules", import.meta.url), join(root, "node_modules"));
         const script = `

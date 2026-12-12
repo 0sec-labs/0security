@@ -632,6 +632,19 @@
       "disable": "Leave ZERO_AUDIT_SINK_URL unset."
     },
     {
+      "id": "siem-push",
+      "class": "operator",
+      "destinations": [
+        "the collectors listed in the file named by ZERO_SIEM_CONFIG: Splunk HEC, Microsoft Sentinel (the Microsoft Entra sign-in at login.microsoftonline.com or the authorityHost you set, and the Logs Ingestion endpoint you set), Datadog log intake for the site you set, Elastic, generic webhooks"
+      ],
+      "files": [
+        "enterprise/src/siem/connectors.ts"
+      ],
+      "when": "Server mode, only when ZERO_SIEM_CONFIG is set in the process environment and the license includes siem-push. Off by default. Never read from a repository, a project file or the database.",
+      "sent": "Batches of audit events (action, actor, subject, outcome, whitelisted and redacted detail, chain hashes) with a chain-proof header, and the per-sink secret the operator named by environment variable or file. Plain http is refused except to this machine; redirects are not followed.",
+      "disable": "Leave ZERO_SIEM_CONFIG unset."
+    },
+    {
       "id": "audit-anchor-tsa",
       "class": "operator",
       "destinations": [
@@ -751,6 +764,19 @@
       "when": "Explicit `0 findings upload <file> --to https://...` or `0 findings push <file>` (URL from --url or ZERO_FINDINGS_URL) with ZERO_FINDINGS_API_KEY set. Nothing is sent without both. A push also re-sends batches an earlier push could not deliver, from its spool folder.",
       "sent": "The SARIF or findings JSON file you name (a push splits it into batches and adds a coverage record: repository, when scanned, tool and scanner versions, scan scope), with repository, source, commit and ref labels, and the key in the Authorization header. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. Redirects are not followed.",
       "disable": "Do not run the command, or leave ZERO_FINDINGS_API_KEY unset."
+    },
+    {
+      "id": "redteam-hub-upload",
+      "class": "operator",
+      "destinations": [
+        "the https URL of your hub (0security Cloud or your own), named with --hub-url or ZERO_HUB_URL"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-hub-upload.ts"
+      ],
+      "when": "Explicit `0security redteam run --config <file> --upload` with the hub URL (--hub-url or ZERO_HUB_URL) and ZERO_FINDINGS_API_KEY set; without --upload nothing is sent, and with --upload but no URL or key the command stops before any test runs. Once, after the results file is written.",
+      "sent": "One redteam.result.v1 event per result, in batches of at most 5000: run id, target name, generator id, strategy id, channel (target kind), test id, title, area, severity, verdict, judge kind, framework ids and names, isolation mode, a fingerprint (sha256 of target, generator and channel) and at most 500 characters of the target's reply with credential-like values, the canary and the honeypot secret masked. Never the attack input, conversation turns, tool calls or their arguments, file reads, traces, media, the purpose or the config. The key goes in the Authorization header. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. Redirects are not followed.",
+      "disable": "Do not pass --upload."
     },
     {
       "id": "bitbucket-fix-pr",

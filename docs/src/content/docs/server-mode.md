@@ -144,7 +144,53 @@ ZERO_AUDIT_SINK_TOKEN=...
 
 Failed batches are retried five times, then dropped. The sink starts after the newest event: load history with `config audit-export --since`. The log keeps the newest 50,000 events.
 
-The audit sink does not speak Splunk HEC; send the NDJSON sink to a Splunk endpoint that accepts it, or use `config audit-export` and a forwarder. Red-team findings can go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
+That single sink is best effort. For Splunk HEC, Microsoft Sentinel, Datadog, Elastic or several destinations at once, use the durable push below. Red-team findings can also go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
+
+#### Durable push to several SIEMs
+
+With `siem-push`, a server can deliver the audit log to up to 16 sinks without losing events. Name a JSON file in the server's environment (repository files and the database cannot set it):
+
+```bash
+ZERO_SIEM_CONFIG=/etc/0security/siem.json
+```
+
+```json
+{
+  "sinks": [
+    { "name": "splunk", "type": "splunk-hec", "url": "https://splunk.example.com:8088", "tokenEnv": "SPLUNK_HEC_TOKEN", "index": "security" },
+    { "name": "sentinel", "type": "sentinel", "endpoint": "https://my-dce.westeurope-1.ingest.monitor.azure.com",
+      "dcrId": "dcr-0123456789abcdef", "stream": "Custom-ZeroAudit_CL", "tenantId": "<tenant>", "clientId": "<app id>", "clientSecretEnv": "SENTINEL_SECRET" },
+    { "name": "datadog", "type": "datadog", "site": "datadoghq.eu", "apiKeyEnv": "DD_API_KEY", "tags": "env:prod" },
+    { "name": "elastic", "type": "elastic", "url": "https://es.example.com:9200", "index": "logs-0security.audit-default", "apiKeyEnv": "ES_API_KEY",
+      "tls": { "caFile": "/etc/0security/es-ca.pem", "certFile": "/etc/0security/client.pem", "keyFile": "/etc/0security/client.key" } },
+    { "name": "denials", "type": "webhook", "url": "https://hooks.example.com/0security", "format": "ndjson",
+      "hmacSecretEnv": "HOOK_SECRET", "route": { "actions": ["access", "auth"], "outcomes": ["denied"] } }
+  ]
+}
+```
+
+- Secrets are never written in the file. Name the environment variable that holds each one (`tokenEnv`, `apiKeyEnv`, `clientSecretEnv`, `hmacSecretEnv`) or a file (`tokenFile` and so on). An inline secret is refused.
+- `tls` adds a CA and a client certificate (mTLS) per sink. Plain `http://` works only for this machine.
+- `route` limits a sink to actions (exact or a dotted prefix) and outcomes. Without it a sink gets every event.
+- Splunk HEC gets one event per line at `/services/collector/event` with `Authorization: Splunk <token>`. Sentinel signs in with the app's client secret and posts to the Logs Ingestion API (columns `TimeGenerated`, `EventId`, `Seq`, `Actor`, `Action`, `Subject`, `Outcome`, `Detail`, `ChainHash`, `ChainPrevHash`, `Computer`, `Schema`). Datadog gets log items with `DD-API-KEY`. Elastic gets `_bulk` `create` requests in ECS, keyed by `eventId`, so a re-sent event is not stored twice. A webhook gets NDJSON, a JSON batch or CEF lines, with an optional bearer token and an `X-0security-Signature: sha256=<HMAC of timestamp.body>`.
+- Optional top-level settings: `batchSize` (200), `intervalMs` (2000), `maxQueued` (1,000,000), `downAfterAttempts` (5), `alertAfterSeconds` (900), `timeoutSeconds` (15), `maxRetryDelaySeconds` (300).
+
+Events are copied into a queue in the server database before they are sent, so a restart, a collector outage or the log's own rotation loses nothing. Each sink keeps its own place and moves it only after the collector accepts a batch; failed batches are retried with growing delays, for as long as needed. Delivery is at least once: a batch cut off by a crash is sent again, so deduplicate on `eventId`. Only when the queue reaches `maxQueued` are the oldest waiting events dropped, and the count is shown. A sink starts after the newest event. To send history again:
+
+```bash
+0security config siem-backfill --from 1              # every sink, everything still in the log
+0security config siem-backfill --from 4200 --sink splunk
+```
+
+Every event carries its `chainHash` and `chainPrevHash` from the audit chain, and every batch carries a header that a SIEM can check:
+
+```text
+x-0security-audit-chain: v=1; sink=splunk; first=4200; last=4399; count=200; prev=<hash>; head=<hash>; linked=true; digest=<sha256 of the eventIds>
+```
+
+A batch's `prev` equals the `head` of the batch before it when nothing in between went missing. With a `route`, `linked` is false because filtered events leave gaps; the `seq` numbers show which.
+
+Health is at `GET /api/console/siem-health` (it needs `audit.read`; 404 when the push is off) and as a card above the audit log in the console: per sink the state (`ok`, `retrying`, `down`, `paused`), events and seconds behind, the last delivered id and time, failures, drops and the last error. When a sink goes down, and when it recovers, the server prints a line to its log. Without the license, or past the 30 days of grace, the push pauses and keeps its place, and the server keeps running.
 
 ### Check the audit log for tampering
 

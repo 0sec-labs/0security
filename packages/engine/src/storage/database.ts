@@ -116,7 +116,7 @@ export class osecDB {
 
 
   private openDatabase(path: string): void {
-    assertDatabaseEngineCompatibility(path);
+    // WAL-mode files are converted (or explained) by createShimmedDatabase; see wal-conversion.ts.
     try {
       this.initializeDatabase(path);
     } catch (error) {

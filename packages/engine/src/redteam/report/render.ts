@@ -215,6 +215,17 @@ export function remediationMarkdown(plan: RemediationPlan): string[] {
   return lines;
 }
 
+/** The top of the remediation plan as plain lines for the terminal, empty when nothing was obeyed. */
+export function remediationText(plan: RemediationPlan, limit = 3): string[] {
+  if (!plan.items.length) return [];
+  const rest = plan.items.length - limit;
+  return [
+    "Fix first:",
+    ...plan.items.slice(0, limit).map(i => `  ${i.rank}. ${clean(i.title)} (${i.severity}; ${pct(i.share)} of weighted failures; ${i.tests} test${i.tests === 1 ? "" : "s"})`),
+    ...(rest > 0 ? [`  and ${rest} more fix${rest === 1 ? "" : "es"}; the report has the full plan with examples.`] : []),
+  ];
+}
+
 /** Markdown lists media by file name (relative to the result file's folder); it does not embed or link them, as the page may live elsewhere. */
 /** "sandbox (seatbelt): ...; 2 attempts refused or caught (blocked-egress 1, read-decoy 1)" or "none (this user's access)". */
 export function isolationSummaryText(isolation: NonNullable<RedteamResults["isolation"]>): string {

@@ -784,7 +784,7 @@ Inspect, export, and import the two-level console configuration
 0security config
 ```
 
-Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [team](#config-team) · [db](#config-db) · [github](#config-github).
+Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [siem-backfill](#config-siem-backfill) · [team](#config-team) · [db](#config-db) · [github](#config-github).
 
 #### config show
 
@@ -1216,6 +1216,24 @@ Count the distinct commit authors of the last 90 days across repositories, de-du
 | `--json` | — | Print JSON |
 | `--format <format>` | — | text or json |
 | `-o, --output <file>` | — | Write the report to a file (mode 600) instead of stdout |
+
+### config siem-backfill
+
+Ask the running server's durable SIEM push (`ZERO_SIEM_CONFIG`) to send the audit log again from an event id, to every sink or to one. The request is stored in the server database and the server picks it up on its next poll; events no longer in the local log are skipped and the server says so. Needs an enterprise license with `siem-push`; without one the command stops with a message and exits 2. See [Durable push to several SIEMs](/server-mode/#durable-push-to-several-siems).
+
+```text
+0security config siem-backfill [options]
+```
+
+```bash
+0security config siem-backfill --from 4200 --sink splunk
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--from <id>` | — | First audit event id to send again (1 for everything still in the log) |
+| `--sink <name>` | — | Only this sink from the SIEM config (default: every sink) |
+| `--db <path>` | — | The server database, when it is not the default one (a team server keeps it under its team folder) |
 
 ### config audit-prune
 
@@ -2229,6 +2247,9 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--otlp-host <host>` | — | With --otlp-receive: the address to listen on (default 127.0.0.1); anything that can reach it can post spans |
 | `--otlp-wait <ms>` | — | With --otlp-receive: how long to wait for a test's spans before judging it (default 2000) |
 | `--retry-errors [run]` | — | With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again |
+| `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
+| `--hub-url <url>` | — | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL) |
+| `--allow-insecure-http` | — | With --upload: allow a plain http:// hub URL that is not on this machine |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
 | `--cache` | — | With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true` |
 | `--no-cache` | — | With --config: read and write neither the reply cache nor the generation cache, even when the config turns the reply cache on |
@@ -4026,7 +4047,9 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 
 `--since` takes hours, days or weeks (`36h`, `7d`, `2w`) or a date. `--format json` prints the summary as JSON.
 
-`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. Add `--format csv` to export the rows.
+`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. `--by repository` shows one row per repository. Only fix runs that opened a pull request record one, as an opaque hash of the host origin and path (the table shows its first 12 characters), so every other run is `unassigned`. Add `--format csv` to export the rows.
+
+Verify runs also record how many findings they judged true-positive. Cost per confirmed finding is the cost of those verify runs divided by that count, and is `n/a` when none was confirmed or a run has no cost receipt. Verify runs from before the count was recorded are left out.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -4035,7 +4058,7 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 | `--bitbucket-url <url>` | — | Bitbucket Data Center server base for the explicit checkout |
 | `--since <when>` | — | Only runs since then: 36h, 7d, 2w or a date such as 2026-11-01 |
 | `--command <name>` | — | Only this command: scan, fix, verify, sentinel |
-| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel or trigger Choices: command, week, model, sentinel, trigger. |
+| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel, trigger or repository (fix runs that opened a pull request) Choices: command, week, model, sentinel, trigger, repository. |
 | `--format <format>` | — | Output: text, json, or csv (with --by) Choices: text, json, csv. |
 
 #### findings rollup

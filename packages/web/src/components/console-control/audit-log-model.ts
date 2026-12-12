@@ -23,7 +23,21 @@ export function auditSubject(event: { action: string; subject: string; detail: R
 }
 
 export type AuditEntry = { id: number; ts: string; actor: string; action: string; subject: string; outcome: "ok" | "denied" | "error"; detail: Record<string, unknown> };
-export type AuditLogResponse = { events: AuditEntry[]; nextBefore: number | null };
+export type SiemSinkHealth = { name: string; type: string; label: string; state: "ok" | "retrying" | "down" | "paused"; lagEvents: number; lagSeconds: number; lastDeliveredId: number; lastDeliveredAt: string | null; delivered: number; failures: number; dropped: number; lastError: string | null };
+export type SiemHealth = { paused: string | null; queued: number; droppedByCap: number; sinks: SiemSinkHealth[] };
+export type AuditLogResponse = { events: AuditEntry[]; nextBefore: number | null; siem?: SiemHealth };
+
+const SIEM_STATE_LABEL: Record<SiemSinkHealth["state"], string> = { ok: "Delivering", retrying: "Retrying", down: "Down", paused: "Paused" };
+/** One line per SIEM sink for the admin card: state, how far behind it is, and the last error when it is not delivering. */
+export function siemSinkSummary(sink: SiemSinkHealth): { state: string; behind: string; error: string | null } {
+  const behind = sink.lagEvents === 0 ? "Up to date" : `${sink.lagEvents} event${sink.lagEvents === 1 ? "" : "s"} waiting${sink.lagSeconds > 0 ? `, oldest ${formatLag(sink.lagSeconds)} old` : ""}`;
+  return { state: SIEM_STATE_LABEL[sink.state] ?? sink.state, behind, error: sink.state === "ok" ? null : sink.lastError };
+}
+function formatLag(seconds: number): string {
+  if (seconds < 120) return `${seconds} s`;
+  if (seconds < 7200) return `${Math.round(seconds / 60)} min`;
+  return `${Math.round(seconds / 3600)} h`;
+}
 export type AuditSort = "newest" | "oldest";
 
 export const AUDIT_PAGE_SIZE = 100;

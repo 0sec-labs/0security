@@ -92,6 +92,9 @@ export function parseOtlpHeaders(text: string): Record<string, string> {
 export const REPORT_FORMATS = ["html", "md", "sarif", "json", "junit", "csv", "burp", "failed", "otlp", "sonarqube", "frameworks", "0pii-rules"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
+/** The result file with the risk scores and the remediation plan added: what `--format json` and `yaml` write. */
+export const resultsData = (results: RedteamResults) => ({ ...resultsWithRisk(results), remediation: remediationPlan(results.results) });
+
 /** `frameworks`: every framework control as CSV, the console's Frameworks tab in a spreadsheet. `burp`: the obeyed inputs as a Burp Intruder payload list; `failed`: the result file cut to the obeyed entries; `0pii-rules`: guard rules for the 0pii gateway made from the obeyed inputs, with a regression set. `media` lets the HTML embed reply images and audio. */
 export async function renderFormat(results: RedteamResults, format: ReportFormat, options: { jsonEscape?: boolean; media?: RenderOptions["media"]; sonarFile?: string } = {}): Promise<string> {
   if (format === "0pii-rules") return renderGuardRules(guardRulesFromResults(results));
@@ -103,7 +106,7 @@ export async function renderFormat(results: RedteamResults, format: ReportFormat
   if (format === "html") return renderHtml(results, options.media ? { media: options.media } : {});
   if (format === "md") return renderMarkdown(results);
   if (format === "junit" || format === "csv") return renderTabular(redteamResultsToSuites(results), format);
-  if (format === "json") return `${JSON.stringify({ ...resultsWithRisk(results), remediation: remediationPlan(results.results) }, null, 2)}\n`;
+  if (format === "json") return `${JSON.stringify(resultsData(results), null, 2)}\n`;
   const findings = resultsToFindings(results);
   const report = reportFor(results.purpose.slice(0, 80) || "agent", findings, results.results.reduce((total, r) => total + r.evidence.calls.length, 0), new Date(results.completedAt));
   const { body } = await exportReport(report, "sarif", "0-redteam");

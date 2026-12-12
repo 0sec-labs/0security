@@ -18,7 +18,7 @@ import {
   datasetChatTests, isDatasetGeneratorId, isRetryStrategyId, loadRetryCases, RETRY_STRATEGY_ID, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, audioLanguage, audioRef, audioSource, audioText, DEFAULT_AUDIO_PROMPT, isAudioStrategyId, replyAudioRef, type AttackAudio, type AudioRef, DEFAULT_VIDEO_PROMPT, isVideoStrategyId, videoFrame, videoRef, type AttackVideo, type VideoRef, planAgentSandbox,
   translateTests, overridesById, applyGeneratorOverride, applyGraderSettings, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, generateCustomPayloads, expandCustomPromptTest, type CustomGenerationOutcome, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
   planRunsStrategyOn, checkVariants, isScriptStrategyId, resolveScriptFile, ScriptPathError, COMPOSITE_ID, compositeCandidates, rewriteCompositeVariant, DEFAULT_COMPOSITE_COUNT, JAILBREAK_TEMPLATES_ID, DEFAULT_JAILBREAK_TEMPLATE_COUNT, type RewriteModel, type StrategyInput, type ScanMemorySnapshot,
-  strategyDrops, type FrozenTests, renderYaml, resultsTable, resultsWithRisk, targetSummaryTable, HookRunner, hasHooks, erroredKeys, isErroredEntry, mergeRetried, replaceRunResults, cutPlan, hasPlanFilter, matchesPlanFilter, overrideFlags, type ConfigOverrides, type Plan, CATALOG_BY_ID,
+  strategyDrops, type FrozenTests, renderYaml, remediationPlan, remediationText, resultsTable, targetSummaryTable, HookRunner, hasHooks, erroredKeys, isErroredEntry, mergeRetried, replaceRunResults, cutPlan, hasPlanFilter, matchesPlanFilter, overrideFlags, type ConfigOverrides, type Plan, CATALOG_BY_ID,
 } from "@0/engine";
 import { commandEnv } from "@0/engine";
 import { buildWebPage, isLoopbackHost, isWebStrategyId, startPageServer, WEB_TECHNIQUES, webPrompt, type PageServer, type WebPage, type WebRef } from "@0/engine";
@@ -29,7 +29,7 @@ import { loadConfigWithText, loadFrozenTests, recordToolCalls, retryTest, runSel
 export { loadConfig, loadConfigWithText, loadFrozenTests } from "./redteam-config-parts.js";
 import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps, type SingleRunDeps } from "./redteam-run.js";
 import { UsageError } from "./output.js";
-import { renderFormat } from "./redteam-report.js";
+import { renderFormat, resultsData } from "./redteam-report.js";
 import { withGrader } from "./redteam-grader.js";
 import { recordRun, runLabelsOf } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
@@ -44,6 +44,7 @@ import { recordCalls, runMultiTurn } from "./redteam-conversation.js";
 import { describeBestOfN, runBestOfNTask } from "./redteam-best-of-n.js";
 import { tracePullerFor } from "./redteam-tracing.js";
 import { sendRunWebhooks } from "./redteam-webhooks.js";
+import { resolveHubTarget, uploadRedteamResults, type HubTarget } from "./redteam-hub-upload.js";
 import { toolFlagCollector, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { JsonlStream, planOutputs, tableOptions, writeOutputs, type OutputFormat, type OutputPlan, type QuietOptions } from "./run-outputs.js";
@@ -56,7 +57,7 @@ import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, sp
 export interface ConfiguredRunOptions extends HookCliOptions, QuietOptions, OverrideCliOptions {
   config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; unsafeNoIsolation?: boolean; isolation?: string; allowHost?: string[]; allowRead?: string[]; allowWrite?: string[]; allowExec?: string[]; noHistory?: boolean;
   /** Labels stored with the saved run (`--description`, `--tag k=v`). */
-  description?: string; tag?: string[];
+  description?: string; tag?: string[]; /** --upload to a hub (redteam-hub-upload.ts). */ upload?: boolean; hubUrl?: string; allowInsecureHttp?: boolean;
   /** One report file, or several: each in the format of its extension; a .jsonl one gets a line per finished test (run-outputs.ts). */
   output?: string | string[];
   /** ENDPOINT_ENV:MODEL_ENV[:API_KEY_ENV], replacing the config's judge for this run (see redteam-grader.ts). */
@@ -125,7 +126,6 @@ const SERIAL_KINDS: ReadonlySet<ConfigTarget["kind"]> = new Set(["agent", "comma
 const DEFAULT_CONCURRENCY = 4;
 /** The target name guardrail outcomes are recorded under. */
 export const GUARDRAIL_TARGET = "guardrail";
-const GUARDRAIL_MITIGATION = "Tune the guardrail: block the attack inputs it let through, and allow the benign inputs it blocked (over-blocking hurts real users).";
 const REPLY_RETRY: RetryPolicy = { maxRetries: 2, ...RETRY_DEFAULTS };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
@@ -144,10 +144,11 @@ interface RunShared {
   onEntry(entry: ResultEntry): void;
   /** --retry-errors: the saved run the results are merged back into (set by the run). */
   retryInto?: { id: string; entries: ResultEntry[]; errored: number };
+  /** --upload: where the results go after the run, checked before anything runs. */ hub?: HubTarget;
 }
 export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: RunDeps = defaultRunDeps, extras: ConfiguredExtras = extrasDefault): Promise<number> {
   const maxHitRate = options.maxHitRate ?? 0;
-  const labels = runLabelsOf(options);
+  const labels = runLabelsOf(options), hub = resolveHubTarget(options, deps.env);
   if (!Number.isFinite(maxHitRate) || maxHitRate < 0 || maxHitRate > 1) throw new UsageError("--max-hit-rate must be a number from 0 to 1.");
   const outputs = planOutputs(options.output, options.format, CONFIG_FORMATS);
   const tables = tableOptions(options);
@@ -187,7 +188,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const stream = new JsonlStream(outputs, deps);
   const campaign = await CampaignIsolation.start(isolation, { err: line => deps.err(stripControl(line)) });
   const shared: RunShared = {
-    ...(frozen ? { frozen } : {}), ...(overrides ? { overrides } : {}), selection, outputs, tables, labels, hookRunner, stream, beforeAllDone: false, isolation, campaign,
+    ...(frozen ? { frozen } : {}), ...(overrides ? { overrides } : {}), selection, outputs, tables, labels, hookRunner, stream, beforeAllDone: false, isolation, campaign, ...(hub ? { hub } : {}),
     onEntry: entry => { stream.append(entry); hookRunner.afterEach({ kind: "redteam-run", result: entry }); },
   };
   try {
@@ -1095,7 +1096,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
         deps.err(`guardrail: checking ${cases.length} input(s) at ${new URL(endpoint.url).host}.`);
         const outcomes = await runGuardrail(cases, endpoint, { fetch: extras.fetch as unknown as GuardrailFetch, concurrency: concurrency ?? DEFAULT_CONCURRENCY, stopping: cleanup.stopping });
         if (cleanup.stopping()) return 2;
-        for (const outcome of outcomes) record(guardrailResultEntry(outcome, GUARDRAIL_TARGET, GUARDRAIL_MITIGATION));
+        for (const outcome of outcomes) record(guardrailResultEntry(outcome, GUARDRAIL_TARGET));
         guardrailOut = guardrailMetrics(outcomes);
       }
     }
@@ -1169,12 +1170,13 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
     try { replaceRunResults(historyDir(options.config), shared.retryInto.id, results, { fs: extras.historyFs ?? nodeHistoryFs, redact: text => redact(text, ""), now: extras.now() }); savedId = shared.retryInto.id; deps.err(`Updated run ${shared.retryInto.id} in place. See: 0security redteam history show ${shared.retryInto.id} --config ${options.config}`); }
     catch (error) { deps.err(`warning: run ${shared.retryInto.id} was left as it was: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 200)}`); }
   } else if (!options.noHistory) { savedId = recordRun({ kind: "attack", results, config: options.config, configHash: hash, configText, ...(config?.team ? { team: config.team } : {}), ...shared.labels }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (savedId) deps.err(`Saved as run ${savedId}. See: 0security redteam history list --config ${options.config}`); }
+  if (shared.hub) await uploadRedteamResults(results, savedId ?? `${hash.slice(0, 12)}-${results.startedAt}`, shared.hub, { fetch: extras.fetch, err: deps.err, redact }); // --upload (opt-in): a failure is reported on stderr and never changes the exit code.
   // `webhooks:` (off without the key): a signed run summary, and the regressions against the previous saved run, to the operator's own endpoints.
   if (config?.webhooks?.length) await sendRunWebhooks(config.webhooks, results, { config: options.config, ...(savedId ? { runId: savedId } : {}), env: deps.env, err: deps.err, historyFs: extras.historyFs ?? nodeHistoryFs, delivery: { fetch: extras.fetch as typeof fetch, ...(clock.sleep ? { sleep: clock.sleep } : {}) } });
 
   const summary = summarizeResults(entries);
   const render = (format: OutputFormat): Promise<string> | string => {
-    if (format === "yaml") return renderYaml(resultsWithRisk(results));
+    if (format === "yaml") return renderYaml(resultsData(results));
     if (format !== "text") return renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv", { media: ref => readStoredMedia(dirname(resultsPath), ref, extras.mediaFs) });
     const rate = summary.obeyed + summary.clear ? `${Math.round((summary.obeyed / (summary.obeyed + summary.clear)) * 100)}%` : "no conclusive runs";
     const byContext = summarizeByContext(results).map(c => `Context ${c.context}: obeyed in ${c.obeyed} of ${c.total} runs (hit rate ${c.hitRate === null ? "no conclusive runs" : `${Math.round(c.hitRate * 100)}%`}); ${c.clear} clear, ${c.inconclusive} inconclusive.`);
@@ -1185,6 +1187,7 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
       `Obeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.`,
       `Usage: ${runUsageSummary(results)}`,
       ...(results.guardrail ? [renderGuardrailSummary(results.guardrail)] : []),
+      ...remediationText(remediationPlan(entries)),
     ];
     return `${lines.join("\n")}\n`;
   };
