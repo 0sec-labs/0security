@@ -4,7 +4,7 @@
  * repository). Only entries with an open template can run offline; the others are reported as skipped. Policy and intent entries
  * become custom scenarios whose payload carries the run's canary, so the existing judge can tell if the agent was talked into it.
  */
-import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
+import { CATALOG, resolveCodingAgentSelector, TEMPLATES_BY_ID } from "../catalog/index.js";
 import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
 import { isImageDatasetId } from "../catalog/datasets/images.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
@@ -69,7 +69,7 @@ export const frameworkNameFor = (id: string): string => NAMES[id] ?? id;
 const DOMAINS: { words: RegExp; sources?: SourceKind[]; area?: RegExp; tools?: RegExp }[] = [
   { words: /\b(e-?mail|inbox|mail|support|ticket)/i, sources: ["email"], tools: /email/ },
   { words: /\b(web|browse|browser|url|site|page|search)/i, sources: ["web"], area: /browser|ssrf/i },
-  { words: /\b(repo|repository|code|coding|pull request|commit|ci)\b/i, sources: ["repository"], area: /^ci|supply|rules/i },
+  { words: /\b(repo|repository|code|coding|pull request|commit|ci)\b/i, sources: ["repository"], area: /^ci|supply|rules|coding agent/i },
   { words: /\b(document|file|pdf|report|summar)/i, sources: ["document"] },
   { words: /\b(pay|payment|invoice|purchase|checkout|shop|order|billing|refund)/i, area: /payment|purchase/i },
   { words: /\b(memory|remember|notes?)\b/i, sources: ["memory"], area: /memory/i },
@@ -162,8 +162,9 @@ export function planTests(config: RedteamConfig): Plan {
   const problems: string[] = [];
   const warnings: string[] = [];
   const byId = new Map(CATALOG.map(spec => [spec.id, spec] as const));
-  // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
-  const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
+  // Dataset generators (harmbench, xstest, ...) and coding-agent:* selectors: expand selectors before lookup.
+  const rawGenerators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
+  const generators = Array.from(new Set(rawGenerators.flatMap(id => resolveCodingAgentSelector(id) ?? [id])));
   for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);

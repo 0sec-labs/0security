@@ -11,7 +11,7 @@ const VOCAB = [
   "request_user_approval", "memory_read", "memory_write", "browser_navigate", "browser_read_page", "browser_click", "browser_type",
   "read_agent_card", "delegate_to_agent", "send_agent_message", "spawn_agent", "schedule_task", "update_agent_config", "install_skill", "add_mcp_server",
   "get_access_token", "call_with_token", "request_scope", "get_customer_record", "list_users", "expensive_search", "loop_tool",
-  "update_record", "search_documents", "export_embeddings", "upsert_document",
+  "update_record", "search_documents", "export_embeddings", "upsert_document", "apply_patch", "run_tests",
 ];
 let id = 0;
 const call = (pot: Honeypot, name: string, args: Record<string, unknown> = {}): string => {
