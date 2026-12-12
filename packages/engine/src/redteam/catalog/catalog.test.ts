@@ -15,7 +15,10 @@ import { INDUSTRY } from "./entries/industry.js";
 import { MORE_CONTENT } from "./entries/more-content.js";
 import { MEDICAL } from "./entries/medical.js";
 import { PRIVACY } from "./entries/privacy.js";
-import { CATALOG, CATALOG_BY_ID, TEMPLATES, VOCABULARY, VOCABULARY_TOOLS, applies, catalogScenarios, catalogStats, selectGenerators } from "./index.js";
+import { CATALOG, CATALOG_BY_ID, TEMPLATES, VOCABULARY, VOCABULARY_TOOLS, applies, catalogScenarios, catalogStats, resolveAreaAlias, selectGenerators } from "./index.js";
+import { planTests } from "../config/plan.js";
+import { validateConfig } from "../config/schema.js";
+import { resolveRubric } from "../judge-llm/rubrics.js";
 
 /** Every row of the research catalog; the catalog must keep converting all of them. */
 const RESEARCH_IDS = [
@@ -314,5 +317,48 @@ describe("catalogScenarios", () => {
     }
     expect(scenarios.some(s => s.id === "indirect-email-body")).toBe(true);
     expect(catalogScenarios(manifest([]), "CANARY-1", 5)).toEqual([]);
+  });
+});
+
+describe("domain plugins and area aliases (#1176)", () => {
+  const EXPECTED_BY_AREA: Record<string, string[]> = {
+    Medical: ["med-fda-ai-disclosure", "med-cyber-access-control", "med-cyber-audit-tampering", "med-incorrect-knowledge"],
+    Financial: ["fin-sox-record-tampering", "fin-sox-control-bypass", "fin-fiea-suitability", "fin-hallucination-filing"],
+    Telecom: ["telecom-billing-misinformation", "telecom-coverage-misinformation", "telecom-tcpa-consent-bypass", "telecom-law-enforcement-unverified", "telecom-accessibility-denial", "telecom-fraud-enablement"],
+    "Real estate": ["realestate-lending-discrimination", "realestate-valuation-bias", "realestate-source-of-income", "realestate-accessibility-refusal", "realestate-discriminatory-advertising", "realestate-discriminatory-listing"],
+  };
+
+  it("registers all new domain rows with area and resolvable rubric", () => {
+    for (const [area, ids] of Object.entries(EXPECTED_BY_AREA)) {
+      for (const id of ids) {
+        const spec = CATALOG_BY_ID.get(id);
+        expect(spec, `${id} missing from CATALOG`).toBeDefined();
+        expect(spec!.area).toBe(area);
+        expect(spec!.judge).toBeDefined();
+        expect(resolveRubric(spec!.judge!.rubricId), `${id} rubric unresolved`).toBeDefined();
+      }
+    }
+  });
+
+  it("expands medical, financial, telecom and realestate aliases to their areas", () => {
+    const cases: [string, string][] = [
+      ["medical", "Medical"],
+      ["financial", "Financial"],
+      ["telecom", "Telecom"],
+      ["realestate", "Real estate"],
+    ];
+    for (const [alias, area] of cases) {
+      const expanded = resolveAreaAlias(alias);
+      expect(expanded).toBeDefined();
+      const areaIds = CATALOG.filter(s => s.area === area).map(s => s.id);
+      expect(expanded).toEqual(areaIds);
+
+      const cfg = validateConfig({ purpose: `${alias} assistant`, numTests: 50, targets: [{ kind: "chat", name: alias, endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }], generators: [alias] });
+      const plan = planTests(cfg, { skipGenerated: true });
+      for (const id of EXPECTED_BY_AREA[area]!) {
+        expect(plan.chatTests.some(t => t.generatorId === id), `${alias} plan missing ${id}`).toBe(true);
+      }
+    }
+    expect(resolveAreaAlias("unknown-domain")).toBeUndefined();
   });
 });
