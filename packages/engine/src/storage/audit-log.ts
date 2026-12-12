@@ -241,6 +241,22 @@ export function queryAuditChainRows(query: { since?: string; until?: string; lim
   return limit !== undefined ? rows.reverse() : rows;
 }
 
+/** Events after `afterId`, oldest first, each with its chain hashes (null for a row from before the chain). For the SIEM push. Throws when the log cannot be read. */
+export function queryAuditChainEvents(query: { afterId: number; limit: number }, target?: AuditTarget): Array<AuditEvent & { prevHash: string | null; hash: string | null }> {
+  const { db } = open(resolvePath(target));
+  const limit = Number.isSafeInteger(query.limit) && query.limit > 0 ? query.limit : 100;
+  const rows = db.prepare("SELECT id, ts, actor, action, subject, outcome, detail_json, prev_hash, hash FROM audit_events WHERE id > ? ORDER BY id ASC LIMIT ?").all(Math.max(0, Math.floor(query.afterId)), limit) as Array<Record<string, unknown>>;
+  return rows.map(row => ({ ...rowToEvent(row), prevHash: row.prev_hash === null || row.prev_hash === undefined ? null : String(row.prev_hash), hash: row.hash === null || row.hash === undefined ? null : String(row.hash) }));
+}
+
+/** The oldest event id still in the log, or 0 when it is empty or unreadable. */
+export function oldestAuditId(target?: AuditTarget): number {
+  try {
+    const row = open(resolvePath(target)).db.prepare("SELECT MIN(id) AS id FROM audit_events").get() as { id?: number | null } | undefined;
+    return Number(row?.id ?? 0) || 0;
+  } catch { return 0; }
+}
+
 /** The oldest rows older than `before` (ISO time), as one run from the start of the log. At least the newest row is always kept. */
 export function planAuditPrune(before: string, target?: AuditTarget): AuditChainRow[] {
   const { db } = open(resolvePath(target));

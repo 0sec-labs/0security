@@ -58,9 +58,10 @@ import { resolveCliEntrypoint } from "../web/dashboard-daemon.js";
 import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-api.js";
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
-import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus } from "../web/audit.js";
+import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
 import { openHaRuntime, type HaRuntimeHandle } from "../ha-bridge.js";
 import { startAuditPush } from "../audit-push.js";
+import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
 import { listAudit, TeamUserTable, type AuditSink } from "@0/engine/storage";
@@ -255,6 +256,18 @@ export function registerDashboardCommand(program: Command): void {
           process.exit(1);
         }
         if (auditSink) { setAuditSinkStatus(() => auditSink!.status()); console.log(chalk.gray(`  Audit sink: sending the audit log to ${auditSink.status().label}`)); }
+      }
+      // Durable SIEM push (ZERO_SIEM_CONFIG, environment only; paid: siem-push). Same rules: a refused config stops the
+      // start, a missing license does not (the operator is told once and the server runs without the push).
+      let siemPush: ReturnType<typeof startSiemPushFromEnv> = null;
+      if (serverMode) {
+        try {
+          siemPush = startSiemPushFromEnv({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)) });
+        } catch (error) {
+          console.error(`0: ${error instanceof Error ? error.message : "invalid SIEM config"}`);
+          process.exit(1);
+        }
+        if (siemPush) { const push = siemPush; setSiemHealth(() => push.health()); console.log(chalk.gray(`  SIEM push: ${push.health().sinks.map(sink => `${sink.name} (${sink.type}, ${sink.label})`).join(", ")}`)); }
       }
       // Shared database (ZERO_HA_DATABASE_URL, environment only). A named database that cannot be used stops the start:
       // falling back to a different database would hide data from the other replicas.
@@ -822,7 +835,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => haDrain).then(() => ha?.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => ha?.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();

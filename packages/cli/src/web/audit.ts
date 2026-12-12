@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { closeAuditLog, listAudit, recordAudit, resolveOsecDbPath, type AuditInput } from "@0/engine/storage";
+import { closeAuditLog, closeSiemQueue, listAudit, recordAudit, resolveOsecDbPath, type AuditInput } from "@0/engine/storage";
 import { getSettings } from "../state/settings-store.js";
 
 /**
@@ -113,19 +113,28 @@ export function auditDenial(req: Pick<IncomingMessage, "method">, pathname: stri
 let sinkStatus: (() => unknown) | undefined;
 export function setAuditSinkStatus(read: (() => unknown) | undefined): void { sinkStatus = read; }
 
+/** Set by the server while the durable SIEM push (ZERO_SIEM_CONFIG) runs: its health for GET /api/console/siem-health and the audit log page. */
+let siemHealth: (() => unknown) | undefined;
+export function setSiemHealth(read: (() => unknown) | undefined): void { siemHealth = read; }
+
 export function handleAuditLogRequest(path: string, method: string, query: URLSearchParams, caller: { teamEnabled: boolean; role?: string; permissions?: readonly string[] }): { status: number; data: unknown } | null {
-  if (path !== "audit-log") return null;
+  if (path !== "audit-log" && path !== "siem-health") return null;
   if (method !== "GET") return { status: 405, data: { error: "Use GET." } };
   if (caller.teamEnabled && !(caller.permissions ? caller.permissions.includes("audit.read") : caller.role === "owner")) return { status: 403, data: { code: "owner_required", error: "Your role cannot read the audit log." } };
+  if (path === "siem-health") {
+    // 200 with the health when the push runs; 404 when it is not configured or not licensed, so a monitor can tell.
+    return siemHealth ? { status: 200, data: siemHealth() } : { status: 404, data: { code: "siem_off", error: "The SIEM push is not running on this server (ZERO_SIEM_CONFIG is unset or the license does not include siem-push)." } };
+  }
   if (!auditDbPath) return { status: 200, data: { events: [], nextBefore: null } };
   const limit = Number(query.get("limit")); const before = Number(query.get("before"));
   const page = listAudit({ ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}), ...(Number.isFinite(before) && before > 0 ? { before } : {}), q: query.get("q") ?? "" }, { dbPath: auditDbPath });
-  return { status: 200, data: sinkStatus ? { ...page, sink: sinkStatus() } : page };
+  return { status: 200, data: { ...page, ...(sinkStatus ? { sink: sinkStatus() } : {}), ...(siemHealth ? { siem: siemHealth() } : {}) } };
 }
 
 /** The reset replaced the database file: drop the stale handle, then log the reset as the first event of the fresh log. */
 export function auditDatabaseReset(seed: string, caller: AuditCaller): void {
   if (!auditDbPath) return;
   closeAuditLog(auditDbPath);
+  closeSiemQueue(auditDbPath);
   audit({ actor: auditActor(caller), action: "database.reset", subject: "local database", detail: { seed } });
 }

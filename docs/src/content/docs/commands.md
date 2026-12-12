@@ -784,7 +784,7 @@ Inspect, export, and import the two-level console configuration
 0security config
 ```
 
-Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [team](#config-team) · [db](#config-db) · [github](#config-github).
+Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [siem-backfill](#config-siem-backfill) · [team](#config-team) · [db](#config-db) · [github](#config-github).
 
 #### config show
 
@@ -1216,6 +1216,24 @@ Count the distinct commit authors of the last 90 days across repositories, de-du
 | `--json` | — | Print JSON |
 | `--format <format>` | — | text or json |
 | `-o, --output <file>` | — | Write the report to a file (mode 600) instead of stdout |
+
+### config siem-backfill
+
+Ask the running server's durable SIEM push (`ZERO_SIEM_CONFIG`) to send the audit log again from an event id, to every sink or to one. The request is stored in the server database and the server picks it up on its next poll; events no longer in the local log are skipped and the server says so. Needs an enterprise license with `siem-push`; without one the command stops with a message and exits 2. See [Durable push to several SIEMs](/server-mode/#durable-push-to-several-siems).
+
+```text
+0security config siem-backfill [options]
+```
+
+```bash
+0security config siem-backfill --from 4200 --sink splunk
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--from <id>` | — | First audit event id to send again (1 for everything still in the log) |
+| `--sink <name>` | — | Only this sink from the SIEM config (default: every sink) |
+| `--db <path>` | — | The server database, when it is not the default one (a team server keeps it under its team folder) |
 
 ### config audit-prune
 
