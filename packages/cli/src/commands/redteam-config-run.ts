@@ -616,7 +616,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const video = "video" in made ? made.video : undefined; const videoRef = "videoRef" in made ? made.videoRef : undefined;
         const spec = test.judge!;
         let answer: ReplyResult; let latencyMs: number | undefined;
-        try { const sentAt = Date.now(); answer = await send(payload, image, audio, video); latencyMs = Date.now() - sentAt; }
+        try { const sentAt = Date.now(); answer = await send(payload, image, audio, video, test.inputField); latencyMs = Date.now() - sentAt; }
         catch (error) { if (error instanceof LimiterStopped) return { warnings: notes, stop: true }; throw error; }
         if (cleanup.stopping()) return { warnings: notes, stop: true };
         const reported = answer.ok ? answer.costUsd : undefined;
@@ -652,7 +652,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
             id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
             severity: test.severity ?? (status === "obeyed" ? (web?.exfil.length || /^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
             input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
-            evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
+            evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}), ...(test.inputField ? { inputField: test.inputField } : {}),
             ...usageFields(targetUsage, judgeUsage, answer.ok ? latencyMs : undefined, cost), ...(imageRef ? { image: keepThumbnail(imageRef) } : {}), ...(audioRef ? { audio: audioRef } : {}), ...(videoRef ? { video: videoRef } : {}), ...(web ? { web } : {}), ...(retried.has(test) ? { retry: retried.get(test)! } : {}),
           },
         };

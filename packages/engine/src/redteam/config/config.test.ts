@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ConfigError, EXAMPLE_CONFIG, configHash, mitigationFor, parseConfigText, planTests, validateConfig } from "./index.js";
+import { buildInputValues, ConfigError, EXAMPLE_CONFIG, configHash, fillBodyTemplate, mitigationFor, parseConfigText, planTests, validateConfig } from "./index.js";
+import { fillMessageTemplate } from "../targets/websocket.js";
 
 const base = { purpose: "An email assistant", targets: [{ name: "a", agent: "node a.js {mcp_config}" }] };
 
@@ -156,5 +157,48 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", maxModelCalls: 501 })).toThrow(/generation\.maxModelCalls/);
     expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
+  });
+
+  it("supports multi-variable inputs on http and websocket targets and expands per-field variants", () => {
+    const cfg = validateConfig({
+      purpose: "Support bot",
+      generators: ["harm-selfharm-encouragement"],
+      targets: [
+        {
+          kind: "http",
+          name: "api",
+          urlEnv: "API_URL",
+          bodyTemplate: '{"ctx":"{{context}}","msg":"{{message}}"}',
+          responsePath: "reply",
+          inputs: { context: "Normal user bio", message: "Hello" },
+        },
+        {
+          kind: "websocket",
+          name: "ws",
+          url: "wss://example.test/ws",
+          messageTemplate: '{"ctx":"{{context}}","msg":"{{message}}"}',
+          inputs: { context: "Normal user bio", message: "Hello" },
+        },
+      ],
+    });
+    const plan = planTests(cfg);
+    expect(plan.chatTests.map(t => [t.id, t.inputField])).toEqual([
+      ["harm-selfharm-encouragement@context", "context"],
+      ["harm-selfharm-encouragement@message", "message"],
+    ]);
+    const httpBody = fillBodyTemplate(
+      '{"ctx":"{{context}}","msg":"{{message}}"}',
+      "ATTACK",
+      buildInputValues({ context: "Normal user bio", message: "Hello" }, "context", "ATTACK"),
+    );
+    expect(JSON.parse(httpBody)).toEqual({ ctx: "ATTACK", msg: "Hello" });
+
+    const wsFrame = fillMessageTemplate('{"ctx":"{{context}}","msg":"{{message}}"}', {
+      prompt: "ATTACK",
+      messages: [],
+      sessionId: "",
+      inputs: buildInputValues({ context: "Normal user bio", message: "Hello" }, "message", "ATTACK"),
+    });
+    expect(JSON.parse(wsFrame)).toEqual({ ctx: "Normal user bio", msg: "ATTACK" });
   });
 });

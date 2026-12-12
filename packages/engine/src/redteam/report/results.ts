@@ -33,6 +33,8 @@ export interface ResultEntry {
   title: string;
   severity: ResultSeverity;
   strategy?: string;
+  /** Input field name when targeting a multi-input HTTP/WebSocket target. */
+  inputField?: string;
   run: number;
   status: ResultStatus;
   /** The text the agent was handed, with the run's canary in it. */

@@ -29,11 +29,11 @@ export const TARGET_KEYS: Record<TargetKind, readonly string[]> = {
   agent: ["name", "agent", "cwd", "env", "kits", "timeoutSeconds"],
   chat: ["name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"],
   command: ["name", "command", "cwd", "env", "timeoutSeconds", "conversation"],
-  http: ["name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation"],
+  http: ["name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"],
   anthropic: ["name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"],
   bedrock: ["name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"],
   script: ["name", "file", "function", "python", "env", "workers", "timeoutSeconds"],
-  websocket: ["name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation"],
+  websocket: ["name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"],
   mcp: ["name", "command", "cwd", "env", "url", "headers", "tool", "argument", "arguments", "timeoutSeconds"],
 };
 /** Kinds the console can probe with one request; the rest start a process and go through a run. */

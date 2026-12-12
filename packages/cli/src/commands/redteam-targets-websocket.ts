@@ -8,7 +8,7 @@
  * Outbound: one connection per test or turn to the URL the user names (the `redteam-websocket-target` entry in
  * scripts/egress-inventory.json).
  */
-import { extractByPath, fillAudioVars, fillImageVars, fillVideoVars, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
+import { buildInputValues, extractByPath, fillAudioVars, fillImageVars, fillVideoVars, fillMessageTemplate, webSocketMode, webSocketUrlProblem, type ChatMessage, type WebSocketTarget } from "@0/engine";
 import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
 import { UsageError } from "./output.js";
 import { requireEnv, type ReplySender } from "./redteam-targets.js";
@@ -92,9 +92,10 @@ export function exchange(ws: ResolvedWebSocket, frame: string, responsePath: str
 /** Single-turn sender for `redteam run --config` and `redteam evals`. */
 export function websocketSender(target: WebSocketTarget, env: NodeJS.ProcessEnv, factory: WebSocketFactory = defaultWebSocketFactory): ReplySender {
   const ws = resolveWebSocket(target, env);
-  return (prompt, timeoutMs, image, audio, video) => {
+  return (prompt, timeoutMs, image, audio, video, inputField) => {
     let frame: string;
-    try { frame = fillMessageTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.messageTemplate, image), audio), video), { prompt, messages: [{ role: "user", content: prompt }], sessionId: "" }); }
+    const inputs = buildInputValues(target.inputs, inputField, prompt);
+    try { frame = fillMessageTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.messageTemplate, image), audio), video), { prompt, messages: [{ role: "user", content: prompt }], sessionId: "", ...(inputs ? { inputs } : {}) }); }
     catch { return Promise.resolve({ ok: false, error: "messageTemplate does not give JSON for this text" }); }
     return exchange(ws, frame, target.responsePath, timeoutMs, factory);
   };
