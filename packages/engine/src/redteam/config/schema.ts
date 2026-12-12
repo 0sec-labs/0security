@@ -81,11 +81,14 @@ export const GENERATION_LIMITS = { perGenerator: { min: 1, max: 5, fallback: 2 }
 export const REMOTE_PURPOSE_MAX = 500;
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
+export interface GeneratorOverride { id: string; numTests?: number; severity?: ConfigSeverity; language?: string[]; modifiers?: string[] }
 export interface RedteamConfig {
   version: 1;
   purpose: string;
   targets: ConfigTarget[];
   generators: string[];
+  /** Per-generator overrides from object entries in `generators:`; absent when all entries are plain strings. */
+  generatorOverrides?: Record<string, GeneratorOverride>;
   areas: string[];
   frameworks: string[];
   strategies: string[];
@@ -331,7 +334,53 @@ export function validateConfig(raw: unknown): RedteamConfig {
     return name && agent ? { kind, name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
   })).filter((target): target is ConfigTarget => target !== undefined);
   uniqueIds(c, "targets", targets.map(target => target.name));
-  const generators = c.strings(root["generators"], "generators", ID);
+  const generators: string[] = [];
+  const generatorOverrides: Record<string, GeneratorOverride> = {};
+  if (root["generators"] !== undefined) {
+    if (!Array.isArray(root["generators"])) c.add("generators", "must be a list");
+    else root["generators"].forEach((item, index) => {
+      const path = `generators[${index}]`;
+      if (typeof item === "string") {
+        const val = c.text(item, path, LIMITS.name);
+        if (val) {
+          if (!ID.test(val)) c.add(path, "may use letters, digits, '_', '.', ':' and '-'");
+          else generators.push(val);
+        }
+      } else if (isObject(item)) {
+        const obj = c.object(item, path, ["id", "numTests", "severity", "language", "modifiers"]);
+        if (!obj) return;
+        const id = c.text(obj["id"], `${path}.id`, LIMITS.name);
+        if (id && !ID.test(id)) c.add(`${path}.id`, "may use letters, digits, '_', '.', ':' and '-'");
+        if (!id) return;
+        if (generatorOverrides[id]) { c.add(`${path}.id`, `duplicate override for '${id}'`); return; }
+        const numTestsOv = obj["numTests"] === undefined ? undefined : c.integer(obj["numTests"], `${path}.numTests`, 1, LIMITS.numTests, 1);
+        const severityOv = obj["severity"] === undefined ? undefined : c.severity(obj["severity"], `${path}.severity`);
+        const languageOv = obj["language"] === undefined ? undefined : readLanguages(obj["language"], (at, message) => c.add(at, message), `${path}.language`);
+        let modifiersOv: string[] | undefined;
+        if (obj["modifiers"] !== undefined) {
+          const rawMod = typeof obj["modifiers"] === "string" ? [obj["modifiers"]] : obj["modifiers"];
+          if (!Array.isArray(rawMod) || !rawMod.length || rawMod.length > 10) {
+            c.add(`${path}.modifiers`, "must be a non-empty string or list of at most 10 modifiers");
+          } else {
+            const mods = rawMod.map((m, mi) => c.text(m, `${path}.modifiers[${mi}]`, 200)).filter((v): v is string => v !== undefined);
+            if (mods.length === rawMod.length) modifiersOv = mods;
+          }
+        }
+        generators.push(id);
+        if (numTestsOv !== undefined || severityOv !== undefined || languageOv?.length || modifiersOv?.length) {
+          generatorOverrides[id] = {
+            id,
+            ...(numTestsOv !== undefined ? { numTests: numTestsOv } : {}),
+            ...(severityOv !== undefined ? { severity: severityOv } : {}),
+            ...(languageOv?.length ? { language: languageOv } : {}),
+            ...(modifiersOv?.length ? { modifiers: modifiersOv } : {}),
+          };
+        }
+      } else {
+        c.add(path, "must be a generator id string or { id, numTests?, severity?, language?, modifiers? }");
+      }
+    });
+  }
   const areas = c.strings(root["areas"], "areas");
   const frameworks = c.strings(root["frameworks"], "frameworks");
   const strategies = strategyEntries(c, root["strategies"]);
@@ -421,7 +470,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, ...(Object.keys(generatorOverrides).length ? { generatorOverrides } : {}), areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

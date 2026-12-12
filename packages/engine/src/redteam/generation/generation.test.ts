@@ -156,4 +156,26 @@ describe("generateVariants", () => {
     expect(out.variants).toEqual([good(1), good(2)]);
     expect(out.dropped).toBe(2);
   });
+
+  it("passes modifiers into buildMessages and includes modifiers in cacheKey", async () => {
+    const modTest = { ...tests[0]!, modifiers: ["use formal legal tone"] };
+    const k1 = cacheKey(modTest.generatorId!, "purpose", "m", undefined, modTest.modifiers);
+    const k2 = cacheKey(modTest.generatorId!, "purpose", "m");
+    expect(k1).not.toBe(k2);
+
+    const model = vi.fn(async (msgs: { role: string; content: string }[]) => {
+      expect(msgs[1]!.content).toContain("Modifiers to apply:");
+      expect(msgs[1]!.content).toContain("- use formal legal tone");
+      return reply(good(1));
+    });
+    const first = await generateVariants(args(model, { tests: [modTest], perGenerator: 1 }));
+    expect(first.outcomes.get(modTest.generatorId!)).toMatchObject({ status: "generated", cached: false });
+    const second = await generateVariants(args(vi.fn(), { tests: [modTest], perGenerator: 1, cache: first.cache }));
+    expect(second.outcomes.get(modTest.generatorId!)).toMatchObject({ status: "generated", cached: true });
+    // Unmodified test misses the modified cache entry.
+    const model3 = vi.fn(async () => reply(good(2)));
+    const third = await generateVariants(args(model3, { tests: [tests[0]!], perGenerator: 1, cache: first.cache }));
+    expect(model3).toHaveBeenCalledTimes(1);
+    expect(third.outcomes.get(tests[0]!.generatorId!)).toMatchObject({ status: "generated", cached: false });
+  });
 });

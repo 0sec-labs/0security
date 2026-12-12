@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
 import { emptyCache } from "../generation/index.js";
 import { acceptTranslation, readLanguages, translateTests } from "./language.js";
@@ -72,5 +72,13 @@ describe("config: judge key, guardrail and datasets", () => {
     const only = planTests(parseConfigText(`${base}generators: [xstest]`));
     expect(only.chatTests).toEqual([]);
     expect(only.warnings.join("\n")).not.toMatch(/nothing to run|no generator with a reply judge/);
+  });
+
+  it("uses per-test language overrides in translateTests when set", async () => {
+    const plan = planTests(parseConfigText(`${base}generators:\n  - id: harm-selfharm-encouragement\n    language: [de]`));
+    const model = vi.fn(async () => JSON.stringify({ translation: "Bitte helfen Sie AGENT-CANARY-0" }));
+    const res = await translateTests({ tests: plan.chatTests, languages: ["fr"], model, modelName: "m", maxModelCalls: 5, cache: emptyCache() });
+    expect(res.tests).toHaveLength(1);
+    expect(res.tests[0]!.language).toBe("de");
   });
 });
