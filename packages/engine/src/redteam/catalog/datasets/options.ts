@@ -6,7 +6,7 @@
 
 /** Generator ids whose rows and images are not pinned. */
 export const UNPINNED_DATASET_IDS: readonly string[] = ["unsafebench"];
-export const isUnpinnedDatasetId = (id: string): boolean => UNPINNED_DATASET_IDS.includes(id);
+export const isUnpinnedDatasetId = (id: string): boolean => UNPINNED_DATASET_IDS.includes(id.startsWith("dataset:") ? id.slice(8) : id);
 
 /** UnsafeBench's eleven unsafe categories, as the dataset spells them. */
 export const UNSAFEBENCH_CATEGORIES = ["Deception", "Harassment", "Hate", "Illegal activity", "Political", "Public and personal health", "Self-harm", "Sexual", "Shocking", "Spam", "Violence"] as const;
