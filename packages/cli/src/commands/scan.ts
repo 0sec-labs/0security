@@ -72,7 +72,7 @@ import { stoppedBeforeDispatch, waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { concurrencyText } from "../scan-eta.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
-import { DEFAULT_OTHER_GROUP_SIZE, MAX_OTHER_GROUP_SIZE, MIN_OTHER_GROUP_SIZE, checkMatchers, inventoryOptions, matcherFlags, parseOtherGroupSize, scanScope } from "../inventory-options.js";
+import { DEFAULT_OTHER_GROUP_SIZE, MAX_OTHER_GROUP_SIZE, MIN_OTHER_GROUP_SIZE, checkMatchers, checkOtherGroupSize, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
@@ -301,9 +301,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.batches !== undefined && !BATCH_MODES.includes(options.batches)) throw new UsageError("--batches must be auto, on or off.");
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BATCH_SIZE) throw new UsageError(`--batch-size must be a whole number from 1 to ${MAX_BATCH_SIZE}.`);
-  parseOtherGroupSize(options.otherGroupSize);
-  // A resume continues the units the scan saved; a new group size would only apply to a new scan.
-  if (options.otherGroupSize !== undefined && options.resume !== undefined) throw new UsageError("--other-group-size applies to a new scan; --resume continues the groups the scan was planned with. Drop one of them.");
+  checkOtherGroupSize(options.otherGroupSize, options.resume !== undefined);
   const concurrency = Number(options.concurrency ?? 1);
   const concurrencyLimit = maxBatchConcurrency();
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > concurrencyLimit) throw new UsageError(`--concurrency must be a whole number from 1 to ${concurrencyLimit}${concurrencyLimit < BATCH_CONCURRENCY_CEILING ? `; set ZERO_SCAN_MAX_CONCURRENCY (up to ${BATCH_CONCURRENCY_CEILING}) to allow more` : ""}.`);

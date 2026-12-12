@@ -29,6 +29,12 @@ export function parseOtherGroupSize(value: string | number | undefined): number 
   return size;
 }
 
+/** Check `--other-group-size` before any work starts. A resume continues the units the scan saved, so a new size is refused there. */
+export function checkOtherGroupSize(value: string | undefined, resuming: boolean): void {
+  parseOtherGroupSize(value);
+  if (value !== undefined && resuming) throw new UsageError("--other-group-size applies to a new scan; --resume continues the groups the scan was planned with. Drop one of them.");
+}
+
 /** Only the inventory flags of a scan's options: the matcher flags and the other-files group size. */
 export const matcherFlags = (options: Omit<MatcherFlags, "otherGroupSize"> & { otherGroupSize?: string | number | undefined }): MatcherFlags => {
   const otherGroupSize = parseOtherGroupSize(options.otherGroupSize);
