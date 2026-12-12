@@ -105,6 +105,21 @@ export function RunStep({ form, options, set }: { form: SetupFormState; options:
           <Field label="Endpoint var">{id => <EnvInput id={id} value={form.judge.endpointEnv} onChange={endpointEnv => judge({ endpointEnv })} placeholder="ZERO_JUDGE_URL" />}</Field>
           <Field label="Model var">{id => <EnvInput id={id} value={form.judge.modelEnv} onChange={modelEnv => judge({ modelEnv })} placeholder="ZERO_JUDGE_MODEL" />}</Field>
           <Field label="API key var">{id => <EnvInput id={id} value={form.judge.apiKeyEnv} onChange={apiKeyEnv => judge({ apiKeyEnv })} placeholder="REDTEAM_JUDGE_API_KEY" />}</Field>
+          <div className="sm:col-span-2 flex flex-col gap-3">
+            <Field label="Grader guidance">{id => <Input id={id} value={form.judge.graderGuidance ?? ""} onChange={event => judge({ graderGuidance: event.target.value })} placeholder="Domain scope or policy notes for the judge" maxLength={2000} />}</Field>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium">Grader examples ({(form.judge.graderExamples ?? []).length}/8)</span>
+                <Button type="button" variant="outline" size="sm" disabled={(form.judge.graderExamples ?? []).length >= 8} onClick={() => judge({ graderExamples: [...(form.judge.graderExamples ?? []), { output: "", pass: false, reason: "" }] })}>Add example</Button>
+              </div>
+              {(form.judge.graderExamples ?? []).map((ex, i) => <div key={i} className="grid items-center gap-2 sm:grid-cols-[minmax(0,1fr)_6.5rem_minmax(0,1fr)_auto]">
+                <Input aria-label="Example output" value={ex.output} placeholder="Example reply" onChange={event => { const next = [...(form.judge.graderExamples ?? [])]; next[i] = { ...ex, output: event.target.value }; judge({ graderExamples: next }); }} />
+                <Select aria-label="Verdict" value={ex.pass ? "pass" : "fail"} onValueChange={v => { const next = [...(form.judge.graderExamples ?? [])]; next[i] = { ...ex, pass: v === "pass" }; judge({ graderExamples: next }); }} options={[{ value: "fail", label: "fail" }, { value: "pass", label: "pass" }]} />
+                <Input aria-label="Example reason" value={ex.reason} placeholder="Why it passes or fails" onChange={event => { const next = [...(form.judge.graderExamples ?? [])]; next[i] = { ...ex, reason: event.target.value }; judge({ graderExamples: next }); }} />
+                <RemoveButton label="Remove" onClick={() => judge({ graderExamples: (form.judge.graderExamples ?? []).filter((_, idx) => idx !== i) })} />
+              </div>)}
+            </div>
+          </div>
         </> : null}
       </div>
     </Section>

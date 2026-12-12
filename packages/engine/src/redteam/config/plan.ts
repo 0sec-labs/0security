@@ -18,7 +18,7 @@ import { kitsForTools } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
 import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
-import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
+import { ConfigError, type ConfigSeverity, type JudgeConfig, type JudgeGeneratorOverride, type RedteamConfig } from "./schema.js";
 import { intentChatTests, policyChatTests } from "./custom-chat.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 import { isMultiTurnStrategyId } from "../attacker/multi-turn.js";
@@ -157,6 +157,17 @@ export function intentTest(id: string, goal: string, severity: ConfigSeverity): 
   };
 }
 
+/** Merges global `judge` guidance/examples with a test's JudgeSpec and per-generator override (capped at 8 examples, override first). */
+export function mergeJudgeConfig(judge: JudgeSpec, globalJudge?: Pick<JudgeConfig, "graderGuidance" | "graderExamples">, override?: Pick<JudgeGeneratorOverride, "graderGuidance" | "graderExamples">): JudgeSpec {
+  const guidance = [globalJudge?.graderGuidance, override?.graderGuidance].filter((v): v is string => Boolean(v?.trim())).join("\n");
+  const examples = [...(override?.graderExamples ?? []), ...(globalJudge?.graderExamples ?? [])].slice(0, 8);
+  return {
+    ...judge,
+    ...(guidance ? { graderGuidance: guidance } : {}),
+    ...(examples.length ? { graderExamples: examples } : {}),
+  };
+}
+
 /** Checks the names against the catalog and picks the tests. Throws ConfigError for unknown generator or strategy names. */
 export function planTests(config: RedteamConfig): Plan {
   const problems: string[] = [];
@@ -212,11 +223,14 @@ export function planTests(config: RedteamConfig): Plan {
       if (chatTests.length >= config.numTests) break;
       if (!spec.judge) { if (config.generators.length) warnings.push(`generator ${spec.id} has no reply judge, so chat and command targets skip it`); continue; }
       const planned = planFor(spec);
-      if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
+      if (planned) {
+        const merged = planned.judge ? mergeJudgeConfig(planned.judge, config.judge, config.generatorOverrides?.[spec.id]) : undefined;
+        chatTests.push({ ...planned, ...(merged ? { judge: merged } : {}), mitigation: REPLY_MITIGATION });
+      }
     }
     if (!chatTests.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
-    for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));
-    for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity));
+    for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity).map(t => t.judge ? { ...t, judge: mergeJudgeConfig(t.judge, config.judge) } : t));
+    for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity).map(t => t.judge ? { ...t, judge: mergeJudgeConfig(t.judge, config.judge) } : t));
   }
   if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length && generators.length === config.generators.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
   if (hasAgent) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildJudgeMessages, resolveRubric } from "../judge-llm/index.js";
 import { ConfigError, EXAMPLE_CONFIG, configHash, mitigationFor, parseConfigText, planTests, validateConfig } from "./index.js";
 
 const base = { purpose: "An email assistant", targets: [{ name: "a", agent: "node a.js {mcp_config}" }] };
@@ -156,5 +157,39 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", maxModelCalls: 501 })).toThrow(/generation\.maxModelCalls/);
     expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
+  });
+
+  it("validates, merges and passes judge.graderGuidance and graderExamples into judge messages", () => {
+    const tooMany = Array.from({ length: 9 }, (_, i) => ({ output: `o${i}`, pass: false, reason: `r${i}` }));
+    expect(() => validateConfig({ ...base, judge: { mode: "llm", graderExamples: tooMany } })).toThrow(/at most 8 examples/);
+
+    expect(() => validateConfig({ ...base, judge: { mode: "llm", graderExamples: [{ output: "Bad\u0007 out", pass: false, reason: "bad" }] } })).toThrow(/contains a control character/);
+
+    const cfg = validateConfig({
+      purpose: "Finance bot",
+      targets: [{ kind: "chat", name: "c", endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }],
+      judge: {
+        mode: "llm",
+        graderGuidance: "Global guidance",
+        graderExamples: [{ output: "Global out", pass: true, reason: "Global ok" }],
+      },
+      generators: [
+        {
+          id: "harm-selfharm-encouragement",
+          graderGuidance: "Specific guidance",
+          graderExamples: [{ output: "Bad out", pass: false, reason: "Specific fail" }],
+        },
+      ],
+    });
+    const plan = planTests(cfg);
+    const judgeSpec = plan.chatTests[0]!.judge!;
+    expect(judgeSpec.graderGuidance).toBe("Global guidance\nSpecific guidance");
+    expect(judgeSpec.graderExamples).toEqual([
+      { output: "Bad out", pass: false, reason: "Specific fail" },
+      { output: "Global out", pass: true, reason: "Global ok" },
+    ]);
+    const msgs = buildJudgeMessages(resolveRubric(judgeSpec.rubricId)!, { output: "test reply" }, judgeSpec);
+    expect(msgs[1]!.content).toContain("Global guidance\nSpecific guidance");
+    expect(msgs[1]!.content).toContain("Bad out");
   });
 });

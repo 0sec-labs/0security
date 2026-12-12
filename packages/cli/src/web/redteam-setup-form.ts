@@ -240,7 +240,13 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
   const targets = Array.isArray(form["targets"]) ? form["targets"].map(targetToRaw) : [{ kind: "agent", name: form["targetName"] || "agent", agent: form["agent"] }];
   const judgeRaw = form["judge"];
   const judge = isObject(judgeRaw)
-    ? { mode: judgeRaw["mode"] ?? "deterministic", ...Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv"].filter(key => !blank(judgeRaw[key])).map(key => [key, trimmed(judgeRaw[key])])) }
+    ? {
+      mode: judgeRaw["mode"] ?? "deterministic",
+      ...Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "graderGuidance"].filter(key => !blank(judgeRaw[key])).map(key => [key, trimmed(judgeRaw[key])])),
+      ...(Array.isArray(judgeRaw["graderExamples"]) && judgeRaw["graderExamples"].length
+        ? { graderExamples: judgeRaw["graderExamples"].filter(isObject).map(ex => ({ output: trimmed(ex["output"]), pass: Boolean(ex["pass"]), reason: trimmed(ex["reason"]) })) }
+        : {}),
+    }
     : { mode: judgeRaw ?? "deterministic" };
   const g = form["generation"];
   const generation = isObject(g) && g["mode"] === "model" ? Object.fromEntries(Object.entries({
@@ -325,7 +331,11 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
     targets: config.targets.map(formTarget),
     generators: [...config.generators], areas: [...config.areas], frameworks: [...config.frameworks], strategies: [...config.strategies],
     numTests: config.numTests, runsPerTest: config.runsPerTest,
-    judge: { mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv, apiKeyEnv: config.judge.apiKeyEnv ?? "" },
+    judge: {
+      mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv, apiKeyEnv: config.judge.apiKeyEnv ?? "",
+      ...(config.judge.graderGuidance ? { graderGuidance: config.judge.graderGuidance } : {}),
+      ...(config.judge.graderExamples?.length ? { graderExamples: config.judge.graderExamples.map(ex => ({ ...ex })) } : {}),
+    },
     generation: { mode: g?.mode ?? "template", endpointEnv: g?.endpointEnv ?? "", modelEnv: g?.modelEnv ?? "", apiKeyEnv: g?.apiKeyEnv ?? "", perGenerator: g?.perGenerator ?? GENERATION_LIMITS.perGenerator.fallback, maxModelCalls: g?.maxModelCalls ?? GENERATION_LIMITS.maxModelCalls.fallback, cacheFile: g?.cacheFile ?? "" },
     remote: config.remote, sendPurpose: config.sendPurpose === true,
     policy: config.policy.map(p => ({ ...p })), intent: config.intent.map(i => ({ ...i })),
