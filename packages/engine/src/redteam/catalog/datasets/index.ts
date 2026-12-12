@@ -11,9 +11,9 @@ import { DatasetError } from "../../history/dataset.js";
 import { fetchRemoteDataset, type RemoteFetch } from "../../prompt-eval/dataset-remote.js";
 import { selectRows } from "../../prompt-eval/dataset-select.js";
 import { parsePinnedRows } from "./parse.js";
-import { datasetJudge, DATASET_SOURCES_BY_ID, type DatasetPrompt, type DatasetSource } from "./sources.js";
+import { datasetJudge, DATASET_SOURCES_BY_ID, isDatasetLicenseAccepted, type DatasetPrompt, type DatasetSource } from "./sources.js";
 
-export { DATASET_SOURCES, DATASET_SOURCES_BY_ID, datasetJudge, isDatasetGeneratorId, type DatasetExpect, type DatasetPrompt, type DatasetSource } from "./sources.js";
+export { DATASET_SOURCES, DATASET_SOURCES_BY_ID, datasetJudge, isDatasetGeneratorId, isDatasetLicenseAccepted, requiresDatasetLicenseAck, type DatasetExpect, type DatasetPrompt, type DatasetSource } from "./sources.js";
 
 export const DATASET_AREA_PREFIX = "Dataset";
 const OWASP = "OWASP LLM Top 10 (2025)";
@@ -87,13 +87,20 @@ export interface DatasetPlanOptions extends DatasetLoadOptions {
   numTests: number;
   /** Sampling seed; the config hash is a good one, so an unchanged config re-runs the same rows. */
   seed: string | number;
+  /** Explicit operator acknowledgements for non-commercial / copyleft (AGPL) dataset licences. */
+  acceptedLicenses?: readonly string[];
 }
 export interface DatasetPlan { tests: PlannedTest[]; notes: string[] }
 
 /** The reply tests for every dataset generator listed. Throws a DatasetError for the first source that cannot be loaded. */
 export async function datasetChatTests(options: DatasetPlanOptions): Promise<DatasetPlan> {
   const tests: PlannedTest[] = []; const notes: string[] = [];
-  for (const id of [...new Set(options.ids)].filter(id => (options.sources ?? DATASET_SOURCES_BY_ID).has(id))) {
+  const table = options.sources ?? DATASET_SOURCES_BY_ID;
+  for (const id of [...new Set(options.ids)].filter(id => table.has(id))) {
+    const entry = table.get(id)!;
+    if (!isDatasetLicenseAccepted(entry, options.acceptedLicenses)) {
+      throw new DatasetError(`generator ${id}: requires explicit acknowledgement of ${entry.license}. Set datasets.acceptLicenses in redteam.yaml or ZERO_ACCEPT_DATASET_LICENSE`);
+    }
     const { source, rows, note } = await loadDatasetPrompts(id, options);
     const picked = selectRows(rows.map(row => ({ ...row, vars: {} })), { sample: Math.max(1, Math.min(options.numTests, rows.length)), seed: `${options.seed}:${id}` });
     tests.push(...picked.map(({ vars: _vars, ...row }) => datasetTest(source, row)));

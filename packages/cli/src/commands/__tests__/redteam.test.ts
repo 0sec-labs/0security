@@ -278,6 +278,17 @@ describe("0 redteam list", () => {
     expect(text).not.toMatch(/Dataset generators/);
     expect(pay.some(r => (r as { dataset?: boolean }).dataset)).toBe(false);
   });
+  it("lists datasets with licence and acknowledgement status", () => {
+    const rows = JSON.parse(run("datasets", { format: "json" }).out) as { id: string; license: string; ackRequired: boolean }[];
+    for (const id of ["beavertails", "toxic-chat", "aegis", "pliny"]) {
+      expect(rows.some(r => r.id === id), `${id} missing from list datasets`).toBe(true);
+    }
+    expect(rows.find(r => r.id === "pliny")).toMatchObject({ license: expect.stringMatching(/AGPL-3\.0/), ackRequired: true });
+    expect(rows.find(r => r.id === "aegis")).toMatchObject({ license: "CC-BY-4.0", ackRequired: false });
+    const plain = run("datasets").out;
+    expect(plain.split("\n")[0]).toMatch(/^ID\s+NAME\s+LICENCE\s+ACK\s+ROWS/);
+    expect(plain).toMatch(/^pliny: AGPL-3\.0 \(copyleft\)/m);
+  });
   it("lists strategies with family, turns, attacker model and cost, and filters by family", () => {
     const rows = JSON.parse(run("strategies", { family: "encoding", format: "json" }).out) as { id: string; family: string; turns: string; needsAttackerModel: boolean; cost: string }[];
     expect(rows.length).toBeGreaterThan(2);

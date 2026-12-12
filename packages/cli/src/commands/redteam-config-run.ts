@@ -159,7 +159,9 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   // Dataset generators (harmbench, xstest, ...) listed in `generators`: rows of a pinned public file, judged from the reply.
   if (replyTargets.length || config.guardrail) {
     try {
-      const ds = await datasetChatTests({ ids: config.generators, numTests: config.numTests, seed: hash, cacheDir: join(dirname(resolve(options.config)), ".redteam", "datasets-cache"), fetch: extras.fetch as unknown as RemoteFetch });
+      const envAccepted = (deps.env["ZERO_ACCEPT_DATASET_LICENSE"] ?? "").split(",").map(s => s.trim()).filter(Boolean);
+      const acceptedLicenses = [...(config.datasets?.acceptLicenses ?? []), ...envAccepted];
+      const ds = await datasetChatTests({ ids: config.generators, numTests: config.numTests, seed: hash, cacheDir: join(dirname(resolve(options.config)), ".redteam", "datasets-cache"), fetch: extras.fetch as unknown as RemoteFetch, ...(acceptedLicenses.length ? { acceptedLicenses } : {}) });
       chatTests = [...chatTests, ...ds.tests]; warnings.push(...ds.notes);
     } catch (error) { throw new UsageError(`generators: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); }
   }

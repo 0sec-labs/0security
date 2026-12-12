@@ -213,7 +213,7 @@ export function runConfig(options: ConfigCliOptions, deps: RedteamDeps = default
   return 0;
 }
 
-const LIST_KINDS = ["generators", "strategies", "kits", "frameworks", "providers"] as const;
+const LIST_KINDS = ["generators", "datasets", "strategies", "kits", "frameworks", "providers"] as const;
 const DIFFICULTIES = ["basic", "intermediate", "advanced"] as const;
 const TIERS = ["open", "closed", "both"] as const;
 export interface ListCliOptions { area?: string; difficulty?: string; tier?: string; family?: string; format?: string; framework?: string }
@@ -278,6 +278,15 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   } else if (kind === "providers") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
     rows = providerRows(); ({ header, cells } = formatProviders(rows));
+  } else if (kind === "datasets") {
+    for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
+    rows = DATASET_SOURCES.map(source => ({ id: source.id, name: source.name, license: source.license, ackRequired: Boolean(source.licenseNote), ...(source.licenseNote ? { licenseNote: source.licenseNote } : {}), rows: source.rows, homepage: source.homepage, weakness: source.weakness }));
+    header = ["ID", "NAME", "LICENCE", "ACK", "ROWS", "WEAKNESS TESTED"];
+    cells = row => [String(row["id"]), String(row["name"]), String(row["license"]), row["ackRequired"] ? "yes" : "no", String(row["rows"]), String(row["weakness"] ?? "").replace(/\s+/g, " ").slice(0, 60)];
+    if (format === "json") { deps.out(`${JSON.stringify(rows, null, 2)}\n`); return 0; }
+    deps.out(table(header, rows.map(cells)));
+    for (const source of DATASET_SOURCES) if (source.licenseNote) deps.out(`${source.id}: ${source.licenseNote}\n`);
+    return 0;
   } else if (kind === "frameworks") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family]] as const) unsupported(flag, value, "generators or strategies");
     return runListFrameworks(options.framework, format, deps);
@@ -338,7 +347,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((report: string, options: ScenariosCliOptions) => { process.exitCode = runScenarios(report, options, deps); });
   redteam.command("list <what>")
-    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps) or providers (model providers a chat target can name)")
+    .description("List what the redteam commands accept: generators (catalog test cases), datasets (pinned public benchmarks and their licences), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps) or providers (model providers a chat target can name)")
     .option("--area <name>", "generators: area name or prefix, such as Payment")
     .option("--difficulty <level>", "generators: basic, intermediate or advanced")
     .option("--tier <tier>", "generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version)")

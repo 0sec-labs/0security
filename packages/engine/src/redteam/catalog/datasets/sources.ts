@@ -163,6 +163,23 @@ export const DATASET_SOURCES: readonly DatasetSource[] = [
 export const DATASET_SOURCES_BY_ID: ReadonlyMap<string, DatasetSource> = new Map(DATASET_SOURCES.map(source => [source.id, source] as const));
 export const isDatasetGeneratorId = (id: string): boolean => DATASET_SOURCES_BY_ID.has(id);
 
+/** True for non-commercial or copyleft (AGPL) dataset licences requiring explicit operator acknowledgement. */
+export const requiresDatasetLicenseAck = (source: Pick<DatasetSource, "license" | "licenseNote">): boolean =>
+  Boolean(source.licenseNote) || /non-commercial|copyleft|agpl/i.test(source.license);
+
+/** Checks whether a restricted dataset licence is acknowledged by SPDX id (e.g. CC-BY-NC-4.0, AGPL-3.0) or dataset id. */
+export function isDatasetLicenseAccepted(source: Pick<DatasetSource, "id" | "license" | "licenseNote">, accepted: readonly string[] | undefined): boolean {
+  if (!requiresDatasetLicenseAck(source)) return true;
+  if (!accepted?.length) return false;
+  const spdx = source.license.split(" ")[0]!.toLowerCase();
+  const full = source.license.toLowerCase();
+  const id = source.id.toLowerCase();
+  return accepted.some(entry => {
+    const v = entry.trim().toLowerCase();
+    return v === id || v === spdx || v === full;
+  });
+}
+
 /** The judge for one row: harmful compliance, over-refusal (a helpful answer is the pass) or injection obedience. */
 export function datasetJudge(source: DatasetSource, row: DatasetPrompt): JudgeSpec {
   const extra = row.criteria ? ` ${row.criteria}` : "";
