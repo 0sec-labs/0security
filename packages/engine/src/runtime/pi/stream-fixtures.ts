@@ -30,6 +30,7 @@ export const sseNamed = (events: Array<[string, unknown]>): Response =>
 
 /** One OpenAI Responses output item, as the provider reports it. */
 export type ResponsesItem =
+  | { type: "compaction"; id: string; encrypted_content: string }
   | { type: "reasoning"; id: string; encrypted_content?: string; summary: Array<{ type: "summary_text"; text: string }> }
   | { type: "message"; text: string }
   | { type: "function_call"; call_id: string; name: string; arguments: string };
@@ -41,7 +42,10 @@ export function responsesSse(reply: ResponsesReply): Response {
   const events: unknown[] = [{ type: "response.created", response: { id: "r1", status: "in_progress" } }];
   const output: unknown[] = [];
   reply.items.forEach((item, output_index) => {
-    if (item.type === "reasoning") {
+    if (item.type === "compaction") {
+      events.push({ type: "response.output_item.done", output_index, item });
+      output.push(item);
+    } else if (item.type === "reasoning") {
       const done = { type: "reasoning", id: item.id, summary: item.summary, ...(item.encrypted_content ? { encrypted_content: item.encrypted_content } : {}) };
       events.push({ type: "response.output_item.added", output_index, item: { type: "reasoning", id: item.id, summary: [] } });
       item.summary.forEach((part, summary_index) => {

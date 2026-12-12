@@ -1,6 +1,6 @@
 import { businessContextLabel } from "../shared/business-context.js";
 import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
-import { foundInScansLine } from "./presentation.js";
+import { foundInScansLine, policyReviewRows } from "./presentation.js";
 import type { ScanReport, Finding, FindingRemediation, PocStep } from "../shared/index.js";
 
 /**
@@ -35,6 +35,10 @@ export function formatMarkdown(report: ScanReport): string {
   lines.push(`| Field | Value |`);
   lines.push(`|-------|-------|`);
   lines.push(`| Target | ${report.target} |`);
+  if (report.sourceReview?.worktreeDigest) {
+    lines.push(`| ${report.sourceReview.head ? "Worktree" : "Directory"} snapshot SHA-256 | ${inline(report.sourceReview.worktreeDigest)} |`);
+    if (report.sourceReview.head) lines.push(`| Baseline commit | ${inline(report.sourceReview.head)} |`);
+  }
   if (report.importedFrom) lines.push(`| Imported from | ${inline([report.importedFrom.file, report.importedFrom.tools.length ? `${report.importedFrom.tools.join(", ")} SARIF` : "SARIF"].filter(Boolean).join(": "))} |`);
   lines.push(`| Started | ${report.startedAt} |`);
   lines.push(`| Duration | ${(report.durationMs / 1000).toFixed(1)}s |`);
@@ -61,6 +65,15 @@ export function formatMarkdown(report: ScanReport): string {
   if (totals.bySeverity.low > 0) lines.push(`- **Low:** ${totals.bySeverity.low}`);
   if (totals.bySeverity.info > 0) lines.push(`- **Info:** ${totals.bySeverity.info}`);
   lines.push("");
+
+  const policies = policyReviewRows(report);
+  if (policies.length) {
+    lines.push("## Policy review", "", "| Policy | Verdict | Evidence |", "| --- | --- | --- |");
+    for (const policy of policies) {
+      lines.push(`| ${inline(policy.id)} — ${inline(policy.title)} | ${policy.verdict} | ${inline(policy.details)} |`);
+    }
+    lines.push("");
+  }
 
   if (report.tier?.skipped) {
     lines.push("## Scan skipped", "", `Skipped by tier ${report.tier.name}${report.tier.reason ? `: ${report.tier.reason}` : ""}. Nothing was scanned, so this report says nothing about the code.`, "");

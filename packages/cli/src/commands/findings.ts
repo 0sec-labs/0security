@@ -465,6 +465,7 @@ export function registerFindingsCommand(program: Command): void {
         if (verification) {
           console.log(`  ${chalk.gray("Verification:")} ${verification.verdict}${verification.advisorySeverity ? `, advisory severity ${verification.advisorySeverity}` : ""}${verificationJudgment(verification)} (${verification.model ?? "model"}, ${verification.verifiedAt.slice(0, 10)}; advice only, severity and status are unchanged)`);
           console.log(`  ${chalk.dim(verification.reasoning)}`);
+          if (verification.sourceScope === "finding-excerpts") console.log(`  ${chalk.dim("Source reviewed: excerpts around the cited lines.")}`);
           if (verification.applied) console.log(`  ${chalk.gray("Suppressed by 0security findings verify --apply.")}`);
         }
         const rootCause = rowRootCause(finding);

@@ -208,7 +208,47 @@ describe("a change cannot hide its own files from review", () => {
     expect(buildInventory(root).summary.skipped.changedNotReviewed).toBeUndefined();
   });
 
-  it.each([["a .yml file", ".github/workflows/ci.yml"], ["a Dockerfile", "Dockerfile"], ["a .map file", "dist/app.js.map"]])("lists a changed %s as not reviewed instead of skipping it silently", (_label, path) => {
+  it.each(["Dockerfile", "Containerfile.release", "nginx.conf", "httpd.conf", "apache2.conf", "Caddyfile"])("includes a changed %s in the review inventory", path => {
+    const root = tree({ [path]: "# Deployment configuration\n", "a.js": route });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it.each(["retention.tf", "migration.sql", "check.hh", "configure.bash", "setup.ps1", "setup.PSM1"])("includes %s for diff-scoped review", path => {
+    const root = tree({ [path]: "retention = 14\n" });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it.each(["module/pom.xml", "gradle/libs.versions.toml"])("includes %s in diff-scoped review", path => {
+    const root = tree({ [path]: "# Build manifest fixture\n" });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it("includes recognized infrastructure YAML and reports other changed YAML as unsupported", () => {
+    const root = tree({
+      "deployment.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: { name: fixture }\n",
+      "bucket.yml": "AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  Bucket:\n    Type: AWS::S3::Bucket\n",
+      "secret.yaml": "apiVersion: v1\nkind: Secret\nmetadata: { name: fixture }\n",
+    });
+    const { units, summary } = buildInventory(root, { only: new Set(["deployment.yaml", "bucket.yml", "secret.yaml"]) });
+    expect(units.flatMap(unit => unit.files ?? []).sort()).toEqual(["bucket.yml", "deployment.yaml"]);
+    expect(summary.skipped.changedNotReviewed).toEqual(["secret.yaml: changed but not reviewed: unsupported type"]);
+  });
+
+  it("includes changed GitHub Actions workflows by their repository-relative path", () => {
+    const path = ".github/workflows/ci.yml";
+    const root = tree({ [path]: "on: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n", "other/ci.yml": "on: push\n" });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toMatchObject([{ kind: "other", files: [path] }]);
+    expect(summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it.each([["a .yml file", "examples/ci.yml"], ["a .map file", "dist/app.js.map"]])("lists a changed %s as not reviewed instead of skipping it silently", (_label, path) => {
     const root = tree({ [path]: "x: 1\n", "a.js": route });
     const { units, summary } = buildInventory(root, { only: new Set([path]) });
     expect(units).toEqual([]);

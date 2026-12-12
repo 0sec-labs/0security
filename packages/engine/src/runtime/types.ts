@@ -13,6 +13,11 @@ export interface GrantedProviderTransport {
   readonly provider: import("./workbench-provider-broker.js").WorkbenchBrokerProvider;
   readonly models: readonly string[];
   readonly identity: string;
+  /** Wire selected by the host for this grant. Omit to use the provider default. */
+  readonly wireApi?: import("./providers/provider-config.js").WireApi;
+  /** Host-owned output ceiling for a bounded, receipt-accounted transport. */
+  readonly boundedOutputTokens?: number;
+  readonly azureChatSse?: true;
   request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
 }
 export type CyberAccessProgram = "standard" | "daybreak_blue" | "daybreak_red";
@@ -219,9 +224,12 @@ export interface NativeRuntimeResult {
     cachedInputTokens?: number;
     /** Prompt tokens written to cache this request (~1.25x input price). */
     cacheWriteTokens?: number;
+    workbenchRequestId?: string;
   };
   usageByModel?: ModelTokenUsage[];
   durationMs: number;
+  /** A qualified direct provider rejected credentials before accepting inference. */
+  authenticationRejected?: true;
   error?: string;
   /** Set when the provider refused the request (policy or safety block): terminal, never retried, never failed over. */
   refusal?: { provider: string; model: string; signal: string; source: string };
@@ -261,6 +269,8 @@ export interface RetryNotice {
 }
 
 export interface NativeStreamCallbacks {
+  /** Allow a fresh CLI provider process to use bounded conversation history for a defensive planner request. */
+  replayDefensiveHistory?: boolean;
   /** Fired before each backoff wait so a renderer can show "Rate limited, retrying" immediately. */
   onRetry?: (notice: RetryNotice) => void;
   onThinking?: (text: string) => void;

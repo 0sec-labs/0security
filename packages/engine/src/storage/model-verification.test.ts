@@ -35,6 +35,36 @@ describe("finding model verification", () => {
     expect(parseFindingModelVerification(null)).toBeUndefined();
   });
 
+  it("stores exact bounded source provenance and drops malformed scope", () => {
+    const sourceHead = "b".repeat(40);
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead, sourceScope: "finding-files" })))
+      .toMatchObject({ sourceHead, sourceScope: "finding-files" });
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead, sourceScope: "finding-excerpts" })))
+      .toMatchObject({ sourceHead, sourceScope: "finding-excerpts" });
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead: "moving-branch", sourceScope: "finding-files" })))
+      .not.toHaveProperty("sourceScope");
+  });
+
+  it("retains a relative source path only with valid bounded evidence", () => {
+    const bounded = { ...record, sourceHead: "b".repeat(40), sourceScope: "finding-files" };
+    expect(parseFindingModelVerification({ ...bounded, sourcePath: "settings.ts", sourceRepositoryPath: "src/settings.ts" }))
+      .toMatchObject({ sourcePath: "settings.ts", sourceRepositoryPath: "src/settings.ts" });
+    expect(parseFindingModelVerification({ ...bounded, sourcePath: "settings.ts", sourceRepositoryPath: "src/other.ts" }))
+      .not.toHaveProperty("sourceRepositoryPath");
+    for (const sourcePath of ["../settings.ts", "/settings.ts", "C:\\settings.ts", "src//settings.ts"]) {
+      expect(parseFindingModelVerification({ ...bounded, sourcePath })).not.toHaveProperty("sourcePath");
+    }
+    expect(parseFindingModelVerification({ ...record, sourcePath: "settings.ts" })).not.toHaveProperty("sourcePath");
+  });
+
+  it("retains an advisory directory digest without granting repository-source scope", () => {
+    const sourceDigest = "d".repeat(64);
+    expect(parseFindingModelVerification({ ...record, sourceDigest, sourceScope: "finding-files" }))
+      .toMatchObject({ sourceDigest, sourceScope: "finding-files" });
+    expect(parseFindingModelVerification({ ...record, sourceDigest, sourceScope: "repository-source" }))
+      .not.toHaveProperty("sourceScope");
+  });
+
   it("parses a verdict with and without confidence and claimMatchesCode, and drops invalid values", () => {
     const old = parseFindingModelVerification(JSON.stringify(record));
     expect(old).toMatchObject({ verdict: "false-positive" });

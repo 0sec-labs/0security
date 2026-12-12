@@ -131,7 +131,7 @@ export function FindingsOrg() {
   if (overview.isPending) body = <LoadingState label="Loading org findings" />;
   else if (overview.error || !data) body = <EmptyState variant="fill" title="Could not load the org findings" body="Try again in a moment." />;
   else if (!data.available) body = <EmptyState variant="fill" title="Org findings need an enterprise license" body={data.message} />;
-  else if (data.summary.total === 0 && !repo) body = <EmptyState variant="fill" title="No findings have been sent yet" body={<>Send results from a CI job with <code className="font-mono">0security findings upload scan.sarif --to https://your-server</code>.</>} />;
+  else if (data.summary.total === 0 && !repo && !data.uploads?.length) body = <EmptyState variant="fill" title="No findings have been sent yet" body={<>Send results from a CI job with <code className="font-mono">0security findings upload scan.sarif --to https://your-server</code>.</>} />;
   else {
     const { summary } = data;
     const rows = sortOrgFindings(data.findings);
@@ -145,13 +145,28 @@ export function FindingsOrg() {
               {repos.map(name => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
-          <span className="text-xs text-muted-foreground-2">{summary.total} finding{summary.total === 1 ? "" : "s"}{repo ? ` in ${repo}` : ` in ${summary.byRepo.length} ${summary.byRepo.length === 1 ? "repository" : "repositories"}`}</span>
+          <span className="text-xs text-muted-foreground-2">{summary.total} finding{summary.total === 1 ? "" : "s"}{repo ? ` in ${repo}` : summary.total ? ` in ${summary.byRepo.length} ${summary.byRepo.length === 1 ? "repository" : "repositories"}` : ""}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-4" data-testid="org-tiles">
           <Tile label="Open" value={summary.open} hint="Not suppressed" />
           <Tile label="Suppressed" value={summary.byStatus.suppressed ?? 0} />
           <SeverityBar bySeverity={summary.bySeverity} />
         </div>
+
+        {data.uploads?.length ? (
+          <section aria-labelledby="org-uploads">
+            <h2 id="org-uploads" className="px-3 pb-1 text-xs font-medium text-muted-foreground-1">Recent uploads</h2>
+            <ul className="divide-y-[0.5px] divide-border-1 rounded-[var(--radius-panel,12px)] border-[0.5px] border-border-1">
+              {data.uploads.map(upload => (
+                <li key={upload.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-xs">
+                  <span className="font-mono">{upload.repo}</span>
+                  <span>{upload.coverageScope === "partial-pr" ? "Partial PR review" : upload.coverageScope ?? "Scope unspecified"}</span>
+                  <time dateTime={upload.importedAt} className="ml-auto text-muted-foreground-2">{ageLabel(Date.parse(upload.importedAt))}</time>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <section aria-labelledby="org-repos">
           <h2 id="org-repos" className="px-3 pb-1 text-xs font-medium text-muted-foreground-1">Repositories</h2>
@@ -191,7 +206,7 @@ export function FindingsOrg() {
                       <td className={cn(td, "whitespace-nowrap text-muted-foreground-1")}>{ageLabel(row.lastSeen)}</td>
                     </tr>
                   ))}
-                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={5}>No findings in this repository.</td></tr> : null}
+                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={5}>{repo ? "No findings in this repository." : "No findings have been uploaded."}</td></tr> : null}
                 </tbody>
               </table>
             </div>

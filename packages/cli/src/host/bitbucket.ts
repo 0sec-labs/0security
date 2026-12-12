@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { isSafeGitRef } from "@0/engine/shared";
 import { checkServerUrl } from "../bitbucket/client.js";
-import type { Host, IssueTracker, PullRequest, PullRequestState } from "./index.js";
+import type { VerifiedFixPush, Host, IssueTracker, PullRequest, PullRequestState } from "./index.js";
 
 export interface BitbucketHostOptions {
   platform: "bitbucket-cloud" | "bitbucket-dc";
@@ -179,10 +179,21 @@ export class BitbucketHost implements Host {
     }
     return { status: !states.length ? "none" : states.some(state => ["FAILED", "STOPPED", "CANCELLED"].includes(state)) ? "failing" : states.every(state => state === "SUCCESSFUL") ? "passing" : "pending", url };
   }
-  async pushBranch(value: string): Promise<void> {
+  async pushBranch(value: string, verified?: VerifiedFixPush): Promise<void> {
     branch(value);
     this.refuseWrite();
-    await this.options.git(["-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null", "push", "--force-with-lease", "--set-upstream", "origin", `refs/heads/${value}:refs/heads/${value}`]);
+    const config = ["-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null"];
+    const ref = `refs/heads/${value}`;
+    if (verified) {
+      const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+      if (!objectId.test(verified.commit) || (verified.expectedRemoteHead !== "" && !objectId.test(verified.expectedRemoteHead))) {
+        throw new Error("Invalid verified fix commit.");
+      }
+      await this.options.git([...config, "push", `--force-with-lease=${ref}:${verified.expectedRemoteHead}`,
+        "--no-follow-tags", "--recurse-submodules=no", "origin", `${verified.commit}:${ref}`]);
+      return;
+    }
+    await this.options.git([...config, "push", "--force-with-lease", "--set-upstream", "origin", `${ref}:${ref}`]);
   }
   issues(): IssueTracker { return unsupported(); }
   async uploadSarif(): Promise<{ id?: string }> { return unsupported(); }

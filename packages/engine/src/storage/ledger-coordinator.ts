@@ -1,15 +1,18 @@
+import type { AttachedReviewReservation } from "./batch-lease.js";
 /**
  * Single-writer coordinator for multi-worker batched scans. Owns claim / lease renew /
  * result recording against the coverage ledger. Workers never open the database.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   applyLeaseTransition,
   defaultLeaseTtlMs,
   LEASE_EXPIRED_REASON,
+  leaseIsExpired,
   type ActiveLease,
   type BatchLease,
 } from "./batch-lease.js";
+import type { NewUnitResult } from "./unit-results.js";
 import { claimReason, type CoverageLedger, type LedgerUnit } from "./coverage-ledger.js";
 
 export class CoordinatorError extends Error {
@@ -38,6 +41,29 @@ export type ClaimResponse = {
   expiresAtMs: number;
   budgetShareUsd: number;
   units: LedgerUnit[];
+};
+
+export type PinnedSourceClaim = ClaimResponse & { runId: string };
+
+export const directorySnapshotKey = (digest: string, batchSettings?: string): string =>
+  batchSettings ? `batch-directory-snapshot:${digest}:${batchSettings}` : `standalone-directory-snapshot:${digest}`;
+function matchesDirectorySnapshot(key: string | undefined, digest: string): boolean {
+  return key === directorySnapshotKey(digest) || key?.startsWith(`batch-directory-snapshot:${digest}:`) === true;
+}
+export const isDirectorySnapshotKey = (key?: string): boolean => /^standalone-directory-snapshot:[a-f0-9]{64}$/.test(key ?? "");
+
+export type PinnedSourceReceipt = {
+  scanId: string;
+  batch: number;
+  leaseId: string;
+  gitHead?: string;
+  snapshotDigest?: string;
+  runId: string;
+  costUsd: number;
+  reviewed: boolean;
+  failureCause?: string;
+  unitIds: readonly string[];
+  unitResults?: readonly NewUnitResult[];
 };
 
 export type RenewRequest = {
@@ -236,7 +262,7 @@ export class LedgerCoordinator {
     return this.#ledger.transaction(() => {
       const expired: ExpiredSummary[] = [];
       for (const lease of this.#ledger.activeLeases(scanId)) {
-        if (lease.expiresAtMs > nowMs) continue;
+        if (!leaseIsExpired(lease, nowMs)) continue;
         const next = applyLeaseTransition(lease, { kind: "expire", atMs: nowMs });
         if (!next.ok || next.lease.status !== "expired") continue;
         this.#ledger.closeLease(lease.leaseId, "expired", nowMs);
@@ -254,12 +280,35 @@ export class LedgerCoordinator {
   }
 
   claimOutcome(input: ClaimRequest): ClaimOutcome {
+    return this.#claimOutcome(input);
+  }
+
+  /** Reserve before local inference. Unlike an ordinary lease, expiry or resume must never authorize replay. */
+  claimPinnedSource(input: ClaimRequest & { snapshotDigest?: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): PinnedSourceClaim | null {
+    if (input.snapshotDigest !== undefined) {
+      if (input.gitHead !== undefined || !/^[a-f0-9]{64}$/.test(input.snapshotDigest)
+          || input.attachedReview || input.requirePinnedMode !== true) bad("Invalid directory snapshot claim.", 409);
+    } else if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.gitHead ?? "")) {
+      bad("A pinned source claim needs an exact commit.", 409);
+    }
+    const runId = randomUUID();
+    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode, snapshotDigest: input.snapshotDigest, attachedReview: input.attachedReview });
+    return claim ? { ...claim, runId } : null;
+  }
+
+  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; snapshotDigest?: string; attachedReview?: AttachedReviewReservation }): ClaimOutcome {
     const nowMs = input.nowMs ?? Date.now();
     return this.#ledger.transaction((): ClaimOutcome => {
       this.expireLeases(input.scanId, nowMs);
       const scan = this.#ledger.getScan(input.scanId);
       if (!scan) throw new CoordinatorError("Scan not found.", 404);
-      if (scan.gitHead !== undefined && input.gitHead !== undefined && scan.gitHead !== input.gitHead) {
+      if ((!pinned && scan.executionMode === "pinned-source") || (pinned?.requirePinnedMode && scan.executionMode !== "pinned-source")) {
+        bad("The scan execution mode does not match the claimed worker.", 409);
+      }
+      if (pinned?.snapshotDigest && !matchesDirectorySnapshot(scan.attachedSelectionKey, pinned.snapshotDigest)) {
+        bad("The directory snapshot does not match the scan.", 409);
+      }
+      if ((pinned || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
         throw new CoordinatorError(`Worker git HEAD ${input.gitHead} does not match scan ${scan.gitHead}.`, 409);
       }
 
@@ -268,10 +317,14 @@ export class LedgerCoordinator {
       const groups = pendingByBatch(this.#ledger.units(input.scanId));
       for (const batch of input.excludeBatches ?? []) groups.delete(batch);
       if (groups.size === 0) return { claim: null, reason: live.length > 0 ? "all_leased" : "no_pending" };
-      const nextBatch = [...groups.keys()].sort((a, b) => a - b).find(batch => !leasedBatches.has(batch));
+      const nextBatch = [...groups.keys()].sort((a, b) => a - b).find(batch => !leasedBatches.has(batch) && (pinned?.batch === undefined || batch === pinned.batch));
       if (nextBatch === undefined) return { claim: null, reason: "all_leased" };
 
       const units = groups.get(nextBatch)!;
+      if (pinned?.unitIds && (pinned.unitIds.length !== units.length || new Set(pinned.unitIds).size !== units.length
+        || units.some(unit => !pinned.unitIds!.includes(unit.unitId)))) bad("Pinned source units do not match the pending batch.", 409);
+      if ((pinned?.maxBudgetUsd !== undefined && (!Number.isFinite(pinned.maxBudgetUsd) || pinned.maxBudgetUsd <= 0))
+        || (pinned?.minBudgetUsd !== undefined && (!Number.isFinite(pinned.minBudgetUsd) || pinned.minBudgetUsd < 0))) bad("Invalid pinned source budget.");
       const reserved = live.reduce((sum, lease) => sum + lease.budgetShareUsd, 0);
       const remainingBatches = [...groups.keys()].filter(batch => !leasedBatches.has(batch)).length;
       const totalUsd = this.#pool?.totalUsd ?? scan.budgetUsd;
@@ -280,8 +333,8 @@ export class LedgerCoordinator {
       // Left minus live shares, divided by batches not started, then capped like batchBudget.
       const even = remainingBatches > 0 ? room / remainingBatches : 0;
       const ceiling = this.#batchCeilingUsd ?? defaultCeiling(totalUsd, live.length);
-      const budgetShareUsd = batchBudget(even, ceiling);
-      if (budgetShareUsd <= 0 || budgetShareUsd < this.#minBatchUsd) {
+      const budgetShareUsd = batchBudget(pinned?.batch !== undefined ? room : even, Math.min(ceiling, pinned?.maxBudgetUsd ?? Infinity));
+      if (budgetShareUsd <= 0 || budgetShareUsd < this.#minBatchUsd || (pinned?.minBudgetUsd !== undefined && budgetShareUsd < pinned.minBudgetUsd)) {
         // Dry only when nothing is left to spend; money held by live leases comes back when they finish.
         const dry = remaining <= 0 || remaining < this.#minBatchUsd;
         if (dry) this.#ledger.setStatus(input.scanId, "budget", new Date(nowMs));
@@ -296,6 +349,7 @@ export class LedgerCoordinator {
         budgetShareUsd,
         expiresAtMs: nowMs + this.#leaseTtlMs,
         createdAtMs: nowMs,
+        ...(pinned ? { pinnedRunId: pinned.runId, attachedReview: pinned.attachedReview } : {}),
       };
       this.#ledger.mark(input.scanId, lease.unitIds, { status: "claimed", reason: claimReason(lease.leaseId) }, new Date(nowMs));
       this.#ledger.putActiveLease(lease);
@@ -319,6 +373,7 @@ export class LedgerCoordinator {
       if (!lease || lease.scanId !== input.scanId || lease.batch !== input.batch) {
         throw new CoordinatorError("Lease not found or expired.", 404);
       }
+      if (lease.pinnedRunId) bad("Pinned source reservations do not renew.", 409);
       const next = applyLeaseTransition(lease, { kind: "renew", expiresAtMs: nowMs + this.#leaseTtlMs });
       if (!next.ok || next.lease.status !== "active") throw new CoordinatorError("Lease not active.", 409);
       this.#ledger.putActiveLease(next.lease);
@@ -336,6 +391,47 @@ export class LedgerCoordinator {
    *   already reviewed. A unit parked as failed by the retry cap is revived by a late success.
    */
   result(input: ResultRequest): ResultResponse {
+    return this.#result(input);
+  }
+
+  /** Settle only from the terminal run committed by the local source worker. */
+  reconcilePinnedSource(leaseId: string, nowMs = Date.now()): "pending" | "complete" | "settled" {
+    return this.#ledger.transaction(() => {
+      const record = this.#ledger.leaseRecord(leaseId);
+      const runId = record?.lease.pinnedRunId;
+      if (!record || !runId) bad("Pinned source reservation not found.", 404);
+      if (record.state === "completed") return "complete";
+      const receipt = this.#ledger.pinnedSourceReceipt(runId) as Partial<PinnedSourceReceipt> | undefined;
+      const { lease } = record;
+      const scan = this.#ledger.getScan(lease.scanId);
+      const head = scan?.gitHead;
+      const sourceMatches = receipt?.snapshotDigest === undefined
+        ? Boolean(head && receipt?.gitHead === head)
+        : head === undefined && receipt.gitHead === undefined && /^[a-f0-9]{64}$/.test(receipt.snapshotDigest)
+          && matchesDirectorySnapshot(scan?.attachedSelectionKey, receipt.snapshotDigest);
+      if (!receipt || receipt.runId !== runId || receipt.leaseId !== leaseId || receipt.scanId !== lease.scanId
+          || !sourceMatches || receipt.batch !== lease.batch || typeof receipt.reviewed !== "boolean"
+          || !Array.isArray(receipt.unitIds) || receipt.unitIds.length !== lease.unitIds.length
+          || new Set(receipt.unitIds).size !== lease.unitIds.length || !lease.unitIds.every(id => receipt.unitIds!.includes(id))
+          || typeof receipt.costUsd !== "number" || !Number.isFinite(receipt.costUsd) || receipt.costUsd < 0
+          || receipt.costUsd > lease.budgetShareUsd || (receipt.reviewed && receipt.costUsd === 0)) return "pending";
+      const unitResults = receipt.unitResults;
+      if (unitResults !== undefined && (!Array.isArray(unitResults) || unitResults.length !== lease.unitIds.length
+        || new Set(unitResults.map(row => row?.unitId)).size !== lease.unitIds.length
+        || unitResults.some(row => !row || row.scanId !== lease.scanId || row.threadId !== runId || !lease.unitIds.includes(row.unitId)
+          || (row.outcome === "reviewed") !== receipt.reviewed))) return "pending";
+      this.#result({
+        scanId: lease.scanId, batch: lease.batch, nowMs,
+        result: {
+          leaseId, threadId: runId, costUsd: receipt.costUsd, reviewed: receipt.reviewed,
+          ...(typeof receipt.failureCause === "string" ? { failureCause: receipt.failureCause } : {}),
+        },
+      }, { runId, gitHead: head, unitResults });
+      return "settled";
+    });
+  }
+
+  #result(input: ResultRequest, pinned?: Pick<PinnedSourceReceipt, "runId" | "gitHead" | "unitResults">): ResultResponse {
     const nowMs = input.nowMs ?? Date.now();
     const { result } = input;
     validateResultShape(result);
@@ -346,6 +442,9 @@ export class LedgerCoordinator {
         throw new CoordinatorError("Lease not found.", 404);
       }
       const { lease, state } = record;
+      if (lease.pinnedRunId !== pinned?.runId || (pinned && this.#ledger.getScan(input.scanId)?.gitHead !== pinned.gitHead)) {
+        bad("The result does not match the pinned source reservation.", 409);
+      }
       if (state === "completed") bad("Lease already completed; duplicate result ignored.", 409);
       const leaseIds = new Set(lease.unitIds);
       if (result.unitIds && (result.unitIds.length !== leaseIds.size || result.unitIds.some(id => !leaseIds.has(id)))) {
@@ -353,8 +452,9 @@ export class LedgerCoordinator {
       }
       if (result.notOpenedUnitIds?.some(id => !leaseIds.has(id))) bad("notOpenedUnitIds are not part of the lease.", 409);
       const costUsd = result.costUsd ?? 0;
-      if (costUsd > lease.budgetShareUsd * this.#overrun) {
-        bad(`costUsd ${costUsd} exceeds ${this.#overrun}x the lease budget share of ${lease.budgetShareUsd}.`, 422);
+      const overrun = pinned ? 1 : this.#overrun;
+      if (costUsd > lease.budgetShareUsd * overrun) {
+        bad(`costUsd ${costUsd} exceeds ${overrun}x the lease budget share of ${lease.budgetShareUsd}.`, 422);
       }
       const findings = result.findings ?? [];
       const now = new Date(nowMs);
@@ -392,10 +492,13 @@ export class LedgerCoordinator {
         const opened = this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => !skipped.has(id)), { status: "reviewed", ...thread }, now);
         unitsMarkedReviewed = opened.length > 0;
         this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...thread }, now);
+      } else if (pinned?.unitResults) {
+        this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds, { status: "pending", reason: cleanCause(result.failureCause), ...thread }, now);
       } else {
         const cause = cleanCause(result.failureCause);
         this.#requeueOrPark(input.scanId, lease, "failed", cause, "thread failed", result.threadId, nowMs, result.permanent === true);
       }
+      if (pinned?.unitResults) this.#ledger.appendUnitResults(pinned.unitResults);
       return { accepted: "complete", lease: completed.lease, unitsMarkedReviewed };
     });
   }

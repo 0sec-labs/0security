@@ -164,6 +164,32 @@ describe("PiAiRuntime over the real Anthropic wire with a mocked fetch", () => {
     expect(runtime.resolvedProvider()).toBe("anthropic");
   });
 
+  it.each([
+    ["deepseek", "deepseek-v4-flash", { DEEPSEEK_BASE_URL: "https://api.deepseek.com" }, 401, true],
+    ["deepseek", "deepseek-v4-flash", { DEEPSEEK_BASE_URL: "https://fixture.example/v1" }, 401, false],
+    ["deepseek", "deepseek-v4-flash", {}, 503, false],
+    ["openai", "gpt-6-luna", { OPENAI_WIRE_API: "responses" }, 401, true],
+    ["openai", "gpt-6-luna", { OPENAI_WIRE_API: "chat_completions" }, 401, true],
+    ["openai", "gpt-6-luna", { OPENAI_BASE_URL: "https://fixture.example/v1" }, 401, false],
+    ["openai", "gpt-6-luna", {}, 503, false],
+    ["anthropic", "claude-sonnet-4-5", {}, 401, true],
+    ["anthropic", "claude-sonnet-4-5", { ANTHROPIC_BASE_URL: "https://fixture.example" }, 401, false],
+  ] as const)("classifies bounded %s authentication refusals (%s %j %s)", async (provider, model, env, status, rejected) => {
+    const fetchMock = vi.fn(async (_url: unknown) => Response.json({ error: { type: "authentication_error", message: "invalid credential" } }, { status }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, model, provider,
+        env: { DEEPSEEK_API_KEY: "fixture-key", OPENAI_API_KEY: "fixture-key", ANTHROPIC_API_KEY: "fixture-key",
+          ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "128",
+          ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ...env } });
+      const result = await runtime.executeNative("", [userMsg("test")], []);
+      expect(result.authenticationRejected, String(fetchMock.mock.calls[0]?.[0])).toBe(rejected ? true : undefined);
+      expect(result.usage).toBeUndefined();
+      expect(result.error).toContain(rejected ? "401" : "outcome may be unknown");
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("redacts the API key from provider error text and classifies as API error", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key sk-ant-secret-0123456789" } }), { status: 401, headers: { "content-type": "application/json" } }));
     const runtime = new PiAiRuntime(
@@ -287,11 +313,20 @@ describe("route resolution and registry opt-in", () => {
     expect(proxied.getCyberAccessProgram()).toBeUndefined();
   });
 
-  it("openai gpt-6+ models are upgraded to the Responses wire like the legacy client, so reasoning controls exist", () => {
-    const rt = createNativeApiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "sk-openai-0123456789", model: "gpt-6-luna", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
-    expect(rt.reasoningConfiguration()?.options).toContain("high");
-    rt.setReasoningEffort("high");
-    expect(rt.reasoningConfiguration()?.effort).toBe("high");
+  it("defaults OpenAI to GPT-6 Luna on Responses and preserves that selection in a restored worker", () => {
+    const runtime = createNativeApiRuntime({
+      type: "api", timeout: 5_000, provider: "openai", apiKey: "sk-openai-0123456789",
+      env: { OPENAI_WIRE_API: "chat_completions", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
+    });
+    expect(runtime.resolvedModel()).toBe("gpt-6-luna");
+    expect(runtime.resolvedWireApi()).toBe("responses");
+    expect(runtime.reasoningConfiguration()?.options).toContain("high");
+    runtime.setReasoningEffort("high");
+
+    const worker = runtimeFromPrivateWorkerBinding(runtime.exportPrivateWorkerBinding());
+    expect(worker.resolvedModel()).toBe("gpt-6-luna");
+    expect(worker.resolvedWireApi()).toBe("responses");
+    expect(worker.reasoningConfiguration()?.effort).toBe("high");
   });
 
   it("a worker binding round-trips and preserves connection identity; legacy-era bindings are served by pi-ai", () => {
@@ -299,12 +334,14 @@ describe("route resolution and registry opt-in", () => {
     const rt = createNativeApiRuntime({ type: "api", timeout: 5_000, provider: "openrouter", apiKey: "sk-or-binding-0123456789", model: "z-ai/glm-5.3-flash", env });
     const binding = JSON.parse(JSON.stringify(rt.exportPrivateWorkerBinding()));
     expect(binding.runtimeKind).toBe("pi-ai");
+    expect(binding).not.toHaveProperty("azureConfig");
     for (const runtimeKind of ["pi-ai", "legacy", undefined] as const) {
-      const stored = { ...binding, runtimeKind };
+      const stored = runtimeKind === "pi-ai" ? binding : { ...binding, runtimeKind, azureConfig: { baseUrl: "https://obsolete.example" } };
       if (runtimeKind === undefined) delete stored.runtimeKind;
       const worker = runtimeFromPrivateWorkerBinding(stored);
       expect(worker.connectionIdentity()).toBe(rt.connectionIdentity());
       expect(worker.resolvedModel()).toBe("z-ai/glm-5.3-flash");
+      expect(worker.exportPrivateWorkerBinding()).not.toHaveProperty("azureConfig");
     }
     expect(() => runtimeFromPrivateWorkerBinding({ ...binding, runtimeKind: "other" })).toThrow(/Invalid host worker runtime binding/);
   });

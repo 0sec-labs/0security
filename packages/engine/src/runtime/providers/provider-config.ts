@@ -22,7 +22,7 @@ export function openrouterModelId(model: string): string { return model.replace(
  * MUST route the model through this helper — sending the prefixed routing id
  * verbatim makes the upstream reject the request ("not a valid model ID").
  */
-export function normalizeModelForProvider(provider: ApiProvider, model: string): string {
+export function normalizeModelForProvider(provider: string, model: string): string {
   if (provider === "opencode") return opencodeModelId(model);
   if (provider === "together") return togetherModelId(model);
   if (provider === "gmi") return gmiModelId(model);
@@ -190,7 +190,7 @@ export function opencodeWireApiForModel(model: string | undefined): WireApi {
   throw new Error(`OpenCode Zen has no wire mapping for model "${bare}"`);
 }
 
-/** Providers served by the legacy API runtime. `google` (pi-ai Gemini API key) is excluded: it is never a legacy-runtime provider. */
+/** Provider IDs used by connection discovery. Direct Gemini bindings are resolved separately by Pi. */
 export type ApiProvider = Exclude<NonNullable<RuntimeConfig["provider"]>, "google">;
 
 /**
@@ -312,29 +312,6 @@ export const CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const CODEX_DEFAULT_MODEL = DEFAULT_OPENAI_MODEL;
 
 /**
- * Server-side compaction threshold, in prompt tokens, for the long agent loops
- * that have no context strategy of their own (`craft-scan`: 120 steps,
- * `exploit-scan`: 90 steps — both grow monotonically until the provider limit
- * or the wall-clock deadline kills the run).
- *
- * Why 150,000:
- *
- *  - It must leave room for one more full turn AFTER compaction fires. The
- *    gpt-5 family takes ~272k input tokens, and a single craft/exploit turn can
- *    add the system prompt + tool schemas + several 10,000-token tool outputs.
- *    150k leaves ~120k of headroom, so a compaction that lands mid-turn cannot
- *    be immediately overrun.
- *  - It must be high enough that a run which finishes in a handful of steps
- *    never pays for one. Compaction rewrites the prefix, which voids prompt
- *    caching for the turn after it — worth it once a transcript is genuinely
- *    large, pure loss on a short run.
- *  - It is well above the native loop's 77k client-side threshold on purpose:
- *    that path preserves credential-bearing messages verbatim and is the better
- *    strategy where it exists. This is the fallback for loops that have none.
- */
-export const LOOP_SERVER_COMPACTION_TOKENS = 150_000;
-
-/**
  * Process-lifetime session id used as the `session_id` header for the
  * chatgpt-codex provider when no scan-specific id is in scope (e.g.
  * the local CLI's `0 audit foo --runtime api` path without a
@@ -350,7 +327,8 @@ export function parseCodexAzureConfig(env: Readonly<NodeJS.ProcessEnv> = process
   wireApi?: WireApi;
   reasoningEffort?: string;
 } {
-  const configPath = `${env.HOME ?? ""}/.codex/config.toml`;
+  if (!env.HOME) return {};
+  const configPath = `${env.HOME}/.codex/config.toml`;
   if (!existsSync(configPath)) return {};
 
   try {

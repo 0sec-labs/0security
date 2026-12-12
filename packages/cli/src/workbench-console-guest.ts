@@ -1,11 +1,13 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createConsoleRuntime, isAdmittedSmolvmWorkbench } from "@0/engine";
-import type { ConsoleSession, ConsoleSessionConfig } from "@0/engine";
+import { createConsoleRuntime, isAdmittedSmolvmWorkbench, parseWorkbenchRequestId, withWorkflowAuditExecutionPolicy, WORKBENCH_REQUEST_ID_HEADER } from "@0/engine";
+import type { ConsoleSession, ConsoleSessionConfig, WorkflowAuditExecutionPolicy } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
+import { validateWorkbenchSource, WORKBENCH_SOURCE_MANIFEST } from "./workbench-pinned-source.js";
+import { workbenchFixRequest } from "./workbench-fix-protocol.js";
 import { normalizeSettings } from "./state/settings.js";
 import { parseApprovals } from "@0/engine/shared";
 import { createLocalConsoleSession } from "./console-session.js";
@@ -37,7 +39,7 @@ export class WorkbenchGuestRequestQueue {
 async function runGuest(cli: boolean): Promise<number> {
   if (!isAdmittedSmolvmWorkbench()) throw new Error("Workbench controller requires admitted Linux VM execution");
   const scrub = (value: unknown) => JSON.parse(JSON.stringify(value));
-  const emit = (frame: WorkbenchFrame) => { if (!process.stdout.write(encodeWorkbenchFrame(scrub(frame)))) process.stdin.pause(); };
+  const emit = (frame: WorkbenchFrame) => { if (!process.stdout.write(encodeWorkbenchFrame(frame))) process.stdin.pause(); };
   process.stdout.on("drain", () => process.stdin.resume());
   let session: ConsoleSession | undefined;
   let initialized = false;
@@ -95,7 +97,16 @@ async function runGuest(cli: boolean): Promise<number> {
     // Host releases the quiescent guest only after durable artifact ingestion.
     if (frame.type === "release" && closing) { process.stdin.destroy(); return; }
     if (frame.type === "decision-result") { const pending = decisions.get(frame.id!); decisions.delete(frame.id!); if (frame.error) pending?.reject(new Error(String(frame.error))); else pending?.resolve(frame.value); return; }
-    if (frame.type === "provider-headers") { const response = providers.get(frame.id!); if (!response || typeof frame.status !== "number" || frame.status < 100 || frame.status > 599) throw new Error("Invalid provider headers"); response.writeHead(frame.status, { "content-type": typeof frame.contentType === "string" ? frame.contentType : "text/event-stream" }); return; }
+    if (frame.type === "provider-headers") {
+      const response = providers.get(frame.id!);
+      if (!response || typeof frame.status !== "number" || frame.status < 100 || frame.status > 599) throw new Error("Invalid provider headers");
+      const requestId = parseWorkbenchRequestId(frame.requestId);
+      response.writeHead(frame.status, {
+        "content-type": typeof frame.contentType === "string" ? frame.contentType : "text/event-stream",
+        ...(requestId ? { [WORKBENCH_REQUEST_ID_HEADER]: requestId } : {}),
+      });
+      return;
+    }
     if (frame.type === "provider-chunk") { const response = providers.get(frame.id!); if (!response || typeof frame.data !== "string" || frame.data.length > 131072) throw new Error("Invalid provider chunk"); if (response.writableLength > 4 * 1024 * 1024) throw new Error("Provider consumer exceeded buffer limit"); response.write(Buffer.from(frame.data, "base64")); return; }
     if (frame.type === "provider-end" || frame.type === "provider-error") { const response = providers.get(frame.id!); providers.delete(frame.id!); if (frame.type === "provider-error") response?.destroy(new Error("Host provider unavailable")); else response?.end(); return; }
     if (frame.type === "cancel") { turn?.abort(); return; }
@@ -113,8 +124,38 @@ async function runGuest(cli: boolean): Promise<number> {
           process.env.ZERO_PROVIDER = selection.provider;
           process.env.ZERO_WORKBENCH_PROVIDER = selection.provider;
           process.env.ZERO_WORKBENCH_PROVIDER_MODEL = selection.model;
+          if (selection.models !== undefined) {
+            if (!Array.isArray(selection.models) || !selection.models.includes(selection.model)
+              || selection.models.length > 32 || selection.models.some(model => typeof model !== "string" || !/^[A-Za-z0-9._:/-]{1,256}$/.test(model))) {
+              throw new Error("Invalid workbench provider model grant");
+            }
+            process.env.ZERO_WORKBENCH_PROVIDER_MODELS = JSON.stringify(selection.models);
+          }
+          if (cli && frame.fixInference !== undefined) {
+            const request = workbenchFixRequest.parse(frame.fixInference);
+            if (request.model !== selection.model || request.provider !== selection.provider) throw new Error("Fix inference does not match the workbench grant");
+            const payloadDigest = createHash("sha256").update(JSON.stringify([request.system, request.payload])).digest("hex");
+            if (payloadDigest !== request.payloadDigest) throw new Error("Workbench fix payload digest mismatch");
+            const { inferPiFix } = await import("./commands/fix-pi.js");
+            turn = new AbortController();
+            const deadline = AbortSignal.timeout(request.timeoutMs);
+            const signal = AbortSignal.any([turn.signal, deadline]);
+            emit({ type: "ready", platform: process.platform, workspace: process.cwd() });
+            const stopped = () => ({ failed: true, timedOut: deadline.aborted, budgetExhausted: false,
+              error: "Workbench fix inference stopped." });
+            try {
+              const result = await inferPiFix(request, signal, stopped).catch(() => ({ ...stopped(), costUnknown: true as const }));
+              emit({ type: "fix-inference", value: { ...result, sourceHead: request.head, payloadDigest } });
+            } finally { await finish(); }
+            return;
+          }
           if (cli) {
             if (!Array.isArray(frame.args) || frame.args.length > 512 || frame.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid CLI argv");
+            if (frame.sourceManifest !== undefined) {
+              const manifest = validateWorkbenchSource(frame.sourceManifest);
+              await mkdir("/home/zero/.0", { recursive: true, mode: 0o700 });
+              await writeFile(WORKBENCH_SOURCE_MANIFEST, JSON.stringify(manifest), { mode: 0o600, flag: "wx" });
+            }
             emit({ type: "ready", platform: process.platform, workspace: process.cwd() });
             const child = spawn(process.execPath, [process.argv[1]!, "--workbench-inner", ...frame.args as string[]], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
             child.stdout.on("data", data => emit({ type: "stdout", data: Buffer.from(data).toString("base64") }));
@@ -144,6 +185,7 @@ async function runGuest(cli: boolean): Promise<number> {
             } : {}),
           };
           if ((frame.callbacks as string[]).includes("workflowInvoke")) callbacks.workflowLifecycle = {
+            ...(config.workflowLifecycleReadOnly === true ? { readOnly: true } : {}),
             invoke: (name: string, args: Record<string, unknown>) => callback("workflowInvoke", [name, args]),
           };
           if ((frame.callbacks as string[]).includes("historyList")) callbacks.conversationHistory = { list: (...args: unknown[]) => callback("historyList", args), read: (...args: unknown[]) => callback("historyRead", args) };
@@ -158,7 +200,18 @@ async function runGuest(cli: boolean): Promise<number> {
           case "send": {
             if (typeof frame.text !== "string") throw new Error("Invalid operator message"); turn = new AbortController();
             const callbacks = Object.fromEntries(EVENTS.map(name => [name, (...args: unknown[]) => emit({ type: "event", name, args })]));
-            const result = session!.send(frame.text as string, callbacks, { signal: turn!.signal, generateTitle: frame.generateTitle === true, images: frame.images as NonNullable<Parameters<ConsoleSession["send"]>[2]>["images"] }); await state(); value = await result; turn = undefined; break;
+            try {
+              const policy = frame.workflowPolicy as WorkflowAuditExecutionPolicy | undefined;
+              const result = withWorkflowAuditExecutionPolicy(policy, () => session!.send(frame.text as string, callbacks, {
+                signal: turn!.signal, generateTitle: frame.generateTitle === true,
+                images: frame.images as NonNullable<Parameters<ConsoleSession["send"]>[2]>["images"],
+              }));
+              await state();
+              value = await result;
+            } finally {
+              turn = undefined;
+            }
+            break;
           }
           case "autonomy": {
             // frame.value is the retired access value: accepted and ignored.

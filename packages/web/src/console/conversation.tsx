@@ -662,9 +662,9 @@ export function Composer({
     // The server probes keys in the background; follow along until every verdict is in.
     refetchInterval: (query) => (query.state.data?.providers.some((item) => item.health?.checking) ? 1500 : false),
   });
-  // The initial remote relay admits local ChatGPT/Codex models only; never offer an unsupported provider as ready.
+  // Older engines supply no eligibility flag and still support Codex relays.
   const catalogModels = (modelCatalog.data?.models ?? []).filter(
-    (model) => !localRelay || model.provider === "chatgpt-codex",
+    (model) => !localRelay || model.provider === "chatgpt-codex" || model.localRelayEligible === true,
   );
   const modelDiagnostics = (modelCatalog.data?.diagnostics ?? []).filter(
     (item) => !localRelay || item.providerId === "chatgpt-codex",
@@ -1409,7 +1409,7 @@ export function Composer({
                         }}
                         emptyMessage={
                           localRelay
-                            ? "Connect ChatGPT locally to use models on this host."
+                            ? "Connect a local ChatGPT Codex, OpenAI Responses, or Azure Responses account."
                             : "No models available. Manage connections below."
                         }
                         footer={

@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseScope } from "@0/engine/shared";
+import { OVERVIEW_HEADINGS } from "../../repo-overview.js";
+import type { runBoundedPiText } from "../bounded-pi-text.js";
 import { REQUIRED_HEADINGS, resolveOutputPath, runThreatModel, THREAT_MODEL_BRANCH, type ThreatModelDeps } from "../threat-model.js";
 
 const dirs: string[] = [];
@@ -78,6 +80,35 @@ describe("0 threat-model --interview", () => {
     expect(prompts[1]).toContain("Mode 1");
     expect(said.join("\n")).toContain("Mode: questions from the model");
     expect(outcome.problems).toEqual([]);
+  });
+
+  it("runs the Pi interview within one budget and uses the pinned evidence for scope", async () => {
+    const dir = folder();
+    const path = "src/internal.js";
+    put(join(dir, path), "export const audience = 'staff';\n");
+    const { deps, prompts } = fakes({ answers: ["y", "1: staff controls apply", "", "y"] });
+    deps.piDraft = vi.fn(async () => ({
+      sourceHead: "c".repeat(40), costUsd: 0.02,
+      threatModel: good.slice(good.indexOf("# Threat model")),
+      overview: `# Repository overview\n${OVERVIEW_HEADINGS.map(heading => `## ${heading}\nunknown`).join("\n")}`,
+      sources: [{ path, lines: ["export const audience = 'staff';"] }],
+    }));
+    const model = vi.fn<typeof runBoundedPiText>()
+      .mockResolvedValueOnce({ reply: fenced({ questions: [
+        { id: "audience", question: "Do staff access controls belong in scope?", category: "broken-access-control", evidence: `${path}:1` },
+        { id: "other", question: "Do authentication rules belong in scope?", category: "broken-authentication", evidence: `${path}:99` },
+      ] }), costUsd: 0.1 })
+      .mockResolvedValueOnce({ reply: fenced({ entries: [{ questionId: "audience", reason: "staff controls apply" }] }), costUsd: 0.05 });
+    deps.piInterviewText = model;
+    deps.runScan = vi.fn(async () => ({ note: "empty fixture" }));
+    const outcome = await runThreatModel(dir, options({ interview: true, scan: true, interviewBudget: "0.5", provider: "openai", reasoning: "low" }), deps);
+    expect(deps.runScan).toHaveBeenCalledWith(dir, expect.objectContaining({ provider: "openai", reasoning: "low" }));
+    expect(outcome).toMatchObject({ modelRunner: "pi", interview: { mode: "model", asked: 1, answered: 1, wroteSecurity: true } });
+    expect(outcome.costUsd).toBeCloseTo(0.17);
+    expect(model.mock.calls.map(([request]) => request.budget)).toEqual([0.5, 0.4]);
+    expect(model.mock.calls[1]![0].prompt).not.toContain("authentication rules");
+    expect(model.mock.calls.every(([request]) => !request.prompt.includes("load_skill"))).toBe(true);
+    expect(prompts).toEqual([]);
   });
 
   it("writes nothing when the person says no to the final change", async () => {
@@ -245,8 +276,8 @@ describe("0 threat-model --interview with scan findings", () => {
     const accepted = fakes({ answers: ["y", "3", "3"] });
     const runAgain = vi.fn(async () => ({ text: report, costUsd: 0.2 }));
     accepted.deps.runScan = runAgain; accepted.deps.estimateScan = () => ({ lowUsd: 0.1, highUsd: 0.6 });
-    const outcome = await runThreatModel(dir, options({ interview: true, scan: true }), accepted.deps);
-    expect(runAgain).toHaveBeenCalledWith(expect.stringContaining("tmi-test-"), expect.objectContaining({ budget: 3, client: expect.anything() }));
+    const outcome = await runThreatModel(dir, options({ interview: true, scan: true, dbPath: "custom.db" }), accepted.deps);
+    expect(runAgain).toHaveBeenCalledWith(expect.stringContaining("tmi-test-"), expect.objectContaining({ budget: 3, dbPath: "custom.db" }));
     expect(outcome.interview?.scan).toMatchObject({ source: "new", findings: 3, questions: 2 });
     expect(outcome.costUsd).toBeCloseTo(0.2 + 0.01 * 2, 5);
   });

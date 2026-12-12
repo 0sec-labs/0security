@@ -19,6 +19,7 @@ class ScriptedRuntime implements NativeRuntime {
 }
 const end = (text: string): NativeRuntimeResult => ({ content: [{ type: "text", text }], stopReason: "end_turn", durationMs: 1 });
 const call = (name: string, input: Record<string, unknown>): NativeRuntimeResult => ({ content: [{ type: "tool_use", id: `c-${name}`, name, input }], stopReason: "tool_use", durationMs: 1 });
+const defensiveCoreNames = ["ask_operator", "bash", "finding", "spawn_agent", "web_search"];
 const names = (tools: NativeToolDef[]) => tools.map(tool => tool.name);
 
 describe("core toolset registry", () => {
@@ -62,7 +63,7 @@ describe("core toolset in the console", () => {
       await session.send("hello");
       await session.send("again");
       const first = names(runtime.calls[0]!.tools);
-      expect([...first].sort()).toEqual(["ask_operator", "bash", "web_search"]);
+      expect([...first].sort()).toEqual(defensiveCoreNames);
       expect(first).not.toContain("str_replace");
       expect(first).not.toContain("load_skill");
       expect(JSON.stringify(runtime.calls[1]!.tools)).toBe(JSON.stringify(runtime.calls[0]!.tools));
@@ -76,12 +77,12 @@ describe("core toolset in the console", () => {
     try {
       await session.send("review the repo");
       await session.send("go on");
-      expect(names(runtime.calls[0]!.tools).sort()).toEqual([...CORE_TOOL_NAMES].sort());
+      expect(names(runtime.calls[0]!.tools).sort()).toEqual(defensiveCoreNames);
       for (const name of packed) expect(names(runtime.calls[0]!.tools)).not.toContain(name);
       // The tools appear on the turn after the skill loads, and nothing else changes.
       const after = names(runtime.calls[runtime.calls.length - 1]!.tools);
       for (const name of packed) expect(after).toContain(name);
-      expect(after.filter(name => !packed.includes(name)).sort()).toEqual([...CORE_TOOL_NAMES].sort());
+      expect(after.filter(name => !packed.includes(name)).sort()).toEqual(defensiveCoreNames);
     } finally { await session.cleanup(); }
   });
 
@@ -90,7 +91,7 @@ describe("core toolset in the console", () => {
     const session = createConsoleSession({ runtime, refineObjective: false });
     try {
       await session.send("hello");
-      expect(names(runtime.calls[0]!.tools).sort()).toEqual([...CORE_TOOL_NAMES].sort());
+      expect(names(runtime.calls[0]!.tools).sort()).toEqual(defensiveCoreNames);
     } finally { await session.cleanup(); }
   });
 

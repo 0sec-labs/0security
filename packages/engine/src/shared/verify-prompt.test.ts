@@ -45,6 +45,18 @@ describe("parseVerdicts", () => {
     expect(parseVerdicts(undefined, ["f-1"]).size).toBe(0);
   });
 
+  it("accepts a complete bare verdict with an optional closing fence", () => {
+    const verdict = { finding: "f-1", verdict: "true-positive", reasoning: "The limit is exceeded at alpha.ts:1." };
+    const raw = JSON.stringify(verdict, null, 2);
+    for (const reply of [raw, raw + "\n```", JSON.stringify([verdict])]) {
+      expect(parseVerdicts(reply, ["f-1"]).get("f-1")).toEqual(verdict);
+    }
+    for (const reply of ["Summary:\n" + raw, raw.slice(0, -1) + "\n```", raw + "\nExtra text"]) {
+      expect(parseVerdicts(reply, ["f-1"]).size).toBe(0);
+    }
+    expect(parseVerdicts(raw, ["other"]).size).toBe(0);
+  });
+
   it("reads duplicate-of forms and ignores an invalid severity", () => {
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate-of f-2", reasoning: "r", severity: "huge" }), ["f-1"]).get("f-1")).toEqual({ finding: "f-1", verdict: "duplicate", reasoning: "r", duplicateOf: "f-2" });
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate", duplicate_of: "f-2", reasoning: "r" }), ["f-1"]).get("f-1")?.duplicateOf).toBe("f-2");
@@ -55,6 +67,12 @@ describe("firstCitation", () => {
   it("finds path:line", () => {
     expect(firstCitation("src/auth/guard.ts:42")).toEqual({ path: "src/auth/guard.ts", line: 42 });
     expect(firstCitation("see (app.py:7) here")).toEqual({ path: "app.py", line: 7 });
+    expect(firstCitation("see (Dockerfile:7) here")).toEqual({ path: "Dockerfile", line: 7 });
+    expect(firstCitation("deploy/Containerfile.production-build:2")).toEqual({ path: "deploy/Containerfile.production-build", line: 2 });
+    expect(firstCitation("Caddyfile:4")).toEqual({ path: "Caddyfile", line: 4 });
+    expect(firstCitation("see `déploy config/Dockerfile:2` and app.ts:3")).toEqual({ path: "déploy config/Dockerfile", line: 2 });
+    expect(firstCitation("start at app.ts:3 and `deploy config/Dockerfile:2`")).toEqual({ path: "app.ts", line: 3 });
+    expect(firstCitation("`../deploy config/Dockerfile:2`")).toBeUndefined();
     expect(firstCitation("no citation")).toBeUndefined();
     expect(firstCitation(undefined)).toBeUndefined();
   });

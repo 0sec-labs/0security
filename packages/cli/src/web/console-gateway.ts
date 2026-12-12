@@ -21,6 +21,11 @@ import { describeWebConsoleRuntime } from "./operator-services.js";
 import { applyPendingConfiguration, configure, reloadConnection } from "./console-gateway-configuration.js";
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
 import { exportWorker, nativeSavedMessages, privateTranscript, resume, save, search } from "./console-gateway-saved.js";
+import { proposeConsoleSourceFix, readConsoleSourceFix } from "./console-source-remediation.js";
+import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
+import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
+import { preflightConsoleSourceReview, type SourceReviewPreflight } from "./console-source-review.js";
+import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview, type SourceReviewJob } from "./console-source-review-jobs.js";
 import { ensureSession, skillAuthoring, subscribeBus, workflowAuthoring } from "./console-gateway-session.js";
 import { autoTitle, cancelTurn, chargeAuxiliary, clearCancellation, consoleTurnOutcome, forceStop, generateTitle, regenerateTitle, saveTurnStart, startTurn, syncSessionRuntime } from "./console-gateway-turns.js";
 import { drainWorkflowRequest, processIdleWork, workflowCallbacks, workflowRequestView } from "./console-gateway-workflows.js";
@@ -74,14 +79,19 @@ export class ConsoleGateway {
     const now = this.#now().toISOString();
     let focusedFinding: Finding | undefined;
     let stagedPrompt: string | undefined;
+    let analysisOnly = false;
     if (raw.findingId !== undefined) {
       try {
         const focus = loadFindingFocus(text(raw.findingId, "Finding ID", 256), { dbPath: this.#options.dbPath });
         const intent = resolveFindingChatIntent(raw.findingIntent === undefined ? undefined : text(raw.findingIntent, "Finding intent", 32));
         focusedFinding = focus.finding;
         stagedPrompt = buildFindingChatPrompt(focus, intent);
+        analysisOnly = intent === "impact";
       } catch (error) { throw new ConsoleGatewayError(errorMessage(error), 400); }
     } else if (raw.findingIntent !== undefined) throw new ConsoleGatewayError("Finding intent requires a finding ID.", 400);
+    if (analysisOnly && (raw.workflowId !== undefined || raw.skillId !== undefined || raw.verifySkill !== undefined)) {
+      throw new ConsoleGatewayError("Finding-impact analysis cannot run verification or open a workflow or skill editor.", 400);
+    }
     let workflowId: string | undefined;
     if (raw.workflowId !== undefined) {
       workflowId = text(raw.workflowId, "Workflow ID", 128);
@@ -127,8 +137,9 @@ export class ConsoleGateway {
       ...(parentSessionId ? { parentSessionId } : {}),
       ...(skillId ? { skillId } : {}),
       id, createdAt: now, updatedAt: now, activityAt: Date.parse(now),
-      webSearchEnabled: raw.webSearchEnabled === undefined ? features.webSearch : z.boolean().parse(raw.webSearchEnabled),
-      role: raw.role === undefined ? "audit" : role(raw.role), autonomyMode: raw.autonomyMode === undefined ? DEFAULT_AUTONOMY_MODE : mode(raw.autonomyMode),
+      ...(analysisOnly ? { analysisOnly: true } : {}),
+      webSearchEnabled: (raw.webSearchEnabled === undefined ? features.webSearch : z.boolean().parse(raw.webSearchEnabled)) && !analysisOnly,
+      role: analysisOnly ? "report" : raw.role === undefined ? "audit" : role(raw.role), autonomyMode: raw.autonomyMode === undefined ? DEFAULT_AUTONOMY_MODE : mode(raw.autonomyMode),
       title: raw.title === undefined ? "New chat" : text(raw.title, "Title", 200),
       titleSource: raw.title === undefined ? "default" : inferTitleSource(text(raw.title, "Title", 200)),
       workerPolicy: raw.workerPolicy === undefined ? undefined : workerPolicy(raw.workerPolicy),
@@ -224,6 +235,9 @@ export class ConsoleGateway {
   async send(id: string, value: unknown, author?: ConsoleMessageAuthor, options?: { automated?: boolean }): Promise<DesktopConsoleSession & { queuedMessageId?: string }> {
     const managed = this.#requireOpen(id);
     if (managed.forceStopBlocked) throw new ConsoleGatewayError(managed.forceStopBlocked, 409);
+    if (hasAcceptedConsoleSourceReview(managed, this.#options.dbPath)) {
+      throw new ConsoleGatewayError("This session is reserved for its accepted bounded source review.", 409);
+    }
     if (managed.workflowDraining) throw new ConsoleGatewayError("Wait for the queued automation launch and decisions to finish.", 409);
     const input = messageInput(value);
     const attribution = author === undefined ? undefined : serverAuthorSchema.parse(author);
@@ -282,10 +296,14 @@ export class ConsoleGateway {
   }
   async cancel(id: string): Promise<DesktopConsoleSession> {
     const managed = this.#requireOpen(id);
+    if (managed.sourceReviewAbort) { managed.sourceReviewAbort.abort(); return this.#summary(managed); }
     if (!managed.turn && !managed.initialization) throw new ConsoleGatewayError("Console thread has no active turn or initialization to cancel.", 409);
     managed.pauseQueue = true; managed.pauseReason = "stopped"; this.#cancelTurn(managed); return this.#summary(managed);
   }
-  forceStop(id: string): Promise<DesktopConsoleSession> { return forceStop(this.#host, id); }
+  async forceStop(id: string): Promise<DesktopConsoleSession> {
+    if (this.#requireOpen(id).sourceReviewAbort) throw new ConsoleGatewayError("Use cancellation for a bounded source review.", 409);
+    return forceStop(this.#host, id);
+  }
   sendQueuedNow(id: string, value: unknown): DesktopConsoleSession {
     const managed = this.#requireOpen(id);
     if (typeof value !== "string" || !value.trim()) throw new ConsoleGatewayError("Choose a queued message to send.", 409);
@@ -336,6 +354,67 @@ export class ConsoleGateway {
       : text(raw.text, "Remaining task", MAX_MESSAGE_LENGTH);
     return this.send(id, remaining, author);
   }
+  async #sourceReviewReadySession(id: string): Promise<ManagedSession> {
+    const managed = this.#requireOpen(id);
+    // Configuration can acknowledge before the host applies it. Never select the previous workspace.
+    while (!managed.turn && (managed.configuration || managed.initialization)) {
+      await Promise.all([managed.configuration, managed.initialization]);
+      this.#requireOpen(id);
+    }
+    if (managed.workspaceError) throw new ConsoleGatewayError("The workspace change did not complete.", 409);
+    return managed;
+  }
+
+  async planSourceReviewBatches(id: string, input: unknown) {
+    const managed = await this.#sourceReviewReadySession(id);
+    return planConsoleSourceBatches(managed, input, this.#options);
+  }
+
+  async scoreSourceReviewBatches(id: string, input: unknown, signal: AbortSignal) {
+    const managed = await this.#sourceReviewReadySession(id);
+    return scoreConsoleSourceBatches(managed, input, this.#options, signal);
+  }
+
+  async proposeSourceFix(id: string, input: unknown, signal: AbortSignal) {
+    const managed = await this.#sourceReviewReadySession(id);
+    return proposeConsoleSourceFix(managed, input, this.#options, signal);
+  }
+
+  async verifySourceReview(id: string, input: unknown, signal: AbortSignal) {
+    const managed = await this.#sourceReviewReadySession(id);
+    return verifyConsoleSource(managed, input, this.#options, signal);
+  }
+
+  async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
+    const managed = await this.#sourceReviewReadySession(id);
+    return preflightConsoleSourceReview(managed, input, { ...this.#options, signal });
+  }
+
+  async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
+    const managed = await this.#sourceReviewReadySession(id);
+    return startConsoleSourceReview(this.#host, managed, input, signal);
+  }
+
+  savedSourceFixStatus(id: string) {
+    if (!isValidSessionId(id)) throw new ConsoleGatewayError("Invalid saved thread ID.", 400);
+    return readConsoleSourceFix(this.#options.dbPath, id);
+  }
+
+  savedSourceVerificationStatus(id: string) {
+    if (!isValidSessionId(id)) throw new ConsoleGatewayError("Invalid saved thread ID.", 400);
+    return readConsoleSourceVerification(this.#options.dbPath, id);
+  }
+
+  savedSourceReviewStatus(id: string): SourceReviewJob {
+    if (!isValidSessionId(id)) throw new ConsoleGatewayError("Invalid saved thread ID.", 400);
+    const live = [...this.#sessions.values()].find(session => (session.id === id || session.savedId === id) && session.sourceReviewAbort);
+    return consoleSourceReviewStatus(this.#host, { id, sourceReviewAbort: live?.sourceReviewAbort }, { version: 1 });
+  }
+
+  sourceReviewStatus(id: string, input: unknown, cancel = false): SourceReviewJob {
+    return consoleSourceReviewStatus(this.#host, this.#requireOpen(id), input, cancel);
+  }
+
   configure(id: string, value: unknown): Promise<DesktopConsoleSession> { return configure(this.#host, id, value); }
   reloadConnection(id: string): Promise<DesktopConsoleSession> { return reloadConnection(this.#host, id); }
   async setRuntime(id: string, value: unknown): Promise<DesktopConsoleSession> { return this.configure(id, { runtime: value }); }

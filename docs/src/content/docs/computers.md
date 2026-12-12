@@ -112,3 +112,15 @@ Every run needs an operator `setup` (private 0600 file) and `--allow-hosted-sand
 - Stopping the computer ends in-process work; saved records and files survive.
 
 Next: [Sentinels](/sentinels/#automations), [Server mode](/server-mode/).
+
+### Use local model credentials for an attached scan
+
+Pass `--local-model` to run a bounded Pi review on the attached engine while the CLI makes provider requests with its local credentials. Keep the CLI running for the duration of the scan. OpenAI Responses is the default. Use `--provider azure` with a configured Azure Responses connection.
+
+```sh
+0security scan /path/on/engine --computer my-engine --local-model --provider openai --model gpt-6-luna --diff HEAD~1 --batches off
+```
+
+If the attached engine cannot admit the bounded review, the CLI stops. Remote-only batches can use a separate triage model on the same Responses connection.
+
+`findings verify` and `findings fix` also accept `--local-model` for their bounded attached workflows. Verification uses `--folder` for the engine checkout and returns an advisory verdict. Remediation uses `--engine-workspace` for the pinned engine checkout and applies a validated proposal in a separate local Git worktree.

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConsoleSession, eventBus, type ConsoleSession, type ConsoleTurnOutcome, type NativeMessage } from "@0/engine";
-import { SecurityWorkflowStore } from "@0/engine/storage";
+import { osecDB, SecurityWorkflowStore } from "@0/engine/storage";
 import { estimateCost, registerModelPricing } from "@0/engine/shared";
 import { ConsoleGateway, ConsoleGatewayError, CONSOLE_CANCELLATION_TIMEOUT_MS, type ConsoleGatewaySessionFactoryInput } from "./console-gateway.js";
 import { SkillsStore } from "./skills.js";
@@ -38,6 +38,11 @@ beforeEach(() => {
 
 const gateways: ConsoleGateway[] = [];
 const homes: string[] = [];
+function createTestGateway(options: NonNullable<ConstructorParameters<typeof ConsoleGateway>[0]>): ConsoleGateway {
+  const homeDir = options.homeDir ?? mkdtempSync(join(tmpdir(), "0-web-gateway-test-"));
+  if (!options.homeDir) homes.push(homeDir);
+  return new ConsoleGateway({ ...options, homeDir, dbPath: options.dbPath ?? join(homeDir, "console.db") });
+}
 function outcome(text = "Finished."): ConsoleTurnOutcome {
   return { assistantText: text, toolCalls: [], usage: { inputTokens: 10, outputTokens: 5 }, budget: { tokensUsed: 15, tokenBudget: Infinity, iterations: 1, maxToolIterations: 100 }, stopReason: "end_turn" };
 }
@@ -69,7 +74,7 @@ function engine(input: ConsoleGatewaySessionFactoryInput): ConsoleSession {
 function gateway(createSession: (input: ConsoleGatewaySessionFactoryInput) => ConsoleSession | Promise<ConsoleSession> = engine): ConsoleGateway {
   const home = mkdtempSync(join(tmpdir(), "0-web-gateway-test-")); homes.push(home);
   let id = 0;
-  const instance = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", createSession, createId: () => `session-${homes.length}-${++id}`, now: () => new Date("2026-09-30T00:00:00Z") });
+  const instance = createTestGateway({ homeDir: home, projectPath: "/fixture", createSession, createId: () => `session-${homes.length}-${++id}`, now: () => new Date("2026-09-30T00:00:00Z") });
   gateways.push(instance); return instance;
 }
 /** The global "Ask before running commands" setting, flipped for a test. Returns the access to configure with. */
@@ -86,6 +91,49 @@ async function idle(instance: ConsoleGateway, id: string): Promise<void> {
 }
 
 describe("ConsoleGateway", () => {
+  it("keeps finding-impact sessions tool free after save and resume", async () => {
+    const home = mkdtempSync(join(tmpdir(), "0-impact-console-")); homes.push(home);
+    const dbPath = join(home, "engine.sqlite");
+    const db = new osecDB(dbPath);
+    try {
+      db.createScan({ target: "source:./fixture", depth: "default", format: "json" }, "impact-scan");
+      db.saveFinding("impact-scan", { id: "impact-finding", templateId: "fixture", title: "Data retention",
+        description: "Retention duration is unspecified.", severity: "low", category: "other", status: "discovered",
+        evidence: { request: "Static review", response: "No configured duration" }, timestamp: Date.now() });
+    } finally { db.close(); }
+    const inference = vi.fn<import("@0/engine").NativeRuntime["executeNative"]>().mockResolvedValue({
+      content: [{ type: "text", text: "Impact analysis complete." }], stopReason: "end_turn", durationMs: 1,
+      usage: { inputTokens: 8, outputTokens: 2 },
+    });
+    const factory = vi.fn((input: ConsoleGatewaySessionFactoryInput) => createConsoleSession({
+      ...input, runtime: { type: "api", isAvailable: async () => true, executeNative: inference },
+    }));
+    const instance = createTestGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(instance);
+    expect(() => instance.create({ findingId: "impact-finding", findingIntent: "impact", verifySkill: "workflow-hardening" }))
+      .toThrow(/cannot run verification/);
+    const invoke = vi.fn();
+    instance.attachWorkflowLifecycle({ invoke });
+    const chat = instance.create({ findingId: "impact-finding", findingIntent: "impact", webSearchEnabled: true });
+    expect(chat).toMatchObject({ role: "report", webSearchEnabled: false });
+    await expect(instance.configure(chat.id, { webSearchEnabled: true })).rejects.toThrow(/analysis-only/);
+    await instance.send(chat.id, "Explain impact."); await idle(instance, chat.id);
+    expect(factory).toHaveBeenCalledWith(expect.objectContaining({ analysisOnly: true, webSearchEnabled: false }));
+    expect(factory.mock.lastCall?.[0].workflowLifecycle).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalled();
+    const saved = instance.save(chat.id);
+    expect(loadSession(saved.id, home)?.consoleState?.configuration?.analysisOnly).toBe(true);
+    const resumedHost = createTestGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(resumedHost);
+    const resumed = await resumedHost.resume(saved.id, { role: "audit", webSearchEnabled: true });
+    expect(resumed).toMatchObject({ role: "report", webSearchEnabled: false });
+    await resumedHost.send(resumed.id, "Continue the analysis."); await idle(resumedHost, resumed.id);
+    expect(factory.mock.lastCall?.[0]).toMatchObject({ analysisOnly: true, role: "report", webSearchEnabled: false });
+    expect(inference.mock.calls.map(call => call[2])).toEqual([[], []]);
+    expect(inference.mock.lastCall?.[1].flatMap(message => message.content)).toContainEqual({
+      type: "text", text: "Impact analysis complete.",
+    });
+    expect(resumedHost.get(resumed.id).lastOutcome?.usage).toEqual({ inputTokens: 8, outputTokens: 2 });
+  });
+
   it("retries the last turn in place without a second copy of its message", async () => {
     const instance = gateway();
     const chat = instance.create({});
@@ -102,7 +150,7 @@ describe("ConsoleGateway", () => {
     const home = mkdtempSync(join(tmpdir(), "0-turn-start-save-")); homes.push(home);
     let release!: () => void;
     const hung = new Promise<void>(resolve => { release = resolve; });
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", createSession: input => ({ ...engine(input), send: async () => { await hung; return outcome(); } }) }); gateways.push(instance);
+    const instance = createTestGateway({ homeDir: home, projectPath: "/fixture", createSession: input => ({ ...engine(input), send: async () => { await hung; return outcome(); } }) }); gateways.push(instance);
     const chat = instance.create({});
     await instance.send(chat.id, "Map the attack surface.");
     const saved = loadSession(chat.id, home);
@@ -257,7 +305,7 @@ describe("ConsoleGateway", () => {
   it("never starts the objective-refinement model call, since the thread title already costs one", async () => {
     const home = mkdtempSync(join(tmpdir(), "0-refine-test-")); homes.push(home);
     let factoryInput: ConsoleGatewaySessionFactoryInput | undefined;
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: home, createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
+    const instance = createTestGateway({ homeDir: home, projectPath: home, createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
     const chat = instance.create({});
     await instance.send(chat.id, "Review the login flow"); await idle(instance, chat.id);
     expect(factoryInput?.refineObjective).toBe(false);
@@ -268,7 +316,7 @@ describe("ConsoleGateway", () => {
     const source = skills.list().skills.find(skill => skill.scope === "builtin")!;
     const original = skills.get(source.id);
     let factoryInput: ConsoleGatewaySessionFactoryInput | undefined;
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: home, skillAuthoring: () => skills.authoring(), createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
+    const instance = createTestGateway({ homeDir: home, projectPath: home, skillAuthoring: () => skills.authoring(), createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
     const chat = instance.create({ skillId: source.id, title: "Customize skill" });
     expect(chat.skillId).toBe(source.id);
     expect(factoryInput).toBeUndefined();
@@ -306,7 +354,7 @@ describe("ConsoleGateway", () => {
       { id: "report", type: "report", label: "Report", enabled: true },
     ], edges: [{ source: "start", target: "audit" }, { source: "audit", target: "report" }] });
     let factoryInput: ConsoleGatewaySessionFactoryInput | undefined;
-    const instance = new ConsoleGateway({ homeDir: home, dbPath, createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
+    const instance = createTestGateway({ homeDir: home, dbPath, createSession: input => { factoryInput = input; return engine(input); } }); gateways.push(instance);
     const lifecycleInvoke = vi.fn(async () => ({}));
     instance.attachWorkflowLifecycle({ invoke: lifecycleInvoke });
     try {
@@ -402,7 +450,7 @@ describe("ConsoleGateway", () => {
     const seen: unknown[] = [];
     const gate = Promise.withResolvers<void>();
     let background: Promise<void> | undefined;
-    const instance = new ConsoleGateway({
+    const instance = createTestGateway({
       skillAuthoring: author => ({ read: () => author?.userId ?? "anonymous", create: () => undefined, update: () => undefined, copy: () => undefined }),
       createSession: input => {
         const session = engine(input);
@@ -527,12 +575,12 @@ describe("ConsoleGateway", () => {
   });
   it("leaves a saved connection and history untouched when resume initialization fails", async () => {
     const home = mkdtempSync(join(tmpdir(), "0-resume-failure-")); homes.push(home);
-    const initial = new ConsoleGateway({ homeDir: home, createSession: engine }); gateways.push(initial);
+    const initial = createTestGateway({ homeDir: home, createSession: engine }); gateways.push(initial);
     const chat = initial.create({ title: "Source audit", runtime: { providerId: "openrouter", model: "z-ai/glm-5.3-flash" } });
     await initial.send(chat.id, "Source only; preserve findings"); await idle(initial, chat.id);
     await initial.close(chat.id);
     const saved = loadSession(chat.id, home);
-    const reopened = new ConsoleGateway({ homeDir: home, createSession: () => { throw new Error("provider temporarily unavailable"); } }); gateways.push(reopened);
+    const reopened = createTestGateway({ homeDir: home, createSession: () => { throw new Error("provider temporarily unavailable"); } }); gateways.push(reopened);
     await expect(reopened.resume(chat.id)).rejects.toThrow("provider temporarily unavailable");
     await reopened.closeAll();
     expect(loadSession(chat.id, home)).toEqual(saved);
@@ -564,7 +612,7 @@ describe("ConsoleGateway", () => {
     expect(instance.get(created.id).session.status).toBe("closed");
     expect(archived.archived).toBe(true);
     expect(instance.loadSaved(archived.id).messages).toEqual(before);
-    const reopened = new ConsoleGateway({ homeDir: homes.at(-1), projectPath: "/fixture", createSession: engine }); gateways.push(reopened);
+    const reopened = createTestGateway({ homeDir: homes.at(-1), projectPath: "/fixture", createSession: engine }); gateways.push(reopened);
     expect(reopened.listSaved().find(row => row.id === archived.id)?.archived).toBe(true);
     expect(reopened.archiveSaved(archived.id, { archived: false }).archived).toBeUndefined();
     expect(reopened.loadSaved(archived.id).messages).toEqual(before);
@@ -649,6 +697,20 @@ describe("ConsoleGateway", () => {
     await vi.waitFor(() => expect(instance.get(created.id).workspacePath).toBe(directory));
     expect(instance.get(created.id).pendingDecisions).toHaveLength(0);
     expect(loadSession(created.id, homes[0])?.cwd).toBe(directory);
+  });
+
+  it("configures a planning workspace on an attached engine without opening a model session", async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "0-remote-plan-folder-")));
+    homes.push(directory);
+    const createSession = vi.fn(engine);
+    const instance = createTestGateway({ homeDir: directory, projectPath: directory, sourceReviewWorkspace: directory, createSession });
+    gateways.push(instance);
+    const created = instance.create({ title: "Resume pinned batch plan" });
+    await instance.configure(created.id, { workspacePath: directory });
+    await vi.waitFor(() => expect(instance.get(created.id).session.execution).toMatchObject({
+      backend: "local", status: "ready", workspacePath: directory,
+    }));
+    expect(createSession).not.toHaveBeenCalled();
   });
 
   it("rejects missing, protected and symlinked protected roots before requesting approval", async () => {
@@ -1168,7 +1230,7 @@ describe("ConsoleGateway isolated execution boundaries", () => {
       agentModels: {}, singleModel: true, autoRoute: false, contextWindowTokens: 100_000 };
     isolated.runtimeFactory.mockResolvedValue({ runtime, info });
     let id = 0;
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", createId: () => `vm-${homes.length}-${++id}` });
+    const instance = createTestGateway({ homeDir: home, projectPath: "/fixture", createId: () => `vm-${homes.length}-${++id}` });
     gateways.push(instance);
     return { instance, info };
   }
@@ -1526,7 +1588,7 @@ describe("explicit connection reload", () => {
     isolated.runtimeFactory.mockResolvedValue({ runtime, info });
     const reconfigure = vi.fn(); const cleanup = vi.fn(async () => undefined);
     isolated.localFactory.mockImplementation((config: ConsoleGatewaySessionFactoryInput) => { const session = engine(config); session.reconfigureRuntime = reconfigure; session.cleanup = cleanup; return session; });
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", allowChatGptPlan }); gateways.push(instance);
+    const instance = createTestGateway({ homeDir: home, projectPath: "/fixture", allowChatGptPlan }); gateways.push(instance);
     const created = instance.create({ runtime: { providerId: "chatgpt-codex", model: info.model } });
     await instance.send(created.id, "Keep the history"); await idle(instance, created.id);
     const before = instance.get(created.id);
@@ -1715,15 +1777,15 @@ it("privately binds saved program resume and requires explicit clear or reselect
   });
   isolated.applyRuntime.mockImplementation(async (_runtime, selection) => ({ ...info(), accessProgram: { requested: selection.cyberAccessProgram ?? null, options: ["daybreak_blue"] } }));
   isolated.localFactory.mockImplementation((config: ConsoleGatewaySessionFactoryInput) => engine(config));
-  const first = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(first);
+  const first = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(first);
   const created = first.create({ runtime: { providerId: "openai", model: "gpt-6.1-sol", cyberAccessProgram: "daybreak_blue" } });
   await first.send(created.id, "Keep history"); await idle(first, created.id); await first.close(created.id);
   const saved = loadSession(created.id, home)!;
   expect(saved.consoleState?.configuration?.runtime.connectionIdentity).toBe(identityA);
-  const same = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(same);
+  const same = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(same);
   expect((await same.resume(created.id)).runtime?.accessProgram?.requested).toBe("daybreak_blue");
   await same.closeAll(); activeIdentity = identityB;
-  const changed = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(changed);
+  const changed = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(changed);
   await expect(changed.resume(created.id, { runtime: { model: "gpt-6.1-sol" } })).rejects.toThrow("connection changed");
   expect(loadSession(created.id, home)?.consoleState?.configuration?.runtime).toMatchObject({ connectionIdentity: identityA, cyberAccessProgram: "daybreak_blue" });
   expect((await changed.resume(created.id, { runtime: { cyberAccessProgram: null } })).runtime?.accessProgram?.requested).toBeNull();
@@ -1785,7 +1847,7 @@ it.each(["resource-proof", "cleanup", "undefined-cleanup", "null-cleanup"])("qua
   if (failure === "undefined-cleanup") await expect(instance.close(chat.id)).rejects.toBeUndefined();
   else if (failure === "null-cleanup") await expect(instance.close(chat.id)).rejects.toBeNull();
   else await expect(instance.close(chat.id)).rejects.toThrow("Synthetic cleanup unconfirmed");
-  const reopened = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", createSession: factory }); gateways.push(reopened);
+  const reopened = createTestGateway({ homeDir: home, projectPath: "/fixture", createSession: factory }); gateways.push(reopened);
   const resumed = await reopened.resume(saved.id); expect(resumed.status).toBe("cancelling");
   await expect(reopened.send(resumed.id, "Must stay blocked after restart")).rejects.toThrow("Startup cleanup");
   expect(factory).toHaveBeenCalledOnce();
@@ -1819,20 +1881,20 @@ it("merges failed-resume startup quarantine into original private program bindin
   const runtime = new PiAiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env: { OPENAI_API_KEY: "synthetic", OPENAI_WIRE_API: "responses", OPENAI_BASE_URL: "https://api.openai.com/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" } });
   isolated.runtimeFactory.mockResolvedValue({ runtime, info: describeWebConsoleRuntime(runtime) });
   isolated.localFactory.mockImplementation(input => engine(input));
-  const first = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(first);
+  const first = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(first);
   const chat = first.create({ runtime: { providerId: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue" } });
   await first.send(chat.id, "Retain authoritative saved history"); await idle(first, chat.id); await first.close(chat.id);
   const original = loadSession(chat.id, home)!;
   isolated.localFactory.mockImplementation(input => ({ ...engine(input), ready: Promise.reject(new Error("Synthetic resume startup failure")),
     forceStop: async () => ({ processExited: true, resourcesStopped: false, quarantined: true }), cleanup: async () => { throw new Error("Unknown owned startup resources"); } }));
-  const reopened = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(reopened);
+  const reopened = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(reopened);
   await expect(reopened.resume(chat.id)).rejects.toThrow("Synthetic resume startup failure");
   const updated = loadSession(chat.id, home)!;
   expect(updated.messages).toEqual(original.messages); expect(updated.consoleState?.configuration).toEqual(original.consoleState?.configuration);
   expect(updated.consoleState?.configuration?.runtime).toMatchObject({ cyberAccessProgram: "daybreak_blue", connectionIdentity: runtime.connectionIdentity() });
   expect(updated.consoleState?.executionQuarantine?.reason).toContain("Startup cleanup");
   const calls = isolated.localFactory.mock.calls.length;
-  const third = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(third);
+  const third = createTestGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(third);
   const blocked = await third.resume(chat.id); expect(blocked.status).toBe("cancelling");
   await expect(third.send(blocked.id, "Cannot bypass quarantine")).rejects.toThrow("Startup cleanup");
   expect(isolated.localFactory).toHaveBeenCalledTimes(calls);
@@ -1853,8 +1915,8 @@ it("does not dispatch an initializing request when cooperative cancel precedes l
 
 it("preserves a divergent private branch under a new ID without replacing another gateway history", async () => {
   const home = mkdtempSync(join(tmpdir(), "0-review-stale-writer-")); homes.push(home);
-  const a = new ConsoleGateway({homeDir:home,projectPath:join(home,"project-a"),dbPath:join(home,"a.db"),createSession:engine});
-  const b = new ConsoleGateway({homeDir:home,projectPath:join(home,"project-b"),dbPath:join(home,"b.db"),createSession:engine});
+  const a = createTestGateway({homeDir:home,projectPath:join(home,"project-a"),dbPath:join(home,"a.db"),createSession:engine});
+  const b = createTestGateway({homeDir:home,projectPath:join(home,"project-b"),dbPath:join(home,"b.db"),createSession:engine});
   gateways.push(a,b);
   const seeded = a.create({title:"Shared base"});
   await a.send(seeded.id,"BASE retained evidence"); await idle(a,seeded.id); await a.close(seeded.id);
@@ -2242,7 +2304,7 @@ describe("ConsoleGateway automatic titles", () => {
     isolated.localFactory.mockImplementation((config: ConsoleGatewaySessionFactoryInput) => engine(config));
     const home = mkdtempSync(join(tmpdir(), "0-web-title-test-")); homes.push(home);
     let id = 0;
-    const instance = new ConsoleGateway({ homeDir: home, projectPath: "/fixture", createId: () => `title-${homes.length}-${++id}`, now: () => new Date("2026-09-30T00:00:00Z") });
+    const instance = createTestGateway({ homeDir: home, projectPath: "/fixture", createId: () => `title-${homes.length}-${++id}`, now: () => new Date("2026-09-30T00:00:00Z") });
     gateways.push(instance);
     return { instance, calls, runtime, home };
   }

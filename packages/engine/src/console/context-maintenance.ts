@@ -161,3 +161,10 @@ export async function maintainContext(opts: {
   if (before - estimatePromptTokens("", rebuilt) < Math.max(16, Math.floor(before * 0.01))) return unchanged;
   return { messages: rebuilt, summaryText, degraded };
 }
+
+/** Server-managed compaction and local compaction must not rewrite the same history. */
+export function runtimeUsesServerSideCompaction(runtime: NativeRuntime): boolean {
+  const configured = runtime as NativeRuntime & { compactionTokens?: number; serverCompactionTokens?: number };
+  const tokens = configured.compactionTokens ?? configured.serverCompactionTokens;
+  return typeof tokens === "number" && tokens > 0;
+}

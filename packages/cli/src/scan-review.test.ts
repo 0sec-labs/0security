@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { followUpText, hotspotFollowUpText, openedFiles, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { followUpText, hotspotFollowUpText, openedFiles, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, runHotspotFollowUp, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
 
 const dirs: string[] = [];
 const app = () => {
@@ -169,7 +169,7 @@ describe("followUpText", () => {
 });
 
 describe("hotspotFollowUpText", () => {
-  it("flags uncovered high-risk functions in bulk-skimmed files and returns undefined when targeted", () => {
+  it("flags uncovered high-risk functions in bulk-skimmed files and returns undefined when targeted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "scan-review-hotspot-followup-"));
     dirs.push(dir);
     const files: string[] = [];
@@ -182,6 +182,16 @@ describe("hotspotFollowUpText", () => {
     const flagged = hotspotFollowUpText(dir, files, bulk, "Looks fine.");
     expect(flagged).toContain("unsafeEval");
     expect(flagged).toContain("f0.ts:1");
+
+    const send = vi.fn();
+    const waited = { snapshot: {}, timedOut: false };
+    expect(await runHotspotFollowUp({
+      enabled: true, threadId: "fixture", folder: dir, expected: files, unopenedCount: 0, rounds: 0, allowed: 1,
+      budget: 1, limit: Infinity, calls: bulk, waited,
+      finished: () => ({ failed: false, claimBlocked: false, usage: { costUsd: 0.01 } }),
+      canDispatch: () => false, send, wait: async () => waited, transcript: async () => bulk, err: () => {},
+    })).toEqual({ waited, rounds: 0, calls: bulk });
+    expect(send).not.toHaveBeenCalled();
 
     const targeted = files.map(f => `read_file\t${JSON.stringify({ path: f })}`).join("\n");
     expect(hotspotFollowUpText(dir, files, targeted)).toBeUndefined();

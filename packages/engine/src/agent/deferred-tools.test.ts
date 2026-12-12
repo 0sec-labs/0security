@@ -123,6 +123,7 @@ describe("formatToolCatalog", () => {
     ]);
     expect(out).toContain("- a — alpha");
     expect(out).toContain("- b [loaded] — beta");
+    expect(out).toContain("Call [loaded] tools directly.");
   });
 
   it("truncates long descriptions", () => {
@@ -134,7 +135,11 @@ describe("formatToolCatalog", () => {
 
 describe("formatLoadResult", () => {
   it("summarizes loaded and unknown", () => {
-    expect(formatLoadResult({ loaded: ["a", "b"], unknown: [] })).toMatch(/Loaded 2 tool/);
+    const ready = formatLoadResult({ loaded: ["a", "b"], unknown: [] });
+    expect(ready).toContain("Loaded 2 tool(s): a, b.");
+    expect(ready).toContain("Call these tools directly from the current tool list.");
+    expect(formatLoadResult({ loaded: ["a", "b"], unknown: [] }, new Set(["b"])))
+      .toBe("Loaded 1 tool(s): a. Already available: b. Call these tools directly from the current tool list.");
     expect(formatLoadResult({ loaded: [], unknown: ["z"] })).toMatch(/Not found.*z/);
     expect(formatLoadResult({ loaded: [], unknown: [] })).toMatch(/No tool names/);
   });

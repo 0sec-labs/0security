@@ -3,7 +3,7 @@ import type { Finding, ScanReport } from "../shared/index.js";
 import { parseSarif } from "../shared/sarif-import.js";
 import { formatSarif } from "./sarif.js";
 
-function physicalLocation(reviewAnnotation?: Finding["reviewAnnotation"], target = "/home/runner/work/app/app"): unknown {
+function fixtureResult(reviewAnnotation?: Finding["reviewAnnotation"], target = "/home/runner/work/app/app") {
   const report: ScanReport = {
     target,
     scanDepth: "quick",
@@ -20,10 +20,22 @@ function physicalLocation(reviewAnnotation?: Finding["reviewAnnotation"], target
       reviewAnnotation, timestamp: 1_794_110_400_000,
     }],
   };
-  return JSON.parse(formatSarif(report)).runs[0].results[0].locations?.[0]?.physicalLocation;
+  return JSON.parse(formatSarif(report, { unlocated: "repo-root" })).runs[0].results[0];
+}
+
+function physicalLocation(reviewAnnotation?: Finding["reviewAnnotation"], target?: string): unknown {
+  const result = fixtureResult(reviewAnnotation, target);
+  return !result.properties.syntheticLocation ? result.locations?.[0]?.physicalLocation : undefined;
 }
 
 describe("formatSarif", () => {
+  it("keeps base-side evidence separate from checkout locations", () => {
+    const baseRevision = "a".repeat(40);
+    const result = fixtureResult({ path: "src/removed.ts", startLine: 2, baseRevision, suggestion: "ignored" });
+    expect(result.properties.baseLocation).toEqual({ path: "src/removed.ts", startLine: 2, baseRevision });
+    expect(result).not.toHaveProperty("locations");
+    expect(result).not.toHaveProperty("fixes");
+  });
   it("locates a source-review finding at its cited file and lines", () => {
     expect(physicalLocation({ path: "src/routes/download.ts", startLine: 42, endLine: 44 })).toEqual({
       artifactLocation: { uri: "src/routes/download.ts", uriBaseId: "%SRCROOT%" },

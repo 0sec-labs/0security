@@ -199,9 +199,10 @@ function messageOf(finding: Finding): string {
 }
 
 function findingToResult(finding: Finding, target: string, suppressOutOfScope = false, options: SarifOptions = {}): SarifResult | undefined {
-  let place: ReturnType<typeof findingLocation> = findingLocation(finding, target);
+  const baseLocation = finding.reviewAnnotation?.baseRevision ? finding.reviewAnnotation : undefined;
+  let place: ReturnType<typeof findingLocation> = baseLocation ? undefined : findingLocation(finding, target);
   let synthetic = false;
-  if (!place) {
+  if (!place && !baseLocation) {
     if (options.unlocated === "skip") return undefined;
     if (options.unlocated === "repo-root") {
       place = { artifactLocation: artifactLocation(options.anchorPath ?? "README.md"), region: { startLine: 1 } };
@@ -261,6 +262,11 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
     ...(score ? { "security-severity": score } : {}),
     status: finding.status,
     evidence: finding.evidence,
+  };
+  const basePath = baseLocation ? annotationUri(baseLocation.path, target) : undefined;
+  if (baseLocation && basePath) result.properties.baseLocation = {
+    path: basePath, startLine: baseLocation.startLine, baseRevision: baseLocation.baseRevision,
+    ...(baseLocation.endLine !== undefined ? { endLine: baseLocation.endLine } : {}),
   };
   if (synthetic) result.properties["syntheticLocation"] = true;
   if (finding.mergedFrom?.length) { result.properties["mergedFindingIds"] = finding.mergedFrom.map(item => item.id); result.properties["mergedFrom"] = finding.mergedFrom; }
@@ -387,7 +393,7 @@ export function formatSarif(report: ScanReport, options: SarifOptions = {}): str
         ],
         // What a batched scan reviewed; complete is false when entry points were not reached.
         // The tier map's decision and the known set of a second-opinion scan.
-        ...({ properties: { totals: report.totals ?? findingTotals(report.findings), ...(unlocated ? { unlocatedFindings: unlocated } : {}), ...(report.scanStatus ? { status: report.scanStatus } : {}), ...(report.scanFailure ? { failure: report.scanFailure } : {}), ...(report.coverage ? { coverage: report.coverage } : {}), ...(report.fileCoverage ? { fileCoverage: report.fileCoverage } : {}), ...(report.children ? { children: report.children } : {}), ...(report.tier ? { tier: report.tier } : {}), ...(report.known ? { known: report.known } : {}), ...(report.scopeInfo ? { scope: { source: report.scopeInfo.source, outOfScopeFindings: report.findings.filter(f => f.scope === "out-of-scope").length } } : {}), ...(report.warnings?.length ? { warnings: report.warnings.map(warning => warning.message) } : {}) } }),
+        ...({ properties: { totals: report.totals ?? findingTotals(report.findings), ...(unlocated ? { unlocatedFindings: unlocated } : {}), ...(report.scanStatus ? { status: report.scanStatus } : {}), ...(report.scanFailure ? { failure: report.scanFailure } : {}), ...(report.coverage ? { coverage: report.coverage } : {}), ...(report.fileCoverage ? { fileCoverage: report.fileCoverage } : {}), ...(report.sourceReview ? { sourceReview: report.sourceReview } : {}), ...(report.children ? { children: report.children } : {}), ...(report.tier ? { tier: report.tier } : {}), ...(report.known ? { known: report.known } : {}), ...(report.scopeInfo ? { scope: { source: report.scopeInfo.source, outOfScopeFindings: report.findings.filter(f => f.scope === "out-of-scope").length } } : {}), ...(report.warnings?.length ? { warnings: report.warnings.map(warning => warning.message) } : {}) } }),
       },
     ],
   };

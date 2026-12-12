@@ -11,9 +11,9 @@ export interface RuntimeAvailability {
   apiRuntime: ApiRuntimeAvailability;
 }
 
-export async function getRuntimeAvailability(): Promise<RuntimeAvailability> {
+export async function getRuntimeAvailability(model?: string): Promise<RuntimeAvailability> {
   const { detectAvailableRuntimes, createNativeApiRuntime } = await import("@0/engine");
-  const apiRuntimeDiagnostics = createNativeApiRuntime({ type: "api", timeout: 5_000 }).getConfigurationDiagnostics();
+  const apiRuntimeDiagnostics = createNativeApiRuntime({ type: "api", timeout: 5_000, ...(model ? { model } : {}) }).getConfigurationDiagnostics();
   const hasApiKey = apiRuntimeDiagnostics.valid;
   const availableRuntimes = [...(await detectAvailableRuntimes())];
 

@@ -20,17 +20,22 @@ writeFileSync(join(folder, "app.js"), "console.log(1)\n");
 const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, ".config") };
 const command = cli.endsWith(".js") ? process.execPath : cli;
 const prefix = cli.endsWith(".js") ? [cli] : [];
-const run = (args, timeout = 30_000) => spawnSync(command, [...prefix, ...args], { env, encoding: "utf8", timeout });
+const run = (args, timeout = 30_000) => spawnSync(command, [...prefix, ...args], { env, cwd: root, encoding: "utf8", timeout });
 
 let host;
 try {
-  host = spawn(command, [...prefix, "--headless"], { env, stdio: "ignore" });
+  let hostError = "";
+  host = spawn(command, [...prefix, "--headless", "--port", "0"], { env, cwd: root, stdio: ["ignore", "ignore", "pipe"] });
+  host.stderr.setEncoding("utf8").on("data", chunk => { hostError = (hostError + chunk).slice(-4096); });
+  let probeError = "";
   let ready = false;
-  for (let attempt = 0; attempt < 60 && !ready; attempt++) {
+  for (let attempt = 0; attempt < 60 && !ready && host.exitCode === null; attempt++) {
     await delay(500);
-    ready = run(["threads", "list"], 10_000).status === 0;
+    const probe = run(["threads", "list"], 10_000);
+    ready = probe.status === 0;
+    probeError = probe.stderr || probe.error?.message || "";
   }
-  assert.ok(ready, "the console did not start");
+  assert.ok(ready, `the console did not start (exit ${host.exitCode})\n${hostError}\n${probeError}`);
   const result = run(["threads", "start", "folder smoke", "--folder", folder, "--cost-ceiling", "0.01"]);
   const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   assert.ok(!/read that folder/i.test(output), `the compiled binary could not read an ordinary folder:\n${output}`);

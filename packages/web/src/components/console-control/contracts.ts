@@ -29,7 +29,7 @@ export interface Provider {
 }
 export interface ProvidersResponse { providers: Provider[]; preference: { providerId: string; model: string; connectionIdentity: string } | null }
 export interface ModelsResponse {
-  models: { id: string; provider: string; price: string; contextWindowTokens: number | null; source: "account" | "public-catalog" | "configured"; enabled?: boolean }[];
+  models: { id: string; provider: string; price: string; contextWindowTokens: number | null; source: "account" | "public-catalog" | "configured"; enabled?: boolean; localRelayEligible?: boolean }[];
   providerId: string | null; diagnostics: { providerId: string; message: string }[]; roles: string[];
   /** Per-role picks reachable on the connected providers, from the engine recommendation catalog. */
   recommended?: { role: string; label: string; why?: string; providerId: string; model: string }[];

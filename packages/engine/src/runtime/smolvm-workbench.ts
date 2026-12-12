@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { homeStateDir, shortTmpRoot, tmpWorkdir } from "../shared/paths.js";
@@ -44,6 +44,8 @@ export interface SmolvmWorkbenchOptions {
   /** Controller mode copies source and uses private per-run HOME/state. */
   workspaceMode?: "shared" | "snapshot";
   snapshotLimits?: Partial<SmolvmWorkspaceLimits>;
+  /** Mount only the private, workspace-specific scan database across snapshot runs. */
+  persistScanLedger?: boolean;
   /** Unmounted private host destination; source changes are never applied automatically. */
   artifactDirectory?: string;
   /** Host-selected code/assets only; guest/model cannot select host mount paths. */
@@ -90,10 +92,11 @@ function validate(options: SmolvmWorkbenchOptions): void {
   if (!isAbsolute(options.command[0]!)) throw new Error("Workbench command must select an absolute guest executable, not a host PATH lookup");
   for (const [key, value] of Object.entries(options.environment)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== "string" || value.includes("\0") || Buffer.byteLength(value) > 1024 * 1024) throw new Error("Invalid workbench environment grant");
-    if (/^(?:SMOLVM_|ZERO_SMOLVM_|LD_|DYLD_)/.test(key) || ["HOME", "PATH", "ZERO_WORKBENCH_INNER", "ZERO_WORKBENCH_RUNTIME_ID"].includes(key)) throw new Error(`Workbench launcher/guest identity environment cannot be overridden: ${key}`);
+    if (/^(?:SMOLVM_|ZERO_SMOLVM_|LD_|DYLD_)/.test(key) || ["HOME", "PATH", "ZERO_WORKBENCH_INNER", "ZERO_WORKBENCH_RUNTIME_ID", ...(options.persistScanLedger ? ["ZERO_DB_PATH"] : [])].includes(key)) throw new Error(`Workbench launcher/guest identity environment cannot be overridden: ${key}`);
   }
   if (options.workspaceMode !== undefined && !["shared", "snapshot"].includes(options.workspaceMode)) throw new Error("Invalid workbench workspace mode");
   if (options.workspaceMode === "snapshot" && !options.artifactDirectory) throw new Error("Snapshot workbench requires an explicit artifact directory");
+  if (options.persistScanLedger && (options.workspaceMode !== "snapshot" || !options.transport)) throw new Error("Scan ledger persistence requires a controller snapshot.");
   if (options.artifactDirectory && options.workspaceMode !== "snapshot") throw new Error("Artifact export requires snapshot workspace mode");
   if (options.transport) {
     if (options.tty) throw new Error("Controller pipe transport cannot use terminal mode");
@@ -107,7 +110,7 @@ function validate(options: SmolvmWorkbenchOptions): void {
   const targets = new Set<string>();
   for (const mount of options.readOnlyMounts ?? []) {
     if (!isAbsolute(mount.source) || !isAbsolute(mount.target) || resolve(mount.target) !== mount.target || /[:\0]/.test(mount.target) || [...targets].some(target => inside(target, mount.target) || inside(mount.target, target))
-      || mount.target === "/" || ["/workspace", "/home/zero", "/run/0-workbench"].some(path => inside(path, mount.target) || inside(mount.target, path))) throw new Error("Invalid or overlapping readonly workbench mount");
+      || mount.target === "/" || ["/workspace", "/home/zero", "/run/0-workbench", "/run/0-scan-ledger"].some(path => inside(path, mount.target) || inside(mount.target, path))) throw new Error("Invalid or overlapping readonly workbench mount");
     targets.add(mount.target);
   }
   if ((options.approvedImages?.length ?? 0) > 32) throw new Error("Workbench permits at most 32 explicitly approved sandbox images");
@@ -233,6 +236,15 @@ export async function runSmolvmWorkbench(options: SmolvmWorkbenchOptions): Promi
       "--volume", `${join(root, "admission")}:/run/0-workbench:ro`,
       "--volume", `${broker.guestRoot}:/run/0-workbench/broker:rw`,
       "--env", "HOME=/home/zero", "--env", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"];
+    if (options.persistScanLedger) {
+      const parent = join(options.stateRoot, "scan-ledgers");
+      await privateSmolvmDirectory(parent);
+      const key = createHash("sha256").update(sourceWorkspace).digest("hex");
+      const ledger = join(parent, key);
+      await privateSmolvmDirectory(ledger);
+      if (await realpath(ledger) !== ledger) throw new Error("Workbench scan ledger must be a private directory.");
+      args.push("--volume", `${ledger}:/run/0-scan-ledger:rw`, "--env", "ZERO_DB_PATH=/run/0-scan-ledger/0.db");
+    }
     for (const mount of assets) args.push("--volume", `${mount.source}:${mount.target}:ro`);
     if (options.network) args.push("--net");
     if (options.tty) args.push("--tty");

@@ -4,6 +4,7 @@
  * below, and failures, cancellation and refusals must map the same way.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
 import type { GrantedProviderTransport, NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
@@ -14,7 +15,7 @@ const sse = (events: unknown[]): Response =>
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
 
-const responsesReply = (text: string): Response => {
+const responsesReply = (text: string, terminalType = "response.completed"): Response => {
   const message = { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
   return sse([
     { type: "response.created", response: { id: "r1", status: "in_progress" } },
@@ -22,7 +23,7 @@ const responsesReply = (text: string): Response => {
     { type: "response.content_part.added", output_index: 0, item_id: "msg_1", content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
     { type: "response.output_text.delta", output_index: 0, item_id: "msg_1", content_index: 0, delta: text },
     { type: "response.output_item.done", output_index: 0, item: message },
-    { type: "response.completed", response: { id: "r1", status: "completed", output: [message], usage: { input_tokens: 12, output_tokens: 5 } } },
+    { type: terminalType, response: { id: "r1", status: "completed", output: [message], usage: { input_tokens: 12, output_tokens: 5 } } },
   ]);
 };
 const chatReply = (text: string): Response => json({ id: "c1", choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 5 } });
@@ -81,6 +82,86 @@ beforeEach(() => {
   process.env["ZERO_LLM_MAX_RETRIES"] = "1"; process.env["ZERO_LLM_429_MAX_RETRIES"] = "1";
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
+
+it.each(["\n", "\r\n"])("accepts a split Codex done alias with %j line breaks", async lineEnding => {
+  const grant = grants[0]!;
+  const response = (await responsesReply("Review complete", "response.done").text()).replaceAll("\n", lineEnding);
+  const split = response.indexOf("response.done") + 8;
+  const t = transport(grant, () => new Response(new ReadableStream({
+    start(controller) {
+      for (const section of [response.slice(0, split), response.slice(split)]) {
+        controller.enqueue(new TextEncoder().encode(section));
+      }
+      controller.close();
+    },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  const onUsage = vi.fn();
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], [], { onUsage });
+  expect(result).toMatchObject({ stopReason: "end_turn", content: [{ type: "text", text: "Review complete" }],
+    usage: { inputTokens: 12, outputTokens: 5 } });
+  expect(onUsage).toHaveBeenCalledExactlyOnceWith({ inputTokens: 12, outputTokens: 5 });
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("keeps validated Codex relay usage for a failed done alias (operator cancelled=%s)", async cancel => {
+  const grant = grants[0]!;
+  const abort = new AbortController();
+  const t = transport(grant, () => sse([{ type: "response.done", response: {
+    status: "failed", error: { code: "rejected", message: "Provider rejected fixture" },
+    usage: { input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: 3 } },
+  } }]));
+  const onUsage = vi.fn(() => { if (cancel) abort.abort(); });
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], [], { onUsage }, abort.signal);
+  const usage = { inputTokens: 12, outputTokens: 5, cachedInputTokens: 3 };
+  expect(result).toMatchObject({ stopReason: "error", usage });
+  expect(result.cancelled === true).toBe(cancel);
+  expect(onUsage).toHaveBeenCalledExactlyOnceWith(usage);
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("never reissues an acknowledged relay stream with no terminal frame", async () => {
+  const grant = grants[0]!;
+  const t = transport(grant, () => sse([{ type: "response.created", response: { id: "r1", status: "in_progress" } }]));
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], []);
+  expect(result.stopReason).toBe("error");
+  expect(result.error).toContain("Automatic replay is disabled");
+  expect(result.usage).toBeUndefined();
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it.each([
+  { provider: "azure", baseUrl: "https://example.openai.azure.com/openai/v1" },
+  { provider: "openai", baseUrl: "https://api.openai.com/v1" },
+] as const)("preserves a capped Responses grant through the $provider broker", async ({ provider, baseUrl }) => {
+  const model = "fixture-model";
+  const upstream = vi.fn<typeof fetch>().mockImplementation(async () => responsesReply("bounded reply"));
+  const broker = createWorkbenchProviderBroker({
+    provider, models: [model], baseUrl, wireApi: "responses",
+    resolveCredentials: async () => ({ accessToken: "host-only-fixture-key" }), fetchImpl: upstream,
+  });
+  const granted: GrantedProviderTransport = {
+    provider, models: [model], identity: "responses-grant", wireApi: "responses", request: broker.request,
+  };
+  const runtime = new PiAiRuntime({ type: "api", timeout: 5_000, provider, model, providerTransport: granted }, {
+    requestOptions: { maxTokens: 72 },
+  });
+  try {
+    const result = await runtime.executeNative("SYS", [user("review the fixture")], []);
+    expect(result.content).toEqual([{ type: "text", text: "bounded reply" }]);
+    expect(result.usage).toMatchObject({ inputTokens: 12, outputTokens: 5 });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(upstream.mock.calls[0]?.[0]).toBe(baseUrl + "/responses");
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
+      max_output_tokens: 72, store: false, stream: true,
+    });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    await broker.close();
+  }
+});
 
 /**
  */

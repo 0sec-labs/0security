@@ -8,7 +8,7 @@ import { VERSION } from "../../shared/index.js";
 import { features } from "../../config/features.js";
 import { isOpenCodeGoEndpoint } from "../opencode-go.js";
 import { providerSupportsPromptCache } from "../prompt-cache.js";
-import { anthropicThinkingField, wireView, type WireSource } from "../providers/wire-shape.js";
+import { anthropicThinkingField, type WireSource } from "../providers/wire-shape.js";
 import type { ApiProvider, WireApi } from "../providers/provider-config.js";
 import { createChatJsonFetch, createGoogleJsonFetch, createMessagesJsonFetch } from "./json-wire.js";
 import type { PiRoute } from "./route.js";
@@ -36,6 +36,8 @@ export interface KeyRoutePlan {
   options: Partial<SimpleStreamOptions>;
   /** Whether a reasoning sidecar may be replayed to this endpoint (legacy never replays thinking to these). */
   retainsReasoning: boolean;
+  /** Final usage is authoritative only after the native Chat Completions terminator. */
+  requireChatDone?: boolean;
 }
 
 const WIRE_OF_API: Record<string, WireApi> = {
@@ -74,12 +76,13 @@ export function planJsonWire(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan
   if (route.api === "anthropic-messages") {
     const promptCache = features.promptCache && providerSupportsPromptCache(provider);
     return {
-      baseFetch: createMessagesJsonFetch({ ...common, system: ctx.system, thinking: anthropicThinkingField.call(wireView(source)), promptCache }),
+      baseFetch: createMessagesJsonFetch({ ...common, system: ctx.system, thinking: anthropicThinkingField(source), promptCache }),
       transformsBody: true, retainsReasoning: false, options: { cacheRetention: "none" },
     };
   }
   if (route.api === "openai-completions") {
-    return { baseFetch: createChatJsonFetch({ ...common, ...(effort ? { reasoningEffort: effort } : {}) }), transformsBody: true, retainsReasoning: true, options: { cacheRetention: "none" } };
+    const streamChat = provider === "azure" && route.auth?.kind === "grant" && route.auth.transport.azureChatSse === true;
+    return { baseFetch: createChatJsonFetch({ ...common, streamChat, ...(effort ? { reasoningEffort: effort } : {}) }), transformsBody: true, retainsReasoning: true, requireChatDone: streamChat, options: { cacheRetention: "none" } };
   }
   if (route.api === "google-generative-ai") {
     return { baseFetch: createGoogleJsonFetch({ ...common, maxTokens: ctx.maxTokens }), transformsBody: true, retainsReasoning: true, options: {} };

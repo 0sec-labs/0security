@@ -35,6 +35,11 @@ export interface ConsoleGatewayOptions {
   dbPath?: string;
   homeDir?: string;
   projectPath?: string;
+  sourceReviewTimeoutMs?: number;
+  sourceReviewCostCapUsd?: number;
+  sourceReviewWorkspace?: string;
+  sourceReviewScanners?: readonly string[];
+  sourceReviewRules?: readonly string[];
   skillDiscoveryOptions?: (workspaceRoot: string) => AgentSkillDiscoveryOptions;
   skillAuthoring?: (author: ConsoleMessageAuthor | undefined, workspaceRoot: string) => NonNullable<ConsoleSessionConfig["skillAuthoring"]>;
 }
@@ -60,6 +65,7 @@ export type ManagedSession = {
   initialization: Promise<ConsoleSession> | null; status: DesktopConsoleSessionStatus; sequence: number;
   events: DesktopConsoleEvent[]; listeners: Set<(event: DesktopConsoleEvent) => void>;
   pending: Map<string, PendingDecision>; abort: AbortController | null; turn: Promise<void> | null; turnOwner: string | null;
+  sourceReviewAbort?: AbortController;
   resumePending?: boolean;
   /** Set by the idle reaper: the resumed transcript was never written to, so closing must not rewrite it. */
   skipSaveOnClose?: boolean;
@@ -76,7 +82,7 @@ export type ManagedSession = {
   usage: ConsoleSessionSnapshot["usage"]; contextInputTokens?: number;
   costCeilingUsd?: number; costCeilingExceeded?: boolean;
   lastOutcome: ConsoleTurnOutcome | null; /** The last turn made a successful tool call: a silent finish is then completed work, not a missing reply. Unknown after a restore. */ lastTurnSilentWork?: boolean; compaction: ConsoleJsonValue | null;
-  objective: string; todos: ConsoleTodos | null; focusedFinding?: Finding; stagedPrompt?: string;
+  objective: string; todos: ConsoleTodos | null; focusedFinding?: Finding; stagedPrompt?: string; analysisOnly?: true;
   workflowRequests: Map<string, QueuedWorkflowRequest>; workflowDraining: boolean;
   executionEpoch: number; execution: ConsoleExecutionSnapshot; workspacePath?: string; workspaceError?: { path: string; message: string; at: string };
 };

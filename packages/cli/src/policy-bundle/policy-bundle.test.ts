@@ -40,6 +40,8 @@ describe("verifyPolicyBundle", () => {
       expect(() => verifyPolicyBundle(bad, keys)).toThrow();
     }
     expect(() => parseTrustedKey("zzz")).toThrow(/valid Ed25519/);
+    const raw = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+    expect(() => parseTrustedKey(`${raw.slice(0, 2)}:${raw.slice(2)}`)).toThrow(/not hex or base64/);
     expect(() => parseTrustedKey(pem(generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey))).toThrow(/Ed25519/);
   });
 });

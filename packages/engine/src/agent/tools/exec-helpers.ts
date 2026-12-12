@@ -2,7 +2,7 @@
 // Extracted verbatim from ../tools.ts; the public API is re-exported there.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { win32 } from "node:path";
 import type { ToolResultMeta } from "../types.js";
 import { BASH_TIMEOUT_MS, resolveLimit } from "../../shared/limits.js";
 import { trackExecutionResourceSpawn } from "../../shared/execution-resource-registry.js";
@@ -53,16 +53,19 @@ const redactOutcome = (o: BashOutcome, secrets: readonly string[] | undefined): 
   return o.kind === "exit" ? { ...o, combined: redactSecrets(o.combined, secrets) } : o.kind === "timeout" ? { ...o, partial: redactSecrets(o.partial, secrets) } : { ...o, message: redactSecrets(o.message, secrets) };
 };
 
-/**
- * The shell the bash tool runs. POSIX hosts use /bin/bash. Windows has no /bin/bash, so use the Git for Windows
- * bash (a bash on PATH that is not the WSL launcher in System32), else plain `bash` and let spawn report if it is missing.
- */
+/** Resolve Git Bash from an absolute operator installation or PATH entry. */
 export function defaultBashFile(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): string {
   if (platform !== "win32") return "/bin/bash";
-  const roots = [env["ProgramFiles"], env["ProgramW6432"], env["ProgramFiles(x86)"]].filter((v): v is string => !!v);
-  const fromGit = roots.flatMap(root => [join(root, "Git", "bin", "bash.exe"), join(root, "Git", "usr", "bin", "bash.exe")]);
-  const fromPath = (env["PATH"] ?? env["Path"] ?? "").split(delimiter).filter(Boolean).filter(dir => !/[\\/]system32$/i.test(dir)).map(dir => join(dir, "bash.exe"));
-  return [...fromGit, ...fromPath].find(exists) ?? "bash";
+  const localAbsolute = (value: string) => /^[A-Za-z]:[\\/]/.test(value);
+  const roots = [env["ProgramFiles"], env["ProgramW6432"], env["ProgramFiles(x86)"]]
+    .filter((value): value is string => Boolean(value && localAbsolute(value)));
+  const fromGit = roots.flatMap(root => [win32.join(root, "Git", "bin", "bash.exe"), win32.join(root, "Git", "usr", "bin", "bash.exe")]);
+  const fromPath = (env["PATH"] ?? env["Path"] ?? "").split(win32.delimiter).map(dir => win32.normalize(dir))
+    .filter(dir => localAbsolute(dir) && !/[\\/]system32[\\/]?$/i.test(dir))
+    .map(dir => win32.join(dir, "bash.exe"));
+  const bash = [...fromGit, ...fromPath].find(exists);
+  if (!bash) throw new Error("Git Bash is unavailable. Install Git for Windows or add its absolute bin folder to PATH.");
+  return bash;
 }
 
 /**
@@ -129,7 +132,16 @@ export async function runBashWithWallclock(
       if (typeof pid !== "number") return;
       // Windows has no process groups to signal: taskkill /T ends the shell and every descendant.
       if (process.platform === "win32") {
-        try { spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000 }); } catch { /* already gone */ }
+        const root = process.env.SYSTEMROOT;
+        if (root && /^[A-Za-z]:[\\/]/.test(root)) {
+          try {
+            const killed = spawnSync(win32.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], {
+              stdio: "ignore", windowsHide: true, timeout: 5_000,
+            });
+            if (killed.status === 0) return;
+          } catch { /* Fall through to the direct child handle. */ }
+        }
+        try { child.kill(signal); } catch { /* already gone */ }
         return;
       }
       // Negative pid targets the process group (because we spawned detached).

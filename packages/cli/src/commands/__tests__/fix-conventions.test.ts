@@ -131,8 +131,8 @@ describe("0 findings fix with conventions", () => {
     expect(create).toContain("--title SEC-9 high: SQL injection in search");
     expect(create).toContain("--draft");
     expect(h.bodies[0]!.endsWith("Tracked in SEC-9")).toBe(true);
-    expect(h.calls).toContain("gh pr edit 7 --add-label=exists --repo o/r");
-    expect(h.calls).toContain("gh pr edit 7 --add-reviewer=alice --add-reviewer=acme/appsec --repo o/r");
+    expect(h.calls).toContain("gh pr edit 7 --add-label=exists --repo github.com/o/r");
+    expect(h.calls).toContain("gh pr edit 7 --add-reviewer=alice --add-reviewer=acme/appsec --repo github.com/o/r");
     // The label that does not exist could not be created: a warning, not a failure.
     expect(h.warnings.some(w => /could not create label 'security'/.test(w))).toBe(true);
   });
@@ -248,7 +248,7 @@ describe("pull request conventions: ticket key, body template and CODEOWNERS rev
     const h = harness({ reviewers: ["alice"], reviewersFromCodeowners: true }, { codeowners: "/src/ @acme/backend @dba @alice\n" });
     await runFix("f-1", options(), h.deps);
     expect(h.calls).toContain("git show origin/main:.github/CODEOWNERS");
-    expect(h.calls).toContain("gh pr edit 7 --add-reviewer=alice --add-reviewer=acme/backend --add-reviewer=dba --repo o/r");
+    expect(h.calls).toContain("gh pr edit 7 --add-reviewer=alice --add-reviewer=acme/backend --add-reviewer=dba --repo github.com/o/r");
   });
 
   it("says so when there is no CODEOWNERS file or entry, and still opens the pull request", async () => {

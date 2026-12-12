@@ -44,3 +44,5 @@ export { getWorkflowLifecycleTools } from "./turn-engine/console-tools.js";
 export type { ConsoleConversationHistory } from "./turn-engine/console-tools.js";
 export { isDangerousLocalRoot } from "./turn-engine/folder.js";
 export { createConsoleSession } from "./turn-engine/session.js";
+
+export { isPiWorkflowReadTool as isWorkflowReadTool } from "./turn-engine/pi-review-history.js";

@@ -126,6 +126,12 @@ export function parseFindingVerificationResult(value: unknown): VerificationResu
 export function parseFindingReviewAnnotation(value: unknown): FindingReviewAnnotation | undefined {
   const parsed = parseJsonObjectColumn(value);
   if (!parsed || typeof parsed.path !== "string" || parsed.path.length === 0) return undefined;
+  if (parsed.baseRevision !== undefined) {
+    if (typeof parsed.baseRevision !== "string" || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(parsed.baseRevision)
+        || typeof parsed.startLine !== "number" || !Number.isSafeInteger(parsed.startLine) || parsed.startLine < 1) return undefined;
+    const { suggestion: _suggestion, ...annotation } = parsed;
+    return annotation as unknown as FindingReviewAnnotation;
+  }
   return parsed as unknown as FindingReviewAnnotation;
 }
 
@@ -346,6 +352,17 @@ export interface FindingModelVerification {
   claimMatchesCode?: boolean;
   model?: string;
   threadId?: string;
+  /** Exact Git revision used for a bounded source verdict, when available. */
+  sourceHead?: string;
+  /** SHA-256 of the selected files for an advisory directory snapshot. */
+  sourceDigest?: string;
+  sourceScope?: "finding-files" | "finding-excerpts" | "repository-source";
+  /** File pinned for the finding, relative to the verification source root. */
+  sourcePath?: string;
+  /** Repository-relative path, when verified against a local Git commit. */
+  sourceRepositoryPath?: string;
+  /** Digest of the explicitly matched operator policy used for this verdict. */
+  policyDigest?: string;
   costUsd?: number;
   verifiedAt: string;
   /** True when `--apply` suppressed the finding on the strength of this verdict. */
@@ -358,11 +375,24 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  const { confidence, claimMatchesCode, ...rest } = parsed;
+  const { confidence, claimMatchesCode, sourceHead, sourceDigest, sourceScope, sourcePath, sourceRepositoryPath, policyDigest, ...rest } = parsed;
   const okConfidence = confidenceSchema.safeParse(confidence);
   const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
+  const source = typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
+    && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source")
+    ? { sourceHead, sourceScope }
+    : sourceHead === undefined && typeof sourceDigest === "string" && /^[a-f0-9]{64}$/.test(sourceDigest)
+      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts") ? { sourceDigest, sourceScope } : undefined;
+  const relativeSourcePath = (path: unknown): path is string => typeof path === "string" && path.length <= 1024
+    && !/[:\\\u0000-\u001f\u007f]/u.test(path)
+    && path.split("/").every(segment => segment && segment !== "." && segment !== "..");
   return {
     ...rest,
+    ...source,
+    ...(source && relativeSourcePath(sourcePath) ? { sourcePath } : {}),
+    ...(source?.sourceHead && relativeSourcePath(sourcePath) && relativeSourcePath(sourceRepositoryPath)
+      && (sourceRepositoryPath === sourcePath || sourceRepositoryPath.endsWith(`/${sourcePath}`)) ? { sourceRepositoryPath } : {}),
+    ...(source && typeof policyDigest === "string" && /^[a-f0-9]{64}$/.test(policyDigest) ? { policyDigest } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
   } as unknown as FindingModelVerification;

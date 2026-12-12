@@ -32,6 +32,21 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
     if (original) return finish({ ...structuredClone(original), findings, summary: { ...original.summary, ...summary(findings, original.summary.totalAttacks) } });
     let retained: Record<string, unknown> = {};
     try { const value = JSON.parse(scan.summary ?? "{}"); if (value && typeof value === "object" && !Array.isArray(value)) retained = value; } catch { /* older summaries are not report documents */ }
+    if ((retained.source === "pi-committed-review" || retained.source === "pi-committed-batch") && retained.originalReport && typeof retained.originalReport === "object") {
+      const source = retained.originalReport as ScanReport;
+      const customIds = new Set(Array.isArray(retained.customFindingIds) ? retained.customFindingIds : []);
+      let retainedFindings = findings.map(finding => customIds.has(finding.id) ? { ...finding, ruleSource: "custom" as const } : finding);
+      if (source.known && Array.isArray(retained.knownFindings)) {
+        const rows = retained.knownFindings as Array<Pick<Finding, "id" | "knownStatus" | "knownBy" | "confirmedIndependently">>;
+        const visible = new Map(rows.filter(row => row && typeof row.id === "string").map(row => [row.id, row]));
+        retainedFindings = retainedFindings.flatMap(finding => {
+          const label = visible.get(finding.id);
+          return label ? [{ ...finding, knownStatus: label.knownStatus, knownBy: label.knownBy,
+            confirmedIndependently: label.confirmedIndependently }] : [];
+        });
+      }
+      return finish({ ...source, findings: retainedFindings, summary: summary(retainedFindings, 0) });
+    }
     if (ciReportProvenance(scan.summary) && retained.originalReport && typeof retained.originalReport === "object") {
       const source = retained.originalReport as ScanReport;
       return finish({

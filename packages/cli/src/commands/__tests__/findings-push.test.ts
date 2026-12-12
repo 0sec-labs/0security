@@ -94,6 +94,17 @@ describe("findings push against a fake ingest server", () => {
     expect(JSON.stringify(sent.coverage)).not.toContain("/home/runner");
   });
 
+  it.each(["json", "sarif"])("publishes a filtered PR with partial coverage in %s", async format => {
+    const sourceReview = { runner: "pi", partialPr: true };
+    const raw = format === "json"
+      ? scanJson(0, { sourceReview })
+      : JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0security" } }, properties: { sourceReview }, results: [] }] });
+    const result = await runPush(write("scan." + format, raw), { scanScope: "diff" }, depsFor());
+    expect(result).toMatchObject({ delivered: true, coverage: { scope: { kind: "partial-pr" } } });
+    const body = JSON.parse(fake.requests[0]!.body);
+    expect(body.coverage ?? body.properties.zeroCoverage).toMatchObject({ scope: { kind: "partial-pr" } });
+  });
+
   it("takes the labels from a CI environment", async () => {
     await runPush(write("scan.json", scanJson(1)), {}, depsFor({ GITLAB_CI: "true", CI_PROJECT_PATH: "team/svc", CI_COMMIT_SHA: "1234567890abcdef1234567890abcdef12345678", CI_COMMIT_REF_NAME: "feature/x" }));
     expect(Object.fromEntries(fake.requests[0]!.query)).toEqual({ repo: "team/svc", source: "gitlab-ci", commit: "1234567890abcdef1234567890abcdef12345678", ref: "feature/x" });

@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { finishWithError } from "../output.js";
 import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import {
@@ -59,6 +60,146 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it("ends an unused console fix when workspace setup consumes the deadline", async () => {
+    const { deps, requests, calls } = harness();
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const open = deps.open;
+    deps.open = async transport => {
+      const client = await open(transport);
+      const request = client.request.bind(client);
+      client.request = async (method, path, body, signal) => {
+        if (path.endsWith("/configuration")) now += 1000;
+        return request(method, path, body, signal);
+      };
+      return client;
+    };
+    try {
+      const result = await runFix(finding.id, options({ timeout: "1", pr: false }), deps);
+      expect(result).toMatchObject({ committed: false, timedOut: true, costUsd: 0, tokens: 0 });
+      expect(requests.map(([, path]) => path)).toEqual([
+        "/api/console/sessions", "/api/console/sessions/t1/configuration", "/api/console/sessions/t1/delete",
+      ]);
+      expect(calls.some(call => call.startsWith("git commit"))).toBe(false);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("records the commit for a completed console fix", async () => {
+    const { deps } = harness();
+    const git = deps.git;
+    const head = "b".repeat(40);
+    deps.git = async (cwd, args) => args.join(" ") === "rev-parse --verify HEAD" ? head : git(cwd, args);
+    const record = vi.fn();
+    deps.record = record;
+    const outcome = await runFix(finding.id, options({ pr: false }), deps);
+    expect(outcome).toMatchObject({ committed: true, commit: head, tokens: 15, costUsd: 0.12 });
+    expect(record).toHaveBeenCalledWith(expect.objectContaining({ outcome: expect.objectContaining({ commit: head }) }));
+  });
+  it("requires explicit source selection for an uncited Pi finding with no unique file", async () => {
+    const { deps, calls, requests } = harness();
+    deps.loadFinding = () => ({ ...finding, path: undefined, startLine: undefined, piSourceReview: true });
+    await expect(runFix(finding.id, options({ pr: false }), deps)).rejects.toThrow(/--source-file/);
+    expect(requests).toEqual([]);
+    expect(calls).toContainEqual(expect.stringMatching(/^git worktree remove /));
+  });
+  it("discards a partial model edit when remediation fails and retains its usage", async () => {
+    const { deps, calls } = harness({ error: "Provider unavailable after editing." });
+    const outcome = await runFix(finding.id, options(), deps);
+    expect(outcome).toMatchObject({ committed: false, verified: false, checks: [], tokens: 15, costUsd: 0.12 });
+    expect(calls).not.toContainEqual(expect.stringMatching(/^git (commit|push) /));
+    expect(calls).not.toContainEqual(expect.stringMatching(/^gh pr create/));
+    expect(calls).toContainEqual(expect.stringMatching(/^git worktree remove /));
+  });
+  it.each(["retry", "workbench retry", "other destination", "moved branch", "moved base"] as const)("pins the persisted exact Pi commit for publication (%s)", async mode => {
+    const h = harness();
+    const base = "a".repeat(40), commit = "b".repeat(40), other = "c".repeat(40);
+    const branch = fixBranchName(finding.fingerprint);
+    let saved: import("../burndown.js").FindingRecord | undefined;
+    let retrying = false;
+    const workbench = mode === "workbench retry" ? realpathSync(mkdtempSync(join(tmpdir(), "0-fix-publish-"))) : undefined;
+    const proposal = vi.fn();
+    const fixProfile = workbench
+      ? vi.spyOn(await import("../../workbench-fix-protocol.js"), "selectedWorkbenchFix")
+        .mockReturnValue({ kind: "proposal", workspace: workbench, requestProposal: proposal, check: vi.fn() })
+      : undefined;
+    if (workbench) onTestFinished(() => { fixProfile?.mockRestore(); rmSync(workbench, { recursive: true, force: true }); });
+    const gh = h.deps.gh;
+    h.deps.gh = async (cwd, args, input) => {
+      if (!retrying && args[1] === "create") throw new Error("PR API unavailable");
+      return gh(cwd, args, input);
+    };
+    const git = h.deps.git;
+    h.deps.git = async (cwd, args) => {
+      if (workbench && args[0] === "rev-parse" && args[1] === "--show-toplevel") return workbench;
+      if (args[0] === "remote" && retrying && mode === "other destination") return "https://github.com/o/other.git";
+      if (args[0] === "rev-parse" && args.includes("--end-of-options")) return mode === "moved base" ? other : base;
+      if (args[0] === "rev-parse" && args[1] === "HEAD") return base;
+      if (args[0] === "rev-parse" && args[2] === `refs/heads/${branch}`) return retrying && mode === "moved branch" ? other : commit;
+      if (args[0] === "symbolic-ref" && args.includes("HEAD")) return `refs/heads/${branch}`;
+      if (args[0] === "rev-list") return `${commit} ${base}`;
+      if (args[0] === "status" && args.includes("-z")) return " M src/db.ts\0";
+      if (args[0] === "diff") return "the exact approved patch";
+      return git(cwd, args);
+    };
+    h.deps.proposePiFix = vi.fn(async () => ({ failed: false, timedOut: false, budgetExhausted: false, costUsd: 0.05, tokens: 74 }));
+    h.deps.record = async ({ outcome }) => {
+      saved = { finding: outcome.finding, result: outcome.pullRequest ? "pr-opened" : "committed", runId: "fix",
+        updatedAt: "", branch: outcome.branch, commit: outcome.commit, publicationReceipt: outcome.publicationReceipt,
+        costUsd: outcome.costUsd, tokens: outcome.tokens };
+    };
+    h.deps.loadFixRecord = async () => saved;
+    await expect(runFix("f-1", options(), h.deps)).rejects.toThrow("PR API unavailable");
+    expect(saved?.publicationReceipt).toMatchObject({ expectedRemoteHead: commit, parent: base, base: "main" });
+    expect(saved).toMatchObject({ costUsd: 0.05, tokens: 74 });
+    expect(h.calls.some(call => call.includes(` https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);
+    h.calls.length = 0;
+    retrying = true;
+    if (workbench) {
+      expect(h.deps.proposePiFix).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestProposal: proposal }));
+      fixProfile?.mockReturnValue({ kind: "publication-retry", workspace: workbench });
+    }
+    const retry = runFix("f-1", options({ retryPublication: true }), h.deps);
+    if (mode === "retry" || mode === "workbench retry") {
+      await expect(retry).resolves.toMatchObject({ commit, pullRequest: { draft: true }, costUsd: 0, tokens: 0 });
+      expect(h.calls.some(call => call.includes(`--force-with-lease=refs/heads/${branch}:${commit}`)
+        && call.includes(`https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);
+      expect(saved).toMatchObject({ costUsd: 0.05, tokens: 74 });
+      expect(saved?.publicationReceipt).toBeUndefined();
+    } else {
+      await expect(retry).rejects.toThrow(/publication destination|saved commit or its base changed/);
+      expect(h.calls.some(call => call.includes(" push ") || call.startsWith("gh pr"))).toBe(false);
+    }
+    expect(h.deps.proposePiFix).toHaveBeenCalledOnce();
+    expect(h.calls.some(call => call.startsWith("git worktree add"))).toBe(false);
+  });
+
+  it("preserves a previous bounded fix branch after a failed rerun", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "0-fix-restore-"));
+    const scratch = mkdtempSync(join(tmpdir(), "0-fix-run-"));
+    try {
+      const git = (directory: string, args: string[]) => execFileSync("git", ["-C", directory, "-c", "core.hooksPath=/dev/null",
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git(repo, ["init", "--quiet", "--template=", "-b", "main"]);
+      git(repo, ["commit", "--quiet", "--allow-empty", "-m", "base"]);
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      const branch = fixBranchName(finding.fingerprint);
+      git(repo, ["switch", "--quiet", "-c", branch]);
+      git(repo, ["commit", "--quiet", "--allow-empty", "-m", "previous fix"]);
+      const previous = git(repo, ["rev-parse", "HEAD"]).trim();
+      git(repo, ["switch", "--quiet", "main"]);
+      const h = harness();
+      h.deps.makeTemp = () => scratch;
+      h.deps.git = async (cwd, args) => git(cwd, args);
+      h.deps.proposePiFix = async () => ({ failed: true, timedOut: false, budgetExhausted: false, error: "No edit" });
+      expect(await runFix(finding.id, options({ repo, pr: false }), h.deps)).toMatchObject({ committed: false });
+      expect(git(repo, ["rev-parse", `refs/heads/${branch}`]).trim()).toBe(previous);
+      expect(git(repo, ["rev-parse", "HEAD"]).trim()).toBe(base);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("names the branch from the finding, the same every time, and never as the base", () => {
     expect(fixBranchName("a")).toBe(fixBranchName("a"));
     expect(fixBranchName("a")).not.toBe(fixBranchName("b"));
@@ -108,8 +249,8 @@ describe("0 findings fix", () => {
     const outcome = await runFix("f-1", options({ test: ["pnpm test"] }), h.deps);
     expect(outcome?.pullRequest).toMatchObject({ created: false, draft: false });
     expect(h.calls.some(call => call.startsWith("gh pr create"))).toBe(false);
-    expect(h.calls).toContain(`gh pr edit 7 --body-file ${join("/tmp/x", "body.md")} --repo o/r`);
-    expect(h.calls).toContain("gh pr ready 7 --repo o/r");
+    expect(h.calls).toContain(`gh pr edit 7 --body-file ${join("/tmp/x", "body.md")} --repo github.com/o/r`);
+    expect(h.calls).toContain("gh pr ready 7 --repo github.com/o/r");
   });
 
   describe("a Maven dependency finding", () => {
@@ -164,12 +305,11 @@ describe("0 findings fix", () => {
     expect((await runFix("f-1", options(), harness({ status: "", error: "OpenAI API error 503: overloaded" }).deps))?.refusal).toBeUndefined();
   });
 
-  it("commits but does not push with --no-pr, and refuses a remote engine", async () => {
+  it("commits but does not push with --no-pr", async () => {
     const h = harness();
     const outcome = await runFix("f-1", options({ pr: false }), h.deps);
     expect(outcome).toMatchObject({ committed: true });
     expect(h.calls.some(call => call.startsWith("git push"))).toBe(false);
-    await expect(runFix("f-1", options({ computer: "box" }), harness().deps)).rejects.toThrow("local console");
   });
 
   it("names a --base that does not exist before any work starts", async () => {

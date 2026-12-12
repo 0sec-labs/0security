@@ -1,3 +1,6 @@
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAiRuntime } from "./runtime.js";
 import { chatFixture, responsesFixture } from "./chat-fixtures.js";
@@ -22,6 +25,70 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+it("keeps a restored worker sealed across reconnect and reconfiguration", async () => {
+  const primary = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, env: {
+    ...environment(), OPENAI_API_KEY: "fixture-captured-key", OPENAI_BASE_URL: "https://captured.fixture/v1", OPENAI_WIRE_API: "chat_completions",
+  } });
+  const worker = PiAiRuntime.fromPrivateWorkerBinding(primary.exportPrivateWorkerBinding());
+  const identity = worker.connectionIdentity();
+  vi.stubEnv("OPENAI_API_KEY", "fixture-ambient-key");
+  vi.stubEnv("OPENAI_BASE_URL", "https://ambient.fixture/v1");
+  expect(() => worker.refreshConnection({})).toThrow(/no configured credentials/);
+  expect(() => worker.reconfigure({ provider: "openai", env: {} })).toThrow(/no configured credentials/);
+  expect(worker.connectionIdentity()).toBe(identity);
+
+  const seen = recordWire();
+  worker.refreshConnection({ OPENAI_API_KEY: "fixture-explicit-key", OPENAI_BASE_URL: "https://explicit.fixture/v1", OPENAI_WIRE_API: "chat_completions" });
+  expect(await worker.executeNative("", messages, [])).toMatchObject({ stopReason: "end_turn" });
+  expect(seen).toMatchObject([{ url: "https://explicit.fixture/v1/chat/completions", authorization: "Bearer fixture-explicit-key" }]);
+});
+
+it("preserves the live connection when an Azure Entra replacement endpoint is invalid", () => {
+  const azure = { ...environment(), AZURE_OPENAI_AUTH: "entra",
+    AZURE_OPENAI_BASE_URL: "https://fixture.openai.azure.com/openai/v1", AZURE_OPENAI_MODEL: "fixture-deployment" };
+  const runtime = new PiAiRuntime({ type: "api", provider: "azure", timeout: 1000, env: azure });
+  expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+  const identity = runtime.connectionIdentity();
+  const invalid = { ...azure, AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1" };
+
+  const candidates = (env: Record<string, string>) => new PiAiRuntime({
+    type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000,
+    env: { ...env, OPENAI_API_KEY: "fixture-openai-key" },
+  }, { sealedEnv: true }).accessibleProviders();
+  expect(candidates(invalid)).not.toContain("azure");
+  expect(candidates({ ...azure, AZURE_OPENAI_MODEL: "" })).not.toContain("azure");
+  expect(candidates(azure)).toContain("azure");
+
+  expect(() => PiAiRuntime.fromPrivateWorkerBinding({ ...runtime.exportPrivateWorkerBinding(), baseUrl: invalid.AZURE_OPENAI_BASE_URL })).toThrow(/Entra ID sign-in/);
+  expect(() => runtime.refreshConnection(invalid)).toThrow(/Entra ID sign-in/);
+  expect(() => runtime.reconfigure({ env: invalid })).toThrow(/Entra ID sign-in/);
+  expect(runtime.connectionIdentity()).toBe(identity);
+  expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+});
+
+it("requires an explicit Codex credential source when reconfiguring a restored worker", () => {
+  const home = mkdtempSync(join(tmpdir(), "pi-worker-home-"));
+  try {
+    const codex = join(home, ".codex");
+    mkdirSync(codex);
+    const authPath = join(codex, "auth.json");
+    writeFileSync(authPath, JSON.stringify({ tokens: { access_token: "fixture-disk-token", account_id: "fixture-disk-account" } }));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-openai-key" } });
+    const worker = PiAiRuntime.fromPrivateWorkerBinding(parent.exportPrivateWorkerBinding());
+    const identity = worker.connectionIdentity();
+    expect(() => worker.reconfigure({ provider: "chatgpt-codex", env: {} })).toThrow(/credential|auth/i);
+    expect(worker.connectionIdentity()).toBe(identity);
+    worker.reconfigure({ provider: "chatgpt-codex", env: { ZERO_CODEX_AUTH_JSON_PATH: authPath } });
+    expect(worker.resolvedProvider()).toBe("chatgpt-codex");
+    expect(worker.exportPrivateWorkerBinding().codexAuthState?.accountId).toBe("fixture-disk-account");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 it("binds the host workbench credential closure to the selected account across ambient and runtime switches", async () => {

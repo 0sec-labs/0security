@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { resolveOsecDbPath } from "@0/engine/storage";
 import { homeStateDir } from "@0/engine/shared";
 import { z } from "zod";
@@ -104,6 +104,12 @@ export function discoverLocalEngine(options: { dbPath?: string; homeDir?: string
   if (deadPid(descriptor.pid)) { removeMatching(path, descriptor.nonce); return null; }
   return { url: loopbackUrl(descriptor.url), token: descriptor.token, engineId: descriptor.engineId, serverInstanceId: descriptor.serverInstanceId, pid: descriptor.pid, workspace: descriptor.workspace };
 }
+function sameWorkspace(requested: string, registered: string): boolean {
+  if (process.platform !== "win32") return realpathSync(requested) === registered;
+  // The parent and child may spell the same Windows path using different casing or short names.
+  return win32.relative(realpathSync.native(requested), realpathSync.native(registered)) === "";
+}
+
 /** Presence of a live descriptor is an authority boundary, never a reason to silently create a new host. */
 function openLocalRegistry(options: Omit<LocalEngineDiscoveryOptions, "workspace"> & { workspace?: string }) {
   if (resolveOsecDbPath(options.dbPath) === ":memory:") return null;
@@ -111,7 +117,7 @@ function openLocalRegistry(options: Omit<LocalEngineDiscoveryOptions, "workspace
   const descriptor = readDescriptor(path);
   if (!descriptor) return null;
   if (deadPid(descriptor.pid)) { removeMatching(path, descriptor.nonce); return null; }
-  if (options.workspace !== undefined && realpathSync(options.workspace) !== descriptor.workspace) throw new Error(`This console is for ${descriptor.workspace}. Run the command there, or add --db-path <path>.`);
+  if (options.workspace !== undefined && !sameWorkspace(options.workspace, descriptor.workspace)) throw new Error(`This console is for ${descriptor.workspace}. Run the command there, or add --db-path <path>.`);
   if (options.model !== undefined || options.allowApply === true) throw new Error("The running local engine owns model and application permissions. Attach using its configuration instead of overriding it.");
   const backendId = "discovered-local-engine";
   const registry = new BackendConnectionRegistry({
@@ -180,6 +186,6 @@ export function findLiveLocalEngine(options: { dbPath?: string; homeDir?: string
   const descriptor = readDescriptor(path);
   if (!descriptor) return null;
   if (deadPid(descriptor.pid)) { removeMatching(path, descriptor.nonce); return null; }
-  if (realpathSync(options.workspace) !== descriptor.workspace) throw new Error(`This console is for ${descriptor.workspace}. Run the command there, or add --db-path <path>.`);
+  if (!sameWorkspace(options.workspace, descriptor.workspace)) throw new Error(`This console is for ${descriptor.workspace}. Run the command there, or add --db-path <path>.`);
   return { url: descriptor.url, token: descriptor.token, engineId: descriptor.engineId, serverInstanceId: descriptor.serverInstanceId };
 }

@@ -11,6 +11,9 @@
  * `SCANNER_TOOL_NAMES` from here, so every existing `./tools.js` importer is
  * unaffected.
  */
+import { features as featureFlags } from "../../config/features.js";
+import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
+import { packToolNames } from "../toolset.js";
 import type { ToolDefinition } from "../types.js";
 import { reconToolDefinitions } from "./recon.js";
 import { findingsToolDefinitions } from "./findings.js";
@@ -49,3 +52,19 @@ const TOOL_REGISTRY_ORDER = [
 export const TOOL_DEFINITIONS: Record<string, ToolDefinition> = Object.fromEntries(
   TOOL_REGISTRY_ORDER.map((name): [string, ToolDefinition] => [name, DOMAIN_DEFINITIONS[name]]),
 );
+
+/** The one tool list every thread, child run and sentinel turn gets: all registered tools. */
+export function getToolsForRole(opts?: { webSearchEnabled?: boolean }): ToolDefinition[] {
+  const webSearch = opts?.webSearchEnabled ?? featureFlags.webSearch;
+  const packTools = packToolNames();
+  return filterWorkflowAgentTools(Object.keys(TOOL_DEFINITIONS)
+    .filter((name) => webSearch || name !== "web_search")
+    // Pack tools (code-index) are never in the default list; a loaded skill that declares the pack adds them.
+    .filter((name) => !packTools.has(name))
+    .map((name) => TOOL_DEFINITIONS[name]));
+}
+
+/** Definitions of every tool that only a skill pack can advertise. */
+export function getPackToolDefinitions(): ToolDefinition[] {
+  return [...packToolNames()].filter((name) => Object.hasOwn(TOOL_DEFINITIONS, name)).map((name) => TOOL_DEFINITIONS[name]!);
+}

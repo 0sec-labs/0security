@@ -7,7 +7,7 @@
  *    SSE. Pi renders the transcript (`input`); `onPayload` rebuilds the request around it into the exact legacy body,
  *    and the wire fetch sends it to the legacy URL with the legacy headers, resolved per request so an OAuth or Entra
  *    token is refreshed at send time.
- *  - Azure chat completions is the legacy non-streaming JSON exchange (json-wire.ts) with the same header hook.
+ *  - Azure Chat Completions uses the JSON adapter with the same header hook. The qualified DeepSeek deployment streams SSE.
  *
  * Credential failures (refresh, Entra identity, plan permission) are recorded through `onFailure` before they are
  * thrown, so the runtime reports them verbatim instead of as a transport error.
@@ -15,10 +15,10 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { NativeToolDef } from "../types.js";
 import { siwcHeaders } from "../siwc-connection.js";
-import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { assertAzureEntraEndpoint, isAzureEntraCredential, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { refreshChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { PROCESS_SESSION_ID, type ApiProvider, type WireApi } from "../providers/provider-config.js";
-import { buildHeaders, buildUrl, wireView, type WireSource } from "../providers/wire-shape.js";
+import { buildHeaders, buildUrl, type WireSource } from "../providers/wire-shape.js";
 import { createChatJsonFetch } from "./json-wire.js";
 import type { KeyRouteContext, KeyRoutePlan } from "./key-routes.js";
 import type { PiRoute } from "./route.js";
@@ -27,8 +27,6 @@ export const AUTH_ROUTE_PROVIDERS: readonly string[] = ["azure", "chatgpt-codex"
 
 export interface AuthRouteContext extends KeyRouteContext {
   tools: readonly NativeToolDef[];
-  /** The provider-enforced output cap (ZERO_MAX_COMPLETION_TOKENS); Codex and the plan send none. */
-  completionLimit: number;
   /** Responses `reasoning.effort`: the session/connection effort, else the model default. */
   responsesEffort: string | undefined;
   /** Chat `reasoning_effort`: only an effort someone set explicitly, never a model default. */
@@ -51,28 +49,28 @@ function record(value: unknown): Record_ | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record_ : undefined;
 }
 
-/** The connection exactly as the legacy client held it, for its URL and header builders. */
-export function legacySource(route: PiRoute, effort?: string): WireSource {
+/** Connection fields used to format the provider URL, headers, and request body. */
+function providerWireSource(route: PiRoute, effort?: string): WireSource {
   const wireApi: WireApi = route.api === "openai-responses" ? "responses" : "chat_completions";
   return { provider: route.zeroProvider as ApiProvider, model: route.model, apiKey: route.apiKey, baseUrl: route.rawBaseUrl, wireApi, ...(effort ? { reasoningEffort: effort } : {}) };
 }
 
 /**
- * Credential headers for a request, as the legacy `ensureFreshHeaders` builds them. Throws (plain Error) when the
+ * Credential headers resolved at request time. Throws (plain Error) when the
  * credential cannot be produced; the caller decides how to record that.
  */
-export async function legacyAuthHeaders(
+export async function providerAuthHeaders(
   route: PiRoute,
   env: Readonly<NodeJS.ProcessEnv>,
   entraTokens: () => AzureEntraTokenProvider,
   signal?: AbortSignal,
 ): Promise<Record<string, string>> {
-  const base = buildHeaders.call(wireView(legacySource(route)));
+  const base = buildHeaders(providerWireSource(route));
   if (route.zeroProvider === "chatgpt-plan") {
     if (route.auth?.kind !== "plan") throw new Error("ChatGPT plan connection is unavailable");
     return siwcHeaders(route.auth.connection, signal);
   }
-  if (route.zeroProvider === "azure" && azureEntraEnabled(env)) {
+  if (usesAzureEntra(route, env)) {
     assertAzureEntraEndpoint(route.rawBaseUrl);
     delete base["api-key"];
     base["Authorization"] = `Bearer ${await entraTokens().getToken(signal)}`;
@@ -89,9 +87,9 @@ export async function legacyAuthHeaders(
   return base;
 }
 
-/** True for an Entra-authenticated Azure route (the legacy rule: the env switch decides, whatever key is present). */
+/** Recognize explicit Entra configuration and the marker carried by a captured connection. */
 export function usesAzureEntra(route: Pick<PiRoute, "zeroProvider" | "apiKey">, env: Readonly<NodeJS.ProcessEnv>): boolean {
-  return route.zeroProvider === "azure" && (azureEntraEnabled(env) || route.apiKey === AZURE_ENTRA_PLACEHOLDER);
+  return route.zeroProvider === "azure" && isAzureEntraCredential(route.apiKey, env);
 }
 
 // ── Responses body ─────────────────────────────────────────────────────────
@@ -117,8 +115,8 @@ function legacyItem(item: unknown, plan: boolean, hasReasoning: boolean): unknow
   return value;
 }
 
-/** pi's rendered request -> the body the legacy client sent for the same turn (same keys, same order). */
-export function legacyResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "completionLimit" | "responsesEffort" | "compactionTokens">): Record_ {
+/** Format Pi's rendered request for the Azure and ChatGPT Responses wire contracts. */
+export function formatProviderResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "maxTokens" | "responsesEffort" | "compactionTokens">, statelessBroker = false): Record_ {
   const pi = record(piBody);
   if (!pi || !Array.isArray(pi.input)) throw new Error("Invalid Responses request");
   const plan = provider === "chatgpt-plan";
@@ -127,13 +125,14 @@ export function legacyResponsesBody(provider: string, piBody: unknown, route: Pi
   const rest = pi.input.filter((item, index) => index !== 0 || (record(item)?.role !== "system" && record(item)?.role !== "developer"));
   const hasReasoning = rest.some((item) => record(item)?.type === "reasoning");
   const input = rest.map((item) => legacyItem(item, plan, hasReasoning));
-  if (!codex && !plan) input.unshift({ role: "system", content: [{ type: "input_text", text: ctx.system }] });
+  if (!codex && !plan && !statelessBroker) input.unshift({ role: "system", content: [{ type: "input_text", text: ctx.system }] });
   const effort = ctx.responsesEffort;
   const body: Record_ = {
     model: route.model,
     ...(plan ? { store: false, stream: true } : {}),
     input,
-    ...(codex || plan ? { store: false, instructions: ctx.system } : { max_output_tokens: ctx.completionLimit }),
+    ...(codex || plan || statelessBroker ? { store: false, instructions: ctx.system } : {}),
+    ...(!codex && !plan ? { max_output_tokens: ctx.maxTokens } : {}),
     ...(effort ? { reasoning: { effort, summary: "auto" }, include: ["reasoning.encrypted_content"] } : {}),
     ...(ctx.compactionTokens ? { context_management: [{ type: "compaction", compact_threshold: ctx.compactionTokens }] } : {}),
   };
@@ -179,13 +178,17 @@ export function createResponsesWireFetch(options: {
 /** The plan for an Azure, Codex or ChatGPT plan route; undefined for any other provider. */
 export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePlan | undefined {
   if (!AUTH_ROUTE_PROVIDERS.includes(route.zeroProvider)) return undefined;
-  const source = legacySource(route, ctx.explicitEffort);
-  const resolve = async (signal?: AbortSignal): Promise<Record<string, string>> => legacyAuthHeaders(route, ctx.env, ctx.entraTokens, signal);
+  const source = providerWireSource(route, ctx.explicitEffort);
+  const resolve = async (signal?: AbortSignal): Promise<Record<string, string>> => providerAuthHeaders(route, ctx.env, ctx.entraTokens, signal);
   if (route.api === "openai-completions") {
-    // Azure chat completions: the legacy non-streaming JSON exchange.
+    // Azure Cognitive Services DeepSeek uses the same Chat Completions wire for both credential types.
+    const endpoint = new URL(route.baseUrl);
+    const streamChat = route.zeroProvider === "azure" && /^DeepSeek-V4-Pro$/i.test(route.model)
+      && endpoint.protocol === "https:" && endpoint.hostname.endsWith(".cognitiveservices.azure.com");
     return {
       baseFetch: createChatJsonFetch({
-        source, fetchImpl: ctx.baseFetch, beforeDispatch: ctx.admit, ...(ctx.explicitEffort ? { reasoningEffort: ctx.explicitEffort } : {}),
+        source, fetchImpl: ctx.baseFetch, beforeDispatch: ctx.admit,
+        streamChat, ...(ctx.explicitEffort ? { reasoningEffort: ctx.explicitEffort } : {}),
         resolveHeaders: async (_wire, signal) => {
           try { return await resolve(signal); }
           catch (error) {
@@ -195,19 +198,19 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
           }
         },
       }),
-      transformsBody: true, retainsReasoning: true, options: { cacheRetention: "none" },
+      transformsBody: true, retainsReasoning: true, requireChatDone: streamChat, options: { cacheRetention: "none" },
     };
   }
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",
     onPayload: async (body, model) => {
       const payload = (await ctx.innerOnPayload?.(body, model)) ?? body;
-      return legacyResponsesBody(route.zeroProvider, payload, route, ctx);
+      return formatProviderResponsesBody(route.zeroProvider, payload, route, ctx);
     },
   };
   return {
     baseFetch: createResponsesWireFetch({
-      url: buildUrl.call(wireView(source)), headers: resolve,
+      url: buildUrl(source), headers: resolve,
       // A plan request is only sent for a model in the account's own catalog, exactly as the legacy client checks.
       ...(route.zeroProvider === "chatgpt-plan" ? { precheck: async (signal?: AbortSignal) => {
         try {

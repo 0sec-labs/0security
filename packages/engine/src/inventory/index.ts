@@ -7,9 +7,11 @@
  * every source file belongs to some unit. The result is deterministic: the same folder gives the same units and ids.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
+import { constants, fstatSync, lstatSync, openSync, closeSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
+import { isGitHubWorkflowPath } from "./github-workflow.js";
+import { isIaCYamlPath, isReviewableIaCYaml, MAX_IAC_YAML_BYTES } from "./iac-yaml.js";
 import { isEntryPointKind, isSourceFileName, LINE_MATCHERS, PATH_MATCHERS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
 import { IsolatedRegex, type Outcome } from "./isolated-regex.js";
 import { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
@@ -110,6 +112,24 @@ function readText(path: string, maxBytes: number): string | undefined {
   } catch { return undefined; }
 }
 
+function isInfrastructureFile(path: string, size: number): boolean {
+  if (!isIaCYamlPath(path) || size > MAX_IAC_YAML_BYTES) return false;
+  try {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!fstatSync(fd).isFile()) return false;
+      const buffer = Buffer.alloc(size + 1);
+      let used = 0;
+      while (used < buffer.length) {
+        const read = readSync(fd, buffer, used, buffer.length - used, used);
+        if (read === 0) break;
+        used += read;
+      }
+      return used === size && isReviewableIaCYaml(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, used)));
+    } finally { closeSync(fd); }
+  } catch { return false; }
+}
+
 function readTarget(path: string): string {
   try { return readlinkSync(path); } catch { return "unreadable"; }
 }
@@ -148,14 +168,20 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
       if (!entry.isFile()) continue;
       if (options.only && !options.only.has(path)) continue;
       // A changed file is exempt from the generated/minified name filter (a change can smuggle code into app.min.js); size caps still apply.
-      if (!isSourceFileName(entry.name)) {
+      const source = isSourceFileName(entry.name) || isGitHubWorkflowPath(path);
+      if (!source && !isIaCYamlPath(path)) {
         if (options.only) summary.skipped.changedNotReviewed = [...(summary.skipped.changedNotReviewed ?? []), `${path}: changed but not reviewed: unsupported type`];
         continue;
       }
       if (!options.only && (SKIP_FILE.test(entry.name) || isIgnored(rules, path, false))) continue;
       if (found.length >= options.maxFiles) { summary.skipped.walkLimit = true; return; }
+      const absolute = join(root, path);
       let size = 0;
-      try { size = lstatSync(join(root, path)).size; } catch { summary.skipped.unreadable++; continue; }
+      try { size = lstatSync(absolute).size; } catch { summary.skipped.unreadable++; continue; }
+      if (!source && !isInfrastructureFile(absolute, size)) {
+        if (options.only) summary.skipped.changedNotReviewed = [...(summary.skipped.changedNotReviewed ?? []), `${path}: changed but not reviewed: unsupported type`];
+        continue;
+      }
       found.push({ path, size });
     }
   };
@@ -163,13 +189,15 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
   return found;
 }
 
+export const DEFAULT_INVENTORY_LIMITS = Object.freeze({ files: 20_000, bytes: 96 * 1024 * 1024 });
+
 /** The units of a folder: entry points first (by path and line), then the `other` units by directory. */
 export function buildInventory(root: string, options: InventoryOptions = {}): Inventory {
   const maxFileBytes = options.maxFileBytes ?? 512 * 1024;
-  const maxFiles = options.maxFiles ?? 20_000;
+  const maxFiles = options.maxFiles ?? DEFAULT_INVENTORY_LIMITS.files;
   const maxEntryUnits = options.maxEntryUnits ?? 3000;
   const otherChunk = Math.max(1, options.otherChunk ?? 25);
-  let bytesLeft = options.maxTotalBytes ?? 96 * 1024 * 1024;
+  let bytesLeft = options.maxTotalBytes ?? DEFAULT_INVENTORY_LIMITS.bytes;
   const summary: InventorySummary = { sourceFiles: 0, entryPoints: 0, otherUnits: 0, byKind: {}, directories: [], skipped: { tooLarge: [], unreadable: 0, walkLimit: false, unitLimit: false, tooLargeCount: 0, unitLimitFiles: 0, byteLimitFiles: 0 } };
   const files = walk(root, { maxFiles, maxFileBytes, ...(options.only ? { only: options.only } : {}) }, summary);
   summary.sourceFiles = files.length;

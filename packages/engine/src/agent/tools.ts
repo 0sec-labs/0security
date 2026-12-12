@@ -27,7 +27,6 @@ import { classifyToolRisk } from "./destructive-classifier.js";
 import { buildAuthHeaders } from "./prompts.js";
 import { formatTruncated } from "./output-truncation.js";
 import { agentChildEnv, type osecDB } from "../storage/index.js";
-import { features as featureFlags } from "../config/features.js";
 import { modelPinEnv, sanitizedEnv } from "../shared/sanitized-env.js";
 import { packToolNames, resolvePacks } from "./toolset.js";
 import { listSkillSummaries, getSkillById, matchTriggers, loadSkillRegistry } from "./skills/index.js";
@@ -40,7 +39,7 @@ import type { ToolHealthSummary } from "./tool-health.js";
 import { AuditWorkerTree } from "./worker-tree.js";
 import { MCP_TOOL_PREFIX } from "./mcp-adapt.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME, formatToolCatalog, formatLoadResult } from "./deferred-tools.js";
-import { TOOL_DEFINITIONS } from "./tools/index.js";
+import { getToolsForRole, TOOL_DEFINITIONS } from "./tools/index.js";
 import { TOOL_DISPATCH } from "./tools/dispatch.js";
 import { EgressLease } from "./egress-lease.js";
 import { runCodeIndexTool } from "./tools/code-index.js";
@@ -347,11 +346,11 @@ export class ToolExecutor {
           !this.ctx.delegationTools.some(tool => tool.name === call.name)) {
         return { success: false, output: null, error: `Tool "${call.name}" is not available to this delegated agent` };
       }
-      signal?.throwIfAborted();
-      assertAuthority?.();
-
       const gated = await this._beforeCommandGate(call, opts?.preapproved);
       if (gated) return gated;
+
+      signal?.throwIfAborted();
+      assertAuthority?.();
 
       if (call.name === "bash" || call.name === "str_replace") this._workerTree.recordLocalEffect(this.ctx.scanId, call.name);
       return await this._dispatch(call);
@@ -459,7 +458,7 @@ export class ToolExecutor {
     const args = (call.arguments ?? {}) as Record<string, unknown>;
     if (call.name === LIST_TOOLS_NAME) {
       const query = typeof args.query === "string" ? args.query : undefined;
-      return { success: true, output: formatToolCatalog(registry.catalogEntries(query), query) };
+      return { success: true, output: formatToolCatalog(filterWorkflowAgentTools(registry.catalogEntries(query)), query) };
     }
     // load_tool: names must be a string array (validate, then act).
     const raw = args.names;
@@ -471,7 +470,11 @@ export class ToolExecutor {
         error: "load_tool requires a non-empty `names` array of exact tool names (see list_tools).",
       };
     }
-    return { success: true, output: formatLoadResult(registry.load(names)) };
+    const allowed = names.filter(name => isWorkflowAgentToolAllowed(name.trim()));
+    const previouslyLoaded = new Set(allowed.map(name => name.trim()).filter(name => registry.isLoaded(name)));
+    const result = registry.load(allowed);
+    const unavailable = names.map(name => name.trim()).filter(name => name && !isWorkflowAgentToolAllowed(name));
+    return { success: true, output: formatLoadResult({ ...result, unknown: [...new Set([...result.unknown, ...unavailable])] }, previouslyLoaded) };
   }
 
   /** `finding`: no `id` saves a new finding; an `id` updates that finding's status. */
@@ -530,9 +533,14 @@ export class ToolExecutor {
     const cwd = this.ctx.scopePath ?? this.ctx.workspaceRoot;
     const extensionRun = this.ctx.extensionRuns?.prepare(command, { cwd });
     if (extensionRun && !extensionRun.ok) return { success: false, output: null, error: `bash refused: ${extensionRun.error}` };
+    let egressEnv: Record<string, string> = {};
+    if (!extensionRun) {
+      try { egressEnv = await this._egress.shellEnv(); }
+      catch { return { success: false, output: null, error: "Bash refused because its configured network scope could not be loaded or enforced." }; }
+    }
     const env = agentChildEnv(extensionRun
       ? extensionRun.env
-      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...modelPinEnv(this.ctx.modelPin), ...this._cliBridge?.env, ...await this._egress.shellEnv() }) as Record<string, string>;
+      : { ...sanitizedEnv(), TARGET: this.ctx.target, ...this.buildAuthEnvVars(), ...modelPinEnv(this.ctx.modelPin), ...this._cliBridge?.env, ...egressEnv }) as Record<string, string>;
 
     // The command the OPERATOR asked for (the value may have been rewritten by
     // auth-header injection above; the card shows the model's original intent).
@@ -860,8 +868,9 @@ export class ToolExecutor {
     const registry = !isFolderSkill ? (packToolsOf(this.ctx) ?? deferredToolsOf(this.ctx)) : undefined;
     if (registry && skill.tools?.length) {
       const wanted = resolvePacks(skill.tools).tools;
-      const result = registry.load(wanted);
-      packNote = { tools_available_next_turn: result.loaded, ...(result.unknown.length ? { unavailable: result.unknown } : {}) };
+      const result = registry.load(wanted.filter(isWorkflowAgentToolAllowed));
+      const unavailable = [...result.unknown, ...wanted.filter(name => !isWorkflowAgentToolAllowed(name))];
+      packNote = { tools_available_next_turn: result.loaded, ...(unavailable.length ? { unavailable } : {}) };
     }
 
     return {
@@ -1181,20 +1190,4 @@ export class ToolExecutor {
   }
 }
 
-// ── Helper: get tools for a specific agent role ──
-
-/** The one tool list every thread, child run and sentinel turn gets: all registered tools. */
-export function getToolsForRole(opts?: { webSearchEnabled?: boolean }): ToolDefinition[] {
-  const webSearch = opts?.webSearchEnabled ?? featureFlags.webSearch;
-  const packTools = packToolNames();
-  return filterWorkflowAgentTools(Object.keys(TOOL_DEFINITIONS)
-    .filter((name) => webSearch || name !== "web_search")
-    // Pack tools (code-index) are never in the default list; a loaded skill that declares the pack adds them.
-    .filter((name) => !packTools.has(name))
-    .map((name) => TOOL_DEFINITIONS[name]));
-}
-
-/** Definitions of every tool that only a skill pack can advertise. */
-export function getPackToolDefinitions(): ToolDefinition[] {
-  return [...packToolNames()].filter((name) => Object.hasOwn(TOOL_DEFINITIONS, name)).map((name) => TOOL_DEFINITIONS[name]!);
-}
+export { getPackToolDefinitions, getToolsForRole } from "./tools/index.js";

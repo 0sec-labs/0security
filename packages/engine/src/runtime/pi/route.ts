@@ -1,8 +1,8 @@
 /**
  * Provider/model/credential resolution for PiAiRuntime.
  *
- * Reuses `detectProvider` so env precedence, ZERO_SELECTED_PROVIDER/FORCE
- * pins and explicit-apiKey rules stay byte-identical to PiAiRuntime. A
+ * Uses `detectProvider` for environment precedence, provider pins and explicit
+ * API keys. A
  * granted transport and the guest side of the workbench provider proxy are
  * relay routes (transport.ts): no credential, no endpoint, the request body goes
  * to the host.
@@ -14,9 +14,10 @@
  */
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
-import { detectProvider } from "../providers/provider-detect.js";
+import { assertAzureEntraEndpoint, isAzureEntraCredential } from "../providers/azure-entra.js";
+import { detectProvider, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
-import { providerLabel } from "../providers/diagnostics.js";
+import { getAzureConfigurationDiagnostics, providerLabel } from "../providers/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
 import { grantedPiRoute, grantedRouteForModel, guestProxyTransport, relayRoute } from "./transport.js";
@@ -53,12 +54,14 @@ export interface PiRoute {
   configuredEffort?: string;
 }
 
-const LABELS: Record<string, string> = {
-  anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter", google: "Google", "openai-compat": "OpenAI-compatible",
-};
+const OPENAI_COMPAT_LABEL = "OpenAI-compatible";
 
 export class PiRouteError extends Error {
   override readonly name = "PiRouteError";
+
+  constructor(message: string, readonly diagnostics?: ApiRuntimeDiagnostics) {
+    super(message);
+  }
 }
 
 /**
@@ -91,14 +94,20 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     // Guest inference is host-brokered: detection validates the selection against the host grant, the route relays to the proxy.
     const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
     const model = normalizeModelForProvider(detected.provider, config.model ?? env["ZERO_MODEL"] ?? detected.defaultModel);
+    if (!proxy.models.includes(model)) throw new PiRouteError("Model is outside the explicit workbench provider grant");
     const wire = modelWire(detected.provider, detected.wireApi as WireApi, model);
     return relayRoute(detected.provider, wire, model, detected.baseUrl, guestProxyTransport(proxy), proxy);
   }
   const requestedProvider = config.provider ?? (envString(env, "ZERO_SELECTED_PROVIDER") as ApiProvider | "google" | undefined);
-  const googleKey = config.apiKey ?? envString(env, "GEMINI_API_KEY") ?? envString(env, "GOOGLE_API_KEY");
+  const googleKey = (config.provider === "google" ? config.apiKey : undefined)
+    ?? envString(env, "GEMINI_API_KEY") ?? envString(env, "GOOGLE_API_KEY");
   // A SAVED selection (ZERO_SELECTED_PROVIDER=google from the removed Gemini Code Assist sign-in) with no Google key falls
-  // through to the configured provider, as the removed client did; an explicit `provider: "google"` still demands a key.
-  if (requestedProvider === "google" && (config.provider === "google" || googleKey)) {
+  // through to the configured provider. An unscoped apiKey follows normal provider detection.
+  if (requestedProvider === "google" && (config.provider === "google" || (!config.apiKey && googleKey))) {
+    const forcedProvider = envString(env, "ZERO_FORCE_PROVIDER");
+    if (forcedProvider && forcedProvider !== "google") {
+      throw new PiRouteError(`${config.provider ? "RuntimeConfig.provider" : "ZERO_SELECTED_PROVIDER"} conflicts with ZERO_FORCE_PROVIDER`);
+    }
     // pi's `google` provider is the Gemini API (API key); Gemini Code Assist OAuth is no longer supported.
     const apiKey = googleKey;
     if (!apiKey) throw new PiRouteError("Google (pi-ai) requires GEMINI_API_KEY or GOOGLE_API_KEY, or RuntimeConfig.apiKey");
@@ -112,46 +121,55 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     // OAuth bearer refreshed per request; the "key" is the refresh/access token captured here, shared across runtimes by credential.
     if (!(readChatGptCodexEnv(env) || readChatGptCodexAuthFile(env))) throw new PiRouteError("ChatGPT Codex auth: no credential captured for this runtime");
     auth = { kind: "codex", state: resolveChatGptCodexAuthState(env) };
-  } else if (!detected.apiKey) {
+  } else if (provider !== "azure" && !detected.apiKey) {
     throw new PiRouteError(`No API key resolved for provider "${provider}"`);
   }
   const requested = config.model ?? env["ZERO_MODEL"];
   const model = normalizeModelForProvider(provider, requested ?? detected.defaultModel);
   const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
-  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
+  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model, env);
 }
 
 export interface PiConnection { apiKey: string; baseUrl: string; wireApi: string; auth?: PiRouteAuth; reasoningEffort?: string }
 
 /** Map a resolved provider connection to a pi route. Throws PiRouteError for providers pi-ai Phase 2 does not serve. */
-export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnection, model: string): PiRoute {
-  return {
+export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnection, model: string, env: Readonly<NodeJS.ProcessEnv> = {}): PiRoute {
+  const route: PiRoute = {
     ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi,
     ...(conn.auth ? { auth: conn.auth } : {}), ...(conn.reasoningEffort ? { configuredEffort: conn.reasoningEffort } : {}),
   };
+  if (provider === "azure" && isAzureEntraCredential(conn.apiKey, env)) {
+    try {
+      assertAzureEntraEndpoint(route.rawBaseUrl);
+    } catch (error) {
+      const fatalError = error instanceof Error ? error.message : String(error);
+      throw new PiRouteError(fatalError, { valid: false, provider, providerLabel: route.label, reason: "invalid_config", fatalError });
+    }
+  }
+  return route;
 }
 
 function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, model: string): Omit<PiRoute, "rawBaseUrl" | "connWireApi"> {
   if (provider === "google") {
     // Gemini API-key surface only.
     if (!conn.apiKey) throw new PiRouteError("Google (pi-ai) requires an API key");
-    return { zeroProvider: "google", piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.google! };
+    return { zeroProvider: "google", piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: "Google" };
   }
   if (provider === "bedrock") {
     // Credentials come from the AWS SDK chain (or a bearer token in apiKey); the SDK dials the regional endpoint itself.
-    return { zeroProvider: provider, piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: "Amazon Bedrock" };
+    return { zeroProvider: provider, piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "kimi" || provider === "z-ai") {
     // Anthropic-compatible; the base may or may not carry /v1 (the Kimi default does). The JSON adapter sends to the legacy URL.
-    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "qwen") {
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "opencode") {
     // The wire follows the model family (as legacy recomputes it on every model change), not the detected connection.
     const wire = opencodeWireApiForModel(model);
-    const label = providerLabel.call({ provider });
+    const label = providerLabel(provider);
     if (wire === "anthropic_messages") return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label };
     if (wire === "google_generate_content") return { zeroProvider: provider, piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
     return { zeroProvider: provider, piProvider: "openai-compat", api: wire === "responses" ? "openai-responses" : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
@@ -159,48 +177,47 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   if (provider === "chatgpt-codex") {
     // Fixed backend endpoint; the SDK base only has to be well-formed because the wire adapter sends to CODEX_API_ENDPOINT.
     if (!conn.auth || conn.auth.kind !== "codex") throw new PiRouteError("ChatGPT Codex requires a captured OAuth credential");
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: CODEX_API_ENDPOINT.replace(/\/responses$/, ""), apiKey: "", model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: CODEX_API_ENDPOINT.replace(/\/responses$/, ""), apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "chatgpt-plan") {
     if (!conn.auth || conn.auth.kind !== "plan") throw new PiRouteError("ChatGPT plan requires a verified connection");
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel.call({ provider }) };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel(provider) };
   }
   if (provider === "azure") {
-    // Same per-model upgrade PiAiRuntime applies: this deployment rejects function tools + reasoning on /chat/completions.
-    const api: PiApi = conn.wireApi === "responses" || (conn.wireApi === "chat_completions" && model.toLowerCase() === "gpt-5.6-sol") ? "openai-responses" : "openai-completions";
-    return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+    const diagnostics = getAzureConfigurationDiagnostics({
+      apiKey: conn.apiKey, baseUrl: conn.baseUrl, model,
+    });
+    if (diagnostics.fatalError) throw new PiRouteError(diagnostics.fatalError, diagnostics);
+    const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
+    return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "anthropic") {
-    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: LABELS.anthropic! };
+    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "openrouter" && conn.wireApi === "responses") {
     // OPENROUTER_WIRE_API=responses: OpenRouter's Responses endpoint, spoken by the generic OpenAI-compatible provider.
-    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openrouter! };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
   if (provider === "openrouter") {
-    return { zeroProvider: provider, piProvider: "openrouter", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openrouter! };
+    return { zeroProvider: provider, piProvider: "openrouter", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) };
   }
-  // Same per-model upgrade PiAiRuntime applies: these models reject function tools + reasoning on /chat/completions.
-  const normalizedModel = model.toLowerCase();
-  const upgradeToResponses = conn.wireApi === "chat_completions" && provider === "openai"
-    && (normalizedModel === "gpt-5.6-luna" || /^gpt-(?:[6-9]|\d{2,})(?:[-.]|$)/.test(normalizedModel));
-  const api: PiApi = conn.wireApi === "responses" || upgradeToResponses ? "openai-responses" : "openai-completions";
+  const api: PiApi = modelWire(provider, conn.wireApi, model) === "responses" ? "openai-responses" : "openai-completions";
   if (provider === "openai") {
-    // pi's built-in `openai` provider only speaks the Responses API; chat-completions routes use the generic provider.
-    const canonical = api === "openai-responses" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl);
+    const canonicalBase = /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl);
+    const canonical = api === "openai-responses" && canonicalBase;
     // A non-canonical base URL (proxy, Ollama, vLLM, LM Studio) is an
     // OpenAI-compatible endpoint, not OpenAI: use the generic provider.
     return canonical
-      ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openai! }
+      ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel(provider) }
       : { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model,
-        label: /^https:\/\/api\.openai\.com\/v1\/?$/.test(conn.baseUrl) ? LABELS.openai! : LABELS["openai-compat"]! };
+        label: canonicalBase ? providerLabel(provider) : OPENAI_COMPAT_LABEL };
   }
   // deepseek / together / gmi / others with a key speak chat-completions; xai honours an operator-selected Responses wire.
-  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
+  return { zeroProvider: provider, piProvider: "openai-compat", api: provider === "xai" ? api : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: OPENAI_COMPAT_LABEL };
 }
 
-/** The per-model wire upgrade both clients apply: these deployments reject function tools plus reasoning on /chat/completions. */
-export function modelWire(provider: ApiProvider, wire: WireApi, model: string): WireApi {
+/** Responses is required for function tools plus reasoning on these models. */
+function modelWire<Wire extends string>(provider: ApiProvider, wire: Wire, model: string): Wire | "responses" {
   const name = model.toLowerCase();
   const upgrade = wire === "chat_completions" && ((provider === "azure" && name === "gpt-5.6-sol")
     || (provider === "openai" && (name === "gpt-5.6-luna" || /^gpt-(?:[6-9]|\d{2,})(?:[-.]|$)/.test(name))));

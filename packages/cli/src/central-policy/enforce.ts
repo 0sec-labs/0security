@@ -5,6 +5,7 @@
  *
  * Everything in the policy is validated data. Only the fix policy text reaches a model, and it goes through the same escaped fix-policy path as a local one.
  */
+import { createHash } from "node:crypto";
 import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
 import { policyDistributionRefusal } from "../enterprise-bridge.js";
@@ -12,7 +13,7 @@ import { CentralPolicyError } from "./bundle.js";
 import { ciRepository } from "./identity.js";
 import { centralPolicyRequested, readCentralConfig, type CentralConfig } from "./config.js";
 import { applyPrecedence, type Decision, type PolicyOutcome, type RunRequest } from "./precedence.js";
-import { resolveCentralPolicy, type ResolveDeps, type Resolution } from "./resolve.js";
+import { resolveAttachedCentralPolicy, resolveCentralPolicy, type ResolveDeps, type Resolution } from "./resolve.js";
 import { scopeRules, type ScopedRules } from "./scope.js";
 import { writeLastRun } from "./status.js";
 
@@ -25,6 +26,8 @@ export interface EnforceInput {
   /** What the run is about to do. `model` is the model to assume instead of the one the run named (the central default). */
   request(model?: string): RunRequest;
   dbPath?: string | undefined;
+  expectedScopedDigest?: string;
+  attachedPolicyEnvelope?: string;
   err(text: string): void;
   /** Ask a person to approve an exploit-class action. Defaults to "no" without a terminal. */
   approve?: (message: string) => Promise<boolean>;
@@ -37,6 +40,14 @@ export interface Enforced {
   outcome: PolicyOutcome;
   /** The central fix policy (rules, libraries, patterns), when the policy has one. */
   fixPolicy?: NonNullable<ScopedRules["rules"]["fixPolicy"]>;
+}
+
+/** Identify the verified bundle and the exact rules selected for this invocation. */
+export function scopedPolicyDigest(enforced: Pick<Enforced, "resolution" | "scoped">): string {
+  const { bundle } = enforced.resolution;
+  return createHash("sha256").update(JSON.stringify([
+    bundle.version, bundle.issuedAt, bundle.expiresAt, bundle.keyId, bundle.digest, enforced.scoped.rules,
+  ])).digest("hex");
 }
 
 const first = (text: string): string => text.split("\n")[0]!.slice(0, 300);
@@ -61,7 +72,7 @@ function decide(rules: ScopedRules["rules"], input: EnforceInput): PolicyOutcome
 }
 
 export async function enforceCentralPolicy(input: EnforceInput, env: NodeJS.ProcessEnv = process.env, deps: EnforceDeps = {}): Promise<Enforced | undefined> {
-  if (!centralPolicyRequested(env)) return undefined;
+  if (!centralPolicyRequested(env) && input.attachedPolicyEnvelope === undefined) return undefined;
   const at = (deps.now ?? (() => new Date()))().toISOString();
   const fail = (kind: string, message: string, result: "blocked" | "failed" = "failed", extra: Record<string, unknown> = {}): never => {
     writeLastRun({ at, command: input.command, result, error: message }, deps.home);
@@ -69,11 +80,14 @@ export async function enforceCentralPolicy(input: EnforceInput, env: NodeJS.Proc
     throw new UsageError(`Central policy: ${message}`);
   };
   const refusal = (deps.license ?? policyDistributionRefusal)();
-  if (refusal) return fail("unlicensed", `${refusal} ZERO_POLICY_URL or ZERO_POLICY_FILE is set, so this run needs the policy-distribution entitlement; unset them to run without a central policy.`);
+  if (refusal) return fail("unlicensed", `${refusal} This run needs the policy-distribution entitlement to apply central policy.`);
   let config: CentralConfig;
   try { config = readCentralConfig(env, input.scanRoots); } catch (error) { return fail("config", error instanceof Error ? error.message : "The configuration could not be read."); }
   let resolution: Resolution;
-  try { resolution = await resolveCentralPolicy(config, { ...deps, env }); }
+  try {
+    resolution = input.attachedPolicyEnvelope === undefined ? await resolveCentralPolicy(config, { ...deps, env })
+      : resolveAttachedCentralPolicy(config, input.attachedPolicyEnvelope, deps);
+  }
   catch (error) { return fail(error instanceof CentralPolicyError ? error.kind : "error", error instanceof Error ? error.message : "The policy could not be fetched."); }
 
   const repo = config.repo ?? ciRepository(env) ?? (await input.detectRepo().catch(() => undefined));
@@ -88,6 +102,9 @@ export async function enforceCentralPolicy(input: EnforceInput, env: NodeJS.Proc
     input.err("central policy: warning: the version floor file was missing although a policy was applied here before. Set ZERO_POLICY_MIN_VERSION to hold a floor that does not depend on local state.");
   }
   const scoped = scopeRules(resolution.bundle.document, { repo, businessUnit: config.businessUnit });
+  if (input.expectedScopedDigest && scopedPolicyDigest({ resolution, scoped }) !== input.expectedScopedDigest) {
+    return fail("scope_mismatch", "The verified policy and selected rules differ from the client's signed policy.", "blocked");
+  }
   const outcome = decide(scoped.rules, input);
   const { version, keyId, expiresAt } = resolution.bundle;
   const base = { version, source: resolution.source, ...(repo ? { repo } : {}) };

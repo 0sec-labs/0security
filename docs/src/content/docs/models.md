@@ -247,17 +247,7 @@ Provider programs (0 cannot promise access): OpenAI [Trusted Access for Cyber](h
 
 ## Advanced settings
 
-pi-ai is the only model runtime and serves every route (API keys, Azure with a key or Entra ID, ChatGPT Codex and plan, Bedrock, granted transports, the workbench provider proxy and cyber access programs); the old built-in client is removed. An experimental, opt-in alternative exists (`ZERO_RUNTIME=roder`, below); nothing changes unless you set it. `ZERO_RUNTIME_TRACE=1` prints the runtime, provider and model to stderr. `ZERO_MAX_COMPLETION_TOKENS` (default `8192`, max `131072`); very small values truncate tool calls.
-
-## Experimental Roder runtime (opt-in)
-
-Experimental; no performance claims. Set `ZERO_RUNTIME=roder` together with `ZERO_RODER_WASM_PATH` (absolute path to a `wasm-bindgen --target nodejs` module) or `ZERO_RODER_PATH` (path to a `roder-0sec` executable; no `PATH` lookup). Unset or any other `ZERO_RUNTIME` value keeps pi-ai.
-
-- **Not provided by 0security.** `roder-0sec` and the WASM glue are not built, shipped or reviewed by us. You obtain or build them yourself; the contributor's pull request points at the upstream [RoderAI/roder](https://github.com/RoderAI/roder) project (WASM layout `crates/roder-edit-wasm`, `wasm-bindgen --target nodejs`) and gives no further instructions. Whether an upstream build is compatible is unverified.
-- **Binary mode makes its own network calls** with your provider credential, outside `modelFetch`, proxy settings and egress policy. It is not covered by egress controls. The child gets an allowlisted environment, not yours in full, and is not sandboxed.
-- **WASM mode is in-process code execution, not a sandbox.** The module's JavaScript runs with the full privileges of 0. Use only a path you control; relative paths and world-writable files or directories are refused. HTTP stays in `modelFetch`.
-
-See [Experimental Roder runtime](https://github.com/0sec-labs/0security/blob/main/docs/design/roder-experimental-runtime.md).
+pi-ai is the only model runtime and serves every route (API keys, Azure with a key or Entra ID, ChatGPT Codex and plan, Bedrock, granted transports, the workbench provider proxy and cyber access programs); the old built-in client is removed. `ZERO_RUNTIME_TRACE=1` prints the runtime, provider and model to stderr. `ZERO_MAX_COMPLETION_TOKENS` (default `8192`, max `131072`); very small values truncate tool calls.
 
 ## Cyber access programs
 

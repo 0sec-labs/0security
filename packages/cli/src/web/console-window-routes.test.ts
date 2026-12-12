@@ -16,15 +16,57 @@ async function serve(gateway: Partial<Record<keyof ConsoleGateway, unknown>>) {
   });
   await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  return (path: string, headers: Record<string, string> = {}) => new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
-    request({ host: "127.0.0.1", port, path, headers }, res => {
+  return (path: string, headers: Record<string, string> = {}, body?: string) => new Promise<{ status: number; headers: Record<string, unknown>; body: string }>((resolve, reject) => {
+    request({ host: "127.0.0.1", port, path, headers, method: body === undefined ? "GET" : "POST" }, res => {
       const chunks: Buffer[] = []; res.on("data", chunk => chunks.push(chunk));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString() }));
-    }).on("error", reject).end();
+    }).on("error", reject).end(body);
   });
 }
 
 describe("console snapshot window routes", () => {
+  it("routes only the exact source preflight to the existing session", async () => {
+    const source = { version: 1, head: "a".repeat(40), paths: ["review.ts"] };
+    const verdict = { version: 1, head: source.head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.1 };
+    const preflightSourceReview = vi.fn(async () => verdict);
+    const sourceReview = { version: 1, sessionId: "s1", state: "running" };
+    const startSourceReview = vi.fn(async () => sourceReview);
+    const sourceReviewStatus = vi.fn(() => sourceReview);
+    const call = await serve({ preflightSourceReview, startSourceReview, sourceReviewStatus });
+    const path = "/api/console/sessions/s1/source-review/preflight";
+    const body = JSON.stringify(source);
+    const reply = await call(path, { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }, body);
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ preflight: verdict });
+    expect(preflightSourceReview).toHaveBeenCalledExactlyOnceWith("s1", source, expect.any(AbortSignal));
+    expect((await call(path)).status).not.toBe(200);
+    expect((await call("/api/console/sessions/s1/source-review/start", { "content-type": "application/json" }, body)).status).toBe(202);
+    expect(startSourceReview).toHaveBeenCalledExactlyOnceWith("s1", source, expect.any(AbortSignal));
+    await call("/api/console/sessions/s1/source-review/cancel", { "content-type": "application/json" }, '{"version":1}');
+    expect(sourceReviewStatus).toHaveBeenCalledExactlyOnceWith("s1", { version: 1 }, true);
+    expect(preflightSourceReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns an explicit successful admission verdict when no bounded request started", async () => {
+    const sourceReview = { version: 1, sessionId: "s1", state: "ineligible" };
+    const call = await serve({ startSourceReview: async () => sourceReview });
+    const reply = await call("/api/console/sessions/s1/source-review/start", { "content-type": "application/json" }, '{"version":1}');
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ sourceReview });
+  });
+
+  it("reads a retained source receipt without resuming the session", async () => {
+    const sourceReview = { version: 1, sessionId: "s1", state: "unresolved" };
+    const savedSourceReviewStatus = vi.fn(() => sourceReview);
+    const resume = vi.fn();
+    const call = await serve({ savedSourceReviewStatus, resume });
+    const reply = await call("/api/console/saved/s1/source-review/status");
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ sourceReview });
+    expect(savedSourceReviewStatus).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it("serves the legacy snapshot by default and the windowed one only on request", async () => {
     const get = vi.fn(() => ({ legacy: true })); const getWindowed = vi.fn(() => ({ windowed: true }));
     const call = await serve({ get, getWindowed });

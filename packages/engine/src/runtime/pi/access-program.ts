@@ -55,9 +55,10 @@ export function withAccessProgramPayload(onPayload: SimpleStreamOptions["onPaylo
 const TERMINAL = new Set(["response.completed", "response.failed", "response.incomplete", "error"]);
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 
-function eventOfBlock(block: string): Record<string, unknown> | undefined {
+function eventOfBlock(block: string): Record<string, unknown> | "[DONE]" | undefined {
   const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
-  if (!data || data === "[DONE]") return undefined;
+  if (!data) return undefined;
+  if (data === "[DONE]") return data;
   try {
     const event: unknown = JSON.parse(data);
     return event && typeof event === "object" && !Array.isArray(event) ? event as Record<string, unknown> : undefined;
@@ -67,11 +68,15 @@ function eventOfBlock(block: string): Record<string, unknown> | undefined {
 const SSE_EVENT_END = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
 const SSE_EVENT_END_AT_START = /^(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
 /** Pass a successful SSE reply through untouched while `onEvent` sees every parsed `data:` event. */
-export function observeSseEvents(response: Response, onEvent: (event: Record<string, unknown>) => void): Response {
+export function observeSseEvents(response: Response, onEvent: (event: Record<string, unknown>) => void, onDone?: () => void): Response {
   if (!response.ok || !response.body) return response;
   const decoder = new TextDecoder();
   let pending = "";
-  const emit = (block: string): void => { const event = eventOfBlock(block); if (event) onEvent(event); };
+  const emit = (block: string): void => {
+    const event = eventOfBlock(block);
+    if (event === "[DONE]") onDone?.();
+    else if (event) onEvent(event);
+  };
   const scan = (text: string): void => {
     pending += text;
     // SSE line breaks are CRLF, LF or a lone CR; an event ends at two in a row.

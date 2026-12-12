@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { UsageError } from "../commands/output.js";
 import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import { GitHubHost } from "./github.js";
@@ -8,7 +9,7 @@ import { type Host, type HostOptions } from "./index.js";
 export interface FixHostOptions extends HostOptions { bitbucketUrl?: string; env?: NodeJS.ProcessEnv; fetch?: typeof fetch }
 
 /** Resolve only the configured origin. A different push URL is refused before any change or network write. */
-export async function selectFixHost(options: FixHostOptions): Promise<Host> {
+export async function selectFixHost(options: FixHostOptions): Promise<Host & { destinationId: string }> {
   if (!options.git) throw new UsageError("The fix host needs a git runner.");
   const env = options.env ?? process.env;
   const rejectRewrites = async () => {
@@ -19,6 +20,7 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   const origin = (await options.git(["remote", "get-url", "origin"])).trim();
   const push = (await options.git(["remote", "get-url", "--push", "--all", "origin"])).trim().split("\n");
   if (push.length !== 1 || push[0] !== origin) throw new UsageError("The origin push URL must match its fetch URL and have one destination.");
+  if (origin.startsWith("-")) throw new UsageError("Invalid origin URL.");
   const ssh = /^(?:[^@/:]+@)?([^/:]+):(.+)$/.exec(origin);
   let url: URL;
   try { url = new URL(origin.includes("://") ? origin : ssh ? `ssh://${ssh[1]}/${ssh[2]}` : origin); } catch { throw new UsageError("Cannot identify origin's code host."); }
@@ -29,16 +31,24 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
       const currentOrigin = (await options.git!(["remote", "get-url", "origin"])).trim();
       const currentPush = (await options.git!(["remote", "get-url", "--push", "--all", "origin"])).trim();
       if (currentOrigin !== origin || currentPush !== origin) throw new UsageError("Origin changed during the fix; refusing to push.");
+      if (args.some(arg => arg.startsWith("--force-with-lease=refs/heads/")) && args.at(-2) === "origin") {
+        // Keep verified pushes bound to the admitted URL even if the local
+        // origin alias changes after the recheck.
+        return options.git!([...args.slice(0, -2), origin, args.at(-1)!]);
+      }
     }
     return options.git!(args);
   };
+  const pin = <T extends Host>(host: T, ...parts: unknown[]) => Object.assign(host, {
+    destinationId: createHash("sha256").update(JSON.stringify(parts)).digest("hex"),
+  });
   const wanted = options.host ?? (isBitbucketCloudOrigin(url) ? "bitbucket-cloud" : url.hostname === "github.com" ? "github" : "bitbucket-dc");
   if (wanted === "github") {
     if (url.hostname !== "github.com") throw new UsageError("--host github does not match origin.");
     const repository = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new UsageError("Invalid GitHub origin repository.");
-    const run: HostOptions["run"] = (args, input) => options.run(args[0] === "pr" ? [...args, "--repo", repository] : args, input);
-    return new GitHubHost(run, safeGit, repository);
+    const run: HostOptions["run"] = (args, input) => options.run(args[0] === "pr" ? [...args, "--repo", `github.com/${repository}`] : args, input);
+    return pin(new GitHubHost(run, safeGit, repository), wanted, origin);
   }
   if (wanted !== "bitbucket-cloud" && wanted !== "bitbucket-dc") throw new UsageError(`Unsupported code host '${wanted}'.`);
   const base = options.bitbucketUrl ?? env.BITBUCKET_URL;
@@ -64,5 +74,5 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   // Opening and updating fix pull requests on Bitbucket is the paid native integration (bitbucket-native). GitHub fix pull requests stay free.
   const refusal = bitbucketNativeRefusal();
   if (refusal) throw new UsageError(refusal);
-  return new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, pausedReason: bitbucketNativeRefusal, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  return pin(new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, pausedReason: bitbucketNativeRefusal, ...(options.fetch ? { fetch: options.fetch } : {}) }), wanted, origin, wanted === "bitbucket-dc" ? base : undefined);
 }

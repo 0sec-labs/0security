@@ -69,3 +69,10 @@ export function childTotals(children: ScanChildren | undefined): Omit<ScanChildr
   const { items: _items, omitted: _omitted, ...totals } = children;
   return totals;
 }
+
+/** The usage line's tail when the scan started helper threads: their share of the total, which is already counted in it. */
+export function childLine(children: ScanChildren | undefined): string {
+  if (!children) return "";
+  const tokens = children.inputTokens !== undefined ? `, ${children.inputTokens + (children.outputTokens ?? 0)} tokens (included in the usage above)` : "";
+  return `; ${children.count} helper thread${children.count === 1 ? "" : "s"} (${children.turns} turns, ${children.toolCalls} tool calls${tokens})`;
+}

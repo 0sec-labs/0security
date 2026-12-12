@@ -280,10 +280,7 @@ function findEnclosingDeclarationLines(
  * Safely contains paths inside `workspaceRoot` and never throws on missing or unreadable files.
  */
 export function verifyFindingLocationAnchors(input: VerifyFindingLocationInput): LocationAnchorResult {
-  const combinedText = [input.title, input.description, combineEvidenceText(input.evidence)]
-    .filter(Boolean)
-    .join("\n");
-  const citedSymbols = extractCitedCodeSymbols(combinedText);
+  const citedSymbols = locationSymbols(input);
 
   if (!input.workspaceRoot || !input.sourcePath || !isRepoRelativePath(input.sourcePath)) {
     return {
@@ -317,6 +314,21 @@ export function verifyFindingLocationAnchors(input: VerifyFindingLocationInput):
     return { grounded: true, citedSymbols, actualMatches: [] };
   }
 
+  return verifyLocationLines(input, lines, citedSymbols);
+}
+
+type SourceClaim = Omit<VerifyFindingLocationInput, "workspaceRoot">;
+
+function locationSymbols(input: SourceClaim): string[] {
+  return extractCitedCodeSymbols([input.title, input.description, combineEvidenceText(input.evidence)].filter(Boolean).join("\n"));
+}
+
+/** Validate a claim against source the reviewer has already captured. */
+export function verifyFindingLocationInSource(input: SourceClaim, lines: readonly string[]): LocationAnchorResult {
+  return verifyLocationLines(input, lines, locationSymbols(input));
+}
+
+function verifyLocationLines(input: SourceClaim, lines: readonly string[], citedSymbols: string[]): LocationAnchorResult {
   if (citedSymbols.length === 0 || lines.length === 0) {
     return { grounded: true, citedSymbols, actualMatches: [] };
   }

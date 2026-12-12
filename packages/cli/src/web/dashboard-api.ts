@@ -223,6 +223,18 @@ export async function handleWebConsoleApiRequest(
         const page = params.has("before") || params.has("limit") ? badRequest(() => parseMessagePage(params)) : undefined;
         json(res, 200, gateway.savedTranscript(id, { ...(page?.before !== undefined ? { before: page.before } : {}), ...(page ? { limit: page.limit } : {}), ...(window !== undefined ? { window } : {}) }));
       }
+      else if (id && parts[2] === "source-review" && parts[3] === "fix-status" && parts.length === 4 && method === "GET") {
+        if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained remediation receipts.", 403);
+        json(res, 200, gateway.savedSourceFixStatus(id));
+      }
+      else if (id && parts[2] === "source-review" && parts[3] === "verify-status" && parts.length === 4 && method === "GET") {
+        if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained verification receipts.", 403);
+        json(res, 200, gateway.savedSourceVerificationStatus(id));
+      }
+      else if (id && parts[2] === "source-review" && parts[3] === "status" && parts.length === 4 && method === "GET") {
+        if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained source review receipts.", 403);
+        json(res, 200, { sourceReview: gateway.savedSourceReviewStatus(id) });
+      }
       else if (id && parts.length === 2 && method === "DELETE") { await gateway.removeSaved(id); json(res, 200, { ok: true }); }
       else if (id && parts[2] === "archive" && method === "POST") json(res, 200, { session: gateway.archiveSaved(id, input) });
       else if (id && parts[2] === "resume" && method === "POST") json(res, 201, { session: await gateway.resume(id, input) });
@@ -233,7 +245,51 @@ export async function handleWebConsoleApiRequest(
     if (parts[0] !== "sessions" || !parts[1]) return false;
     const id = parts[1];
     const action = parts[2];
-    if (!action && method === "GET") {
+    if (action === "source-review" && parts[3] === "batch-plan" && parts.length === 4 && method === "POST") {
+      json(res, 200, { plan: await gateway.planSourceReviewBatches(id, input) });
+    } else if (action === "source-review" && parts[3] === "batch-triage" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const triage = await gateway.scoreSourceReviewBatches(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { triage });
+      } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts[3] === "fix-proposal" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const proposal = await gateway.proposeSourceFix(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { proposal });
+      } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts[3] === "verify" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const verification = await gateway.verifySourceReview(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { verification });
+      } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts[3] === "preflight" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const preflight = await gateway.preflightSourceReview(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { preflight });
+      } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts.length === 4 && method === "POST" && parts[3] === "start") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const sourceReview = await gateway.startSourceReview(id, input, abort.signal);
+        if (!res.destroyed) json(res, sourceReview.state === "running" ? 202 : 200, { sourceReview });
+      } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts.length === 4 && method === "POST" && (parts[3] === "status" || parts[3] === "cancel")) {
+      json(res, 200, { sourceReview: gateway.sourceReviewStatus(id, input, parts[3] === "cancel") });
+    } else if (!action && method === "GET") {
       const window = badRequest(() => parseSnapshotWindow(requestUrl.searchParams));
       json(res, 200, { snapshot: window ? gateway.getWindowed(id, window) : gateway.get(id) });
     }

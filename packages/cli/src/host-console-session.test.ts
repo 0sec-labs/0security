@@ -125,23 +125,68 @@ input.on('data',chunk=>{pending+=chunk;let n;while((n=pending.indexOf('\\n'))>=0
     } finally { await session.cleanup(); rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("forwards worker ceilings across the host-process boundary", async () => {
+  it("forwards worker ceilings and the analysis-only restriction across the host-process boundary", async () => {
     const root = mkdtempSync(join(tmpdir(), "0-host-worker-policy-")), script = join(root, "worker.mjs"), retained = join(root, "policy.json");
     writeFileSync(script, `
 import {createReadStream,createWriteStream,writeFileSync} from 'node:fs';
 const input=createReadStream(null,{fd:3}),output=createWriteStream(null,{fd:4});let pending='';const emit=value=>output.write(JSON.stringify(value)+'\\n');
 input.on('data',chunk=>{pending+=chunk;let n;while((n=pending.indexOf('\\n'))>=0){const frame=JSON.parse(pending.slice(0,n));pending=pending.slice(n+1);
- if(frame.type==='init'){emit({type:'snapshot',value:{scanId:frame.value.sessionId,systemPrompt:'fixture',tools:[],messages:[],autonomyMode:'standard',bindingIdentity:frame.value.runtime.binding.identity}});emit({type:'ready'});}
+ if(frame.type==='init'){emit({type:'snapshot',value:{scanId:frame.value.sessionId,systemPrompt:'fixture',tools:[],messages:[],autonomyMode:'standard',bindingIdentity:frame.value.runtime.binding.identity,analysisOnly:frame.value.config.analysisOnly}});emit({type:'ready'});}
  if(frame.op==='workerPolicy'){writeFileSync(${JSON.stringify(retained)},JSON.stringify(frame.value));emit({type:'result',id:frame.id});}
  if(frame.op==='close'){emit({type:'result',id:frame.id});process.exit(0);}
 }});
 `);
-    const session = createHostConsoleSession({ config: { runtime: runtime(), scanId: "policy-fixture", autonomyMode: "standard" }, launch: { command: process.execPath, args: [script], cwd: root, env: { PATH: process.env.PATH }, graceMs: 30 } });
+    const session = createHostConsoleSession({ config: { runtime: runtime(), scanId: "policy-fixture", analysisOnly: true, autonomyMode: "standard" }, launch: { command: process.execPath, args: [script], cwd: root, env: { PATH: process.env.PATH }, graceMs: 30 } });
     try {
       await session.ready;
+      expect(session.executionProcess.latestSnapshot).toMatchObject({ analysisOnly: true });
       session.setWorkerPolicy!({ allowedTools: ["read_file"], allowedHttpMethods: ["GET"], maxTurns: 2 });
       await vi.waitFor(() => expect(existsSync(retained)).toBe(true));
       expect(JSON.parse(readFileSync(retained, "utf8"))).toEqual({ allowedTools: ["read_file"], allowedHttpMethods: ["GET"], maxTurns: 2 });
+    } finally { await session.cleanup(); rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("carries read-only workflow authority across the host process boundary", async () => {
+    const root = mkdtempSync(join(tmpdir(), "0-host-workflow-read-"));
+    const script = join(root, "worker.mjs");
+    const recorded = join(root, "callback-results.json");
+    writeFileSync(script, String.raw`
+import { createReadStream, createWriteStream, writeFileSync } from "node:fs";
+const input = createReadStream(null, { fd: 3 }), output = createWriteStream(null, { fd: 4 });
+const emit = value => output.write(JSON.stringify(value) + "\n");
+let pending = ""; const replies = [];
+input.on("data", chunk => {
+  pending += chunk; let n;
+  while ((n = pending.indexOf("\n")) >= 0) {
+    const frame = JSON.parse(pending.slice(0, n)); pending = pending.slice(n + 1);
+    if (frame.type === "init") {
+      const { sessionId, config } = frame.value;
+      emit({ type: "snapshot", value: { scanId: sessionId, systemPrompt: "fixture", tools: [], messages: [], workflowLifecycleReadOnly: config.workflowLifecycleReadOnly } });
+      emit({ type: "ready" });
+      emit({ type: "callback", id: "read", name: "workflowInvoke", args: ["get_workflow", { id: "approved" }] });
+      emit({ type: "callback", id: "denied", name: "workflowInvoke", args: ["save_workflow", {}] });
+    }
+    if (frame.type === "callback-result") {
+      replies.push(frame); if (replies.length === 2) writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(replies));
+    }
+    if (frame.op === "close") { emit({ type: "result", id: frame.id }); process.exit(0); }
+  }
+});
+`);
+    const invoke = vi.fn(async () => ({ workflow: "approved" }));
+    const session = createHostConsoleSession({
+      config: { runtime: runtime(), scanId: "readonly-workflow", workflowLifecycle: { readOnly: true, invoke } },
+      launch: { command: process.execPath, args: [script], cwd: root, env: { PATH: process.env.PATH }, graceMs: 30 },
+    });
+    try {
+      await session.ready;
+      expect(session.executionProcess.latestSnapshot).toMatchObject({ workflowLifecycleReadOnly: true });
+      await vi.waitFor(() => expect(existsSync(recorded)).toBe(true));
+      expect(JSON.parse(readFileSync(recorded, "utf8"))).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "read", value: { workflow: "approved" } }),
+        expect.objectContaining({ id: "denied", error: "Host callback failed" }),
+      ]));
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_workflow", { id: "approved" });
     } finally { await session.cleanup(); rmSync(root, { recursive: true, force: true }); }
   });
 

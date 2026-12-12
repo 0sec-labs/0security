@@ -45,6 +45,18 @@ describe("findings fix --sandbox smolvm", () => {
     expect(seen[0]).toMatchObject({ network: "none", command: "make test" });
     expect(seen[0]!.dir).not.toBe(dir);
   });
+  it("passes cancellation to the active guest runner", async () => {
+    const controller = new AbortController();
+    const runner = fakeRunner({ exitCode: null, output: "", timedOut: false, durationMs: 0 });
+    runner.run = vi.fn(async request => {
+      expect(request.signal).toBe(controller.signal);
+      controller.abort();
+      return { exitCode: null, output: "", timedOut: false, durationMs: 0 };
+    });
+    const result = await runInSmolvmSandbox(tree(), "make test", "offline guest", { runner, signal: controller.signal });
+    expect(result).toMatchObject({ code: 130, output: "Check cancelled." });
+    expect(runner.run).toHaveBeenCalledOnce();
+  });
   it("a missing KVM or bad image is a failed check (125), never a pass", async () => {
     const result = await runInSmolvmSandbox(tree(), "make test", "l", { runner: fakeRunner({ exitCode: null, output: "", timedOut: false, durationMs: 0, infraError: "/dev/kvm does not exist" }) });
     expect(result.code).toBe(125);

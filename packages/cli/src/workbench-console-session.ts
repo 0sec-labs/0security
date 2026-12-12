@@ -3,7 +3,9 @@ import { z } from "zod";
 import { realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { DEFAULT_MAX_TOOL_ITERATIONS, runSmolvmWorkbench } from "@0/engine";
+import { workbenchFixRequest, workbenchFixResult } from "./workbench-fix-protocol.js";
+import { sealConsoleWorkflowLifecycle } from "./console-workflow-lifecycle.js";
+import { DEFAULT_MAX_TOOL_ITERATIONS, getWorkflowAuditExecutionPolicy, parseWorkbenchRequestId, runSmolvmWorkbench, WORKBENCH_REQUEST_ID_HEADER } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig, ConsoleSessionCheckpoint, ConsoleRenderCallbacks, ConsoleTurnOutcome, SmolvmWorkbenchResult, SmolvmWorkbenchOptions } from "@0/engine";
 import { findingSchema, legacyAskedFirst, type ApprovalsChoice, type Finding } from "@0/engine/shared";
 import type { TuiSettings } from "./state/settings.js";
@@ -60,9 +62,9 @@ function guestCommand(options: WorkbenchControllerOptions, cli: boolean): { comm
   if (options.guestCommand) return { command: options.guestCommand };
   const entry = cli ? "run-agent" : "console-agent";
   if (!options.assets) return { command: ["/usr/local/bin/0", "--workbench-inner", "workbench", entry] };
-  // Current compiled code is copied inside the guest; host asset grants remain read-only.
+  // Copy the current code into the guest and resolve dependencies from the guest dependency tree.
   const dependencies = options.assets.dependencies ? "/opt/0-controller-deps/node_modules" : "/opt/0/node_modules";
-  const script = `const fs=require('node:fs');const path='/tmp/0-controller-cli';fs.cpSync('/opt/0-controller-cli',path,{recursive:true});fs.symlinkSync(${JSON.stringify(dependencies)},path+'/node_modules');const child=require('node:child_process').spawn(process.execPath,[path+'/0.js','--workbench-inner','workbench',${JSON.stringify(entry)}],{stdio:'inherit',env:process.env});child.once('error',e=>{console.error(e.message);process.exit(1)});child.once('exit',code=>process.exit(code??1));`;
+  const script = `const fs=require('node:fs');const source='/opt/0-controller-cli';const path='/tmp/0-controller-cli';fs.cpSync(source,path,{recursive:true,filter:file=>file!==source+'/node_modules'});fs.symlinkSync(${JSON.stringify(dependencies)},path+'/node_modules');const child=require('node:child_process').spawn(process.execPath,[path+'/0.js','--workbench-inner','workbench',${JSON.stringify(entry)}],{stdio:'inherit',env:process.env});child.once('error',e=>{console.error(e.message);process.exit(1)});child.once('exit',code=>process.exit(code??1));`;
   return { command: ["/usr/local/bin/node", "--eval", script], mounts: [{ source: options.assets.cliDist, target: "/opt/0-controller-cli" }, ...(options.assets.dependencies ? [{ source: options.assets.dependencies, target: "/opt/0-controller-deps/node_modules" }] : [])] };
 }
 
@@ -94,10 +96,10 @@ class Controller {
   }
   status(status: WorkbenchExecutionSnapshot["status"], message?: string): void { const { message: _previous, ...snapshot } = this.execution; this.execution = { ...snapshot, status, ...(message ? { message } : {}) }; this.options.onExecution?.(this.execution); }
   write(frame: WorkbenchFrame): void { if (!this.input || this.abort.signal.aborted) throw new Error("Workbench VM is unavailable"); this.input.write(encodeWorkbenchFrame(frame)); }
-  touch(): void { clearTimeout(this.idle); this.idle = setTimeout(() => { this.abort.abort(new Error("Workbench idle deadline expired")); }, this.options.idleMs ?? 5 * 60_000); this.idle.unref(); }
+  touch(): void { clearTimeout(this.idle); this.idle = setTimeout(() => { this.abort.abort(new DOMException("Workbench idle deadline expired", "TimeoutError")); }, this.options.idleMs ?? 5 * 60_000); this.idle.unref(); }
   async start(): Promise<void> {
     if (this.started) return this.ready; this.started = true; this.status("pending", "Preparing workspace");
-    this.lifetime = setTimeout(() => this.abort.abort(new Error("Workbench lifetime expired")), this.options.lifetimeMs ?? 30 * 60_000); this.lifetime.unref();
+    this.lifetime = setTimeout(() => this.abort.abort(new DOMException("Workbench lifetime expired", "TimeoutError")), this.options.lifetimeMs ?? 30 * 60_000); this.lifetime.unref();
     try {
       const root = join(this.options.workbench.stateRoot, "controller-results"); await mkdir(root, { recursive: true, mode: 0o700 });
       const artifacts = this.options.artifactDirectory ?? await realpath(await mkdtemp(join(root, "run-")));
@@ -106,11 +108,13 @@ class Controller {
         onStartupProgress: message => this.status("pending", message),
         command: launch.command, environment: { ZERO_PROVIDER: this.options.provider.provider, ZERO_WORKBENCH_PROVIDER: this.options.provider.provider, DO_NOT_TRACK: "1" }, network: this.options.network,
         tty: false, cpus: this.options.workbench.cpus, memoryMb: this.options.workbench.memoryMb, storageGb: this.options.workbench.storageGb,
-        approvedImages: this.options.workbench.approvedImages, signal: this.abort.signal, workspaceMode: "snapshot", artifactDirectory: artifacts,
-        readOnlyMounts: [...(launch.mounts ?? [])], transport: { initialInput: encodeWorkbenchFrame({ type: "init", ...this.init, guestSettings: this.options.guestSettings, selection: { ...this.options.selection, provider: this.options.provider.provider } }), onReady: input => { this.input = input; }, onStdout: data => reader.push(data, frame => this.dispatch(frame)), onStderr: data => { this.startupStderr = (this.startupStderr + data).slice(-4096); } },
+        approvedImages: this.options.workbench.approvedImages, signal: this.abort.signal, workspaceMode: "snapshot", artifactDirectory: artifacts, persistScanLedger: this.cli && this.init.sourceManifest !== undefined,
+        readOnlyMounts: [...(launch.mounts ?? [])], transport: { initialInput: encodeWorkbenchFrame({ type: "init", ...this.init, guestSettings: this.options.guestSettings, selection: { ...this.options.selection, provider: this.options.provider.provider, models: this.options.provider.models } }), onReady: input => { this.input = input; }, onStdout: data => reader.push(data, frame => this.dispatch(frame)), onStderr: data => { this.startupStderr = (this.startupStderr + data).slice(-4096); } },
       });
       void this.done.then(async result => {
-        const error = new Error((result.error ?? "Workbench VM exited") + (!this.guestReady && this.startupStderr.trim() ? `: ${this.startupStderr.trim()}` : ""));
+        const deadline = this.abort.signal.reason;
+        const reason = !result.cleanupFailed && deadline instanceof Error && deadline.name === "TimeoutError" ? deadline.message : result.error;
+        const error = new Error((reason ?? "Workbench VM exited") + (!this.guestReady && this.startupStderr.trim() ? `: ${this.startupStderr.trim()}` : ""));
         if (!this.guestReady) this.rejectReady(error);
         for (const pending of this.pending.values()) pending.reject(error); this.pending.clear();
         clearTimeout(this.idle); clearTimeout(this.lifetime);
@@ -146,7 +150,9 @@ class Controller {
     try {
       if (!envelope || envelope.provider !== this.options.provider.provider || !this.options.provider.models.includes(envelope.model) || typeof envelope.body !== "string") throw new Error("Invalid guest provider envelope");
       const response = await this.options.provider.request({ provider: envelope.provider, model: envelope.model, body: envelope.body as string }, abort.signal);
-      this.write({ type: "provider-headers", id: frame.id, status: response.status, contentType: response.headers.get("content-type") ?? "text/event-stream" });
+      const requestId = parseWorkbenchRequestId(response.headers.get(WORKBENCH_REQUEST_ID_HEADER));
+      this.write({ type: "provider-headers", id: frame.id, status: response.status,
+        contentType: response.headers.get("content-type") ?? "text/event-stream", requestId });
       let bytes = 0;
       if (response.body) { const reader = response.body.getReader(); try { while (true) { const next = await reader.read(); if (next.done) break; const chunk = next.value; bytes += chunk.length; if (bytes > 16 * 1024 * 1024) throw new Error("Provider response exceeds controller limit"); for (let offset = 0; offset < chunk.length; offset += 49152) this.write({ type: "provider-chunk", id: frame.id, data: Buffer.from(chunk.subarray(offset, offset + 49152)).toString("base64") }); } } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); } }
       this.write({ type: "provider-end", id: frame.id });
@@ -190,7 +196,8 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
   const callbacks = [...DECISIONS].filter(name => name === "historyList" || name === "historyRead" ? !!config.conversationHistory : typeof (config as unknown as Record<string, unknown>)[name] === "function");
   if (config.workflowAuthoring) callbacks.push("workflowList", "workflowSave");
   if (config.workflowAuthoring?.editor) callbacks.push("workflowEditorRead");
-  if (config.workflowLifecycle) callbacks.push("workflowInvoke");
+  const workflowInvoke = config.workflowLifecycle && sealConsoleWorkflowLifecycle(config.workflowLifecycle);
+  if (workflowInvoke) callbacks.push("workflowInvoke");
   if (config.skillAuthoring) callbacks.push("skillRead", "skillCreate", "skillSave", "skillCopy");
   if (config.skillEditor) callbacks.push("skillEditorRead");
   // Memory is gone, so the isolated workbench exports no source lessons; the paths below stay inert until they are removed.
@@ -240,10 +247,7 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       if (args.length !== 1) throw new Error("Invalid workflow save callback");
       return config.workflowAuthoring!.save(args[0] as Parameters<NonNullable<ConsoleSessionConfig["workflowAuthoring"]>["save"]>[0]);
     }
-    if (name === "workflowInvoke") {
-      if (args.length !== 2 || typeof args[0] !== "string" || !args[1] || typeof args[1] !== "object" || Array.isArray(args[1])) throw new Error("Invalid workflow lifecycle callback");
-      return config.workflowLifecycle!.invoke(args[0], args[1] as Record<string, unknown>);
-    }
+    if (name === "workflowInvoke" && workflowInvoke) return workflowInvoke(...args);
     if (name === "sourceLessons") {
       if (!sourceLearningEnabled || !sourceScopePath || !options.readSourceLessons || /^(1|true)$/i.test(process.env.ZERO_DISABLE_HUNT_MEMORY ?? "") || args.length !== 1 || typeof args[0] !== "string") return [];
       const requested = authorizedSourceRoot(args[0]);
@@ -354,7 +358,8 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       const cancel = () => { if (controller.execution.status === "pending") { controller.abort.abort(new Error("Operator cancelled workbench startup")); return; } try { controller.write({ type: "cancel" }); } catch { /* VM may be stopping. */ } cancelTimer ??= setTimeout(() => controller.abort.abort(new Error("Operator cancelled workbench turn")), 2000); };
       sendOptions?.signal?.addEventListener("abort", cancel, { once: true });
       try { if (sendOptions?.signal?.aborted) cancel(); await Promise.all(deferred.splice(0)); await controller.start(); sendOptions?.signal?.throwIfAborted(); controller.status("running"); engineWorkStarted = true;
-        lastOutcome = await controller.request("send", { text, generateTitle: sendOptions?.generateTitle, images: sendOptions?.images }) as Awaited<ReturnType<ConsoleSession["send"]>>; await flushSourceContext(); return lastOutcome;
+        lastOutcome = await controller.request("send", { text, generateTitle: sendOptions?.generateTitle, images: sendOptions?.images,
+          workflowPolicy: getWorkflowAuditExecutionPolicy() }) as Awaited<ReturnType<ConsoleSession["send"]>>; await flushSourceContext(); return lastOutcome;
       } catch (error) {
         if (sendOptions?.signal?.aborted) {
           const result = await controller.done;
@@ -375,15 +380,52 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
   };
 }
 
-export async function runWorkbenchCli(options: WorkbenchControllerOptions & { args: readonly string[]; signal?: AbortSignal; onStdout?: (data: string) => void; onStderr?: (data: string) => void }): Promise<SmolvmWorkbenchResult> {
+export async function runWorkbenchCli(options: WorkbenchControllerOptions & { args: readonly string[]; sourceManifest?: import("./workbench-pinned-source.js").WorkbenchSourceManifest; signal?: AbortSignal; onStdout?: (data: string) => void; onStderr?: (data: string) => void }): Promise<SmolvmWorkbenchResult> {
   if (options.args.length > 512 || options.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid workbench CLI argv");
-  const controller = new Controller(options, { args: options.args }, true); let exitCode: number | undefined;
+  const controller = new Controller(options, { args: options.args, sourceManifest: options.sourceManifest }, true); let exitCode: number | undefined;
   controller.receive = frame => {
     if ((frame.type === "stdout" || frame.type === "stderr") && typeof frame.data === "string") (frame.type === "stdout" ? options.onStdout : options.onStderr)?.(Buffer.from(frame.data, "base64").toString("utf8"));
     else if (frame.type === "exit" && Number.isSafeInteger(frame.code)) { exitCode = frame.code as number; }
     else throw new Error("Invalid CLI guest event");
   };
   const cancel = () => controller.abort.abort(); options.signal?.addEventListener("abort", cancel, { once: true });
-  try { if (options.signal?.aborted) cancel(); await controller.start(); controller.status("running"); const result = await controller.done!; return { ...result, exitCode: exitCode ?? result.exitCode }; }
-  finally { options.signal?.removeEventListener("abort", cancel); }
+  try {
+    if (options.signal?.aborted) cancel();
+    try { await controller.start(); }
+    catch (error) {
+      const reason = controller.abort.signal.reason;
+      if (!controller.done || !(reason instanceof Error) || reason.name !== "TimeoutError") throw error;
+      const result = await controller.done;
+      if (result.cleanupFailed) throw error;
+      return { ...result, timedOut: true, error: reason.message };
+    }
+    controller.status("running");
+    const result = await controller.done!;
+    return { ...result, exitCode: exitCode ?? result.exitCode };
+  } finally { options.signal?.removeEventListener("abort", cancel); }
+}
+
+/** Run one bounded text-only proposal in an empty guest workspace. */
+export async function runWorkbenchFixInference(options: WorkbenchControllerOptions, input: unknown, signal: AbortSignal) {
+  const controller = new Controller(options, { fixInference: workbenchFixRequest.parse(input) }, true);
+  let inference: ReturnType<typeof workbenchFixResult.parse> | undefined;
+  controller.receive = frame => {
+    if (frame.type !== "fix-inference" || inference) throw new Error("Invalid fix inference event");
+    inference = workbenchFixResult.parse(frame.value);
+  };
+  const cancel = () => controller.abort.abort();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    signal.throwIfAborted();
+    await controller.start();
+    const result = await controller.done!;
+    if (result.cleanupFailed || result.exitCode !== 0 || !inference) throw new Error(result.error ?? "Workbench fix inference did not finish cleanly");
+    return inference;
+  } catch (error) {
+    await controller.done?.catch(() => undefined);
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    await options.provider.close?.();
+  }
 }

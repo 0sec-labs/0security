@@ -22,7 +22,7 @@ export interface Interrupt {
   dispose(): void;
 }
 
-export function trapInterrupts(host: InterruptHost = process as unknown as InterruptHost): Interrupt {
+export function trapInterrupts(host: InterruptHost = process as unknown as InterruptHost, onInterrupt?: () => void): Interrupt {
   let received: "SIGINT" | "SIGTERM" | undefined;
   let taken = false;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
@@ -32,17 +32,18 @@ export function trapInterrupts(host: InterruptHost = process as unknown as Inter
     // A wind-down that hangs must not hold the exit: after the cap the scan exits with the signal's code.
     watchdog = setTimeout(() => host.exit(INTERRUPT_EXIT_CODE[name]!), INTERRUPT_CAP_MS);
     watchdog.unref?.();
+    onInterrupt?.();
   };
   const onInt = make("SIGINT");
   const onTerm = make("SIGTERM");
   host.on("SIGINT", onInt);
   host.on("SIGTERM", onTerm);
   // The first signal is ours (the child cleanup would otherwise kill the console before the report is written).
-  setSignalInterceptor(() => { if (taken) return false; taken = true; return true; });
+  const previous = setSignalInterceptor(() => { if (taken) return false; taken = true; return true; });
   return {
     requested: () => received !== undefined,
     signal: () => received,
     exitCode: () => (received ? INTERRUPT_EXIT_CODE[received] : undefined),
-    dispose: () => { host.off("SIGINT", onInt); host.off("SIGTERM", onTerm); setSignalInterceptor(undefined); if (watchdog) clearTimeout(watchdog); },
+    dispose: () => { host.off("SIGINT", onInt); host.off("SIGTERM", onTerm); setSignalInterceptor(previous); if (watchdog) clearTimeout(watchdog); },
   };
 }

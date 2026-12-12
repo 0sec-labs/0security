@@ -5,9 +5,6 @@ import { NATIVE_REQUEST_PREFLIGHT_BYTES, compactMessagesForRequestPreflight } fr
 import { resolveCompactionThresholds, compactMessagesWithLLM, shouldCompactByTokens } from "./compaction.js";
 import type { NativeAgentConfig, NativeAgentLoopOptions, NativeAgentState } from "./types.js";
 
-/** Recent messages kept verbatim by the forced overflow compaction. */
-const OVERFLOW_COMPACTION_TAIL = 6;
-
 /** The two counters the loop also advances elsewhere (overflow recovery); they travel in and out by value. */
 export interface CompactionCounters {
   compactionCount: number;
@@ -161,43 +158,5 @@ export function createTurnCompaction(host: TurnCompactionHost) {
     return { compactionCount, tokensAtLastCompaction };
   }
 
-  /**
-   * Forced summary compaction after the provider rejected the request as too
-   * large. Runs regardless of the contextCompaction flag. Returns `compacted:
-   * false` when nothing shrank (short transcript), so the caller does not
-   * replay an identical request.
-   */
-  async function compactAfterContextOverflow(counters: CompactionCounters): Promise<CompactionCounters & { compacted: boolean }> {
-    const before = state.messages;
-    const beforeBytes = Buffer.byteLength(JSON.stringify(before), "utf8");
-    const result = await compactMessagesWithLLM(before, runtime, config.systemPrompt, {
-      signal: executionSignal,
-      preserveTailCount: OVERFLOW_COMPACTION_TAIL,
-      onSummaryUsage: usage => {
-        state.totalUsage.inputTokens += usage.inputTokens;
-        state.totalUsage.outputTokens += usage.outputTokens;
-        state.totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0;
-        config.costLedger?.add(usage, pricingModel());
-        state.estimatedCostUsd = estimateCost(state.totalUsage, pricingModel());
-      },
-    });
-    if (executionSignal.aborted || Buffer.byteLength(JSON.stringify(result.messages), "utf8") >= beforeBytes) {
-      return { ...counters, compacted: false };
-    }
-    state.messages = result.messages;
-    state.lastInputTokens = 0;
-    const compactionCount = counters.compactionCount + 1;
-    onEvent?.("context_compacted", {
-      turn: state.turnCount,
-      inputTokens: state.totalUsage.inputTokens,
-      messagesBefore: before.length,
-      messagesAfter: state.messages.length,
-      compactionNumber: compactionCount,
-      trigger: "provider_context_overflow",
-      degraded: result.degraded,
-    });
-    return { compactionCount, tokensAtLastCompaction: 0, compacted: true };
-  }
-
-  return { compactContextIfNeeded, preflightCompactRequest, compactAfterContextOverflow };
+  return { compactContextIfNeeded, preflightCompactRequest };
 }

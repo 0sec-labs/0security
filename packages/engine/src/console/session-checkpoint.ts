@@ -30,6 +30,7 @@ export const consoleSessionCheckpointSchema = z.object({
   // Any value an older release stored (standard, copilot, recon, read-only, ...) loads as the one mode; new checkpoints write the constant "changes" so older readers still accept them.
   autonomyMode: z.string().optional(),
   webSearchEnabled: z.boolean().optional(),
+  analysisOnly: z.literal(true).optional(),
   workerPolicy: workerPolicySchema.optional(),
   systemPrompt: z.string().nullable(),
   objective: z.object({ value: z.string(), refined: z.boolean() }).strict(),

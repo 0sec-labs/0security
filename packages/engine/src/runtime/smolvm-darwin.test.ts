@@ -178,19 +178,25 @@ describe.skipIf(process.platform !== "darwin" || process.arch !== "arm64")("nati
     const result = join(root, "parent-result.json");
     const script = join(root, "controller.mjs");
     await writeFile(script, `import {spawn} from 'node:child_process';
-const child=spawn(process.argv[2],[String(process.pid),process.argv[3],'--','/bin/sh','-c','echo main-ready; sleep 2'],{cwd:process.argv[5],env:{PATH:'/usr/bin:/bin',ZERO_SMOLVM_RUN_TOKEN:process.argv[4],ZERO_SMOLVM_WORKBENCH_RUN:process.argv[4],ZERO_SMOLVM_SUPERVISE_FAMILY:'1'},stdio:['ignore','pipe','ignore','pipe','pipe']});
+const child=spawn(process.argv[2],[String(process.pid),process.argv[3],'--','/bin/sh','-c','echo main-ready; sleep 45'],{cwd:process.argv[5],env:{PATH:'/usr/bin:/bin',ZERO_SMOLVM_RUN_TOKEN:process.argv[4],ZERO_SMOLVM_WORKBENCH_RUN:process.argv[4],ZERO_SMOLVM_SUPERVISE_FAMILY:'1'},stdio:['ignore','pipe','ignore','pipe','pipe']});
 child.stdout.pipe(process.stdout);
 `);
     const controller = spawn(process.execPath, [script, binary, result, token, root], { stdio: ["ignore", "pipe", "pipe"] });
     const controllerReady = Promise.withResolvers<void>();
     controller.stdout!.once("data", () => controllerReady.resolve());
-    const sibling = launch({ ZERO_SMOLVM_WORKBENCH_RUN: token }, ["/bin/sh", "-c", "echo sibling-ready; sleep 2"]);
-    const neighbor = spawn("/bin/sleep", ["10"], { stdio: "ignore" });
+    const siblingResult = join(root, "sibling-result.json");
+    const sibling = launch({ ZERO_SMOLVM_WORKBENCH_RUN: token }, ["/bin/sh", "-c", "echo sibling-ready; sleep 45"], siblingResult);
+    // Observe process exit and the durable receipt independently of pipe closure.
+    const siblingExited = Promise.withResolvers<void>();
+    sibling.child.once("exit", () => siblingExited.resolve());
+    const neighbor = spawn("/bin/sleep", ["45"], { stdio: "ignore" });
     try {
       await Promise.all([controllerReady.promise, sibling.output]);
       controller.kill("SIGKILL");
       let mainProof: NativeProof | undefined;
-      for (let attempt = 0; attempt < 40; attempt++) {
+      // The supervisor can spend up to 15 seconds confirming process exit.
+      const proofDeadline = performance.now() + 17_000;
+      while (performance.now() < proofDeadline) {
         try { mainProof = JSON.parse(await readFile(result, "utf8")) as NativeProof; break; }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
         await delay(25);
@@ -198,15 +204,15 @@ child.stdout.pipe(process.stdout);
       expect(mainProof).toMatchObject({ cleanupFailed: false, reason: "parent-exited" });
       // The sibling's controller is still alive: its own parent-death watchdog
       // cannot explain this teardown. Only the primary's family census can.
-      await sibling.closed;
+      await siblingExited.promise;
       expect(sibling.child.exitCode).toBe(0);
-      expect(await sibling.proof).toMatchObject({ cleanupFailed: false, cancelled: true });
+      expect(JSON.parse(await readFile(siblingResult, "utf8"))).toMatchObject({ cleanupFailed: false, cancelled: true });
       expect(neighbor.exitCode).toBeNull();
       expect(neighbor.signalCode).toBeNull();
       process.kill(neighbor.pid!, 0);
     } finally {
       controller.kill("SIGKILL"); sibling.control.end("cancel\n"); neighbor.kill("SIGTERM");
-      await sibling.closed;
+      await siblingExited.promise;
     }
-  }, 10000);
+  }, 25000);
 });

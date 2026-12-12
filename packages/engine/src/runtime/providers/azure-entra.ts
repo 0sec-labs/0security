@@ -51,9 +51,33 @@ export function azureEntraEnabled(env: Readonly<NodeJS.ProcessEnv>): boolean {
   return env[AZURE_AUTH_ENV]?.trim().toLowerCase() === "entra";
 }
 
+export function configuredAzureCredential(env: Readonly<NodeJS.ProcessEnv>, explicitKey?: string): string | undefined {
+  return azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : explicitKey ?? env.AZURE_OPENAI_API_KEY;
+}
+
+export function isAzureEntraCredential(apiKey: string, env: Readonly<NodeJS.ProcessEnv>): boolean {
+  return apiKey === AZURE_ENTRA_PLACEHOLDER || azureEntraEnabled(env);
+}
+
+/** Resolve Azure's endpoint without applying OpenAI endpoint defaults to an Entra connection. */
+export function configuredAzureBaseUrl(env: Readonly<NodeJS.ProcessEnv>, apiKey: string, codexBaseUrl?: string): string | undefined {
+  const entra = isAzureEntraCredential(apiKey, env);
+  return env.AZURE_OPENAI_BASE_URL ?? (entra ? undefined : env.OPENAI_BASE_URL) ?? codexBaseUrl;
+}
+
 export function azureEntraSource(env: Readonly<NodeJS.ProcessEnv>): AzureEntraSource {
-  if (env.AZURE_FEDERATED_TOKEN_FILE && env.AZURE_CLIENT_ID && env.AZURE_TENANT_ID) return "workload-identity";
-  if (env.IDENTITY_ENDPOINT && env.IDENTITY_HEADER) return "managed-identity-endpoint";
+  if (env.AZURE_FEDERATED_TOKEN_FILE?.trim()) {
+    if (!env.AZURE_CLIENT_ID?.trim() || !env.AZURE_TENANT_ID?.trim()) {
+      throw new Error("Entra ID workload identity needs AZURE_FEDERATED_TOKEN_FILE, AZURE_CLIENT_ID and AZURE_TENANT_ID.");
+    }
+    return "workload-identity";
+  }
+  if (env.IDENTITY_ENDPOINT?.trim() || env.IDENTITY_HEADER?.trim()) {
+    if (!env.IDENTITY_ENDPOINT?.trim() || !env.IDENTITY_HEADER?.trim()) {
+      throw new Error("Entra ID managed identity needs both IDENTITY_ENDPOINT and IDENTITY_HEADER.");
+    }
+    return "managed-identity-endpoint";
+  }
   return "instance-metadata";
 }
 
@@ -63,12 +87,19 @@ interface TokenResponse {
   expires_on?: unknown;
 }
 
-function expiryOf(body: TokenResponse, now: number): number {
-  const inSeconds = Number(body.expires_in);
-  if (Number.isFinite(inSeconds) && inSeconds > 0) return now + inSeconds * 1000;
-  const on = Number(body.expires_on);
-  if (Number.isFinite(on) && on > 1e9) return on * 1000;
-  return now + FALLBACK_LIFETIME_MS;
+function expirySeconds(value: unknown): number | undefined {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return;
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && Number.isFinite(seconds * 1000) ? seconds : undefined;
+}
+
+function expiryOf(body: TokenResponse, startedAt: number): number {
+  const relative = expirySeconds(body.expires_in);
+  const absolute = expirySeconds(body.expires_on);
+  const expiresIn = relative === undefined ? Infinity : startedAt + relative * 1000;
+  const expiresOn = absolute === undefined || absolute < 1e9 ? Infinity : absolute * 1000;
+  const expiresAt = Math.min(expiresIn, expiresOn);
+  return Number.isFinite(expiresAt) ? expiresAt : startedAt + FALLBACK_LIFETIME_MS;
 }
 
 function authorityOf(env: Readonly<NodeJS.ProcessEnv>): string {
@@ -101,15 +132,20 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
   let cached: { token: string; expiresAt: number } | undefined;
   let inflight: Promise<{ token: string; expiresAt: number }> | undefined;
 
-  async function request(url: URL, init: RequestInit, signal?: AbortSignal): Promise<TokenResponse> {
+  async function request(url: URL, init: RequestInit): Promise<TokenResponse> {
     const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-    const res = await doFetch(url, { ...init, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    const res = await doFetch(url, { ...init, redirect: "error", signal: timeout });
     if (!res.ok) throw new Error(`Entra ID token request failed with HTTP ${res.status}. Check the identity's access to the Azure OpenAI resource.`);
-    return await res.json() as TokenResponse;
+    const payload: unknown = await res.json();
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      throw new Error("Entra ID token response was not a JSON object.");
+    }
+    return payload;
   }
 
-  async function fetchToken(signal?: AbortSignal): Promise<{ token: string; expiresAt: number }> {
+  async function fetchToken(): Promise<{ token: string; expiresAt: number }> {
     const source = azureEntraSource(env);
+    const startedAt = now();
     let body: TokenResponse;
     try {
       if (source === "workload-identity") {
@@ -122,19 +158,19 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
           grant_type: "client_credentials",
         });
         const url = new URL(`${authorityOf(env)}/${encodeURIComponent(env.AZURE_TENANT_ID as string)}/oauth2/v2.0/token`);
-        body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form }, signal);
+        body = await request(url, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: form });
       } else if (source === "managed-identity-endpoint") {
         const url = localEndpoint(env.IDENTITY_ENDPOINT as string, "IDENTITY_ENDPOINT");
         url.searchParams.set("api-version", "2019-08-01");
         url.searchParams.set("resource", SCOPE_RESOURCE);
         if (env.AZURE_CLIENT_ID) url.searchParams.set("client_id", env.AZURE_CLIENT_ID);
-        body = await request(url, { method: "GET", headers: { "X-IDENTITY-HEADER": env.IDENTITY_HEADER as string } }, signal);
+        body = await request(url, { method: "GET", headers: { "X-IDENTITY-HEADER": env.IDENTITY_HEADER as string } });
       } else {
         const url = new URL(IMDS_URL);
         url.searchParams.set("api-version", "2018-02-01");
         url.searchParams.set("resource", SCOPE_RESOURCE);
         if (env.AZURE_CLIENT_ID) url.searchParams.set("client_id", env.AZURE_CLIENT_ID);
-        body = await request(url, { method: "GET", headers: { Metadata: "true" } }, signal);
+        body = await request(url, { method: "GET", headers: { Metadata: "true" } });
       }
     } catch (error) {
       if (error instanceof Error && /^(?:Entra ID|AZURE_|IDENTITY_)/.test(error.message)) throw error;
@@ -143,17 +179,29 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
     if (typeof body.access_token !== "string" || body.access_token.length === 0) {
       throw new Error("Entra ID token response had no access token.");
     }
-    return { token: body.access_token, expiresAt: expiryOf(body, now()) };
+    if (/[^!-~]/.test(body.access_token)) throw new Error("Entra ID token response contained an invalid access token.");
+    const expiresAt = expiryOf(body, startedAt);
+    if (expiresAt <= now()) throw new Error("Entra ID token response contained an expired access token.");
+    return { token: body.access_token, expiresAt };
   }
 
   return {
     async getToken(signal) {
+      signal?.throwIfAborted();
       if (cached && cached.expiresAt - EXPIRY_SKEW_MS > now()) return cached.token;
-      inflight ??= fetchToken(signal).then(
+      // The transport deadline owns the shared refresh. Each waiter can cancel independently.
+      const refresh = inflight ??= fetchToken().then(
         (value) => { cached = value; inflight = undefined; return value; },
         (error) => { inflight = undefined; throw error; },
       );
-      return (await inflight).token;
+      if (!signal) return (await refresh).token;
+      return new Promise<string>((resolve, reject) => {
+        const abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+        refresh.then(value => resolve(value.token), reject)
+          .finally(() => signal.removeEventListener("abort", abort));
+      });
     },
   };
 }

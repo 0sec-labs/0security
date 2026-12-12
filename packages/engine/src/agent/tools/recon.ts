@@ -28,3 +28,10 @@ export const reconToolDefinitions: Record<string, ToolDefinition> = {
 export const reconDispatch: Record<string, string> = {
   web_search: "webSearch",
 };
+
+/** Pi can coerce values; the host only accepts a literal query from the provider. */
+export function validPiWebSearch(input: Record<string, unknown>): boolean {
+  return !!input && typeof input === "object" && !Array.isArray(input)
+    && Object.keys(input).every(key => key === "query")
+    && typeof input.query === "string" && input.query.trim().length > 0;
+}

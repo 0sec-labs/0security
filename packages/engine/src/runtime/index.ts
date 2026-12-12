@@ -20,12 +20,7 @@ export { CliNativeRuntime } from "./cli-native.js";
 export { PiAiRuntime } from "./pi/index.js";
 export { createNativeApiRuntime, runtimeFromPrivateWorkerBinding, ApiRuntime, isApiRuntime } from "./native-api.js";
 export type { ConsoleRuntime } from "./native-api.js";
-export {
-  RUNTIME_REGISTRY,
-  pickRuntimeForStage,
-  detectAvailableRuntimes,
-  getRuntimeInfo,
-} from "./registry.js";
+export { detectAvailableRuntimes } from "./registry.js";
 
 import type { RuntimeConfig, Runtime } from "./types.js";
 import { removedRuntimeMessage } from "../shared/removed-runtimes.js";
@@ -35,7 +30,7 @@ import { createNativeApiRuntime } from "./native-api.js";
 export function createRuntime(config: RuntimeConfig): Runtime {
   switch (config.type) {
     case "api":
-      // pi-ai is the only API runtime (the legacy runtime was removed in #1098).
+      // The shared API factory uses Pi for both Runtime and NativeRuntime.
       return createNativeApiRuntime(config);
     case "claude":
     case "codex":

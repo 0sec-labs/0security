@@ -16,7 +16,7 @@ export type OrgSummary = {
 };
 export type OrgOverview =
   | { available: false; canWrite: false; message: string }
-  | { available: true; canWrite: boolean; repos: string[]; summary: OrgSummary; findings: OrgFinding[]; truncated: boolean };
+  | { available: true; canWrite: boolean; repos: string[]; summary: OrgSummary; findings: OrgFinding[]; truncated: boolean; uploads?: Array<{ id: string; repo: string; importedAt: string; coverageScope: string | null }> };
 export type OrgHistoryRow = { id: string; ts: string; actor: string; action: string; reason: string | null; expiresAt: string | null; prevState: string | null; newState: string | null; repo: string | null; source: string | null };
 
 export const OVERVIEW_PATH = "/api/findings-server/overview";

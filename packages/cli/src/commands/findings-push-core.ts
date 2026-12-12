@@ -38,7 +38,7 @@ export interface ParsedInput {
   outOfScope: number;
   scanners: ScannerInfo[];
   /** Fields of the scan report used for the coverage record. */
-  report: { completedAt?: string; startedAt?: string; status?: string; target?: string; declaredScope: boolean };
+  report: { completedAt?: string; startedAt?: string; status?: string; target?: string; declaredScope: boolean; partialPr?: boolean };
   /** The body for these items, with `coverage` attached. */
   build(items: readonly Item[], coverage: CoverageRecord): string;
 }
@@ -47,6 +47,7 @@ const RANKS: Record<string, number> = { critical: 5, high: 4, medium: 3, low: 2,
 const rankOf = (value: unknown): number => (typeof value === "string" ? RANKS[value.toLowerCase()] ?? 0 : 0);
 const sha = (...parts: unknown[]): string => createHash("sha256").update(parts.map(part => String(part ?? "")).join("\u0000")).digest("hex");
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isPartialPr = (receipt: unknown): boolean => isRecord(receipt) && receipt.runner === "pi" && receipt.partialPr === true;
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** A stable key for one finding of scan JSON: the scan's location hash, else category plus place, else category plus title. */
@@ -107,7 +108,7 @@ export function parseInput(raw: string, options: { includeOutOfScope?: boolean }
     });
     const { items, duplicates } = collapse(all);
     return {
-      format: "sarif", items, duplicates, outOfScope, scanners, report: { declaredScope: false },
+      format: "sarif", items, duplicates, outOfScope, scanners, report: { declaredScope: false, partialPr: runs.some(run => isRecord(run.properties) && isPartialPr(run.properties.sourceReview)) },
       build(chosen, coverage) {
         const outRuns = runs.map((run, index) => ({ ...run, results: chosen.filter(item => item.run === index).map(item => item.value) }));
         const kept = chosen.length ? outRuns.filter(run => (run.results as unknown[]).length) : outRuns;
@@ -129,7 +130,7 @@ export function parseInput(raw: string, options: { includeOutOfScope?: boolean }
     const { findings: _drop, counts: _counts, ...rest } = root;
     return {
       format: "findings-json", items, duplicates, outOfScope, scanners: sources.map(name => ({ name: name.slice(0, 100) })),
-      report: { ...(text(root.completedAt) ? { completedAt: text(root.completedAt)! } : {}), ...(text(root.startedAt) ? { startedAt: text(root.startedAt)! } : {}), ...(text(root.status) ? { status: text(root.status)! } : {}), ...(text(root.target) ? { target: text(root.target)! } : {}), declaredScope: isRecord(root.scope) },
+      report: { ...(text(root.completedAt) ? { completedAt: text(root.completedAt)! } : {}), ...(text(root.startedAt) ? { startedAt: text(root.startedAt)! } : {}), ...(text(root.status) ? { status: text(root.status)! } : {}), ...(text(root.target) ? { target: text(root.target)! } : {}), declaredScope: isRecord(root.scope), partialPr: isPartialPr(root.sourceReview) },
       build: (chosen, coverage) => JSON.stringify({ ...rest, coverage, findings: chosen.map(item => item.value) }),
     };
   }
@@ -218,7 +219,7 @@ export function buildCoverage({ labels, parsed, version, scanScope, fileTimeIso 
     scannedAt: stamp,
     tool: { name: "0security", version },
     scanners: parsed.scanners,
-    scope: { kind: scanScope || "unspecified", ...(target ? { target } : {}), ...(parsed.format === "findings-json" ? { declared: parsed.report.declaredScope } : {}) },
+    scope: { kind: parsed.report.partialPr ? "partial-pr" : scanScope || "unspecified", ...(target ? { target } : {}), ...(parsed.format === "findings-json" ? { declared: parsed.report.declaredScope } : {}) },
     ...(parsed.report.status ? { status: parsed.report.status } : {}),
     findings: { total: parsed.items.length, outOfScope: parsed.outOfScope },
   };

@@ -9,6 +9,7 @@ const engine = { engineRequest: true, teamEnabled: false };
 const TABLE: Array<{ method: string; path: string; engine: boolean; owner?: boolean; why: string }> = [
   { method: "POST", path: "sessions", engine: true, why: "engine creates chat sessions" },
   { method: "POST", path: "sessions/s1/messages", engine: true, why: "session message" },
+  { method: "POST", path: "sessions/s1/source-review/preflight", engine: true, why: "server-owned committed source readiness, no inference or credential export" },
   { method: "PATCH", path: "sessions/s1/configuration", engine: true, why: "per-session runtime selection" },
   { method: "POST", path: "sessions/s1/decisions/d1", engine: true, why: "session approval decision" },
   { method: "DELETE", path: "sessions/s1", engine: true, why: "close session" },

@@ -393,6 +393,7 @@ export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedO
   calls: string;
   waited: TWaited;
   finished: (snapshot: Json) => { failed: boolean; claimBlocked: boolean; usage: Json; reply?: string };
+  canDispatch: () => boolean;
   send: (text: string) => Promise<unknown>;
   wait: () => Promise<TWaited>;
   transcript: (snapshot: Json) => Promise<string>;
@@ -413,7 +414,7 @@ export async function runHotspotFollowUp<TWaited extends { snapshot: Json; timed
   const prompt = !before.failed && !before.claimBlocked && hasBudget && Date.now() + ROUND_MIN_SECONDS * 1000 <= opts.limit
     ? hotspotFollowUpText(opts.folder, opts.expected, opts.calls, before.reply)
     : undefined;
-  if (!prompt) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
+  if (!prompt || !opts.canDispatch()) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
   opts.err(`thread ${opts.threadId}: asking for targeted hotspot inspection (follow-up round 1 of ${opts.allowed})`);
   try {
     await opts.send(prompt);
@@ -430,4 +431,13 @@ export function shallowReviewWarning(depth: ReviewDepth | undefined): string | u
   if (!depth || !depth.notOpened.length) return undefined;
   const unopened = depth.sourceFiles - depth.opened;
   return `Shallow review: no findings, and the scan opened ${depth.opened} of ${depth.sourceFiles} source file${depth.sourceFiles === 1 ? "" : "s"}. Not opened: ${depth.notOpened.join(", ")}${unopened > depth.notOpened.length ? `, and ${unopened - depth.notOpened.length} more` : ""}. A scan that did not open the code says nothing about it; run it again or use --passes 2.`;
+}
+
+/** The thread has the same tools as any thread, so it could edit the code it reads. The message to show if it did, else undefined. */
+export async function unexpectedChanges(deps: { changedFiles(folder: string): Promise<Set<string> | undefined> }, folder: string, before: Set<string> | undefined): Promise<string | undefined> {
+  const after = before ? await deps.changedFiles(folder) : undefined;
+  const changed = before && after ? [...after].filter(line => !before.has(line)) : [];
+  return changed.length
+    ? `The scan changed ${changed.length} file${changed.length === 1 ? "" : "s"} in the target (${changed.slice(0, 5).map(line => line.slice(3)).join(", ")}${changed.length > 5 ? ", ..." : ""}). A scan must not edit the code it reads; review and revert them.`
+    : undefined;
 }

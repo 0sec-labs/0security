@@ -15,6 +15,34 @@ afterEach(() => {
 });
 
 describe("isolated child runtimes", () => {
+  it("requires a usable Azure Entra route before approving an automatic child model", async () => {
+    const parent = (endpoint: string) => new PiAiRuntime({
+      type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 1000, autoRoute: true,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-openai-key", AZURE_OPENAI_AUTH: "entra",
+        AZURE_OPENAI_BASE_URL: endpoint },
+    }, { sealedEnv: true });
+    const selection = { model: "DeepSeek-V4-Pro" };
+    await expect(parent("https://gateway.example.test/v1").forkForSubagent(1000, selection)).rejects.toThrow(/is not reachable/);
+    const child = await parent("https://fixture.openai.azure.com/openai/v1").forkForSubagent(1000, selection);
+    expect(child.resolvedProvider()).toBe("azure");
+    expect(child.getConfigurationDiagnostics().valid).toBe(true);
+  });
+
+  it("restores the configured wire for a worker that changes models", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });
+    const binding = JSON.parse(JSON.stringify(parent.exportPrivateWorkerBinding()));
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(restored.resolvedWireApi()).toBe("responses");
+    const [direct, worker] = await Promise.all([
+      parent.forkForSubagent(1000, { model: "gpt-4o-mini" }),
+      restored.forkForSubagent(1000, { model: "gpt-4o-mini" }),
+    ]);
+    expect(direct.resolvedWireApi()).toBe("chat_completions");
+    expect(worker.resolvedWireApi()).toBe(direct.resolvedWireApi());
+    expect(worker.connectionIdentity()).toBe(direct.connectionIdentity());
+  });
+
   it("inherits each parent's resolved route and credentials despite caller and ambient mutation", async () => {
     const azureEnv = { ...environment(), AZURE_OPENAI_API_KEY: "azure-original", AZURE_OPENAI_BASE_URL: "https://azure.fixture/openai/v1", AZURE_OPENAI_WIRE_API: "chat_completions" };
     const openaiEnv = { ...environment(), OPENAI_API_KEY: "openai-original", OPENAI_BASE_URL: "https://openai.fixture/v1" };
@@ -34,6 +62,67 @@ describe("isolated child runtimes", () => {
     const children = await Promise.all([azure.forkForSubagent(1000), openai.forkForSubagent(1000)]);
     const results = await Promise.all(children.map(child => child.executeNative("system", messages, [])));
     expect(results.map(result => result.content)).toEqual([[{ type: "text", text: "azure accepted" }], [{ type: "text", text: "openai accepted" }]]);
+  });
+
+  it("keeps the captured output limit in a restored worker and its child", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", ZERO_MAX_COMPLETION_TOKENS: "128" } });
+    const binding = parent.exportPrivateWorkerBinding();
+    vi.stubEnv("ZERO_MAX_COMPLETION_TOKENS", "1024");
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(restored.outputTokenLimit).toBe(128);
+    expect((await restored.forkForSubagent(1000)).outputTokenLimit).toBe(128);
+
+    delete binding.env.ZERO_MAX_COMPLETION_TOKENS;
+    const older = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect((await older.forkForSubagent(1000)).outputTokenLimit).toBe(older.outputTokenLimit);
+    expect(older.outputTokenLimit).not.toBe(1024);
+    parent.applyPrivateWorkerBinding(binding);
+    expect(parent.outputTokenLimit).toBe(128);
+    binding.env.ZERO_MAX_COMPLETION_TOKENS = "1024";
+    expect(() => parent.applyPrivateWorkerBinding(binding)).toThrow(/checkpoint does not match/);
+    expect(parent.outputTokenLimit).toBe(128);
+    parent.applyPrivateWorkerBinding(binding, { replaceSelection: true });
+    expect(parent.outputTokenLimit).toBe(1024);
+  });
+
+  it("preserves the conversation on restore and only changes it on selection replacement", () => {
+    const config = { type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key" } } as const;
+    const parent = new PiAiRuntime(config);
+    const original = parent.exportPrivateWorkerBinding();
+    const replacement = new PiAiRuntime(config).exportPrivateWorkerBinding();
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(original);
+
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(original.opencodeConversationId);
+    expect(() => restored.applyPrivateWorkerBinding(replacement)).toThrow(/checkpoint does not match/);
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(original.opencodeConversationId);
+    restored.applyPrivateWorkerBinding(replacement, { replaceSelection: true });
+    expect(restored.exportPrivateWorkerBinding().opencodeConversationId).toBe(replacement.opencodeConversationId);
+  });
+
+  it.each(["ZERO_REQUIRE_REQUEST_ADMISSION", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] as const)(
+    "preserves %s while adopting a private worker checkpoint", key => {
+      const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+        env: { ...environment(), OPENAI_API_KEY: "fixture-key", [key]: "1" } });
+      const binding = parent.exportPrivateWorkerBinding();
+      binding.env[key] = "0";
+      expect(() => parent.applyPrivateWorkerBinding(binding)).toThrow(/checkpoint does not match/);
+      delete binding.env[key];
+      parent.applyPrivateWorkerBinding(binding);
+      expect(parent.exportPrivateWorkerBinding().env[key]).toBe("1");
+    },
+  );
+
+  it("keeps the configured wire when a host adopts an older checkpoint", async () => {
+    const parent = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000, agentModels: { review: "gpt-4o-mini" },
+      env: { ...environment(), OPENAI_API_KEY: "fixture-key", OPENAI_BASE_URL: "https://selection.fixture/v1", OPENAI_WIRE_API: "chat_completions" } });
+    const binding = parent.exportPrivateWorkerBinding();
+    expect(() => parent.applyPrivateWorkerBinding({ ...binding, connectionWireApi: "responses" })).toThrow(/checkpoint does not match/);
+    delete binding.connectionWireApi;
+    parent.applyPrivateWorkerBinding(binding);
+    expect(parent.resolvedWireApi()).toBe("responses");
+    expect((await parent.forkForSubagent(1000, { model: "gpt-4o-mini" })).resolvedWireApi()).toBe("chat_completions");
   });
 
   it("keeps child failures on the parent account while preserving the root's configured fallback", async () => {
@@ -159,16 +248,22 @@ describe("prefixed child models normalize to the provider that serves them", () 
     // provider with the bare catalog id, not verbatim to the parent's endpoint.
     const parent = new PiAiRuntime({
       type: "api", provider: "openai", model: "parent", timeout: 1000,
-      agentModels: { discovery: "openrouter/z-ai/glm-5.3-flash", attack: "openrouter/z-ai/glm-5.3-flash" },
-      env: { ...environment(), OPENAI_API_KEY: "openai-key", OPENAI_BASE_URL: "https://openai.fixture/v1", OPENROUTER_API_KEY: "or-key" },
+      agentModels: { review: "openrouter/z-ai/glm-5.3-flash", report: "openrouter/z-ai/glm-5.3-flash" },
+      env: { ...environment(), OPENAI_API_KEY: "openai-key", OPENAI_BASE_URL: "https://openai.fixture/v1", OPENROUTER_API_KEY: "or-key", ZERO_MAX_COMPLETION_TOKENS: "128" },
     });
+    const restored = PiAiRuntime.fromPrivateWorkerBinding(parent.exportPrivateWorkerBinding());
+    vi.stubEnv("ZERO_MAX_COMPLETION_TOKENS", "2048");
+    vi.stubEnv("OPENROUTER_API_KEY", "ambient-or-key");
     const seen: Array<{ url: string; model: string }> = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      seen.push({ url: String(input), model: JSON.parse(String(init?.body)).model });
+      const body = JSON.parse(String(init?.body));
+      expect(body.max_completion_tokens ?? body.max_tokens).toBe(128);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer or-key");
+      seen.push({ url: String(input), model: body.model });
       return completion("rerouted accepted", init);
     });
-    for (const role of ["discovery", "attack"] as const) {
-      const child = await parent.forkForSubagent(1000, { role });
+    for (const [runtime, role] of [[parent, "review"], [restored, "report"]] as const) {
+      const child = await runtime.forkForSubagent(1000, { role });
       expect(await child.executeNative("system", messages, [])).toMatchObject({ content: [{ type: "text", text: "rerouted accepted" }] });
       expect(child.resolvedProvider()).toBe("openrouter");
       expect(child.resolvedModel()).toBe("z-ai/glm-5.3-flash");

@@ -194,13 +194,13 @@ Examples:
       }
       const approvals: ApprovalsChoice = autonomyResolution.approvals;
       let findingPrompt: string | undefined;
+      let findingAnalysisOnly = false;
       if (opts.finding) {
         try {
           const focus = loadFindingFocus(opts.finding, { dbPath: opts.dbPath });
-          findingPrompt = buildFindingChatPrompt(
-            focus,
-            resolveFindingChatIntent(opts.findingIntent),
-          );
+          const intent = resolveFindingChatIntent(opts.findingIntent);
+          findingPrompt = buildFindingChatPrompt(focus, intent);
+          findingAnalysisOnly = intent === "impact";
         } catch (err) {
           console.error(chalk.red(err instanceof Error ? err.message : String(err)));
           process.exitCode = 2;
@@ -243,6 +243,7 @@ Examples:
           }
           resumeMessages = stored.messages;
           resumedModel = stored.model;
+          findingAnalysisOnly ||= stored.consoleState?.configuration?.analysisOnly === true;
         } else {
           console.error("--resume needs a thread id: 0security --resume <id> -p \"<prompt>\". Run 0security to browse saved threads.");
           process.exitCode = 2;
@@ -272,6 +273,7 @@ Examples:
             runtime,
             costModel: resolvedModel,
             role,
+            ...(findingAnalysisOnly ? { analysisOnly: true } : {}),
             maxToolIterations,
             approvals,
             ...(resumeMessages ? { initialMessages: resumeMessages as NativeMessage[] } : {}),

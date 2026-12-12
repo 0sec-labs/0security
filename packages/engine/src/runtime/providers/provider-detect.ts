@@ -3,7 +3,7 @@ import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.j
 import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, GMI_DEFAULT_MODEL, gmiBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { resolveFailoverProvider } from "./fallback.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
-import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled } from "./azure-entra.js";
+import { configuredAzureBaseUrl, configuredAzureCredential } from "./azure-entra.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv } from "./codex-auth.js";
 
 export interface ApiRuntimeDiagnostics {
@@ -23,12 +23,6 @@ export interface ApiRuntimeDiagnostics {
  * picking one provider for the whole process. Returns undefined → fall back to
  * the env-priority chain (existing behaviour).
  */
-/** With Entra ID there is no key to leak, but a token must never reach the public OpenAI default or an unrelated OPENAI_BASE_URL. */
-function azureBaseUrl(env: Readonly<NodeJS.ProcessEnv>, key: string, codexBaseUrl: string | undefined): string {
-  if (key === AZURE_ENTRA_PLACEHOLDER) return env.AZURE_OPENAI_BASE_URL ?? codexBaseUrl ?? "";
-  return env.AZURE_OPENAI_BASE_URL ?? env.OPENAI_BASE_URL ?? codexBaseUrl ?? "https://api.openai.com/v1";
-}
-
 export function providerForModel(model: string | undefined, env: Readonly<NodeJS.ProcessEnv>): ApiProvider | undefined {
   if (!model) return undefined;
   const m = model.toLowerCase();
@@ -41,7 +35,7 @@ export function providerForModel(model: string | undefined, env: Readonly<NodeJS
   // DeepSeek failover key; otherwise env priority would send the Azure model
   // to the direct endpoint.
   if (AZURE_FOUNDRY_DEPLOYMENT_IDS[m]) {
-    return env.AZURE_OPENAI_API_KEY || azureEntraEnabled(env) ? "azure" : undefined;
+    return configuredAzureCredential(env) ? "azure" : undefined;
   }
   // Alibaba Token Plan DeepSeek revision: qwen-served, exact id.
   if (m === QWEN_TOKEN_PLAN_DEEPSEEK_MODEL) {
@@ -104,6 +98,18 @@ export const DEFAULT_PROVIDER_MODELS: Record<ApiProvider, string | undefined> = 
  * guard to also accept any accessible model (see `PiAiRuntime.forkForSubagent`).
  */
 export const AUTO_MODEL_SENTINEL = "auto";
+
+function discoveredAzureConnection(apiKey: string, preferredModel: string | undefined, env: Readonly<NodeJS.ProcessEnv>) {
+  const config = parseCodexAzureConfig(env);
+  return {
+    provider: "azure" as const,
+    apiKey,
+    baseUrl: configuredAzureBaseUrl(env, apiKey, config.baseUrl) ?? "",
+    defaultModel: preferredModel ?? env.ZERO_MODEL ?? env.AZURE_OPENAI_MODEL ?? config.model ?? "",
+    wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", config.wireApi),
+    reasoningEffort: config.reasoningEffort,
+  };
+}
 
 /**
  * Explicit provider, API key, and reachable model choices win. Otherwise prefer
@@ -253,21 +259,9 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
         baseUrl: env.DEEPSEEK_BASE_URL ?? DEEPSEEK_DEFAULT_BASE_URL,
         defaultModel: DEEPSEEK_DEFAULT_MODEL, wireApi: "responses" };
     case "azure": {
-      const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
+      const azureKey = configuredAzureCredential(env);
       if (!azureKey) break;
-      const azureConfig = parseCodexAzureConfig(env);
-      return {
-        provider: "azure",
-        apiKey: azureKey,
-        baseUrl: azureBaseUrl(env, azureKey, azureConfig.baseUrl),
-        defaultModel:
-          preferredModel ??
-          env.AZURE_OPENAI_MODEL ??
-          azureConfig.model ??
-          DEFAULT_OPENAI_MODEL,
-        wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
-        reasoningEffort: azureConfig.reasoningEffort,
-      };
+      return discoveredAzureConnection(azureKey, preferredModel, env);
     }
     // z-ai (GLM) and kimi (Moonshot) ride the Anthropic Messages wire (routed by
     // PiAiRuntime.isAnthropicWire — NOT by this `wireApi` field). The
@@ -377,17 +371,9 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     };
   }
 
-  const azureKey = env.AZURE_OPENAI_API_KEY || (azureEntraEnabled(env) ? AZURE_ENTRA_PLACEHOLDER : undefined);
+  const azureKey = configuredAzureCredential(env);
   if (azureKey) {
-    const azureConfig = parseCodexAzureConfig(env);
-    return {
-      provider: "azure",
-      apiKey: azureKey,
-      baseUrl: azureBaseUrl(env, azureKey, azureConfig.baseUrl),
-      defaultModel: env.AZURE_OPENAI_MODEL ?? azureConfig.model ?? DEFAULT_OPENAI_MODEL,
-      wireApi: openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API", azureConfig.wireApi),
-      reasoningEffort: azureConfig.reasoningEffort,
-    };
+    return discoveredAzureConnection(azureKey, preferredModel, env);
   }
 
   const openaiKey = env.OPENAI_API_KEY;

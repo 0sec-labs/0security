@@ -77,7 +77,10 @@ describe("provider Responses selection", () => {
   it.each(providers)("honors $prefix selection for explicit, model-routed and credential-routed requests", async ({ provider, prefix, model, base }) => {
     process.env[`${prefix}_API_KEY`] = "fixture-key";
     process.env[`${prefix}_WIRE_API`] = "responses";
-    if (provider === "azure") process.env.AZURE_OPENAI_BASE_URL = base;
+    if (provider === "azure") {
+      process.env.AZURE_OPENAI_BASE_URL = base;
+      process.env.AZURE_OPENAI_MODEL = model;
+    }
     fetchMock.mockImplementation(async () => responsesReply());
 
     for (const config of [{ provider, model }, { model }, {}]) {
@@ -138,6 +141,7 @@ describe("provider Responses selection", () => {
     mkdirSync(join(home, ".codex"));
     writeFileSync(join(home, ".codex", "config.toml"), '[model_providers.azure]\nbase_url = "https://azure.example.test/openai/v1"\nwire_api = "responses"\n');
     process.env.AZURE_OPENAI_API_KEY = "fixture";
+    process.env.AZURE_OPENAI_MODEL = "fixture-deployment";
     fetchMock.mockImplementation(async () => responsesReply());
     expectToolResult(await request());
     process.env.AZURE_OPENAI_WIRE_API = "chat_completions";
@@ -239,12 +243,12 @@ describe("provider Responses selection", () => {
 
   it.each([
     { event: "response.failed", status: "failed", reported: false },
+    { event: "response.failed", status: "failed", reported: true },
     { event: "response.incomplete", status: "incomplete", reported: true },
   ])("promotes no tool from an OpenRouter $event terminal (usage reported: $reported)", async ({ event, status, reported }) => {
-    // Intentional difference from the removed client: a failed terminal's usage is not reported; an incomplete one's is.
     fetchMock.mockImplementation(async () => sseResponse([
       ...callEvents("unsafe_to_run", '{"path":"README.md"}'),
-      { type: event, response: { status, usage: { input_tokens: 7, output_tokens: 3 } } },
+      { type: event, response: { status, ...(reported ? { usage: { input_tokens: 7, output_tokens: 3 } } : {}) } },
     ]));
     const usage: Array<{ inputTokens: number; outputTokens: number }> = [];
     const runtime = new PiAiRuntime({ type: "api", timeout: 1000, ...openRouterResponses });

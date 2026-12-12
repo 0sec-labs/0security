@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   runNativeAgentLoop,
   compactMessagesWithLLM,
+  dropOldestMessages,
   isContextWindowError,
   isTransientLlmError,
   toolFailureText,
@@ -965,81 +966,138 @@ describe("context overflow recovery", () => {
     expect(isContextWindowError('OpenAI API error 429: {"error":{"code":"input_limit_exceeded"}}')).toBe(false);
   });
 
-  const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
-  const summaryReply = (): NativeRuntimeResult => ({
-    content: [{ type: "text", text: "## Summary\n- Preserved the objective, findings, and next investigative steps for the run." }],
-    stopReason: "end_turn", durationMs: 1,
-  });
-  const isSummaryCall = (system: string) => system.includes("summarizer");
+  it("drops only old middle messages while preserving opening task, recent tail, and alternation", () => {
+    const messages: NativeMessage[] = [
+      { role: "user", content: [{ type: "text", text: "Opening task" }] },
+    ];
+    for (let index = 1; index <= 20; index++) {
+      messages.push({
+        role: index % 2 === 0 ? "user" : "assistant",
+        content: [{ type: "text", text: `turn ${index}` }],
+      });
+    }
+    const tail = messages.slice(-6);
 
-  function overflowRuntime(planner: (plannerCalls: number) => NativeRuntimeResult) {
-    let plannerCalls = 0;
-    let summaries = 0;
-    const plannerSizes: number[] = [];
+    const pruned = dropOldestMessages(messages, 6);
+
+    expect(pruned.length).toBeLessThan(messages.length);
+    expect(pruned[0]).toBe(messages[0]);
+    expect(pruned[2]).toMatchObject({
+      role: "user",
+      content: [{
+        type: "text",
+        text: expect.stringContaining("CONTEXT OVERFLOW RECOVERY"),
+      }],
+    });
+    expect(pruned.at(-1)).toBe(tail.at(-1));
+    for (let index = 1; index < pruned.length; index++) {
+      expect(pruned[index]!.role).not.toBe(pruned[index - 1]!.role);
+    }
+  });
+
+  it("prunes a long transcript after a context rejection and retries with shorter context", async () => {
+    const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
+    const attempts: number[] = [];
+    const recoveries: unknown[] = [];
     const runtime: NativeRuntime = {
-      type: "api", isAvailable: async () => true,
-      async executeNative(system, messages) {
-        if (isSummaryCall(system)) { summaries++; return summaryReply(); }
-        plannerCalls++;
-        plannerSizes.push(messages.length);
-        return planner(plannerCalls);
+      type: "api",
+      isAvailable: async () => true,
+      async executeNative(_system, messages) {
+        attempts.push(messages.length);
+        if (attempts.length <= 12) return {
+          content: [{ type: "tool_use", id: `update-${attempts.length}`, name: "update_target", input: { type: "api" } }],
+          stopReason: "tool_use", durationMs: 1,
+        };
+        if (attempts.length === 13) return { content: [], stopReason: "error", error: rejected, durationMs: 1 };
+        return {
+          content: [{ type: "text", text: "Recovered" }],
+          stopReason: "end_turn", durationMs: 1,
+        };
       },
     };
-    return { runtime, stats: () => ({ plannerCalls, summaries, plannerSizes }) };
-  }
-  const toolTurn = (n: number): NativeRuntimeResult => ({
-    content: [{ type: "tool_use", id: `update-${n}`, name: "update_target", input: { type: "api" } }],
-    stopReason: "tool_use", durationMs: 1,
-  });
-  const baseConfig = () => ({ role: "discovery" as const, systemPrompt: "test", tools: [], maxTurns: 30, target: "https://example.com", scanId: randomUUID() });
-
-  it("forces one summary compaction after a context rejection and retries once", async () => {
-    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
-      : n === 13 ? { content: [], stopReason: "error", error: rejected, durationMs: 1 }
-      : { content: [{ type: "text", text: "Recovered" }], stopReason: "end_turn", durationMs: 1 });
-    const compactions: any[] = [];
     const state = await runNativeAgentLoop({
-      config: baseConfig(), runtime, db: null,
-      onEvent: (type, payload) => { if (type === "context_compacted") compactions.push(payload); },
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
+      runtime, db: null,
+      onEvent: (type, payload) => { if (type === "context_overflow_recovered") recoveries.push(payload); },
     });
-    const { plannerCalls, summaries, plannerSizes } = stats();
     expect(state.done).toBe(true);
     expect(state.summary).toBe("Recovered");
-    expect(plannerCalls).toBe(14);
-    expect(summaries).toBe(1);
-    expect(plannerSizes[13]).toBeLessThan(plannerSizes[12]!);
-    expect(compactions.filter(c => c.trigger === "provider_context_overflow")).toHaveLength(1);
-    expect(state.messages.some(m => m.content.some(b => b.type === "text" && b.text.includes("COMPACTED CONVERSATION SUMMARY")))).toBe(true);
+    expect(attempts).toHaveLength(14);
+    expect(attempts[13]).toBeLessThan(attempts[12]!);
+    expect(recoveries).toHaveLength(1);
+    expect(state.messages.some(message => message.content.some(block =>
+      block.type === "text" && block.text.includes("CONTEXT OVERFLOW RECOVERY"),
+    ))).toBe(true);
   });
 
-  it("ends the run with context_full when the retry is rejected again", async () => {
-    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
-      : { content: [], stopReason: "error", error: rejected, durationMs: 1 });
-    const state = await runNativeAgentLoop({ config: baseConfig(), runtime, db: null });
-    const { plannerCalls, summaries } = stats();
-    expect(plannerCalls).toBe(14);
-    expect(summaries).toBe(1);
-    expect(state.errorExit?.error).toMatch(/^context_full:/);
-    expect(state.summary).toMatch(/^Error: context_full:/);
-    expect(isTransientLlmError(state.errorExit!.error)).toBe(false);
-  });
-
-  it("forces the compaction even though the contextCompaction feature is off", async () => {
-    const { runtime, stats } = overflowRuntime(n => n <= 12 ? toolTurn(n)
-      : n === 13 ? { content: [], stopReason: "error", error: rejected, durationMs: 1 }
-      : { content: [{ type: "text", text: "ok" }], stopReason: "end_turn", durationMs: 1 });
-    await runNativeAgentLoop({ config: baseConfig(), runtime, db: null });
-    expect(stats().summaries).toBe(1);
-  });
-
-  it("exits with context_full after one unshrinkable context rejection rather than replaying identical input", async () => {
-    const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({ content: [], stopReason: "error", durationMs: 1, error: rejected }));
+  it.each(["recovered", "rejected again", "unmetered"] as const)("bounds defensive context recovery (%s)", async mode => {
+    const usage = { inputTokens: 100, outputTokens: 5 };
+    const rejection = { content: [], stopReason: "error" as const, error: "maximum context length exceeded", durationMs: 1 };
+    const executeNative = vi.fn<NativeRuntime["executeNative"]>();
+    for (let i = 0; i < 7; i++) {
+      executeNative.mockResolvedValueOnce({ content: [
+        { type: "text", text: "Review evidence from prior turns. ".repeat(40) },
+        { type: "tool_use", id: `read-${i}`, name: "unoffered_lookup", input: {} },
+      ], stopReason: "tool_use", durationMs: 1, usage });
+    }
+    executeNative.mockResolvedValueOnce({ ...rejection, ...(mode === "unmetered" ? {} : { usage }) });
+    if (mode !== "unmetered") {
+      executeNative.mockResolvedValueOnce({ content: [{ type: "text", text: "Review the retention policy using the pinned checkout. The earlier file references remain the basis for verification." }],
+        stopReason: "end_turn", durationMs: 1, usage });
+      executeNative.mockResolvedValueOnce(mode === "recovered" ? { content: [{ type: "text", text: "Review finished." }],
+        stopReason: "end_turn", durationMs: 1, usage } : { ...rejection, usage });
+    }
+    const ledger = new ScanCostLedger();
     const state = await runNativeAgentLoop({
-      config: baseConfig(),
+      config: { role: "review", systemPrompt: "Check the retention policy.", target: ".", scanId: randomUUID(),
+        maxTurns: 12, tools: [], requirePricedUsage: true, costLedger: ledger },
+      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+    });
+    expect(executeNative).toHaveBeenCalledTimes(mode === "unmetered" ? 8 : 10);
+    if (mode !== "unmetered") {
+      expect(executeNative.mock.calls[8]?.[2]).toEqual([]);
+      expect(JSON.stringify(executeNative.mock.calls[8]?.[1])).toContain("Summarize this defensive code review.");
+      expect(executeNative.mock.calls[9]![1].length).toBeLessThan(executeNative.mock.calls[7]![1].length);
+      expect(ledger.tokenUsage().inputTokens).toBe(1000);
+    }
+    if (mode === "recovered") expect(state.summary).toBe("Review finished.");
+    else expect(state.errorExit?.error).toContain(mode === "unmetered" ? "maximum context length" : "context_full");
+    expect(ledger.hasUnpricedUsage()).toBe(mode === "unmetered");
+  });
+
+  it("stops after two shrinking recoveries when input is still rejected", async () => {
+    const rejected = 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}';
+    let calls = 0;
+    let recoveries = 0;
+    const state = await runNativeAgentLoop({
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
+      runtime: {
+        type: "api", isAvailable: async () => true,
+        async executeNative(): Promise<NativeRuntimeResult> {
+          calls++;
+          return calls <= 12
+            ? { content: [{ type: "tool_use", id: `update-${calls}`, name: "update_target", input: { type: "api" } }], stopReason: "tool_use", durationMs: 1 }
+            : { content: [], stopReason: "error", error: rejected, durationMs: 1 };
+        },
+      },
+      db: null,
+      onEvent: (type) => { if (type === "context_overflow_recovered") recoveries++; },
+    });
+    expect(calls).toBe(15);
+    expect(recoveries).toBe(2);
+    expect(state.errorExit?.error).toBe(rejected);
+  });
+
+  it("exits after one unprunable context rejection rather than replaying identical input", async () => {
+    const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({
+      content: [], stopReason: "error", durationMs: 1,
+      error: 'OpenAI API error 413: {"error":{"code":"input_limit_exceeded"}}',
+    }));
+    const state = await runNativeAgentLoop({
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 20, target: "https://example.com", scanId: randomUUID() },
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
     });
     expect(executeNative).toHaveBeenCalledTimes(1);
-    expect(state.errorExit?.error).toMatch(/^context_full:/);
     expect(state.errorExit?.error).toContain("input_limit_exceeded");
     expect(state.summary).not.toContain("max turns");
   });
@@ -1258,7 +1316,7 @@ describe("isTransientLlmError", () => {
 
 });
 
-describe("runNativeAgentLoop — provider errors (no loop-level retry)", () => {
+describe("runNativeAgentLoop — transient retry interruption", () => {
   it("never replays an unknown gateway request or prunes its context to dispatch again", async () => {
     const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({ content: [], stopReason: "error",
       error: "HTTP 502 context window failure; outcome may be unknown. Automatic replay is disabled", durationMs: 1 }));
@@ -1269,29 +1327,67 @@ describe("runNativeAgentLoop — provider errors (no loop-level retry)", () => {
     expect(executeNative).toHaveBeenCalledTimes(1);
     expect(state.summary).toContain("Automatic replay is disabled");
   });
-  it("surfaces a provider error after one call: the loop has no retry layer of its own", async () => {
+  it("stops a retry backoff on interruption without dispatching again", async () => {
+    const controller = new AbortController();
     const executeNative = vi.fn(async (): Promise<NativeRuntimeResult> => ({
       content: [], stopReason: "error", error: "OpenRouter API error 503: overloaded", durationMs: 1,
     }));
     const state = await runNativeAgentLoop({
       config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 15, target: "https://example.com", scanId: randomUUID() },
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+      signal: controller.signal,
+      onEvent: (type) => { if (type === "agent_error") controller.abort(); },
     });
     expect(executeNative).toHaveBeenCalledTimes(1);
-    expect(state.errorExit).toMatchObject({ source: "provider", error: expect.stringContaining("overloaded") });
+    expect(state.summary).toBe("Error: Agent execution cancelled.");
+    expect(state.errorExit).toBeUndefined();
   });
 
-  it("ends a cost-bounded run on a usage-less provider timeout and marks the ledger unpriced, without a loop retry", async () => {
+  it("retries the same turn after a runtime request timeout", async () => {
+    const executeNative = vi.fn<NativeRuntime["executeNative"]>()
+      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "OpenRouter API request timed out", durationMs: 60_000 })
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "Recovered." }], stopReason: "end_turn", durationMs: 1 });
+    const state = await runNativeAgentLoop({
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 1, target: "https://example.com", scanId: randomUUID() },
+      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+    });
+    expect(executeNative).toHaveBeenCalledTimes(2);
+    expect(executeNative.mock.calls[1]![1]).toEqual(executeNative.mock.calls[0]![1]);
+    expect(state.errorExit).toBeUndefined();
+    expect(state.summary).not.toContain("timed out");
+  });
+
+  it("recovers a cost-bounded run from a transient provider timeout without marking the ledger unpriced", async () => {
     const ledger = new ScanCostLedger();
     const executeNative = vi.fn<NativeRuntime["executeNative"]>()
-      .mockResolvedValue({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 60_000 });
+      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 60_000 })
+      .mockResolvedValueOnce({
+        content: [{ type: "text", text: "Recovered." }], stopReason: "end_turn", durationMs: 1,
+        usage: { inputTokens: 100, outputTokens: 20, cachedInputTokens: 0 },
+      });
     const state = await runNativeAgentLoop({
-      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 3, target: "https://example.com", scanId: randomUUID(),
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 1, target: "https://example.com", scanId: randomUUID(),
         requirePricedUsage: true, costLedger: ledger },
       runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
     });
-    expect(executeNative).toHaveBeenCalledTimes(1);
-    expect(state.errorExit?.error).toContain("timed out");
+    expect(executeNative).toHaveBeenCalledTimes(2);
+    expect(state.errorExit).toBeUndefined();
+    expect(ledger.hasUnpricedUsage()).toBe(false);
+    expect(ledger.tokenUsage().inputTokens).toBe(100);
+  });
+
+  it.each(["review", "report", "audit"] as const)("does not replay a terminal provider error for the Pi %s worker", async role => {
+    const ledger = new ScanCostLedger();
+    const executeNative = vi.fn<NativeRuntime["executeNative"]>()
+      .mockResolvedValueOnce({ content: [], stopReason: "error", error: "Azure OpenAI API request timed out", durationMs: 1 })
+      .mockResolvedValueOnce({ content: [{ type: "text", text: "Duplicate dispatch." }], stopReason: "end_turn", durationMs: 1 });
+    const state = await runNativeAgentLoop({
+      config: { role, systemPrompt: "test", tools: [], maxTurns: 3, target: ".", scanId: randomUUID(),
+        requirePricedUsage: true, costLedger: ledger },
+      runtime: { type: "api", isAvailable: async () => true, executeNative }, db: null,
+    });
+    expect(executeNative).toHaveBeenCalledOnce();
+    expect(state.errorExit).toMatchObject({ error: "Azure OpenAI API request timed out", source: "provider" });
     expect(ledger.hasUnpricedUsage()).toBe(true);
   });
 
@@ -1597,6 +1693,440 @@ describe("toolFailureText", () => {
   });
 });
 
+it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed round", "empty ID in mixed round"])("records validated findings through Pi (%s)", async mode => {
+  const duplicate = mode === "duplicate in mixed round";
+  const malformed = duplicate || mode === "empty ID in mixed round";
+  const mixedRound = mode === "mixed round" || malformed;
+  const mixedCallId = duplicate ? "complete" : malformed ? "" : "unoffered";
+  const { findingsToolDefinitions } = await import("./tools/findings.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const { osecDB } = await import("../storage/index.js");
+  const folder = mkdtempSync(join(tmpdir(), "pi-native-finding-"));
+  const db = new osecDB(join(folder, "review.db"));
+  const scanId = "pi-native-finding";
+  const target = "retention-fixture";
+  const onFindingSaved = vi.fn();
+  const claim = { title: "Retention exceeds policy", category: "other-retention", severity: "low",
+    evidence_request: "Compare configured retention against policy",
+    evidence_response: "The fixture retains records for 30 days. Policy permits 14." };
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "incomplete", name: "finding", input: { title: claim.title, severity: claim.severity } },
+      ...(mixedRound ? [{ type: "tool_use" as const, id: mixedCallId, name: "unoffered_lookup", input: {} }] : []),
+      { type: "tool_use", id: "invalid-finding-id", name: "finding", input: { ...claim, id: 123, status: "confirmed" } },
+      { type: "tool_use", id: "invalid-finding-line", name: "finding", input: { ...claim, source_start_line: "1" } },
+      { type: "tool_use", id: "complete", name: "finding", input: claim },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the retention policy." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    db.createScan({ target, depth: "default", format: "json" }, scanId);
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target, workspaceRoot: folder,
+        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!, ...(mode !== "scoped catalog" ? [systemToolDefinitions.bash!] : [])] },
+      runtime, db, onFindingSaved,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(onFindingSaved).toHaveBeenCalledTimes(malformed ? 0 : 1);
+    expect(state.findings).toEqual(malformed ? [] : [expect.objectContaining({ title: claim.title })]);
+    if (!malformed) expect(db.getFinding(state.findings[0]!.id)).toMatchObject({ title: claim.title });
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual(malformed ? [] : [
+      expect.objectContaining({ tool_use_id: "incomplete", is_error: true }),
+      ...(mixedRound ? [expect.objectContaining({ tool_use_id: mixedCallId, is_error: true })] : []),
+      expect.objectContaining({ tool_use_id: "invalid-finding-id", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "invalid-finding-line", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "complete", is_error: false }),
+    ]);
+    if (malformed) {
+      expect(state.errorExit).toMatchObject({ error: expect.stringContaining("empty or duplicate tool call ID"), source: "provider" });
+      expect(state.messages.flatMap(message => message.content).some(block => block.type === "tool_use")).toBe(false);
+    }
+    expect(state.totalUsage).toMatchObject({ inputTokens: malformed ? 10 : 25, outputTokens: malformed ? 5 : 7 });
+  } finally {
+    hostLoop.mockRestore();
+    db.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.each([[false, false], [true, false], [true, true]])(
+  "schedules literal defensive workspace reads and preserves the offered command list (mixed catalog=%s, mixed commands=%s)", async (mixed, mixedCommands) => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-read-")));
+  const command = "cat -- retention.ts";
+  writeFileSync(join(folder, "retention.ts"), "export const retentionDays = 14;\n");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "unlisted", name: "bash", input: { command: "pwd" } },
+      { type: "tool_use", id: "outside-read-grammar", name: "bash", input: { command: "printf fixture" } },
+      { type: "tool_use", id: "invalid", name: "bash", input: { command, timeout: "10" } },
+      { type: "tool_use", id: "read", name: "bash", input: { command } },
+    ], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Verified the retention setting." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  try {
+    const bash = systemToolDefinitions.bash!;
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Check the configured retention.", target: folder,
+        workspaceRoot: folder, scanId: "pi-workspace-read", maxTurns: 2,
+        tools: [{ ...bash, parameters: { ...bash.parameters, command: { type: "string", enum: mixedCommands ? [command, "printf allowed"] : [command] } } },
+          ...(mixed ? [systemToolDefinitions.spawn_agent!] : [])] },
+      runtime, db: null,
+    });
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "outside-read-grammar", is_error: true, content: expect.stringContaining(mixedCommands ? "offered allow-list" : "Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "read", is_error: false, content: expect.stringContaining("retentionDays = 14") }),
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])("schedules defensive workspace edits through Pi (listed paths=%s)", async listedPaths => {
+  const { mkdirSync, readFileSync } = await import("node:fs");
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-edit-")));
+  const folder = join(fixture, "workspace");
+  mkdirSync(folder);
+  const outside = join(fixture, "outside.ts");
+  const listed = "retention.ts";
+  const unlisted = "archive.ts";
+  const before = "export const retentionDays = 30;\n";
+  const after = "export const retentionDays = 14;\n";
+  for (const path of [listed, unlisted]) writeFileSync(join(folder, path), before);
+  writeFileSync(outside, before);
+  const editPath = listedPaths ? listed : join(folder, listed);
+  const edit = { old_string: before, new_string: after };
+  const runtime = createMockRuntime([
+    { content: [
+      ...(listedPaths ? [{ type: "tool_use" as const, id: "unlisted", name: "str_replace", input: { ...edit, path: unlisted } }] : []),
+      { type: "tool_use", id: "invalid", name: "str_replace", input: { ...edit, path: editPath, replace_all: "true" } },
+      { type: "tool_use", id: "listed", name: "str_replace", input: { ...edit, path: editPath } },
+      ...(!listedPaths ? [{ type: "tool_use" as const, id: "outside", name: "str_replace", input: { ...edit, path: outside } }] : []),
+    ], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Corrected the retention setting." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  try {
+    const tool = systemToolDefinitions.str_replace!;
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Correct the retention setting.", target: folder,
+        workspaceRoot: folder, scopePath: folder, scanId: "pi-workspace-edit", maxTurns: 2,
+        tools: [listedPaths ? { ...tool, parameters: { ...tool.parameters, path: { type: "string", enum: [listed] } } } : tool] },
+      runtime, db: null,
+    });
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      ...(listedPaths ? [expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") })] : []),
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "listed", is_error: false }),
+      ...(!listedPaths ? [expect.objectContaining({ tool_use_id: "outside", is_error: true })] : []),
+    ]);
+    expect(readFileSync(outside, "utf8")).toBe(before);
+    expect(readFileSync(join(folder, unlisted), "utf8")).toBe(before);
+    expect(readFileSync(join(folder, listed), "utf8")).toBe(after);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+it("records cancellation before dispatch in a defensive round with only host calls", async () => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const { ToolExecutor } = await import("./tools.js");
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
+  const controller = new AbortController();
+  const runtime = createMockRuntime([{
+    content: [
+      { type: "tool_use", id: "first", name: "bash", input: { command: "true" } },
+      { type: "tool_use", id: "second", name: "bash", input: { command: "true" } },
+    ], stopReason: "tool_use", durationMs: 1,
+  }]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the supplied summary.", target: "summary",
+        scanId: "pi-host-round-cancel", maxTurns: 1, tools: [systemToolDefinitions.bash!] },
+      runtime, db: null, signal: controller.signal,
+      onToolUpdate: () => controller.abort(),
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual(
+      ["first", "second"].map(id => expect.objectContaining({
+        tool_use_id: id, is_error: true, content: expect.stringContaining("cancelled before dispatch"),
+      })),
+    );
+  } finally {
+    dispatch.mockRestore();
+  }
+});
+
+it.each([false, true])("schedules defensive operator questions without granting a worker a prompt channel (mixed=%s)", async mixed => {
+  const { askOperatorToolDefinitions } = await import("./tools/ask-operator.js");
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const pi = await import("../runtime/pi/host-loop.js");
+  const hostLoop = vi.spyOn(pi, "runPiHostLoop");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "invalid", name: "ask_operator", input: { questions: [{ header: 42, question: "Which report?" }] } },
+      { type: "tool_use", id: "valid", name: "ask_operator", input: { questions: [{ header: "Report", question: "Which report?", allow_custom: true }] } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the available evidence." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available evidence.", target: "question-fixture",
+        scanId: "pi-native-question", maxTurns: 2,
+        tools: [askOperatorToolDefinitions.ask_operator!, ...(mixed ? [systemToolDefinitions.bash!] : [])] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected the operator question") }),
+      expect.objectContaining({ tool_use_id: "valid", is_error: true, content: expect.stringContaining("operator questions are not available") }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
+it("schedules defensive skill lookup through the Pi worker loop", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "invalid", name: "load_skill", input: { skill_id: 42 } },
+      { type: "tool_use", id: "list", name: "load_skill", input: {} },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the available guidance." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available guidance.", target: "skill-fixture",
+        scanId: "pi-native-skill", maxTurns: 2, tools: [skillsToolDefinitions.load_skill!] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true }),
+      expect.objectContaining({ tool_use_id: "list", is_error: false }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
+it("keeps defensive rounds containing only host calls inside the Pi loop", async () => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const pi = await import("../runtime/pi/host-loop.js");
+  const originalLoop = pi.runPiHostLoop;
+  let finishedRounds = 0;
+  const hostLoop = vi.spyOn(pi, "runPiHostLoop").mockImplementation(hooks => originalLoop({
+    ...hooks,
+    async finishRound() {
+      const decision = await hooks.finishRound();
+      if (decision?.action === "continue") finishedRounds++;
+      return decision;
+    },
+  }));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-defensive-host-round-")));
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "host", name: "bash", input: { command: "printf fixture" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the fixture." }], stopReason: "end_turn", durationMs: 1,
+      usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder,
+        workspaceRoot: folder, scanId: "pi-defensive-host-round", maxTurns: 2, tools: [systemToolDefinitions.bash!] },
+      runtime, db: null,
+    });
+    expect(finishedRounds).toBe(1);
+    expect(state.messages.flatMap(message => message.content)).toContainEqual(
+      expect.objectContaining({ type: "tool_result", tool_use_id: "host", content: expect.stringContaining("fixture"), is_error: false }),
+    );
+    expect(state.summary).toBe("Reviewed the fixture.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it("uses the Pi worker loop when phase policy excludes all tools", async () => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const runtime = createMockRuntime([{
+    content: [{ type: "text", text: "Reviewed the supplied summary." }],
+    stopReason: "end_turn", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+  }]);
+  try {
+    const state = await withWorkflowAuditExecutionPolicy({
+      instructions: "Review the supplied summary.", allowedAgentTools: [],
+    }, () => runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the summary.", target: "summary",
+        scanId: "pi-native-no-tools", maxTurns: 1, tools: [] },
+      runtime, db: null,
+    }));
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(state.summary).toBe("Reviewed the supplied summary.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
+  } finally {
+    hostLoop.mockRestore();
+  }
+});
+
+it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rounds"])("schedules ordered defensive worker calls in one Pi loop (%s)", async mode => {
+  const cancelledBeforeDispatch = mode === "cancelled before dispatch";
+  const cancelled = mode === "cancelled" || cancelledBeforeDispatch;
+  const separateRounds = mode === "multiple rounds";
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-round-")));
+  writeFileSync(join(folder, "retention.ts"), [
+    "export function getRetention() { return 30; }",
+    "export function configuredRetention() { return getRetention(); }",
+    'app.get("/retention", configuredRetention);',
+  ].join("\n"));
+  const controller = new AbortController();
+  const calls = [
+    { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
+    { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
+    { type: "tool_use", id: "callees", name: "callees_of", input: { symbol: "configuredRetention" } },
+    { type: "tool_use", id: "trace", name: "trace_to_sink", input: { from: "configuredRetention" } },
+  ] as const;
+  const runtime = createMockRuntime([
+    ...(separateRounds ? calls.map(call => [call]) : [[...calls]]).map(content => ({
+      content, stopReason: "tool_use" as const, durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+    })),
+    { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-round", maxTurns: 5, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!,
+          codeIndexToolDefinitions.callees_of!, codeIndexToolDefinitions.trace_to_sink!] },
+      runtime, db: null, signal: controller.signal,
+      onToolUpdate: (_turn, calls, results) => {
+        if (cancelledBeforeDispatch && calls.length === 1 && results.length === 0) controller.abort();
+        if (mode === "cancelled" && results.length === 1) controller.abort();
+      },
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(singleTool).not.toHaveBeenCalled();
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({ tool_use_id: "callers", is_error: cancelledBeforeDispatch,
+        content: expect.stringContaining(cancelledBeforeDispatch ? "cancelled" : "configuredRetention") }),
+      expect.objectContaining({ tool_use_id: "routes", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
+      expect.objectContaining({ tool_use_id: "callees", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "getRetention") }),
+      expect.objectContaining({ tool_use_id: "trace", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "configuredRetention") }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 55 : 25, outputTokens: cancelled ? 5 : separateRounds ? 22 : 7 });
+  } finally {
+    hostLoop.mockRestore();
+    singleTool.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { id: "retention-call", error: "reused a tool call ID" },
+  { id: " \t ", error: "empty or duplicate tool call ID" },
+])("stops a defensive worker before an invalid provider tool ID reaches history or dispatch ($error)", async ({ id, error }) => {
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-repeat-id-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 14; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const lookup: NativeRuntimeResult = {
+    content: [{ type: "tool_use", id: "retention-call", name: "callers_of", input: { symbol: "getRetention" } }],
+    stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 },
+  };
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the retention setting.", target: folder, workspaceRoot: folder,
+        scanId: "pi-repeat-id", maxTurns: 3, tools: [codeIndexToolDefinitions.callers_of!] },
+      runtime: createMockRuntime([lookup, {
+        ...lookup, content: [{ type: "tool_use", id, name: "callers_of", input: { symbol: "getRetention" } }],
+      }]), db: null,
+    });
+    expect(state.summary).toContain(error);
+    expect(state.errorExit).toMatchObject({ source: "provider", turn: 2 });
+    expect(state.totalUsage).toMatchObject({ inputTokens: 20, outputTokens: 10 });
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_use" || block.type === "tool_result")).toEqual([
+      expect.objectContaining({ type: "tool_use", id: "retention-call" }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "retention-call", is_error: false }),
+    ]);
+  } finally {
+    dispatch.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])("keeps native worker lookup rounds within the offered tools (duplicate=%s)", async duplicate => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-index-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "bad", name: "callers_of", input: { symbol: "getRetention", depth: "2" } },
+      { type: "tool_use", id: "blocked", name: "routes", input: {} },
+      { type: "tool_use", id: "unknown", name: "unoffered_lookup", input: {} },
+      { type: "tool_use", id: "unoffered-bash", name: "bash", input: { command: "printf fixture" } },
+      { type: "tool_use", id: duplicate ? "bad" : "lookup", name: "callers_of", input: { symbol: "getRetention" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await withWorkflowAuditExecutionPolicy({
+      instructions: "Inspect retention callers.", allowedAgentTools: ["callers_of", "str_replace"],
+    }, () => runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review this fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!, systemToolDefinitions.str_replace!] },
+      runtime, db: null,
+    }));
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(singleTool).not.toHaveBeenCalled();
+    expect(dispatch.mock.calls.map(([call]) => call.name)).toEqual(duplicate ? [] : ["callers_of"]);
+    expect(state.summary).toContain(duplicate ? "empty or duplicate tool call ID" : "Reviewed the retention setting.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: duplicate ? 10 : 25, outputTokens: duplicate ? 5 : 7 });
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual(duplicate ? [] : [
+      expect.objectContaining({ tool_use_id: "bad", is_error: true }),
+      expect.objectContaining({ tool_use_id: "blocked", is_error: true }),
+      expect.objectContaining({ tool_use_id: "unknown", is_error: true }),
+      expect.objectContaining({ tool_use_id: "unoffered-bash", is_error: true,
+        content: expect.stringContaining("unavailable in this round") }),
+      expect.objectContaining({ tool_use_id: "lookup", is_error: false, content: expect.stringContaining("configuredRetention") }),
+    ]);
+  } finally {
+    hostLoop.mockRestore();
+    singleTool.mockRestore();
+    dispatch.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 describe("recursive subagents", () => {
   it("returns a grandchild's finding once, charges shared usage, and keeps the tool list bounded", async () => {
     const home = mkdtempSync(join(tmpdir(), "0-recursive-review-"));
@@ -1770,10 +2300,224 @@ describe("optional native turn allowance", () => {
   });
 
   it("preserves an explicit allowance", async () => {
-    const response: NativeRuntimeResult = { content: [{ type: "tool_use", id: "todo", name: "update_todos", input: { todos: [{ content: "Inspect", status: "in_progress" }] } }], stopReason: "tool_use", durationMs: 0 };
-    const state = await runNativeAgentLoop({ config: { ...config, maxTurns: 2 }, runtime: createMockRuntime([response]), db: null });
+    const responses: NativeRuntimeResult[] = ["first", "second"].map(id => ({
+      content: [{ type: "tool_use", id, name: "update_todos", input: { todos: [{ content: "Inspect", status: "in_progress" }] } }],
+      stopReason: "tool_use", durationMs: 0,
+    }));
+    const state = await runNativeAgentLoop({ config: { ...config, maxTurns: 2 }, runtime: createMockRuntime(responses), db: null });
     expect(state.turnCount).toBe(2);
     expect(state.done).toBe(false);
     expect(state.summary).toContain("max turns (2)");
   });
+});
+
+it("schedules defensive worker coordination through Pi with host mailbox permissions", async () => {
+  const { buildSendMessageTool, CHECK_MESSAGES_TOOL, REPORT_STATUS_TOOL } = await import("./tools/subagents.js");
+  const { drainInbox } = await import("../hub/mailbox.js");
+  const { GENERIC_DENY_REASON } = await import("./agent-messaging.js");
+  const pi = await import("../runtime/pi/host-loop.js");
+  const originalLoop = pi.runPiHostLoop;
+  const scheduled: string[] = [];
+  const hostLoop = vi.spyOn(pi, "runPiHostLoop").mockImplementation(hooks => originalLoop({
+    ...hooks,
+    async dispatch(block) {
+      scheduled.push(block.id);
+      return hooks.dispatch(block);
+    },
+  }));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-coordination-")));
+  const agentMessaging = { selfId: "A-1", selfRole: "child", parentId: "Main-1", siblingChannelEnabled: false,
+    operatorChannelEnabled: false, projectPath: folder, homeDir: folder } as const;
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "status", name: "report_status", input: { status: "Reviewing retention settings" } },
+      { type: "tool_use", id: "bad-status", name: "report_status", input: { status: 42 } },
+      { type: "tool_use", id: "inbox", name: "check_messages", input: {} },
+      { type: "tool_use", id: "bad-offset", name: "check_messages", input: { peer_offset: -1 } },
+      { type: "tool_use", id: "send", name: "send_message", input: { to: "Main-1", body: "Reviewed fixture", reply_to: "prior-note" } },
+      { type: "tool_use", id: "denied", name: "send_message", input: { to: "Main-9", body: "Out of scope" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Review finished." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-coordination", maxTurns: 2,
+        tools: [REPORT_STATUS_TOOL, CHECK_MESSAGES_TOOL, buildSendMessageTool(agentMessaging)], agentMessaging,
+      },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(scheduled).toEqual(["status", "bad-status", "inbox", "bad-offset", "send", "denied"]);
+    expect(drainInbox(folder, "Main-1", folder)).toEqual([
+      expect.objectContaining({ from: "A-1", to: "Main-1", body: "Reviewed fixture", replyTo: "prior-note" }),
+    ]);
+    expect(drainInbox(folder, "Main-9", folder)).toEqual([]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({ tool_use_id: "status", is_error: false, content: expect.stringContaining("Reviewing retention settings") }),
+      expect.objectContaining({ tool_use_id: "bad-status", is_error: true, content: expect.stringContaining("non-empty") }),
+      expect.objectContaining({ tool_use_id: "inbox", is_error: false, content: expect.stringContaining("No new messages") }),
+      expect.objectContaining({ tool_use_id: "bad-offset", is_error: true, content: expect.stringContaining("non-negative safe integer") }),
+      expect.objectContaining({ tool_use_id: "send", is_error: false, content: expect.stringContaining("delivered") }),
+      expect.objectContaining({ tool_use_id: "denied", is_error: true, content: expect.stringContaining(GENERIC_DENY_REASON) }),
+    ]);
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it("binds Pi worker skill discovery and pack loading to the offered schema", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-scoped-skill-")));
+  writeFileSync(join(folder, "retention.ts"),
+    "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
+  const tool = skillsToolDefinitions.load_skill!;
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "list-denied", name: "load_skill", input: {} },
+      { type: "tool_use", id: "unlisted", name: "load_skill", input: { skill_id: "pr-diff-review" } },
+      { type: "tool_use", id: "extra", name: "load_skill", input: { skill_id: "code-index", extra: true } },
+      { type: "tool_use", id: "load", name: "load_skill", input: { skill_id: "code-index" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "tool_use", id: "lookup", name: "callers_of", input: { symbol: "getRetention" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 11, outputTokens: 6 } },
+    { content: [{ type: "text", text: "Reviewed the retention callers." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review available guidance and retention callers.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-scoped-skill", maxTurns: 3,
+        tools: [{ ...tool, parameters: { skill_id: { ...tool.parameters.skill_id!, enum: ["code-index"] } }, required: ["skill_id"] }] },
+      runtime, db: null,
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results.map(({ tool_use_id, is_error }) => [tool_use_id, is_error])).toEqual([
+      ["list-denied", true], ["unlisted", true], ["extra", true], ["load", false], ["lookup", false],
+    ]);
+    expect(results.at(-1)?.content).toContain("configuredRetention");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 36, outputTokens: 13 });
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it("preserves an explicit worker tool schema when a skill pack contains the same tool", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-pack-overlap-")));
+  const source = join(folder, "retention.ts");
+  writeFileSync(source, [
+    "export function getRetention() { return 30; }",
+    "export function configuredRetention() { return getRetention(); }",
+  ].join("\n"));
+  const callerTool = codeIndexToolDefinitions.callers_of!;
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "pack", name: "load_skill", input: { skill_id: "code-index" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [
+      { type: "tool_use", id: "outside", name: "callers_of", input: { symbol: "configuredRetention" } },
+      { type: "tool_use", id: "inside", name: "callers_of", input: { symbol: "getRetention" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 11, outputTokens: 6 } },
+    { content: [{ type: "text", text: "Reviewed the caller." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  const planner = vi.spyOn(runtime, "executeNative");
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Inspect the authorized retention caller.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-pack-overlap", maxTurns: 3, tools: [skillsToolDefinitions.load_skill!, {
+          ...callerTool, parameters: { ...callerTool.parameters, symbol: { ...callerTool.parameters.symbol!, enum: ["getRetention"] } },
+        }] },
+      runtime, db: null,
+    });
+    const requests = planner.mock.calls.filter(([, , offered]) => offered.some(tool => tool.name === "callers_of"));
+    for (const [, , offered] of requests) {
+      expect(offered.filter(tool => tool.name === "callers_of")).toEqual([expect.objectContaining({
+        input_schema: expect.objectContaining({ properties: expect.objectContaining({ symbol: expect.objectContaining({ enum: ["getRetention"] }) }) }),
+      })]);
+    }
+    expect(requests).toHaveLength(3);
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results.map(({ tool_use_id, is_error }) => [tool_use_id, is_error])).toEqual([
+      ["pack", false], ["outside", true], ["inside", false],
+    ]);
+    expect(results.at(-1)?.content).toContain("configuredRetention");
+  } finally {
+    planner.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+it.each(["empty", "withdrawn"] as const)("limits defensive worker skill choices after the scope becomes %s", async change => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const skill = "web-server-config";
+  let allowedSkillIds: string[] | undefined = [skill];
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "list-skills", name: "load_skill", input: {} }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "withdrawn-skill", name: "load_skill", input: { skill_id: skill } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Reviewed the current skill scope." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  const execute = vi.spyOn(runtime, "executeNative");
+  const state = await runNativeAgentLoop({
+    config: { role: "review", systemPrompt: "Review the current skill scope.", target: "skill-fixture",
+      scanId: "pi-worker-skill-scope", maxTurns: 3, tools: [skillsToolDefinitions.load_skill!],
+      skillDiscoveryOptions: () => ({ homeDir: null, allowedSkillIds }) },
+    runtime, db: null,
+    onToolUpdate: (turn, calls, results) => {
+      if (change === "empty" && results[0]?.success) allowedSkillIds = [];
+      if (change === "withdrawn" && turn === 2 && calls[0]?.name === "load_skill") allowedSkillIds = undefined;
+    },
+  });
+  expect(execute.mock.calls.map(call => call[2].find(tool => tool.name === "load_skill")?.input_schema.properties))
+    .toEqual(change === "empty"
+      ? [{ skill_id: expect.objectContaining({ enum: [skill] }) }, {}, {}]
+      : [{ skill_id: expect.objectContaining({ enum: [skill] }) }, { skill_id: expect.objectContaining({ enum: [skill] }) }, undefined]);
+  expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+    expect.objectContaining({ tool_use_id: "list-skills", is_error: false }),
+    expect.objectContaining({ tool_use_id: "withdrawn-skill", is_error: true, content: expect.stringContaining(change === "empty" ? "Pi rejected" : "skill allow-list is unavailable") }),
+  ]);
+});
+
+it.each([true, false])("honors defensive documentation lookup settings and schema (enabled=%s)", async enabled => {
+  const { ToolExecutor } = await import("./tools.js");
+  const { reconToolDefinitions } = await import("./tools/recon.js");
+  const execute = vi.spyOn(ToolExecutor.prototype, "execute").mockResolvedValue({
+    success: true, output: { title: "Fixture retention documentation" },
+  });
+  const query = "configuration log retention documentation";
+  const tool = { ...reconToolDefinitions.web_search!, parameters: {
+    query: { ...reconToolDefinitions.web_search!.parameters.query!, enum: [query] },
+  } };
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "wrong-type", name: "web_search", input: { query: 42 } },
+      { type: "tool_use", id: "outside-scope", name: "web_search", input: { query: "unrelated reference" } },
+      { type: "tool_use", id: "reference", name: "web_search", input: { query } },
+    ], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Reviewed the configuration reference." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  const request = vi.spyOn(runtime, "executeNative");
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the configuration reference.", target: "documentation fixture",
+        scanId: "pi-native-doc-lookup", maxTurns: 2, webSearchEnabled: enabled, tools: [tool] },
+      runtime, db: null,
+    });
+    expect(request.mock.calls[0]?.[2].some(definition => definition.name === "web_search")).toBe(enabled);
+    expect(execute.mock.calls.map(([call]) => call)).toEqual(enabled ? [{ name: "web_search", arguments: { query } }] : []);
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "wrong-type", is_error: true }),
+      expect.objectContaining({ tool_use_id: "outside-scope", is_error: true }),
+      expect.objectContaining({ tool_use_id: "reference", is_error: !enabled, content:
+        expect.stringContaining(enabled ? "Fixture retention documentation" : "unavailable") }),
+    ]);
+  } finally { execute.mockRestore(); }
 });

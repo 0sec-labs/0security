@@ -116,7 +116,11 @@ export interface LifecycleDeps {
  */
 export type SignalInterceptor = (signal: "SIGINT" | "SIGTERM") => boolean;
 let interceptor: SignalInterceptor | undefined;
-export function setSignalInterceptor(next: SignalInterceptor | undefined): void { interceptor = next; }
+export function setSignalInterceptor(next: SignalInterceptor | undefined): SignalInterceptor | undefined {
+  const previous = interceptor;
+  interceptor = next;
+  return previous;
+}
 
 const SIGNALS = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const;
 export const HARD_CAP_MS = 10_000;

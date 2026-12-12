@@ -59,7 +59,9 @@ export function headRefspec(pr: PullRequest): string {
 
 export function gitScanRunner(options: RunnerOptions): ReviewRunner {
   const exec = options.exec ?? defaultExec;
-  const command = options.scanCommand ?? [process.execPath, process.argv[1] ?? "0security"];
+  const entry = process.argv[1];
+  const sourceEntry = entry && /\.[cm]?[jt]s$/.test(entry) && !/[\/]\$bunfs[\/]|[\\/]~BUN[\\/]/i.test(entry);
+  const command = options.scanCommand ?? [process.execPath, ...(sourceEntry ? [entry] : [])];
   /** The environment as it is when a scan starts, without the secrets. */
   const hidden = [...SECRET_VARIABLES, ...(options.secretVariables ?? [])];
   const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !hidden.includes(name)));
@@ -83,8 +85,10 @@ export function gitScanRunner(options: RunnerOptions): ReviewRunner {
       const tree = join(parent, "tree");
       const out = join(parent, "scan.json");
       try {
+        const baseSha = (await git(["rev-parse", "--verify", `refs/remotes/origin/${pr.baseBranch}^{commit}`])).trim();
+        if (!SHA.test(baseSha)) throw new Error("git did not return a base commit.");
         await git(["worktree", "add", "--detach", tree, sha]);
-        const args = [...command.slice(1), "scan", tree, "--diff", `origin/${pr.baseBranch}`, "--format", "json", "-o", out, "--budget", options.budget ?? "2", ...(options.model ? ["--model", options.model] : []), ...(options.providerId ? ["--provider", options.providerId] : []), ...(options.reasoning ? ["--reasoning", options.reasoning] : [])];
+        const args = [...command.slice(1), "scan", tree, "--skill", "pr-diff-review", "--diff", baseSha, "--format", "json", "-o", out, "--budget", options.budget ?? "2", ...(options.model ? ["--model", options.model] : []), ...(options.providerId ? ["--provider", options.providerId] : []), ...(options.reasoning ? ["--reasoning", options.reasoning] : [])];
         const scan = await exec(command[0]!, args, { env: { ...cleanEnv(), ...metricIdentityEnv(options.metricIdentity ?? {}) }, timeoutMs: options.scanTimeoutMs ?? 30 * 60_000 });
         if (scan.code !== 0 && scan.code !== 1 && scan.code !== 3) throw new Error(`The scan failed (exit ${scan.code}).`);
         let json: string;

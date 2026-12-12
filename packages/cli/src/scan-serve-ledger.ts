@@ -481,7 +481,7 @@ export async function runServedBatches(input: RunServedBatchesInput): Promise<Ru
 }
 
 /** What serve mode needs beyond the runBatches input. */
-export type ServeExtras = { gitHead?: string; batchTimeoutSeconds: number };
+export type ServeExtras = { gitHead?: string; batchTimeoutSeconds: number; pinnedSource?: boolean };
 
 /**
  * Run the batches the usual way, or through the coordinator when the flags ask for it. The input is the one runBatches
@@ -489,6 +489,8 @@ export type ServeExtras = { gitHead?: string; batchTimeoutSeconds: number };
  */
 export function runBatchesOrServe(mode: ScanWorkerMode, input: RunBatchesInput & { ledger: CoverageLedger }, extras: ServeExtras): Promise<RunBatchesResult> {
   if (mode.kind === "inline") return runBatches(input);
+  // The pinned runner claims after provider preflight and settles its own durable receipt.
+  if (extras.pinnedSource) return runBatches({ ...input, concurrency: mode.workers });
   return runServedBatches({
     ledger: input.ledger,
     scanId: input.scanId,

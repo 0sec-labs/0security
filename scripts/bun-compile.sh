@@ -29,8 +29,6 @@ ROOT_DIR="$(pwd -P)"
 TARGET="${1:-}"
 OUTFILE="${2:-dist-bin/0}"
 
-mkdir -p "$(dirname "$OUTFILE")"
-
 if [ -n "$TARGET" ]; then
   TARGET_ARG="--target=$TARGET"
   NATIVE_TARGET="${TARGET#bun-}"
@@ -84,9 +82,19 @@ if [ "${ZERO_BUILD_RELEASE_CHANNEL:-}" = "beta" ]; then RELEASE_CHANNEL="beta"; 
 STAGE_DIR="${ROOT_DIR}/packages/engine/dist/stages/tree-sitter-compiled"
 DASHBOARD_ASSET_FILE="${ROOT_DIR}/packages/cli/src/dashboard-assets.generated.ts"
 DASHBOARD_ASSET_BACKUP="$(mktemp)"
+WORKBENCH_ASSET_FILE="${ROOT_DIR}/packages/cli/src/workbench-cli.generated.ts"
+WORKBENCH_ASSET_BACKUP=""
+WORKBENCH_ARCHIVE=""
+WORKBENCH_DIST=""
 cp "$DASHBOARD_ASSET_FILE" "$DASHBOARD_ASSET_BACKUP"
 cleanup() {
   rm -rf "$STAGE_DIR"
+  if [ -n "$WORKBENCH_ASSET_BACKUP" ]; then
+    cp "$WORKBENCH_ASSET_BACKUP" "$WORKBENCH_ASSET_FILE"
+    rm -f "$WORKBENCH_ASSET_BACKUP"
+  fi
+  if [ -n "$WORKBENCH_ARCHIVE" ]; then rm -f "$WORKBENCH_ARCHIVE"; fi
+  if [ -n "$WORKBENCH_DIST" ]; then rm -rf "$WORKBENCH_DIST"; fi
   if [ -f "$DASHBOARD_ASSET_BACKUP" ]; then
     cp "$DASHBOARD_ASSET_BACKUP" "$DASHBOARD_ASSET_FILE"
     rm -f "$DASHBOARD_ASSET_BACKUP"
@@ -98,10 +106,30 @@ node packages/cli/scripts/generate-dashboard-assets.mjs \
   "${ROOT_DIR}/packages/web/dist" \
   "$DASHBOARD_ASSET_FILE"
 
+if [ "$NATIVE_TARGET" = "darwin-arm64" ]; then
+  WORKBENCH_DIST="$(mktemp -d)"
+  ZERO_BUNDLE_OUTDIR="$WORKBENCH_DIST" pnpm build:bundle
+  WORKBENCH_ASSET_BACKUP="$(mktemp)"
+  cp "$WORKBENCH_ASSET_FILE" "$WORKBENCH_ASSET_BACKUP"
+  WORKBENCH_ARCHIVE="$(mktemp)"
+  COPYFILE_DISABLE=1 tar -czf "$WORKBENCH_ARCHIVE" -C "$WORKBENCH_DIST" .
+  node --input-type=module - "$WORKBENCH_ARCHIVE" "$WORKBENCH_ASSET_FILE" <<'JS'
+import { readFileSync, writeFileSync } from "node:fs";
+const [archive, output] = process.argv.slice(2);
+writeFileSync(output, `export const embeddedWorkbenchCli: string | undefined = ${JSON.stringify(readFileSync(archive).toString("base64"))};\n`);
+JS
+fi
+
 # Validated release DSN (empty when unprovisioned; malformed fails here). Not printed.
 BUILT_IN_SENTRY_DSN="$(node "${ROOT_DIR}/scripts/built-in-sentry-dsn.mjs")"
 # Validated release PostHog project key (same rules; not printed).
 BUILT_IN_POSTHOG_KEY="$(node "${ROOT_DIR}/scripts/built-in-posthog-key.mjs")"
+
+case "$OUTFILE" in
+  /*|[A-Za-z]:/*) ;;
+  *) OUTFILE="$ROOT_DIR/$OUTFILE" ;;
+esac
+mkdir -p "$(dirname "$OUTFILE")"
 
 cd packages/cli
 
@@ -119,7 +147,7 @@ fi
 bun build src/index.ts \
   --compile \
   ${TARGET_ARG} \
-  --outfile "../../$OUTFILE" \
+  --outfile "$OUTFILE" \
   --define "__ZERO_VERSION__=\"$PKG_VERSION\"" \
   --define "__ZERO_RELEASE_CHANNEL__=\"$RELEASE_CHANNEL\"" \
   --define "__ZERO_BUILD_COMMIT__=\"$BUILD_COMMIT\"" \

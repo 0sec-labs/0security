@@ -11,6 +11,7 @@ import { statSync } from "node:fs";
 import { resolve } from "node:path";
 import { UNTRUSTED_GIT_ACTION_CONFIG, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { BitbucketClient, BitbucketError, type Http, type Platform } from "./client.js";
+import { shellQuote } from "../scan-resume.js";
 import type { CodeInsightsPayload } from "../code-insights.js";
 import { defaultExec, type Exec } from "./runner.js";
 import { PLATFORMS, splitRepo, type PlatformName } from "./service.js";
@@ -33,6 +34,7 @@ export interface DoctorOptions {
   url?: string | undefined;
   checkout?: string | undefined;
   pr?: number | undefined;
+  model?: string | undefined;
   readOnly?: boolean;
   listen?: string | undefined;
   allowInsecureHttp?: boolean;
@@ -202,7 +204,7 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
 
   // 7. Model.
   try {
-    const model = await (deps.modelStatus ?? defaultModelStatus)();
+    const model = deps.modelStatus ? await deps.modelStatus() : await defaultModelStatus(options.model);
     if (model.valid) add("model", "A model provider is configured", "PASS", `${model.label ?? "provider"} (credentials present; no model call made)`);
     else if (model.configured) add("model", "A model provider is configured", "FAIL", `${model.label ?? "provider"}: ${model.error ?? "configuration is not usable"}`.slice(0, 250), "Fix the provider settings, or run `0security models connect`.");
     else add("model", "A model provider is configured", "FAIL", "no model key found", "Set a model key such as OPENAI_API_KEY or ANTHROPIC_API_KEY, or run `0security models connect`.");
@@ -225,15 +227,14 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
 
   const failed = checks.filter(check => check.status === "FAIL");
   const next = failed.length ? `${failed[0]!.next ?? failed[0]!.detail}${failed.length > 1 ? ` (${failed.length - 1} more failing check${failed.length === 2 ? "" : "s"} above)` : ""}`
-    : `Everything required passed. Start it with: 0security sentinels bitbucket watch --platform ${options.platform} --repo ${options.repo}${options.checkout ? ` --checkout ${options.checkout}` : " --checkout <folder>"}${options.url ? ` --url ${options.url}` : ""}`;
+    : `Everything required passed. Start it with: 0security sentinels bitbucket watch --platform ${options.platform} --repo ${options.repo}${options.checkout ? ` --checkout ${options.checkout}` : " --checkout <folder>"}${options.url ? ` --url ${options.url}` : ""}${options.model ? ` --model ${shellQuote(options.model)}` : ""}`;
   return { ok: failed.length === 0, platform: options.platform, repo: options.repo, checks, next };
 }
 
-async function defaultModelStatus(): Promise<ModelStatus> {
+async function defaultModelStatus(model: string | undefined): Promise<ModelStatus> {
   const { getRuntimeAvailability } = await import("../utils.js");
-  const { hasApiKey, apiRuntime, availableRuntimes } = await getRuntimeAvailability();
+  const { hasApiKey, apiRuntime } = await getRuntimeAvailability(model);
   if (hasApiKey) return { configured: true, valid: true, label: apiRuntime.providerLabel };
-  if (!apiRuntime.configured && availableRuntimes.length) return { configured: true, valid: true, label: `local runtime ${availableRuntimes.join(", ")}` };
   return { configured: apiRuntime.configured, valid: false, label: apiRuntime.providerLabel, error: apiRuntime.error };
 }
 

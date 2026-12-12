@@ -109,6 +109,12 @@ export function disabledModelsFor(providerId: string, store: AccountStore, homeD
 export function isModelDisabled(disabled: ReadonlySet<string>, model: string): boolean {
   return disabled.has(model) || disabled.has(model.replace(/^[^/]+\//, ""));
 }
+/** Check both the operator's selection and the provider's wire model for the active connection. */
+export function isConnectionModelEnabled(provider: string, model: string, requestedModel?: string, homeDir?: string): boolean {
+  const disabled = disabledModelsFor(provider, loadAccountStore(homeDir), homeDir);
+  return !isModelDisabled(disabled, model) && (!requestedModel || !isModelDisabled(disabled, requestedModel));
+}
+
 export function connectionLabel(meta: ConnectionMeta, providerId: string, accountId: string): string | undefined {
   return meta.providers[providerId]?.accounts?.[accountId]?.label;
 }

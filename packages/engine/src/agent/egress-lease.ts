@@ -1,21 +1,19 @@
 /**
  * Scan-wide sharing of the bash egress proxy (egress-proxy.ts).
  *
- * One proxy serves a whole audit tree: every executor that shares an `AuditWorkerTree` (the root and its delegated children)
- * leases the same listener, and the last lease to be released stops it. The proxy starts lazily on the first bash call, so a
- * run that never shells out never opens a socket.
+ * Executors in the same audit tree share a listener when their effective
+ * network policies match. The first Bash call starts the listener, and the
+ * last lease to release stops it.
  *
- * It runs by default as a floor (cloud metadata and link-local refused; loopback, private ranges and package registries stay
- * reachable). It is strict when a scope is declared (`ToolContext.egressScope`, `ZERO_EGRESS_SCOPE`, `ZERO_EGRESS_SCOPE_FILE`, or
- * `ZERO_EGRESS_PROXY=strict` with a URL target). `ZERO_EGRESS_PROXY=off` disables it, and so does a vitest run unless
- * `ZERO_EGRESS_PROXY` is set, so unit tests open no socket. A proxy that fails to start is a warning, never a failed run.
- * When it runs, the scan target's own host is always allowed. Allowed decisions are sampled (egress-audit.ts).
+ * It runs by default outside tests. The
+ * host can supply a scope in the tool context, or the operator can supply
+ * ZERO_EGRESS_SCOPE and ZERO_EGRESS_SCOPE_FILE.
  */
-import { diag } from "../diagnostics/channel.js";
+import { readFileSync, statSync } from "node:fs";
+import { parseScopeFile } from "../policy/scoped-target.js";
 import { resolveEgressProxyConfig } from "../policy/egress-config.js";
-import { resolveDeclaredEgressScope } from "../policy/egress-scope-source.js";
-import { createEgressAuditSampler } from "./egress-audit.js";
-import { startEgressProxyFromConfig, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
+import { diag } from "../diagnostics/channel.js";
+import { startEgressProxy, type EgressDecision, type EgressProxy } from "./egress-proxy.js";
 
 export interface EgressLeaseHost {
   target: string;
@@ -24,14 +22,27 @@ export interface EgressLeaseHost {
 }
 
 interface SharedProxy { proxy: Promise<EgressProxy | undefined>; leases: Set<EgressLease> }
-const shared = new WeakMap<object, SharedProxy>();
+const shared = new WeakMap<object, Map<string, SharedProxy>>();
 
-/** On by default; `off` always wins; a vitest run (env.VITEST) is off unless ZERO_EGRESS_PROXY or a context scope asks for it. */
 export function egressProxyWanted(host: Pick<EgressLeaseHost, "egressScope">, env: NodeJS.ProcessEnv = process.env): boolean {
   const flag = (env.ZERO_EGRESS_PROXY ?? "").trim().toLowerCase();
-  if (flag && !resolveEgressProxyConfig({ env }).enabled) return false;
-  if (flag === "floor" || flag === "strict" || (host.egressScope?.length ?? 0) > 0) return true;
-  return !env.VITEST;
+  return resolveEgressProxyConfig({ env }).enabled && (!env.VITEST || flag === "floor" || flag === "strict"
+    || Boolean(host.egressScope?.length || env.ZERO_EGRESS_SCOPE?.trim() || env.ZERO_EGRESS_SCOPE_FILE?.trim()));
+}
+
+function declaredEgressScope(host: EgressLeaseHost, env: NodeJS.ProcessEnv): readonly string[] {
+  if (host.egressScope?.length) return host.egressScope;
+  const inline = env.ZERO_EGRESS_SCOPE?.split(",").map(entry => entry.trim()).filter(Boolean) ?? [];
+  const file = env.ZERO_EGRESS_SCOPE_FILE?.trim();
+  if (!file) {
+    if (env.ZERO_EGRESS_SCOPE?.trim() && !inline.length) throw new Error("The egress scope contains no destinations.");
+    return inline;
+  }
+  const info = statSync(file);
+  if (!info.isFile() || info.size > 64 * 1024) throw new Error("The egress scope file must be a regular file of at most 64 KiB.");
+  const entries = [...inline, ...parseScopeFile(readFileSync(file, "utf8"))];
+  if (!entries.length) throw new Error("The egress scope file contains no destinations.");
+  return entries;
 }
 
 /** `host[:port]` of the scan target when it is a URL, host or host:port; undefined for a folder, repo or free text. */
@@ -47,6 +58,7 @@ export function targetHostEntry(target: string): string | undefined {
 
 export class EgressLease {
   private released = false;
+  private active?: { policyKey: string; entry: SharedProxy };
   constructor(
     private readonly key: object,
     private readonly host: EgressLeaseHost,
@@ -57,52 +69,52 @@ export class EgressLease {
   /** Proxy environment for a bash child, or {} when the proxy is not wanted or failed to start. */
   async shellEnv(): Promise<Record<string, string>> {
     if (this.released || !egressProxyWanted(this.host, this.env)) return {};
-    let entry = shared.get(this.key);
-    if (!entry) {
+    if (!this.active) {
       const target = targetHostEntry(this.host.target);
-      const declared = resolveDeclaredEgressScope({ contextScope: this.host.egressScope, targetEntry: target, env: this.env });
-      if (declared.warning) diag.warn("egress_proxy", declared.warning);
-      const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
-      const record = createEgressAuditSampler(record => {
-        const sink = created.leases.values().next().value;
-        try { sink?.audit(record); } catch { /* audit never breaks the proxy */ }
-      }, this.env);
-      const note = resolveEgressProxyConfig({ scope: declared.scope, env: this.env }).note;
-      if (note) diag.warn("egress_proxy", note);
-      const start = (scope: string[]) => startEgressProxyFromConfig({
-        scope,
-        allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])],
-        env: this.env,
-        onDecision: decision => {
-          if (decision.decision === "deny") {
-            diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
-          }
-          record(decision);
-        },
+      const scope = declaredEgressScope(this.host, this.env);
+      const config = resolveEgressProxyConfig({
+        scope, allowHosts: [...(this.host.egressAllowHosts ?? []), ...(target ? [target] : [])], env: this.env,
       });
-      created.proxy = start(declared.scope).catch(async error => {
-        const why = error instanceof Error ? error.message : String(error);
-        // A scope that does not parse still gets the floor; only a proxy that cannot listen at all means no proxy.
-        if (declared.scope.length) {
-          diag.warn("egress_proxy", `Egress scope ignored, running the floor only (${why})`);
-          return start([]).catch(() => undefined);
-        }
-        diag.warn("egress_proxy", `Egress proxy did not start; bash runs without it (${why})`);
-        return undefined;
-      });
-      shared.set(this.key, entry = created);
+      const policyKey = JSON.stringify([config.mode, [...config.scope].sort(), [...config.allowHosts].sort()]);
+      let policies = shared.get(this.key);
+      if (!policies) shared.set(this.key, policies = new Map());
+      let entry = policies.get(policyKey);
+      if (!entry) {
+        const created: SharedProxy = { leases: new Set(), proxy: Promise.resolve(undefined) };
+        created.proxy = startEgressProxy({
+          scope: config.scope,
+          allowHosts: config.allowHosts,
+          onDecision: decision => {
+            if (decision.decision === "deny") {
+              diag.warn("egress_blocked", `Egress proxy blocked ${decision.host}:${decision.port} (${decision.reason})`, { host: decision.host, port: decision.port, reason: decision.reason, mode: decision.mode });
+            }
+            const sink = created.leases.values().next().value;
+            try { sink?.audit(decision); } catch { /* audit never breaks the proxy */ }
+          },
+        }).catch(error => {
+          if (config.mode === "strict") throw error;
+          return undefined;
+        });
+        policies.set(policyKey, entry = created);
+      }
+      entry.leases.add(this);
+      this.active = { policyKey, entry };
     }
-    entry.leases.add(this);
-    const proxy = await entry.proxy;
+    const proxy = await this.active.entry.proxy;
     return proxy ? { ...proxy.env } : {};
   }
 
   async release(): Promise<void> {
     if (this.released) return;
     this.released = true;
-    const entry = shared.get(this.key);
-    if (!entry?.leases.delete(this) || entry.leases.size > 0) return;
-    shared.delete(this.key);
-    await (await entry.proxy)?.stop().catch(() => undefined);
+    if (!this.active) return;
+    const { entry, policyKey } = this.active;
+    this.active = undefined;
+    if (!entry.leases.delete(this) || entry.leases.size > 0) return;
+    const policies = shared.get(this.key);
+    policies?.delete(policyKey);
+    if (!policies?.size) shared.delete(this.key);
+    const proxy = await entry.proxy.catch(() => undefined);
+    await proxy?.stop().catch(() => undefined);
   }
 }

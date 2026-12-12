@@ -84,7 +84,7 @@ jobs:
           esac
           reported="$("dist-bin/${{ matrix.asset }}" --version)"
           echo "${{ matrix.asset }} --version: $reported"
-          case "$reported" in *"${TAG#foxguard-v}") ;; *) echo "::error::binary reports '$reported', expected version ${TAG#foxguard-v}"; exit 1 ;; esac
+          case "${reported%$'\r'}" in "foxguard ${TAG#foxguard-v}") ;; *) echo "::error::binary reports '$reported', expected version ${TAG#foxguard-v}"; exit 1 ;; esac
         env:
           TAG: ${{ inputs.tag }}
       - name: Prove the Linux binary runs on the supported distributions

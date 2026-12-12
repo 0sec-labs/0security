@@ -123,9 +123,14 @@ export async function runHostConsoleWorker(): Promise<void> {
           list: () => invoke("workflowList", []), save: (...args: unknown[]) => invoke("workflowSave", args),
           ...(typeof bootstrap.config.workflowEditorId === "string" ? { editor: { id: bootstrap.config.workflowEditorId, read: () => invoke("workflowEditorRead", []) } } : {}),
         } as ConsoleSessionConfig["workflowAuthoring"];
-        if (bootstrap.callbacks.includes("workflowInvoke")) config.workflowLifecycle = { invoke: (...args: unknown[]) => invoke("workflowInvoke", args) };
-        mcpHost = connectExtensionMcp(await connectConsoleMcp(config.workspaceRoot ?? process.cwd()), config.workspaceRoot ?? process.cwd());
-        config.mcpHost = mcpHost; config.extensionRuns = connectExtensionRuns(config.workspaceRoot ?? process.cwd());
+        if (bootstrap.callbacks.includes("workflowInvoke")) config.workflowLifecycle = {
+          ...(bootstrap.config.workflowLifecycleReadOnly === true ? { readOnly: true } : {}),
+          invoke: (...args: unknown[]) => invoke("workflowInvoke", args),
+        };
+        if (!config.analysisOnly && !config.initialCheckpoint?.analysisOnly) {
+          mcpHost = connectExtensionMcp(await connectConsoleMcp(config.workspaceRoot ?? process.cwd()), config.workspaceRoot ?? process.cwd());
+          config.mcpHost = mcpHost; config.extensionRuns = connectExtensionRuns(config.workspaceRoot ?? process.cwd());
+        }
         session = createHostLocalConsoleSession(config, bootstrap.dbPath);
         await session.ready; snapshot(); emit({ type: "ready" }); return;
       }

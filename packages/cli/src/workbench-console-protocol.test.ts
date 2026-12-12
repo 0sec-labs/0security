@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WorkbenchFrameReader, encodeWorkbenchFrame, guestWorkspacePath, hostWorkspacePath, mapWorkbenchTarget, serializeWorkbenchConfig, mapWorkbenchCliArguments, validateWorkbenchSourceContext, validateWorkbenchSourceLesson } from "./workbench-console-protocol.js";
 
 describe("workbench controller boundary", () => {
+  it("serializes analysis-only restrictions for the guest", () => {
+    expect(serializeWorkbenchConfig({ analysisOnly: true, webSearchEnabled: false }, "/operator/repo"))
+      .toMatchObject({ analysisOnly: true, webSearchEnabled: false });
+  });
   it("retains an independent copy of child tool, HTTP and turn ceilings in guest configuration", () => {
     const workerPolicy = { allowedTools: ["read_file"], allowedHttpMethods: ["GET"] as const, maxTurns: 2 };
     const serial = serializeWorkbenchConfig({ workerPolicy: { ...workerPolicy, allowedHttpMethods: [...workerPolicy.allowedHttpMethods] } }, "/operator/repo");
@@ -20,12 +24,31 @@ describe("workbench controller boundary", () => {
     expect(() => reader.push('{"type":"request","id":"../../host"}\n', () => {})).toThrow("request id");
     expect(() => encodeWorkbenchFrame({ type: "state", data: "x".repeat(8 * 1024 * 1024) })).toThrow("byte limit");
   });
+  it("round-trips explicit unbounded budgets through setup, usage, and results", () => {
+    const config = serializeWorkbenchConfig({ maxTurnTokens: Infinity, maxToolIterations: Infinity }, "/operator/repo");
+    const frames = [
+      { type: "init", config },
+      { type: "init", config: serializeWorkbenchConfig({}, "/operator/repo") },
+      { type: "event", name: "onUsage", args: [{ inputTokens: 10, turnTokenBudget: Infinity, maxToolIterations: 17 }] },
+      { type: "result", id: "turn", value: { assistantText: "unbounded", budget: { tokenBudget: 500, maxToolIterations: Infinity } } },
+      { type: "event", name: "onAssistantDelta", args: ["unbounded"] },
+    ];
+    expect(config).toMatchObject({ maxTurnTokens: Infinity, maxToolIterations: Infinity });
+    const encoded = frames.map(encodeWorkbenchFrame).join("");
+    expect(encoded).toContain('"maxTurnTokens":"unbounded"');
+    const decoded: unknown[] = [];
+    new WorkbenchFrameReader().push(encoded, frame => decoded.push(frame));
+    expect(decoded).toEqual(frames);
+  });
   it("maps only granted structured source paths and preserves prose", () => {
-    expect(guestWorkspacePath("/operator/repo/a.txt", "/operator/repo")).toBe("/workspace/a.txt");
+    expect(mapWorkbenchTarget("source:/workspace/nested/../a.txt", "/operator/repo", true)).toBe(`source:${resolve("/operator/repo/a.txt")}`);
+    expect(() => hostWorkspacePath("/workspace/../outside", "/operator/repo")).toThrow("Invalid guest workspace path");
+    expect(() => hostWorkspacePath("/workspace/..\\outside", "/operator/repo")).toThrow("Invalid guest workspace path");
+    expect(guestWorkspacePath(resolve("/operator/repo/a.txt"), resolve("/operator/repo"))).toBe("/workspace/a.txt");
     expect(hostWorkspacePath("/workspace/a.txt", "/operator/repo")).toBe(resolve("/operator/repo/a.txt"));
-    expect(mapWorkbenchTarget("source:/operator/repo", "/operator/repo")).toBe("source:/workspace");
+    expect(mapWorkbenchTarget(`source:${resolve("/operator/repo")}`, resolve("/operator/repo"))).toBe("source:/workspace");
     expect(mapWorkbenchTarget("please inspect /operator/private", "/operator/repo")).toBe("please inspect /operator/private");
-    expect(() => guestWorkspacePath("/operator/repo-other", "/operator/repo")).toThrow("outside");
+    expect(() => guestWorkspacePath(resolve("/operator/repo-other"), resolve("/operator/repo"))).toThrow("outside");
     expect(() => guestWorkspacePath("/workspace/../etc", "/operator/repo")).toThrow("Invalid");
     expect(() => hostWorkspacePath("/workspace/../../etc", "/operator/repo")).toThrow("Invalid");
   });
@@ -34,6 +57,38 @@ describe("workbench controller boundary", () => {
     expect(mapWorkbenchCliArguments(["automation", "run", "--inputs", "/operator/repo/inputs.json"], "/operator/repo")).toEqual(["automation", "run", "--inputs", "/workspace/inputs.json"]);
     expect(() => mapWorkbenchCliArguments(["automation", "run", "--inputs", "/operator/private/inputs.json"], "/operator/repo")).toThrow("outside");
     expect(() => mapWorkbenchCliArguments(["scan", "--target", "/operator/other"], "/operator/repo")).toThrow("outside");
+  });
+  it("maps the leading scan target into the admitted workspace", () => {
+    expect(mapWorkbenchCliArguments(["scan", "/operator/repo", "--passes", "2"], "/operator/repo"))
+      .toEqual(["scan", "/workspace", "--passes", "2"]);
+    expect(mapWorkbenchCliArguments(["scan", "--", "/operator/repo/src"], "/operator/repo"))
+      .toEqual(["scan", "--", "/workspace/src"]);
+    expect(mapWorkbenchCliArguments(["scan", "https://example.test/repo.git"], "/operator/repo"))
+      .toEqual(["scan", "https://example.test/repo.git"]);
+    expect(() => mapWorkbenchCliArguments(["scan", "/operator/private"], "/operator/repo")).toThrow("outside");
+  });
+  it("maps aliases of the workspace and rejects aliases of sibling directories", () => {
+    const { root, scope } = sourceFixture();
+    const alias = join(root, "alias");
+    symlinkSync(scope, alias, "junction");
+    expect(mapWorkbenchCliArguments(["scan", alias], scope)).toEqual(["scan", "/workspace"]);
+    const outside = join(root, "outside");
+    symlinkSync(root, outside, "junction");
+    expect(() => mapWorkbenchCliArguments(["scan", outside], scope)).toThrow("outside");
+  });
+  it("preserves operator instructions and a skill allowlist without host discovery paths", () => {
+    const operatorInstructions = { workspace: "Cite the approved source." };
+    expect(serializeWorkbenchConfig({
+      operatorInstructions,
+      skillDiscoveryOptions: () => ({ allowedSkillIds: ["web-server-config"], homeDir: "/operator/private-home" }),
+    }, "/operator/repo")).toEqual({
+      workspaceRoot: "/workspace", operatorInstructions, skillDiscoveryOptions: { allowedSkillIds: ["web-server-config"] },
+    });
+    expect(serializeWorkbenchConfig({
+      skillDiscoveryOptions: { allowedSkillIds: [], homeDir: null },
+    }, "/operator/repo")).toEqual({
+      workspaceRoot: "/workspace", skillDiscoveryOptions: { allowedSkillIds: [], homeDir: null },
+    });
   });
   it("does not serialize host authentication or executable resources", () => {
     const config = { workspaceRoot: "/operator/repo", autonomyMode: "standard" as const, askOperator: async () => null };

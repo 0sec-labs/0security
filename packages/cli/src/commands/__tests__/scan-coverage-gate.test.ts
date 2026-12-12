@@ -29,9 +29,9 @@ describe("coverage facts", () => {
   });
   it("names the changed files a diff-scoped scan could not review", () => {
     const dir = repo();
-    writeFileSync(join(dir, "Dockerfile"), "FROM x\n");
-    const facts = coverageFacts(buildInventory(dir, { only: new Set(["Dockerfile", "src/a.js"]) }));
-    expect(facts.changedNotReviewed).toEqual(["Dockerfile: changed but not reviewed: unsupported type"]);
+    writeFileSync(join(dir, "settings.yaml"), "retentionDays: 30\n");
+    const facts = coverageFacts(buildInventory(dir, { only: new Set(["settings.yaml", "src/a.js"]) }));
+    expect(facts.changedNotReviewed).toEqual(["settings.yaml: changed but not reviewed: unsupported type"]);
     expect(coverageFacts(buildInventory(dir, {})).changedNotReviewed).toBeUndefined();
   });
   it("counts files past the unit limit and the walk limit", () => {

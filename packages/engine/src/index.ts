@@ -2,10 +2,12 @@ export { evaluateBeforeCommand } from "./hooks/before-command.js";
 export type { BeforeCommandDecision, BeforeCommandInput, BeforeCommandOutcome, BeforeCommandPolicy, BeforeCommandThread } from "./hooks/before-command.js";
 export { runBeforeCommand } from "./agent/before-command.js";
 export {
+  getWorkflowAuditExecutionPolicy,
   withWorkflowAuditExecutionPolicy,
   assertWorkflowNativeRuntime,
   workflowPolicyRuntime,
 } from "./workflow-execution-policy.js";
+export type { WorkflowAuditExecutionPolicy } from "./workflow-execution-policy.js";
 
 export type { ScanEvent } from "./events/scan-event.js";
 export {
@@ -24,7 +26,6 @@ export {
   runtimeFromPrivateWorkerBinding,
   ApiRuntime,
   isApiRuntime,
-  pickRuntimeForStage,
   detectAvailableRuntimes,
 } from "./runtime/index.js";
 export type {
@@ -43,6 +44,7 @@ export {
 export type { CodexCatalogModel } from "./runtime/codex-models.js";
 export { BEDROCK_DEFAULT_MODEL, bedrockRegion, hasBedrockCredentialSignals } from "./runtime/providers/provider-config.js";
 export { PROVIDER_PRECEDENCE, describeProviderSelection, providerSelectionLine } from "./runtime/providers/provider-selection.js";
+export { normalizeModelForProvider } from "./runtime/providers/provider-config.js";
 export type { ProviderSelectionNote } from "./runtime/providers/provider-selection.js";
 export { DEFAULT_OPENAI_MODEL } from "./runtime/providers/provider-config.js";
 export { modelTransportStats } from "./runtime/providers/transport.js";
@@ -265,6 +267,7 @@ export {
   createConsoleSession,
   createConsoleRuntime,
   isDangerousLocalRoot,
+  isWorkflowReadTool,
   AUTO_TITLE_TIMEOUT_MS,
   fallbackConversationTitle,
   firstExchange,
@@ -301,6 +304,8 @@ export {
   isWorkbenchBrokerProvider,
   WORKBENCH_BROKER_PROVIDERS,
   WORKBENCH_CREDENTIAL_PLACEHOLDER,
+  WORKBENCH_REQUEST_ID_HEADER,
+  parseWorkbenchRequestId,
 } from "./runtime/workbench-provider-broker.js";
 export type {
   WorkbenchProviderGrant,
@@ -346,7 +351,16 @@ export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOpt
 export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { loadMatcherFile, loadRepoMatchers, formatProposedMatchersYaml, parseMatcherConfig, PROPOSED_MATCHERS_REL, type MatcherProposal } from "./inventory/index.js";
-export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
+export { isGitHubWorkflowPath, isReviewableGitHubWorkflow } from "./inventory/github-workflow.js";
+export { isIaCYamlPath, isReviewableIaCYaml, MAX_IAC_YAML_BYTES } from "./inventory/iac-yaml.js";
+export { isSourceFileName as isInventorySourceFile, isDeploymentConfigFileName, isJavaBuildFileName } from "./inventory/matchers.js";
+export { isRecoverableOutputCap } from "./agent/native-loop.js";
+export { DEFAULT_INVENTORY_LIMITS, buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
 export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";
+
+export { realpathLoose } from "./hooks/real-path.js";
+
+export { extractCitedCodeSymbols, verifyFindingLocationInSource } from "./agent/finding-location-verifier.js";
+
 // The sandbox an agent under red-team test runs in (see sandbox/agent.ts).
 export { agentSandboxAvailable, planAgentSandbox, parseProxyAllowlist, startConnectProxy, type AgentSandboxInput, type AgentSandboxOptions, type AgentSandboxPlan, type ConnectProxy } from "./sandbox/index.js";

@@ -34,6 +34,15 @@ describe("database integrity and corruption in reports", () => {
 });
 
 describe("scanJson", () => {
+  it("retains a base revision without publishing a replacement for a deleted file", () => {
+    const baseRevision = "a".repeat(40);
+    const report = scanJson(outcome, [stored({ reviewAnnotation: {
+      path: "src/removed.ts", startLine: 12, baseRevision, suggestion: "ignored", fixExplanation: "Review the deletion.",
+    } })]);
+    expect(report).toMatchObject({ findings: [{ location: { path: "src/removed.ts", startLine: 12, baseRevision },
+      suggestedFix: { explanation: "Review the deletion." } }] });
+    expect((report.findings as Array<{ suggestedFix?: unknown }>)[0]?.suggestedFix).not.toHaveProperty("replacement");
+  });
   it("is versioned and carries counts, location, evidence, fingerprint and the fix", () => {
     const report = scanJson(outcome, [stored()]) as Record<string, any>;
     expect(report.schemaVersion).toBe(1);

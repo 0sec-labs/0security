@@ -87,6 +87,35 @@ describe("0security policy", () => {
       expect(events().filter(e => e === "policy.override_refused")).toHaveLength(1);
     });
 
+    it("scan: checks the resolved Pi model and provider against the signed policy", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: {
+        models: { allowed: ["gpt-6-luna"], default: "gpt-6-luna" }, keySources: { providers: ["openai"] },
+      } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai" }), apply, env());
+      expect(applied.model).toBe("gpt-6-luna");
+      const admit = applied.centralPiAdmission!;
+      expect(admit(applied, "openai", "gpt-6-luna")).toBe(true);
+      expect(admit(applied, "openai", "gpt-4o-mini")).toBe(false);
+      expect(admit(applied, "azure", "gpt-6-luna")).toBe(false);
+    });
+
+    it("scan: retains the signed report settings for an attached Pi review", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: {
+        severity: { failOn: "medium" }, suppression: { allowScopeSuppress: false },
+      } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ failOn: "high", scopeSarif: "suppress" }), apply, env());
+      expect(applied).toMatchObject({ failOn: "medium", scopeSarif: "label", centralPolicyDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    });
+
+    it("scan: requires an environment credential for local Pi admission", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: { keySources: { storedCredentials: false } } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai", model: "gpt-6-luna" }),
+        apply, env({ OPENAI_API_KEY: "fixture-key" }));
+      expect(applied.centralGuard).toBeTypeOf("function");
+      expect(applied.centralEnvironmentCredentialsOnly).toBe(true);
+      expect(applied.centralPiAdmission?.(applied, "openai", "gpt-6-luna")).toBe(true);
+    });
+
     it("scan: a tier cannot pick a skill the policy does not allow", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1, defaults: { skills: { allowed: ["scan"] } } }));
       const applied = await applyCentralPolicyToScan(".", scanOptions({ budget: "3" }), apply, env());
@@ -110,7 +139,7 @@ describe("0security policy", () => {
     it("scan: the unlicensed message is clear when the endpoint is configured", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1 }));
       licenseRefusal = "Policy distribution needs an enterprise license.";
-      await expect(applyCentralPolicyToScan(".", scanOptions(), { ...apply, license: () => licenseRefusal }, env())).rejects.toThrow(/needs an enterprise license[\s\S]*unset them/);
+      await expect(applyCentralPolicyToScan(".", scanOptions(), { ...apply, license: () => licenseRefusal }, env())).rejects.toThrow(/needs an enterprise license[\s\S]*policy-distribution entitlement/);
     });
 
     it("fix: caps --timeout at budgets.maxTimeoutSeconds", async () => {

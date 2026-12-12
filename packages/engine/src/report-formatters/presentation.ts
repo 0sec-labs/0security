@@ -1,4 +1,4 @@
-import type { Finding } from "../shared/index.js";
+import type { Finding, ScanReport } from "../shared/index.js";
 
 /** Remove only an explicit finding-number prefix; preserve meaningful title text. */
 export function findingTitle(finding: Finding): string {
@@ -59,4 +59,13 @@ export function safeHttpUrl(url: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+export function policyReviewRows(report: ScanReport) {
+  return (report.coverage?.policyVerdicts ?? report.sourceReview?.policyVerdicts ?? []).map(policy => {
+    const location = policy.path && policy.line !== undefined ? `${policy.path}:${policy.line} — ` : "";
+    const coverage = "totalBatches" in policy ? `${policy.reviewedBatches} of ${policy.totalBatches} batches returned a verdict.` : "";
+    return { id: policy.id, title: policy.title, verdict: policy.verdict === "not-applicable" ? "N/A" : policy.verdict.toUpperCase(),
+      details: [policy.evidence ? location + policy.evidence : "", coverage].filter(Boolean).join(" ") };
+  });
 }

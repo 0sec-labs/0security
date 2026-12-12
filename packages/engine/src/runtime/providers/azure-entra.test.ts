@@ -12,7 +12,7 @@ import { detectProvider } from "./provider-detect.js";
 //  - Azure VM instance metadata token response (expires_in and expires_on are strings):
 //    https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/how-to-use-vm-token
 const ENTRA_BODY = { token_type: "Bearer", expires_in: 3599, ext_expires_in: 3599, access_token: "synthetic-entra-token" };
-const IMDS_BODY = { access_token: "synthetic-imds-token", client_id: "00000000-0000-0000-0000-000000000000", expires_in: "86400", expires_on: "1506484173", ext_expires_in: "86400", not_before: "1506397473", resource: "https://cognitiveservices.azure.com", token_type: "Bearer" };
+const IMDS_BODY = { access_token: "synthetic-imds-token", client_id: "00000000-0000-0000-0000-000000000000", expires_in: "86400", expires_on: String(Math.floor(Date.now() / 1000) + 86_400), ext_expires_in: "86400", not_before: "1506397473", resource: "https://cognitiveservices.azure.com", token_type: "Bearer" };
 
 const fixtures = mkdtempSync(join(tmpdir(), "azure-entra-test-"));
 const assertionFile = join(fixtures, "federated-token");
@@ -27,6 +27,18 @@ describe("azure entra token provider", () => {
     expect(azureEntraSource(wiEnv)).toBe("workload-identity");
     expect(azureEntraSource({ IDENTITY_ENDPOINT: "http://127.0.0.1:42356/msi/token", IDENTITY_HEADER: "h" })).toBe("managed-identity-endpoint");
     expect(azureEntraSource({})).toBe("instance-metadata");
+  });
+
+  it.each([
+    [{ AZURE_FEDERATED_TOKEN_FILE: assertionFile, AZURE_CLIENT_ID: "client-1" }, /workload identity/],
+    [{ AZURE_FEDERATED_TOKEN_FILE: assertionFile, AZURE_TENANT_ID: "tenant-1",
+      IDENTITY_ENDPOINT: "http://127.0.0.1:42356/token", IDENTITY_HEADER: "fixture" }, /workload identity/],
+    [{ IDENTITY_ENDPOINT: "http://127.0.0.1:42356/token" }, /managed identity/],
+    [{ IDENTITY_HEADER: "fixture" }, /managed identity/],
+  ] as const)("rejects partial explicit identity settings without contacting another identity source", async (env, error) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    await expect(createAzureEntraTokenProvider({ env, fetchImpl }).getToken()).rejects.toThrow(error);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("exchanges the federated assertion for a token (workload identity)", async () => {
@@ -65,6 +77,20 @@ describe("azure entra token provider", () => {
     expect(new Headers(init?.headers).get("X-IDENTITY-HEADER")).toBe("synthetic-header");
   });
 
+  it.each([
+    ["null body", null, "was not a JSON object"],
+    ["array body", [], "was not a JSON object"],
+    ["malformed token", { access_token: "credential-fixture\n invalid" }, "contained an invalid access token"],
+  ] as const)("rejects a %s without caching the response", async (_name, body, message) => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(body))
+      .mockResolvedValueOnce(Response.json(ENTRA_BODY));
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    await expect(provider.getToken()).rejects.toThrow(new Error(`Entra ID token response ${message}.`));
+    await expect(provider.getToken()).resolves.toBe(ENTRA_BODY.access_token);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("caches until shortly before expiry, then refreshes", async () => {
     let clock = 0;
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ access_token: `t${fetchImpl.mock.calls.length}`, expires_in: 3600 }));
@@ -76,11 +102,45 @@ describe("azure entra token provider", () => {
     expect(await provider.getToken()).toBe("t2");
   });
 
+  it("refreshes using the earlier of the absolute and relative expiration times", async () => {
+    let clock = 1_800_000_000_000;
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ access_token: "first", expires_in: 3600, expires_on: String(clock / 1000 + 600) }))
+      .mockResolvedValueOnce(Response.json({ access_token: "refreshed", expires_in: 3600 }));
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl, now: () => clock });
+    expect(await provider.getToken()).toBe("first");
+    clock += 301_000;
+    expect(await provider.getToken()).toBe("refreshed");
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("shares one request between concurrent callers", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(ENTRA_BODY));
     const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
     await Promise.all([provider.getToken(), provider.getToken(), provider.getToken()]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])("cancels only the departing token waiter (first caller=%s)", async firstCaller => {
+    const caller = new AbortController();
+    const response = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValue(response.promise);
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    const first = provider.getToken(firstCaller ? caller.signal : undefined);
+    const second = provider.getToken(firstCaller ? undefined : caller.signal);
+    caller.abort();
+    await expect(firstCaller ? first : second).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+    response.resolve(Response.json(ENTRA_BODY));
+    await expect(firstCaller ? second : first).resolves.toBe(ENTRA_BODY.access_token);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("does not start a token request for an already cancelled caller", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const provider = createAzureEntraTokenProvider({ env: wiEnv, fetchImpl });
+    await expect(provider.getToken(AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("fails with a message that holds no response body or secret", async () => {
@@ -138,6 +198,36 @@ describe("azure openai with entra id through the runtime", () => {
     expect(detectProvider(undefined, "gpt-deploy", { ...rest, ZERO_SELECTED_PROVIDER: undefined, OPENAI_BASE_URL: "https://gateway.example.test/v1" }).baseUrl).not.toContain("gateway.example.test");
   });
 
+  it("ignores the generic OpenAI endpoint in Entra mode even with a stale Azure API key", () => {
+    const { AZURE_OPENAI_BASE_URL: _drop, ...rest } = env;
+    const configured = { ...rest, HOME: fixtures, AZURE_OPENAI_API_KEY: "fixture-stale-key", OPENAI_BASE_URL: "https://gateway.example.test/v1" };
+    expect(() => detectProvider(undefined, "gpt-deploy", configured, "azure")).toThrow(/no configured credentials/);
+    expect(detectProvider(undefined, "gpt-deploy", configured).baseUrl).toBe("");
+  });
+
+  it("does not capture inactive API keys when explicit Entra mode is selected", () => {
+    const configured = { ...env, AZURE_OPENAI_API_KEY: "fixture-stale-key" };
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure",
+      apiKey: "fixture-explicit-key", model: "gpt-deploy", env: configured }, { sealedEnv: true });
+    const binding = runtime.exportPrivateWorkerBinding();
+    expect(binding.apiKey).toBe("entra-id");
+    expect(binding.env.AZURE_OPENAI_API_KEY).toBeUndefined();
+    expect(PiAiRuntime.fromPrivateWorkerBinding(binding).connectionIdentity()).toBe(runtime.connectionIdentity());
+  });
+
+  it("does not start an automatically selected Azure key route without an endpoint", async () => {
+    const configured = { HOME: fixtures, ZERO_SELECTED_PROVIDER: "", ZERO_FORCE_PROVIDER: "",
+      AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_AUTH: "key", AZURE_OPENAI_BASE_URL: "",
+      OPENAI_BASE_URL: "", OPENAI_API_KEY: "", ZERO_LLM_FALLBACK: "" };
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1000, model: "DeepSeek-V4-Pro", env: configured });
+    expect(runtime.getConfigurationDiagnostics()).toMatchObject({ valid: false, fatalError: expect.stringContaining("AZURE_OPENAI_BASE_URL") });
+    await expect(runtime.isAvailable()).resolves.toBe(false);
+    expect(detectProvider(undefined, "DeepSeek-V4-Pro", { ...configured, AZURE_OPENAI_BASE_URL: undefined, OPENAI_BASE_URL: undefined }).baseUrl).toBe("");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("sends the token only to an Azure endpoint over https", async () => {
     expect(() => assertAzureEntraEndpoint("https://tenant-resource.openai.azure.com/openai/v1")).not.toThrow();
     expect(() => assertAzureEntraEndpoint("https://eu.cognitiveservices.azure.com/openai/v1")).not.toThrow();
@@ -150,6 +240,29 @@ describe("azure openai with entra id through the runtime", () => {
     const result = await rt.executeNative("sys", [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }], []);
     expect(result.error).toMatch(/only to an Azure OpenAI endpoint/);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports incomplete workload identity before requesting credentials or inference", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy",
+      env: { ...env, AZURE_TENANT_ID: "" } });
+    const result = await rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], []);
+    expect(result.error).toMatch(/workload identity needs/);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses an expired token before sending an inference request", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
+      access_token: "expired-fixture", expires_in: 3600, expires_on: String(Math.floor(Date.now() / 1000) - 60),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env });
+    const result = await rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], []);
+    expect(result.error).toMatch(/expired access token/);
+    expect(result.error).not.toContain("expired-fixture");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toMatch(/^https:\/\/login\.example\.test\//);
   });
 
   it("sends the bearer token and no api-key header, and reuses the token", async () => {

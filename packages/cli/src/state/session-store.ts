@@ -285,6 +285,7 @@ const consoleStateSchema = z.object({
       maxTurns: z.number().int().min(1).max(10_000).optional(),
     }).strict().optional(),
     modelSource: z.literal("local").optional(),
+    analysisOnly: z.literal(true).optional(),
     webSearchEnabled: z.boolean().optional(),
     tainted: z.boolean().optional(),
     workflowId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),

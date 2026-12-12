@@ -2,6 +2,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, w
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OVERVIEW_HEADINGS, OVERVIEW_PATH } from "../../repo-overview.js";
 import { checkThreatModel, defaultThreatModelDeps, humanBlocks, pullRequestBody, REQUIRED_HEADINGS, runThreatModel, THREAT_MODEL_BRANCH, type ThreatModelDeps } from "../threat-model.js";
 
 const dirs: string[] = [];
@@ -64,6 +65,74 @@ describe("0 threat-model", () => {
     const prompt = (requests.find(([, path]) => path.endsWith("/messages"))![2] as { text: string }).text;
     expect(prompt).toContain("`threat-model` skill");
     expect(prompt).toContain("The file does not exist yet");
+    expect(ghCalls).toEqual([]);
+  });
+
+  it("drafts both defensive documents on Pi without opening a console", async () => {
+    const dir = folder();
+    const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
+    const head = "a".repeat(40);
+    const body = good.slice(good.indexOf("# Threat model"));
+    const overview = `# Repository overview\n${OVERVIEW_HEADINGS.map(heading => `## ${heading}\nunknown: confirm with the team`).join("\n")}\n`;
+    const previous = `${good}\n<!-- human -->\nExisting owner: team.\n<!-- /human -->\n`;
+    put(join(dir, ".0", "threat-model.md"), previous);
+    deps.writeFile = put;
+    deps.piDraft = vi.fn(async () => ({
+      sourceHead: head, costUsd: 0.02, provider: "openai",
+      threatModel: `${body}\n<!-- human -->\nExisting owner: team.\n<!-- /human -->\n`, overview,
+    }));
+    vi.stubEnv("ZERO_MODEL", "provider-configured-model");
+    const outcome = await runThreatModel(dir, options(), deps).finally(() => vi.unstubAllEnvs());
+    expect(outcome).toMatchObject({ written: true, changed: true, modelRunner: "pi", sourceHead: head,
+      humanSectionsKept: true, costUsd: 0.02, provider: "openai", problems: [], overview: { problems: [] } });
+    expect(deps.piDraft).toHaveBeenCalledWith(expect.objectContaining({ previousDraft: previous, overviewPath: OVERVIEW_PATH }));
+    expect(vi.mocked(deps.piDraft).mock.calls[0]?.[0].model).toBeUndefined();
+    expect(readFileSync(join(dir, ".0", "threat-model.md"), "utf8")).toContain(`commit: ${head}`);
+    expect(readFileSync(join(dir, OVERVIEW_PATH), "utf8")).toContain("generator: 0 threat-model");
+    expect(requests).toEqual([]);
+    expect(ghCalls).toEqual([]);
+  });
+
+  it("requires a bounded draft when the operator selects a provider and reasoning effort", async () => {
+    const dir = folder();
+    const { deps, requests } = fakes(() => { throw new Error("console draft must not run"); });
+    deps.piDraft = vi.fn(async () => undefined);
+    await expect(runThreatModel(dir, options({ provider: "openai", reasoning: "low" }), deps))
+      .rejects.toThrow("requires bounded Pi threat-model drafting");
+    expect(deps.piDraft).toHaveBeenCalledWith(expect.objectContaining({ provider: "openai", reasoning: "low" }));
+    expect(requests).toEqual([]);
+  });
+
+  it("preserves documents and unknown spend when a Pi draft is interrupted", async () => {
+    const dir = folder();
+    const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
+    const controller = new AbortController();
+    put(join(dir, ".0", "threat-model.md"), good);
+    deps.piDraft = vi.fn(async ({ signal }) => {
+      expect(signal).toBe(controller.signal);
+      controller.abort();
+      return { sourceHead: "b".repeat(40), costUnknown: true as const, error: "No usage receipt." };
+    });
+    const outcome = await runThreatModel(dir, options({ signal: controller.signal }), deps);
+    expect(outcome).toMatchObject({ interrupted: true, changed: false, modelRunner: "pi", costUnknown: true });
+    expect(readFileSync(join(dir, ".0", "threat-model.md"), "utf8")).toBe(good);
+    expect(requests).toEqual([]);
+    expect(ghCalls).toEqual([]);
+  });
+
+  it("preserves the current documents and avoids a second run when a metered Pi draft is invalid", async () => {
+    const dir = folder();
+    const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
+    const previous = `${good}\n<!-- human -->\nExisting owner: team.\n<!-- /human -->\n`;
+    put(join(dir, ".0", "threat-model.md"), previous);
+    put(join(dir, OVERVIEW_PATH), "Existing overview");
+    deps.writeFile = put;
+    deps.piDraft = vi.fn(async () => ({ sourceHead: "b".repeat(40), costUnknown: true as const, error: "No usage receipt." }));
+    const outcome = await runThreatModel(dir, options(), deps);
+    expect(outcome).toMatchObject({ changed: false, modelRunner: "pi", costUnknown: true, problems: ["No usage receipt."] });
+    expect(readFileSync(join(dir, ".0", "threat-model.md"), "utf8")).toBe(previous);
+    expect(readFileSync(join(dir, OVERVIEW_PATH), "utf8")).toBe("Existing overview");
+    expect(requests).toEqual([]);
     expect(ghCalls).toEqual([]);
   });
 

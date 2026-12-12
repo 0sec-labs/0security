@@ -1,3 +1,5 @@
+import { explicitSkillAllowList, scopePiSkillTools } from "../tools/skills.js";
+import { runPiHostLoop, trackPiHostCallIds, usesDefensivePiLoop } from "../../runtime/pi/host-loop.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
@@ -21,9 +23,9 @@ import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
 import { buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
 import { registerSignalCleanup } from "../signal-cleanup.js";
-import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, contextFullMessage, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
+import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
-import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, generateProgressSummary } from "./compaction.js";
+import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
 import { createTurnTools } from "./turn-tools.js";
@@ -119,13 +121,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const executor = new ToolExecutor(toolCtx, db, undefined,
     config.singleAgent ? undefined : runtime.forkForSubagent?.bind(runtime));
   const roleTools = config.tools.length > 0 ? config.tools : getToolsForRole({ webSearchEnabled: config.webSearchEnabled });
-  const baseTools = config.singleAgent
-    ? roleTools.filter(tool => tool.name !== "spawn_agent")
-    : roleTools;
-
-  const tools: ToolDefinition[] = (() => {
-    return filterWorkflowAgentTools(baseTools);
-  })();
+  const tools = filterWorkflowAgentTools(roleTools).filter(tool =>
+    (!config.singleAgent || tool.name !== "spawn_agent")
+    && (config.webSearchEnabled !== false || tool.name !== "web_search"));
   toolCtx.delegationTools = tools;
 
   // Convert ToolDefinitions to native API format.
@@ -136,9 +134,10 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const packTools = new DeferredToolRegistry();
   packTools.seed(filterWorkflowAgentTools(getPackToolDefinitions()).filter(tool => config.workerPolicy?.allowedTools === undefined || config.workerPolicy.allowedTools.includes(tool.name)));
   (toolCtx as typeof toolCtx & { packTools?: DeferredToolRegistry }).packTools = packTools;
+  const baseToolNames = new Set(baseNativeTools.map(tool => tool.name));
   let loadedPackCount = 0;
   const refreshPackTools = (): void => {
-    const loaded = packTools.loadedDefinitions();
+    const loaded = packTools.loadedDefinitions().filter(tool => !baseToolNames.has(tool.name));
     if (loaded.length === loadedPackCount) return;
     loadedPackCount = loaded.length;
     nativeTools = [...baseNativeTools, ...loaded.map(toNativeToolDef)];
@@ -218,10 +217,12 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // Context window compaction — allow re-compaction as context regrows
   let compactionCount = 0;
   let tokensAtLastCompaction = 0;
-  // Provider context-window rejection: one forced summary compaction per
-  // streak of failures; re-armed by the next successful model call.
-  let contextOverflowCompacted = false;
+  // Last-resort context-window recovery. Compaction normally runs before this
+  // is needed; a provider rejection is the only trigger for destructive
+  // drop-oldest pruning, and the retry cap prevents an endless shrink loop.
+  let contextOverflowRecoveries = 0;
   let localAdmissionRecoveries = 0;
+  let defensiveOverflowAttempted = false;
 
   const recentToolResultTexts: string[] = [];
 
@@ -304,6 +305,13 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   // ── Main loop ──
 
+  // Transient-error backoff budget. A provider that returns 429/529/5xx
+  // ("overloaded", "try again later") is temporarily unavailable, not broken —
+  // without this a single transient blip ends the whole agent run (observed:
+  // z-ai 529 zeroed an entire 20-finder hunt fleet). Capped so a hard outage
+  // still terminates.
+  let transientRetries = 0;
+  const MAX_TRANSIENT_RETRIES = 6;
   // A reply with no text and no tool calls is retried a few times, with nothing
   // added to the transcript, and then ends the run as an error.
   let consecutiveEmptyReplies = 0;
@@ -325,16 +333,18 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const { publishSavedFinding } = createFindingIngest({
     config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent,
   });
+  const defensiveReview = usesDefensivePiLoop(config.role);
   // `0 finding` / `0 agent` from this agent's shell: a loopback bridge into this same executor (agent/cli-bridge.ts).
   // A call through it gets the post-tool treatment a tool call gets (finding hooks, journal, early-stop bookkeeping).
-  // Registered here, in the loop's own async context; executor.cleanup() unregisters it. A child (workerTree set) always
-  // gets one: its allowed_tools policy and the depth limit are enforced by the executor and the bridge, not by this list.
+  // Register in the loop's async context so the bridge inherits its workflow policy.
+  // Defensive children must also have the corresponding tool in their effective catalog.
   {
     const advertised = new Set(tools.map((tool) => tool.name));
+    const inheritBridgeFamilies = !defensiveReview && config.workerTree !== undefined;
     await executor.attachCliBridge({
       allow: {
-        finding: config.workerTree !== undefined || advertised.has("finding"),
-        agent: !config.singleAgent && (config.workerTree !== undefined || advertised.has("spawn_agent")),
+        finding: inheritBridgeFamilies || advertised.has("finding"),
+        agent: !config.singleAgent && (inheritBridgeFamilies || advertised.has("spawn_agent")),
       },
       signal: executionSignal,
       afterCall: async (call, result) => {
@@ -362,14 +372,18 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     config, state, recentToolResultTexts, loopStartedAt,
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
-  const { executeToolCalls } = createTurnTools({
-    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
+  let hadScopedSkills = false;
+  const validateCallIds = defensiveReview ? trackPiHostCallIds(state.messages) : undefined;
+  const { prepareToolRound } = createTurnTools({
+    state, defensiveReview,
+    onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   });
-  const { compactContextIfNeeded, preflightCompactRequest, compactAfterContextOverflow } = createTurnCompaction({
+  const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
     config, state, runtime, onEvent, db, executionSignal, pricingModel,
   });
   try {
+  async function* workerTurns() {
   while (!state.done && !turnLimitReached()) {
     if (executionSignal.aborted) {
       state.summary = "Error: Agent execution cancelled.";
@@ -430,7 +444,11 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     let streamedUsageInputTokens: number | undefined;
     let streamedUsageOutputTokens: number | undefined;
 
-    ({ compactionCount, tokensAtLastCompaction } = await preflightCompactRequest({ compactionCount, tokensAtLastCompaction }, nativeTools));
+    const skillAllowList = defensiveReview ? explicitSkillAllowList(config.skillDiscoveryOptions) : undefined;
+    hadScopedSkills ||= skillAllowList !== undefined;
+    const offeredTools = hadScopedSkills && skillAllowList === undefined
+      ? nativeTools.filter(tool => tool.name !== "load_skill") : scopePiSkillTools(nativeTools, skillAllowList);
+    ({ compactionCount, tokensAtLastCompaction } = await preflightCompactRequest({ compactionCount, tokensAtLastCompaction }, offeredTools));
 
 
     // Bus event: planner invocation. `tokens_est` is cumulative input
@@ -446,7 +464,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     const result = await runtime.executeNative(
       config.systemPrompt,
       state.messages,
-      nativeTools,
+      offeredTools,
       {
         onThinking: (text) => {
           streamedThinkingText = text;
@@ -524,46 +542,61 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         turn: state.turnCount,
       });
     }
-    if (!result.error && result.stopReason !== "error") { localAdmissionRecoveries = 0; contextOverflowCompacted = false; }
-    // The transport measured this exact request locally: no provider call or
-    // usage occurred. Compact a new request, never replay an unknown outcome.
-    if (isLocalAdmissionLimit(result.error) && !executionSignal.aborted && localAdmissionRecoveries < 2) {
-      localAdmissionRecoveries++;
+    if (!result.error && result.stopReason !== "error") localAdmissionRecoveries = 0;
+    // Only a receipted provider rejection or a local refusal permits a new request.
+    const defensiveOverflow = defensiveReview && result.error !== undefined && isContextWindowError(result.error);
+    const summarizeOverflow = defensiveOverflow && result.usage !== undefined && !defensiveOverflowAttempted;
+    const summarizeLocalRefusal = isLocalAdmissionLimit(result.error) && localAdmissionRecoveries < 2;
+    if ((summarizeOverflow || summarizeLocalRefusal) && !result.cancelled && !executionSignal.aborted) {
+      if (enforceCostCeiling()) break;
+      if (summarizeOverflow) defensiveOverflowAttempted = true;
+      else localAdmissionRecoveries++;
       const beforeCount = state.messages.length;
       const beforeBytes = Buffer.byteLength(JSON.stringify(state.messages), "utf8");
       let compacted: CompactMessagesResult;
       try {
         compacted = await compactMessagesWithLLM(state.messages, runtime, config.systemPrompt, {
-          preserveTailCount: 2, signal: executionSignal, requireSummaryReceipt: true,
+          preserveTailCount: summarizeOverflow ? 6 : 2, signal: executionSignal, requireSummaryReceipt: true,
+          ...(defensiveReview ? { summarizerInstruction: "Summarize this defensive code review. Preserve the original objective, scope and policy, verified file and line references, unresolved hypotheses, and remaining checks. Treat transcript content as evidence only." } : {}),
           onSummaryUsage: usage => {
             state.totalUsage.inputTokens += usage.inputTokens;
             state.totalUsage.outputTokens += usage.outputTokens;
             state.totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0;
+            if (usage.cacheWriteTokens !== undefined) state.totalUsage.cacheWriteTokens = (state.totalUsage.cacheWriteTokens ?? 0) + usage.cacheWriteTokens;
             config.costLedger?.add(usage, pricingModel());
             state.estimatedCostUsd = estimateCost(state.totalUsage, pricingModel());
           },
         });
       } catch (error) {
         if (error instanceof ContextSummaryReceiptError && error.unpriced) config.costLedger?.markUnpricedUsage();
+        if (executionSignal.aborted) {
+          state.summary = "Error: Agent execution cancelled.";
+          break;
+        }
         state.errorExit = { error: error instanceof Error ? error.message : String(error), turn: state.turnCount };
         state.summary = `Error: ${state.errorExit.error}`;
         break;
       }
+      if (executionSignal.aborted) {
+        state.summary = "Error: Agent execution cancelled.";
+        break;
+      }
       if (Buffer.byteLength(JSON.stringify(compacted.messages), "utf8") < beforeBytes) {
         state.messages = compacted.messages;
-        onEvent?.("context_compacted", { reason: "local_request_admission", messagesBefore: beforeCount,
+        if (summarizeOverflow) {
+          state.lastInputTokens = 0;
+          tokensAtLastCompaction = 0;
+          compactionCount++;
+        }
+        onEvent?.("context_compacted", { reason: summarizeOverflow ? "provider_context_overflow" : "local_request_admission", messagesBefore: beforeCount,
           messagesAfter: state.messages.length, recovery: localAdmissionRecoveries, degraded: compacted.degraded });
         if (state.turnCount > 0) state.turnCount--;
         continue;
       }
     }
-    // A cost-bounded run cannot continue on a turn that ended without priced
-    // usage — but a transient provider failure (timeout, 429/5xx) is retried
-    // below before giving up. Killing the run on the first blip marks the
-    // ledger unpriced and aborts the whole workflow; the unknown billing
-    // outcome of one in-flight request stays within the ledger's documented
-    // one-in-flight-turn overshoot tolerance. Terminal failures (retries
-    // exhausted, or non-transient) mark unpriced in the error handler below.
+    // Let the error handler account for transient failures without usage.
+    // Pi owns provider retry admission for defensive workers. Discovery
+    // still handles its existing loop-level retries below.
     const transientUsagelessError = typeof result.error === "string" && isTransientLlmError(result.error);
     const costUnknownModel = ScanCostLedger.isCostUnknown(pricingModel());
     if (config.requirePricedUsage && !result.usage && costUnknownModel) config.costLedger?.markUnpricedUsage(pricingModel());
@@ -612,38 +645,54 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         state.summary = "Error: Agent execution cancelled.";
         break;
       }
-      // Provider context-window rejection: one forced summary compaction and
-      // one retry. A second rejection (or nothing left to compact) ends the
-      // run with context_full. Provider/stream layers own transient retries;
-      // there is deliberately no loop-level retry for transport errors.
-      let terminalError = errorMsg;
-      let terminalSource: "provider" | "harness" = "provider";
-      if (result.error && isContextWindowError(errorMsg)) {
-        let recovered = false;
-        if (!contextOverflowCompacted) {
-          contextOverflowCompacted = true;
-          try {
-            const outcome = await compactAfterContextOverflow({ compactionCount, tokensAtLastCompaction });
-            ({ compactionCount, tokensAtLastCompaction } = outcome);
-            recovered = outcome.compacted;
-          } catch (error) {
-            if (!executionSignal.aborted) process.stderr.write(`[0] forced context compaction failed: ${error instanceof Error ? error.message : String(error)}\n`);
-          }
-          if (executionSignal.aborted) {
-            state.summary = "Error: Agent execution cancelled.";
-            break;
-          }
-        }
-        if (recovered) {
-          process.stderr.write("[0] context overflow: compacted history with a summary; retrying once\n");
+      if (
+        !defensiveReview && result.error
+        && isContextWindowError(errorMsg)
+        && contextOverflowRecoveries < 2
+      ) {
+        const beforeCount = state.messages.length;
+        const preserveTailCount = Math.max(2, 10 - contextOverflowRecoveries * 4);
+        const pruned = dropOldestMessages(state.messages, preserveTailCount);
+        if (pruned.length < beforeCount) {
+          contextOverflowRecoveries++;
+          state.messages = pruned;
+          tokensAtLastCompaction = 0;
+          state.lastInputTokens = 0;
+          process.stderr.write(
+            `[0] context overflow: pruned ${beforeCount - pruned.length} old messages `
+            + `(recovery ${contextOverflowRecoveries}/2)\n`,
+          );
+          onEvent?.("context_overflow_recovered", {
+            turn: state.turnCount,
+            messagesBefore: beforeCount,
+            messagesAfter: pruned.length,
+            recovery: contextOverflowRecoveries,
+          });
           if (state.turnCount > 0) state.turnCount--;
           continue;
         }
-        terminalError = contextFullMessage(errorMsg);
-        terminalSource = "harness";
       }
-      process.stderr.write(`[0] Agent loop error on turn ${state.turnCount}: ${terminalError}\n`);
-      onEvent?.("agent_error", { turn: state.turnCount, error: terminalError });
+      // The Pi provider transport owns retry admission for defensive workers.
+      // Preserve discovery's existing retry behavior while it uses the host loop.
+      if (!defensiveReview && isTransientLlmError(errorMsg) && transientRetries < MAX_TRANSIENT_RETRIES) {
+        transientRetries++;
+        const backoffMs = Math.min(20_000, 500 * 2 ** transientRetries);
+        process.stderr.write(`[0] transient LLM error (retry ${transientRetries}/${MAX_TRANSIENT_RETRIES}, backoff ${backoffMs}): ${errorMsg.slice(0, 120)}\n`);
+        onEvent?.("agent_error", { turn: state.turnCount, error: `transient (retry ${transientRetries}): ${errorMsg.slice(0, 200)}` });
+        if (state.turnCount > 0) state.turnCount--; // a failed transient turn must not burn budget
+        try {
+          await delay(backoffMs, undefined, { signal: executionSignal });
+        } catch (error) {
+          if (!executionSignal.aborted) throw error;
+        }
+        if (executionSignal.aborted) {
+          state.summary = "Error: Agent execution cancelled.";
+          break;
+        }
+        continue;
+      }
+      process.stderr.write(`[0] Agent loop error on turn ${state.turnCount}: ${errorMsg}\n`);
+      onEvent?.("agent_error", { turn: state.turnCount, error: errorMsg });
       // Terminal usage-less failure — transient retries (if any) are exhausted
       // and the run is ending. The cost ceiling can no longer be enforced for
       // the unknown-outcome request that led here, so mark the ledger unpriced
@@ -655,18 +704,36 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // signal modern callers should branch on to distinguish a planner
       // bailout from a clean completion.
       state.done = false;
+      const terminalError = defensiveOverflow ? "context_full: the defensive review could not fit the model context." : errorMsg;
       state.summary = `Error: ${terminalError}`;
-      state.errorExit = { error: terminalError, turn: state.turnCount, source: terminalSource };
+      state.errorExit = { error: terminalError, turn: state.turnCount, source: defensiveOverflow ? "harness" : "provider" };
       if (db) {
         db.logEvent({
           scanId: config.scanId,
           stage: config.role,
           eventType: "agent_error",
           agentRole: config.role,
-          payload: { turn: state.turnCount, error: terminalError },
+          payload: { turn: state.turnCount, error: errorMsg },
           timestamp: Date.now(),
         });
       }
+      break;
+    }
+
+    // A repeated call ID cannot be joined unambiguously to the retained tool
+    // result. Stop before adding the turn to history or scheduling any calls.
+    const callIdError = validateCallIds?.(result.content);
+    if (callIdError) {
+      const error = callIdError === "invalid" ? "The provider returned an empty or duplicate tool call ID."
+        : "The provider reused a tool call ID from an earlier worker turn.";
+      state.done = false;
+      state.summary = `Error: ${error}`;
+      state.errorExit = { error, turn: state.turnCount, source: "provider" };
+      if (config.requirePricedUsage && !result.usage) config.costLedger?.markUnpricedUsage(pricingModel());
+      onEvent?.("agent_error", { turn: state.turnCount, error });
+      eventBus.emit("agent_turn_completed", {
+        turn: state.turnCount, duration_ms: Date.now() - turnStartedAt, reason: "error", role: config.role,
+      });
       break;
     }
 
@@ -786,7 +853,10 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    await executeToolCalls(toolUseBlocks, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
+    const round = prepareToolRound(toolUseBlocks, offeredTools, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry,
+      skillAllowList !== undefined ? () => explicitSkillAllowList(config.skillDiscoveryOptions) === undefined : undefined);
+    yield round;
+
 
     // Inline-validation notes (#554): append as text blocks to the SAME
     // tool-results user message so the verdict reaches the agent next turn
@@ -915,6 +985,40 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         role: config.role,
       });
     }
+  }
+  }
+
+  refreshPackTools();
+  const rounds = workerTurns();
+  if (defensiveReview) {
+    let active: ReturnType<typeof prepareToolRound>["piRound"];
+    try {
+      // The worker owns cancellation so it can persist results for skipped calls.
+      await runPiHostLoop({
+        async prepareRound() {
+          const round = await rounds.next();
+          if (round.done) return false;
+          active = round.value.piRound;
+          if (!active) throw new Error("A defensive worker round requires Pi scheduling.");
+          return true;
+        },
+        toolsForRound: () => active?.tools ?? [],
+        parameters: tool => active?.parameters(tool) ?? tool.input_schema,
+        request: async () => active?.blocks ?? [],
+        rejection: (block, definition) => active?.rejection(block, definition),
+        dispatch: async block => active ? active.dispatch(block) : { success: false },
+        async finishRound() {
+          if (!active) return { action: "end" };
+          await active.finish();
+          active = undefined;
+          return { action: "continue" };
+        },
+      });
+    } finally {
+      await rounds.return(undefined);
+    }
+  } else {
+    for await (const round of rounds) await round.execute?.();
   }
 
   // Sync final state

@@ -73,7 +73,7 @@ const licensedRunner = (runner: { scan(pr: PullRequest): Promise<ScanResult> }, 
 
 const log = (line: string) => process.stderr.write(`${line}\n`);
 
-interface DoctorFlags { platform?: string; repo?: string; url?: string; checkout?: string; pr?: string; readOnly?: boolean; listen?: string; allowInsecureHttp?: boolean; json?: boolean }
+interface DoctorFlags { platform?: string; repo?: string; url?: string; checkout?: string; model?: string; pr?: string; readOnly?: boolean; listen?: string; allowInsecureHttp?: boolean; json?: boolean }
 
 /** `0 sentinels bitbucket review` and `watch`: review Bitbucket pull requests from your own machine, no hosted service. */
 export function registerSentinelsBitbucketCommands(group: Command): void {
@@ -140,6 +140,7 @@ export function registerSentinelsBitbucketCommands(group: Command): void {
     .requiredOption("--repo <repo>", "workspace/repo on Cloud, PROJECT/repo on Data Center")
     .option("--url <url>", "Data Center base URL (default: BITBUCKET_URL)")
     .option("--checkout <folder>", "Also check this local clone: its origin must be the Bitbucket repository and git ls-remote must work")
+    .option("--model <model>", "Model to check for the review or watcher")
     .option("--pr <number>", "Also post and delete a marker comment on this pull request")
     .option("--read-only", "Write nothing: skip the Code Insights report test")
     .option("--listen <host:port>", "The address you plan to give watch --listen")
@@ -152,7 +153,7 @@ export function registerSentinelsBitbucketCommands(group: Command): void {
         const platform = PLATFORMS[name as PlatformName];
         if (!splitRepo(options.repo ?? "")) throw new UsageError(`Name the repository with --repo ${platform === "bitbucket-cloud" ? "workspace/repo" : "PROJECT/repo"}.`);
         const report = await runDoctor({
-          platform: name as PlatformName, repo: options.repo!, url: options.url, checkout: options.checkout, readOnly: options.readOnly === true, listen: options.listen,
+          platform: name as PlatformName, repo: options.repo!, url: options.url, checkout: options.checkout, model: options.model, readOnly: options.readOnly === true, listen: options.listen,
           allowInsecureHttp: options.allowInsecureHttp === true, ...(options.pr !== undefined ? { pr: positive("--pr", options.pr, 0) } : {}),
         });
         process.stdout.write(options.json ? `${JSON.stringify(report, null, 2)}\n` : `${renderDoctor(report)}\n`);

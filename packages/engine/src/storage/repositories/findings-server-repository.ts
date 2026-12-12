@@ -45,6 +45,7 @@ export interface IngestFindingsInput {
   commit?: string;
   actor: string;
   format: string;
+  coverageScope?: string;
   /** Findings with a stable fingerprint already set. */
   findings: Finding[];
 }
@@ -118,7 +119,7 @@ export class FindingsServerRepository extends Repository {
         durationMs: 0,
         summary: JSON.stringify({
           totalFindings: input.findings.length,
-          ciImport: { digest: input.digest, source: "findings-server", trust: "unverified", repo: input.repo, sourceLabel: input.source, ref: input.ref ?? null, commit: input.commit ?? null, format: input.format, importedAt: now.toISOString() },
+          ciImport: { digest: input.digest, source: "findings-server", trust: "unverified", repo: input.repo, sourceLabel: input.source, ref: input.ref ?? null, commit: input.commit ?? null, format: input.format, ...(input.coverageScope ? { coverageScope: input.coverageScope } : {}), importedAt: now.toISOString() },
         }),
       }).run();
       let created = 0;
@@ -138,6 +139,16 @@ export class FindingsServerRepository extends Repository {
       }
       return { scanId: input.scanId, alreadyImported: false, total: input.findings.length, created, known };
     });
+  }
+
+  listRecentFindingsUploads(repo?: string) {
+    return this.sqlite.prepare(
+      `SELECT id, target AS repo, completedAt AS importedAt,
+              json_extract(summary, '$.ciImport.coverageScope') AS coverageScope
+         FROM scans
+        WHERE mode = 'findings-server' AND (@repo IS NULL OR target = @repo)
+        ORDER BY completedAt DESC, id DESC LIMIT 20`,
+    ).all({ repo: repo ?? null }) as Array<{ id: string; repo: string; importedAt: string; coverageScope: string | null }>;
   }
 
   /** Latest row per fingerprint among ingested findings, optionally for one repository. */

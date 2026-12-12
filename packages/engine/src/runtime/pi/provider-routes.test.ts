@@ -7,17 +7,19 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { diag } from "../../diagnostics/channel.js";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { PiAiRuntime } from "./runtime.js";
+import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";
-import { legacyResponsesBody } from "./provider-routes.js";
+import { formatProviderResponsesBody } from "./provider-routes.js";
 import { LEGACY_CODEX_BODY, LEGACY_PLAN_BODY, LEGACY_WIRE } from "./provider-route-fixtures.js";
 import type { SiwcConnection } from "../siwc-connection.js";
 import type { NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
 
 interface Call { url: string; method: string; headers: Headers; body: Record<string, any> | undefined }
-type Reply = (call: Call) => Response;
+type Reply = (call: Call) => Response | Promise<Response>;
 
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
@@ -293,6 +295,16 @@ describe("azure specifics", () => {
     }
   });
 
+  it.each([routes[0]!, routes[2]!])("honors the lower request cap on $name", async route => {
+    installFetch([textReply("capped")(route)]);
+    const runtime = new PiAiRuntime(route.config({}, { ZERO_MAX_COMPLETION_TOKENS: "777" }), {
+      requestOptions: { maxTokens: 72 },
+    });
+    const result = await runtime.executeNative("S", [user("a")], []);
+    expect(result.content).toEqual([{ type: "text", text: "capped" }]);
+    expect(inference()[0]?.body?.max_output_tokens).toBe(72);
+  });
+
   it("diagnostics and identity match the captured values for a key and for Entra", () => {
     const captured: Array<[RuntimeConfig, string]> = [
       [key.config(), "53d9c8022961ffd2d5424e0d81f78de4d7c9d2e7bc75562b339dca138c99018d"],
@@ -330,6 +342,48 @@ describe("azure entra", () => {
     }
   });
 
+  it.each([routes[2]!, routes[3]!])("cancels while waiting for Entra credentials and reuses the connection: $name", async (selected) => {
+    const controller = new AbortController();
+    const credentialStarted = Promise.withResolvers<void>();
+    const credential = Promise.withResolvers<Response>();
+    credentialReplies = [() => {
+      credentialStarted.resolve();
+      return credential.promise;
+    }];
+    installFetch([textReply("follow-up")(selected)]);
+    const runtime = new PiAiRuntime(selected.config());
+    const cancelled = runtime.executeNative("", [user("first")], [], undefined, controller.signal);
+    await credentialStarted.promise;
+    controller.abort();
+    expect(await cancelled).toMatchObject({ cancelled: true });
+    expect(inference()).toHaveLength(0);
+
+    credential.resolve(entraReply(calls[0]!));
+    const next = await runtime.executeNative("", [user("second")], []);
+    expect(next).toMatchObject({ content: [{ type: "text", text: "follow-up" }], usage: { inputTokens: 12, outputTokens: 5 } });
+    expect(calls.filter(isCredentialCall)).toHaveLength(1);
+    expect(inference()).toHaveLength(1);
+    expect(inference()[0]?.headers.get("authorization")).toBe("Bearer entra-token-1");
+  });
+
+  it("uses the captured Entra marker without an inherited authentication switch", async () => {
+    installFetch([textReply("captured")(route)]);
+    const runtime = new PiAiRuntime(route.config({ apiKey: "entra-id" }, { AZURE_OPENAI_AUTH: "", AZURE_CLIENT_ID: "fixture-client" }));
+    const binding = runtime.exportPrivateWorkerBinding();
+    expect(binding.env.AZURE_CLIENT_ID).toBe("fixture-client");
+    expect(() => runtime.applyPrivateWorkerBinding({
+      ...binding, env: { ...binding.env, AZURE_CLIENT_ID: "different-client" },
+    })).toThrow("Worker checkpoint does not match");
+    expect(() => runtime.applyPrivateWorkerBinding(binding)).not.toThrow();
+    const worker = PiAiRuntime.fromPrivateWorkerBinding(binding);
+    expect(worker.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
+    const result = await worker.executeNative("", [user("a")], []);
+    expect(result.content).toEqual([{ type: "text", text: "captured" }]);
+    expect(inference()).toHaveLength(1);
+    expect(inference()[0]?.headers.get("authorization")).toBe("Bearer entra-token-1");
+    expect(inference()[0]?.headers.has("api-key")).toBe(false);
+  });
+
   it("caches a token that is not near expiry", async () => {
     installFetch([textReply("a")(route), textReply("b")(route)]);
     const rt = new PiAiRuntime(route.config());
@@ -339,6 +393,13 @@ describe("azure entra", () => {
   });
 
   it("sends the token only to an Azure endpoint, and reports why without any inference request", async () => {
+    const invalid = new PiAiRuntime(route.config({ apiKey: "entra-id" }, {
+      AZURE_OPENAI_AUTH: "", AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1",
+    }));
+    expect(invalid.getConfigurationDiagnostics()).toMatchObject({
+      valid: false, reason: "invalid_config",
+      fatalError: expect.stringContaining("Entra ID sign-in sends its token only to an Azure OpenAI endpoint"),
+    });
     const errors: string[] = [];
     for (const impl of implNames) {
       installFetch([textReply("a")(route)]);
@@ -360,12 +421,37 @@ describe("azure entra", () => {
     expect(calls.filter(isCredentialCall)).toHaveLength(1);
   });
 
-  it("serves the workbench broker with the live token source once a request created it", async () => {
-    installFetch([textReply("a")(route)]);
-    const rt = new PiAiRuntime(route.config());
-    expect(() => rt.workbenchCredentialResolver()).toThrow(/Entra token source/);
-    await rt.executeNative("", [user("a")], []);
-    await expect(rt.workbenchCredentialResolver()()).resolves.toEqual({ accessToken: "entra-token-1", accountId: "entra" });
+  it.each([{}, { AZURE_OPENAI_API_KEY: "unused-key" }])("uses Entra credentials for a cold workbench broker (%j)", async env => {
+    installFetch([textReply("broker reply")(route), textReply("direct reply")(route)]);
+    const rt = new PiAiRuntime(route.config({}, env));
+    const broker = createWorkbenchProviderBroker({
+      ...rt.workbenchBrokerRoute(), provider: "azure", models: ["dep-1"],
+      resolveCredentials: rt.workbenchCredentialResolver(), fetchImpl: fetch,
+    });
+    try {
+      expect(calls).toHaveLength(0);
+      const response = await broker.request({
+        provider: "azure", model: "dep-1", body: JSON.stringify({ model: "dep-1", instructions: "hello", input: [], store: false, stream: true }),
+      });
+      expect(await response.text()).toContain("broker reply");
+      const direct = await rt.executeNative("", [user("a")], []);
+      expect(direct.content).toEqual([{ type: "text", text: "direct reply" }]);
+      expect(calls.filter(isCredentialCall)).toHaveLength(1);
+      expect(inference()).toHaveLength(2);
+      for (const request of inference()) {
+        expect(request.headers.get("authorization")).toBe("Bearer entra-token-1");
+        expect(request.headers.has("api-key")).toBe(false);
+      }
+    } finally {
+      await broker.close();
+    }
+  });
+
+  it("rejects a non-Azure workbench destination before acquiring credentials", () => {
+    installFetch([]);
+    const rt = new PiAiRuntime(route.config({}, { AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1" }));
+    expect(() => rt.workbenchCredentialResolver()).toThrow(/only to an Azure OpenAI endpoint/);
+    expect(calls).toHaveLength(0);
   });
 });
 
@@ -385,6 +471,19 @@ describe("chatgpt-codex", () => {
     expect(out["pi-ai"]!.max_output_tokens).toBeUndefined();
     expect(out["pi-ai"]!.input.some((item: any) => item.role === "system" || item.role === "developer")).toBe(false);
     expect(out["pi-ai"]!.tools[0]).toMatchObject({ type: "function", name: "echo", strict: false });
+  });
+
+  it("keeps a direct Codex failure and its usage when the backend uses the done alias", async () => {
+    installFetch([() => sse([{ type: "response.done", response: {
+      status: "failed", error: { code: "server_error", message: "Service unavailable" },
+      usage: { input_tokens: 19, output_tokens: 3 },
+    } }])]);
+    const onUsage = vi.fn();
+    const result = await new PiAiRuntime(route.config()).executeNative("SYS", [user("Summarize the fixture.")], [], { onUsage });
+    expect(inference()).toHaveLength(1);
+    expect(result).toMatchObject({ stopReason: "error", error: expect.stringContaining("server_error"),
+      usage: { inputTokens: 19, outputTokens: 3 } });
+    expect(onUsage).toHaveBeenCalledExactlyOnceWith({ inputTokens: 19, outputTokens: 3 });
   });
 
   it("refreshes an expired access token before the request, rotates the refresh token, and reuses it", async () => {
@@ -479,6 +578,26 @@ describe("chatgpt-codex", () => {
     const result = await new PiAiRuntime(route.config()).executeNative("", [user("a")], []);
     expect(result.error).toMatch(/usage_limit_reached: plan quota exhausted/);
     expect(inference()).toHaveLength(1);
+  });
+
+  it("skips an invalid Azure Entra fallback without changing the active provider", async () => {
+    installFetch([() => json({ error: { type: "usage_limit_reached", message: "quota", resets_at: 1 } }, 429)]);
+    const runtime = new PiAiRuntime(route.config({}, {
+      ZERO_LLM_FALLBACK: "azure:dep-9", AZURE_OPENAI_AUTH: "entra",
+      AZURE_OPENAI_BASE_URL: "https://gateway.example.test/v1", AZURE_OPENAI_WIRE_API: "responses",
+    }));
+    const warn = vi.spyOn(diag, "warn");
+    try {
+      const result = await runtime.executeNative("", [user("a")], []);
+      expect(result.error).toMatch(/usage_limit_reached: plan quota exhausted/);
+      expect(runtime.resolvedProvider()).toBe("chatgpt-codex");
+      expect(inference().map(call => call.url)).toEqual(["https://chatgpt.com/backend-api/codex/responses"]);
+      expect(warn).toHaveBeenCalledWith("failover_provider_skipped",
+        "ZERO_LLM_FALLBACK: skipping azure (invalid provider configuration)",
+        { provider: "azure", model: "dep-9", cause: "invalid_config" });
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("fails over from azure to a codex entry using the captured OAuth credential", async () => {
@@ -605,6 +724,32 @@ describe("chatgpt-plan (SIWC)", () => {
   });
 });
 
+it.each([routes[1]!, routes[3]!].flatMap(route => [true, false].map(terminated => ({
+  name: route.name, route, terminated,
+}))))("settles DeepSeek SSE usage for $name only at the terminator (received: $terminated)", async ({ route, terminated }) => {
+  const baseUrl = "https://res.cognitiveservices.azure.com/openai/v1";
+  const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "DeepSeek-V4-Pro" };
+  installFetch([() => sse([
+    { ...chunk, choices: [{ index: 0, delta: { content: "streamed" }, finish_reason: null }] },
+    { ...chunk, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    { ...chunk, choices: [], usage: { prompt_tokens: 12, completion_tokens: 5 } },
+    ...(terminated ? ["[DONE]"] : []),
+  ])]);
+  const runtime = new PiAiRuntime(route.config({ model: "DeepSeek-V4-Pro" }, {
+    AZURE_OPENAI_BASE_URL: baseUrl, ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: "24",
+  }));
+  const result = await runtime.executeNative("", [user("fixture")], []);
+  expect(result).toMatchObject({ content: [{ type: "text", text: "streamed" }] });
+  expect(result.usage).toEqual(terminated ? { inputTokens: 12, outputTokens: 5 } : undefined);
+  expect(inference()).toHaveLength(1);
+  expect(inference()[0]).toMatchObject({ url: `${baseUrl}/chat/completions`, body: { stream: true, stream_options: { include_usage: true }, max_tokens: 24 } });
+  expect(inference()[0]?.body).not.toHaveProperty("max_completion_tokens");
+  expect(inference()[0]?.body).not.toHaveProperty("max_output_tokens");
+  expect(inference()[0]?.headers.get("api-key")).toBe(route.headers["api-key"]);
+  expect(inference()[0]?.headers.get("authorization")).toBe(route.headers.authorization);
+  expect(calls.filter(isCredentialCall)).toHaveLength(route.headers.authorization ? 1 : 0);
+});
+
 describe("plan catalog and cancellation", () => {
   const plan = routes[5]!;
 
@@ -625,31 +770,44 @@ describe("plan catalog and cancellation", () => {
     }
   });
 
-  it.each([routes[0]!, routes[1]!, routes[4]!, plan])("operator cancellation mid-request is terminal and not retried: $name", async (route) => {
+  it.each(routes)("operator cancellation is terminal and the connection can settle a follow-up: $name", async (route) => {
     for (const impl of implNames) {
       const controller = new AbortController();
       // The request hangs until the operator aborts, as a real fetch would reject on the signal.
-      installFetch([(() => new Promise<Response>((_, reject) => {
+      installFetch([() => new Promise<Response>((_, reject) => {
         queueMicrotask(() => controller.abort());
         controller.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-      })) as unknown as Reply]);
-      const result = await impls[impl](route.config()).executeNative("", [user("a")], [], undefined, controller.signal);
+      }), textReply("follow-up")(route)]);
+      const runtime = impls[impl](route.config());
+      const result = await runtime.executeNative("", [user("a")], [], undefined, controller.signal);
       expect(result.cancelled, `${impl} ${route.name}`).toBe(true);
       expect(inference(), impl).toHaveLength(1);
+
+      const followUp = await runtime.executeNative("", [user("b")], []);
+      expect(followUp).toMatchObject({
+        content: [{ type: "text", text: "follow-up" }],
+        usage: { inputTokens: 12, outputTokens: 5 },
+      });
+      expect(inference(), impl).toHaveLength(2);
+      expect(inference().map(call => call.url)).toEqual([route.url, route.url]);
+      if (route.name.startsWith("azure entra")) {
+        expect(calls.filter(isCredentialCall)).toHaveLength(1);
+        expect(inference().map(call => call.headers.get("authorization"))).toEqual(["Bearer entra-token-1", "Bearer entra-token-1"]);
+      }
     }
   });
 });
 
-describe("legacyResponsesBody", () => {
+describe("formatProviderResponsesBody", () => {
   it("keeps pi's rendered reasoning items and ids when a reasoning item pairs them, and rejects a malformed request", () => {
     const input = [
       { role: "developer", content: "SYS" },
       { type: "reasoning", id: "rs_1", encrypted_content: "e", summary: [] },
       { type: "function_call", id: "fc_1", call_id: "c1", name: "echo", arguments: "{}", status: "completed" },
     ];
-    const body = legacyResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], completionLimit: 1, responsesEffort: "low", compactionTokens: undefined });
+    const body = formatProviderResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], maxTokens: 1, responsesEffort: "low", compactionTokens: undefined });
     expect(body.input).toEqual([input[1], { ...input[2], namespace: "zero" }]);
     expect(body.reasoning).toEqual({ effort: "low", summary: "auto" });
-    expect(() => legacyResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], completionLimit: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
+    expect(() => formatProviderResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], maxTokens: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
   });
 });

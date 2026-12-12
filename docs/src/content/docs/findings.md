@@ -318,7 +318,8 @@ The JSON report has `schemaVersion: 1` and:
 
 - `status`: `complete`, `partial`, `budget_exhausted`, `timed_out` or `failed`. `coverage.stoppedBy` says why a scan stopped. `failure` (with `cause` and `message`) appears on failure; with batches, `coverage.retries` and `coverage.failures` list retries and pending batches.
 - `totals` (`total`, `bySeverity`, `dismissed`, `merged`, `unlocated`) and the model's closing `summary`.
-- Cost: **`costUsd` is `null` when any thread did not report its cost; `null` is not zero.** Use `costKnown` and `costLowerBoundUsd`. Also `model`, `partial`, `batches`, `budgetUsd`, `spentUsd` and `usage` (tokens and threads).
+- Cost: **`costUsd: null` means the total is unknown.** Use `costKnown` and `costLowerBoundUsd`. The report also includes `model`, `partial`, `batches`, `budgetUsd`, `spentUsd` and `usage` (tokens and threads). A separate `triage` object records the scoring model, its budget, and any confirmed spend and calls for this invocation. An unconfirmed triage outcome has null accounting fields. Resume reuses the saved batch plan without running triage again.
+- Engine-owned batch triage has a separate `triage` object for the current invocation. It reports the triage budget, status, model when known, and the engine-reported spend and call count. Spend and calls are `null` when the engine response could not be confirmed. The main cost fields continue to cover review.
 - `warnings`: when a scan found nothing but its tool calls never named some source files. Status stays `complete`; run again or use `--passes 2`.
 - `target`: the folder name, or the git URL without credentials.
 - Per finding: `severity`, `category`, `location` (path relative to the scanned folder, start and end line), `evidence`, `cvssScore` and `suggestedFix` (`replacement`, `explanation`) when given, and `foundInPasses` with `--passes`.
@@ -449,6 +450,14 @@ See [sbom check](/commands/#sbom-check) for the rules and what goes over the net
 ```
 
 `--triage-model <model>` tries a small model first and escalates unclear verdicts to `--model`; `--variant-budget <usd>` (default 1) caps each variant hunt, and `--no-variants` skips it. The folder is the scanned one. The verdict is advice: `findings list` and `show` print `verified: likely false positive`, and severity and status do not change. With `--apply`, critical and high findings are never suppressed. A lower finding is suppressed only when the verdict is false-positive with high confidence, the claim matched, and the verdict cites a control at an existing `path:line`; the note starts `False positive (model-verified):`. Undo with `0security findings reopen`. Without `--apply`, no status changes. Whether the confidence fields improve accuracy has not been measured. A re-run skips findings with a verdict; `--force` checks again. The model can be wrong both ways, so read the reasoning in `findings show`. Budgets and stop rules: [findings verify](/commands/#findings-verify). It works on leads from any scanner; see [Triage findings from any scanner](/triage-any-scanner/).
+
+For a policy finding produced by a bounded Pi scan, pass the original policy file to verify the cited code against the rule used by the scan.
+
+```sh
+0security findings verify "$FINDING_ID" --folder ~/code/app --policy ./retention.md
+```
+
+The command checks the policy against the digest in the saved scan before contacting the model. It evaluates the matched rule and pinned source as an advisory check. With a compatible attached engine, the rule is sent to that engine and the saved receipt binds the original finding, rule, and workspace. Supply the same policy file when recovering the receipt. Suppression and variant searches are unavailable in this mode. The resulting `policyDigest` and source revision are available through `findings show --json`. Older findings require a new scan with the policy to produce a matching digest.
 
 ### Replay a finding against a running preview
 

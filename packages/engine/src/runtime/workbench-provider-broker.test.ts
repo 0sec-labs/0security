@@ -127,6 +127,26 @@ describe("host provider credential broker", () => {
     await expect(broker.request(request())).rejects.toThrow("closed");
   });
 
+  it("consumes a credential rejection that races caller cancellation", async () => {
+    const caller = new AbortController();
+    const observed = vi.fn();
+    const { broker, fetchImpl } = fixture({
+      resolveCredentials: async signal => {
+        observed(signal?.aborted);
+        caller.abort();
+        observed(signal?.aborted);
+        throw new Error("Identity request interrupted");
+      },
+    });
+    try {
+      await expect(broker.request(request(), caller.signal)).rejects.toThrow("cancelled");
+      expect(observed.mock.calls).toEqual([[false], [true]]);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      await broker.close();
+    }
+  });
+
   it("enforces deadlines during host credential resolution without calling upstream", async () => {
     const pending = new Promise<{ accessToken: string }>(() => {});
     const { broker, fetchImpl } = fixture({ limits: { timeoutMs: 15 }, resolveCredentials: () => pending });

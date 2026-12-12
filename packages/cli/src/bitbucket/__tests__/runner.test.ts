@@ -58,7 +58,7 @@ describe("git scan runner", () => {
     expect(result).toMatchObject({ sha: featureSha, exitCode: 0 });
     const report = JSON.parse(result.json) as { seen: { args: string[]; hasNew: boolean; token: string | null; secret: string | null } };
     expect(report.seen.hasNew).toBe(true);
-    expect(report.seen.args).toEqual(expect.arrayContaining(["--diff", "origin/main", "--format", "json", "--budget", "1.5", "--provider", "azure", "--model", "deployment", "--reasoning", "high"]));
+    expect(report.seen.args).toEqual(expect.arrayContaining(["--skill", "pr-diff-review", "--diff", run(clone, "rev-parse", "origin/main"), "--format", "json", "--budget", "1.5", "--provider", "azure", "--model", "deployment", "--reasoning", "high"]));
     // The scan never sees the Bitbucket token or the webhook secret.
     expect(report.seen.token).toBeNull();
     expect(report.seen.secret).toBeNull();
@@ -67,6 +67,28 @@ describe("git scan runner", () => {
     expect(run(clone, "for-each-ref", "refs/0")).toBe("");
     expect(existsSync(join(clone, "new.txt"))).toBe(false);
     expect(run(clone, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+  });
+
+  it("relaunches a compiled CLI directly for the pinned PR review", async () => {
+    const originalEntry = process.argv[1];
+    process.argv[1] = "/$bunfs/root/0security.js";
+    try {
+      const runner = gitScanRunner({
+        checkout: clone,
+        exec: async (file, args, options) => {
+          if (file === "git") return defaultExec(file, args, options);
+          expect(file).toBe(process.execPath);
+          expect(args[0]).toBe("scan");
+          expect(args).toContain("pr-diff-review");
+          writeFileSync(args[args.indexOf("-o") + 1]!, '{"findings":[]}');
+          return { code: 0, stdout: "" };
+        },
+      });
+      expect(await runner.scan(pr())).toMatchObject({ sha: featureSha, exitCode: 0 });
+    } finally {
+      if (originalEntry === undefined) delete process.argv[1];
+      else process.argv[1] = originalEntry;
+    }
   });
 
   it("runs nothing the clone's own git config names (fsmonitor, hooks, filter drivers, ssh command)", async () => {

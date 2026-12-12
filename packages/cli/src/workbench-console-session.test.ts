@@ -2,10 +2,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ sourceOnClose: undefined as unknown, lessonOnClose: undefined as unknown, destroyed: false, holdReady: false, holdSend: false, holdAutonomy: false, autonomyError: undefined as string | undefined, releaseAutonomy: undefined as (() => void) | undefined, cleanupFailed: false, sendError: undefined as string | undefined, serviceConnections: [] as Array<{id:string;enabled:boolean;fields:Record<string,string>}>, pluginDirectory: undefined as string | undefined, pluginCleanup: vi.fn(async () => {}), launches: [] as unknown[], requests: [] as Record<string, unknown>[], output: undefined as ((data: string) => void) | undefined }));
-vi.mock("@0/engine", () => ({
+vi.mock("@0/engine", async importOriginal => ({
+  ...await importOriginal<typeof import("@0/engine")>(),
   DEFAULT_MAX_TOOL_ITERATIONS: 100,
   runSmolvmWorkbench: (options: { signal: AbortSignal; onStartupProgress?: (message: string) => void; transport: { initialInput: string; onStdout(data: string): void; onReady(input: { write(data: string): void; end(): void }): void } }) => {
     mock.launches.push(options); mock.output = options.transport.onStdout;
@@ -26,13 +28,13 @@ vi.mock("@0/engine", () => ({
         else if (frame.op === "send" && mock.holdSend) { emit({ type: "event", name: "onAssistantDelta", args: ["Partial answer"] }); emit({ type: "event", name: "onUsage", args: [{inputTokens: 10, outputTokens: 3, turnTokensUsed: 13, turnTokenBudget: 100, iterations: 0, maxToolIterations: 100, kind: "planner"}] }); }
         else if (frame.op === "send") { emit({ type: "event", name: "onAssistantDelta", args: ["hello"] }); emit({ type: "result", id: frame.id, value: { assistantText: "hello", stopReason: "end_turn" } }); }
       }, end() { finish(); } });
-      emit({ type: "state", snapshot: { scanId: init.config.scanId, messages: [], tools: [], target: "/workspace", autonomyMode: init.config.autonomyMode ?? "standard" } });
+      if (init.config) emit({ type: "state", snapshot: { scanId: init.config.scanId, messages: [], tools: [], target: "/workspace", autonomyMode: init.config.autonomyMode ?? "standard" } });
       if (!mock.holdReady) emit({ type: "ready", platform: "linux", workspace: "/workspace" });
     });
   },
 }));
 vi.mock("./workbench-plugins.js", () => ({ GUEST_PLUGIN_ASSETS: "/opt/0-approved-plugins", prepareWorkbenchPlugins: async () => ({ directory: mock.pluginDirectory, approvals: { schema: 1, project: "/workspace", enabled: {} }, cleanup: mock.pluginCleanup }) }));
-import { createWorkbenchConsoleSession } from "./workbench-console-session.js";
+import { createWorkbenchConsoleSession, runWorkbenchCli } from "./workbench-console-session.js";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); mock.sourceOnClose = undefined; mock.lessonOnClose = undefined; mock.destroyed = false; mock.holdReady = false; mock.holdSend = false; mock.holdAutonomy = false; mock.autonomyError = undefined; mock.releaseAutonomy = undefined; mock.cleanupFailed = false; mock.sendError = undefined; mock.serviceConnections = []; mock.pluginDirectory = undefined; mock.pluginCleanup.mockClear(); mock.launches.length = 0; mock.requests.length = 0; });
@@ -41,6 +43,32 @@ async function options() {
   return { config: { workspaceRoot: root, target: root }, workbench: { schemaVersion: 1 as const, image: "/approved.tar", imageDigest: "sha256:" + "a".repeat(64), stateRoot: join(root, "state"), workspaceRoot: root, providers: ["chatgpt-codex"], github: false, cpus: 1, memoryMb: 512, storageGb: 1 }, selection: { model: "granted" }, provider: { provider: "chatgpt-codex" as const, models: ["granted"], request: vi.fn() }, network: false };
 }
 describe("host console VM controller", () => {
+  it("copies the controller without installing host dependencies in the guest", async () => {
+    const input = await options();
+    const session = createWorkbenchConsoleSession({ ...input, assets: { cliDist: input.config.workspaceRoot } });
+    try {
+      await session.send("Inspect");
+      const { command } = mock.launches[0] as { command: string[] };
+      const fs = {
+        cpSync: vi.fn((_source: string, _target: string, options: { filter(path: string): boolean }) => {
+          expect(options.filter("/opt/0-controller-cli/0.js")).toBe(true);
+          expect(options.filter("/opt/0-controller-cli/node_modules")).toBe(false);
+        }),
+        symlinkSync: vi.fn(),
+      };
+      const spawn = vi.fn(() => ({ once: vi.fn() }));
+      runInNewContext(command[2]!, {
+        require: (name: string) => name === "node:fs" ? fs : { spawn },
+        process: { execPath: "node", env: {} },
+      });
+      expect(fs.cpSync).toHaveBeenCalledOnce();
+      expect(fs.symlinkSync).toHaveBeenCalledWith("/opt/0/node_modules", "/tmp/0-controller-cli/node_modules");
+      expect(spawn).toHaveBeenCalledOnce();
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("preserves the explicit ask-first setting before startup and forwards later changes to the guest", async () => {
     const input = await options();
     const session = createWorkbenchConsoleSession({ ...input, config: { ...input.config, approvals: "ask" } });
@@ -147,6 +175,27 @@ describe("host console VM controller", () => {
     } finally { await session.cleanup(); }
   });
 
+  it("keeps a read-only workflow ceiling across the workbench bridge", async () => {
+    const opts = await options();
+    const invoke = vi.fn(async () => ({ schedules: [] }));
+    const session = createWorkbenchConsoleSession({ ...opts, config: { ...opts.config, workflowLifecycle: { readOnly: true, invoke } } });
+    try {
+      await session.send("List saved schedules");
+      const launch = mock.launches[0] as { transport: { initialInput: string } };
+      expect(JSON.parse(launch.transport.initialInput)).toMatchObject({
+        callbacks: expect.arrayContaining(["workflowInvoke"]), config: { workflowLifecycleReadOnly: true },
+      });
+      for (const [id, name] of [["read", "list_schedules"], ["denied", "create_schedule"]]) {
+        mock.output!(JSON.stringify({ type: "decision", id, name: "workflowInvoke", args: [name, {}] }) + "\n");
+      }
+      await vi.waitFor(() => expect(mock.requests).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "decision-result", id: "read", value: { schedules: [] } }),
+        expect.objectContaining({ type: "decision-result", id: "denied", error: "Host decision unavailable" }),
+      ])));
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("list_schedules", {});
+    } finally { await session.cleanup(); }
+  });
+
   it("publishes startup phases and clears their message when the guest is ready", async () => {
     const opts = await options();
     const updates: Array<{ status: string; message?: string }> = [];
@@ -158,6 +207,21 @@ describe("host console VM controller", () => {
     expect(session.execution.message).toBeUndefined();
     await session.cleanup();
   });
+  it("forwards the workflow policy only for the active guest turn", async () => {
+    const { withWorkflowAuditExecutionPolicy } = await import("@0/engine");
+    const session = createWorkbenchConsoleSession(await options());
+    try {
+      const policy = { instructions: "Read the saved report.", allowedAgentTools: [], allowedHttpMethods: [] };
+      await withWorkflowAuditExecutionPolicy(policy, () => session.send("Read the report"));
+      await session.send("Summarize");
+      const sends = mock.requests.filter(request => request.op === "send");
+      expect(sends[0]?.workflowPolicy).toEqual(policy);
+      expect(sends[1]).not.toHaveProperty("workflowPolicy");
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("starts lazily once, routes turns to guest, and uses snapshot isolation", async () => {
     const input = await options(); const session = createWorkbenchConsoleSession(input); const delta = vi.fn();
     await session.ready;  expect(mock.launches).toHaveLength(0);
@@ -192,6 +256,15 @@ describe("host console VM controller", () => {
     const session = createWorkbenchConsoleSession(input); expect(() => session.reconfigureRuntime({ env: { SECRET: "host-secret" } })).toThrow("grant");
     expect(mock.launches).toHaveLength(0); await session.cleanup();
   });
+});
+
+it("reports a CLI workbench boot deadline after proven teardown", async () => {
+  const input = await options();
+  mock.holdReady = true;
+  const result = await runWorkbenchCli({ ...input, args: ["findings", "verify", "fixture"], idleMs: 1000 });
+  expect(result).toMatchObject({ timedOut: true, cleanupFailed: false, error: "Workbench idle deadline expired" });
+  expect(mock.destroyed).toBe(true);
+  expect(mock.requests).toHaveLength(0);
 });
 
 it("cancels startup immediately and returns a cancelled outcome after teardown", async () => {

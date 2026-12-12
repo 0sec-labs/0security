@@ -87,9 +87,13 @@ export function resolveToolset(options: { explicit?: string; surfaceDefault: Too
 }
 
 /** Split an already-authorized tool list into what stays advertised and what only packs can add. */
-export function partitionForToolset(defs: readonly ToolDefinition[], toolset: Toolset): { advertised: ToolDefinition[]; packOnly: ToolDefinition[] } {
+export function partitionForToolset(defs: readonly ToolDefinition[], toolset: Toolset, options?: { defensiveReview?: boolean }): { advertised: ToolDefinition[]; packOnly: ToolDefinition[] } {
   if (toolset === "full") return { advertised: [...defs], packOnly: [] };
   const core = new Set(CORE_TOOL_NAMES);
+  if (options?.defensiveReview) {
+    core.add("finding");
+    core.add("spawn_agent");
+  }
   const packed = packToolNames();
   const advertised: ToolDefinition[] = [];
   const packOnly: ToolDefinition[] = [];

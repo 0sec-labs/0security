@@ -120,7 +120,8 @@ const dbState: {
   listThrows: null,
 };
 
-vi.mock("@0/engine/storage", () => {
+vi.mock("@0/engine/storage", async importOriginal => {
+  const { parseFindingModelVerification } = await importOriginal<typeof import("@0/engine/storage")>();
   class FakeOsecDB {
     constructor(dbPath?: string) {
       dbState.ctorArgs.push(dbPath);
@@ -174,6 +175,7 @@ vi.mock("@0/engine/storage", () => {
   }
   return {
     osecDB: FakeOsecDB,
+    parseFindingModelVerification,
     isAgentChildProcess: () => false,
     recordAudit: () => undefined,
     listOsecRunDatabasePaths: () => [],

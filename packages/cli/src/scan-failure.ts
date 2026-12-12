@@ -36,7 +36,15 @@ export interface ScanFailure {
   message: string;
 }
 
+import { z } from "zod";
 import { PROVIDER_REFUSAL_ADVICE, isDatabaseCorruptionText, classifyProviderRefusal, parseProviderRefusal, type ProviderRefusalRecord } from "@0/engine/shared";
+
+/** Optional retry metadata carried by a settled attached-source receipt. */
+export const providerRetryFailure = z.object({
+  cause: z.enum(["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server"]),
+  transient: z.literal(true),
+  message: z.string().min(1).max(300),
+});
 
 const MAX_MESSAGE = 240;
 

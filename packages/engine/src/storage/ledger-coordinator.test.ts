@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LEASE_EXPIRED_REASON } from "./batch-lease.js";
+import { osecDB } from "./database.js";
 import { CoverageLedger } from "./coverage-ledger.js";
-import { LedgerCoordinator } from "./ledger-coordinator.js";
+import { directorySnapshotKey, LedgerCoordinator } from "./ledger-coordinator.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -23,7 +24,7 @@ function setup(leaseTtlMs = 60_000) {
   const ledger = new CoverageLedger(join(dir, "db.sqlite"));
   const scan = ledger.createScan({ folder: "/repo", label: "/repo", gitHead: "abc", batchSize: 8, budgetUsd: 10 }, units);
   const coordinator = new LedgerCoordinator(ledger, { leaseTtlMs });
-  return { ledger, scan, coordinator };
+  return { ledger, scan, coordinator, path: join(dir, "db.sqlite") };
 }
 
 /** Fake worker: claim → optional renew → result, never opens the DB itself. */
@@ -145,5 +146,111 @@ describe("LedgerCoordinator", () => {
     expect(summary.entryPoints.pending).toBeGreaterThan(0);
     expect(summary.complete).toBe(false);
     ledger.close();
+  });
+});
+
+it("settles a directory snapshot reservation only against the original digest", () => {
+  const dir = mkdtempSync(join(tmpdir(), "coord-directory-"));
+  dirs.push(dir);
+  const path = join(dir, "db.sqlite");
+  const snapshotDigest = "a".repeat(64);
+  const ledger = new CoverageLedger(path);
+  const db = new osecDB(path);
+  try {
+    const scan = ledger.createScan({ folder: "/source", label: "/source", batchSize: 2,
+      budgetUsd: 1, executionMode: "pinned-source", attachedSelectionKey: directorySnapshotKey(snapshotDigest) }, units.slice(0, 2));
+    const coordinator = new LedgerCoordinator(ledger);
+    expect(() => coordinator.claimPinnedSource({ scanId: scan.id, snapshotDigest: "b".repeat(64),
+      requirePinnedMode: true })).toThrow(/snapshot does not match/);
+    const claim = coordinator.claimPinnedSource({ scanId: scan.id, snapshotDigest, requirePinnedMode: true })!;
+    db.createScan({ target: "fixture", depth: "default", format: "json" }, claim.runId);
+    const receipt = { scanId: scan.id, batch: claim.batch, leaseId: claim.leaseId, runId: claim.runId,
+      snapshotDigest, reviewed: true, costUsd: 0.12, unitIds: claim.units.map(unit => unit.unitId) };
+    db.completeScan(claim.runId, { source: "pi-committed-review", receipt: { ...receipt, snapshotDigest: "b".repeat(64) } });
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("pending");
+    expect(ledger.getScan(scan.id)?.spentUsd).toBe(0);
+    db.completeScan(claim.runId, { source: "pi-committed-review", receipt });
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("settled");
+    expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("complete");
+    expect(ledger.getScan(scan.id)?.spentUsd).toBe(0.12);
+  } finally {
+    db.close();
+    ledger.close();
+  }
+});
+
+describe("committed-source reservations", () => {
+  it("retains an unknown attempt and reserves its spend across coordinator restart", () => {
+    const dir = mkdtempSync(join(tmpdir(), "coord-pinned-"));
+    dirs.push(dir);
+    const path = join(dir, "db.sqlite");
+    const head = "a".repeat(40);
+    const first = new CoverageLedger(path);
+    const scan = first.createScan({ folder: "/repo", label: "/repo", gitHead: head, batchSize: 8, budgetUsd: 1 }, units);
+    const initial = new LedgerCoordinator(first, { leaseTtlMs: 1 });
+    expect(() => initial.claimPinnedSource({ scanId: scan.id, gitHead: "b".repeat(40) })).toThrow(/does not match/);
+    const claim = initial.claimPinnedSource({ scanId: scan.id, gitHead: head, nowMs: 1000 })!;
+    expect(claim.budgetShareUsd).toBeCloseTo(1 / 3);
+    first.close();
+
+    const second = new CoverageLedger(path);
+    try {
+      const coordinator = new LedgerCoordinator(second);
+      expect(coordinator.expireLeases(scan.id, 10_000)).toEqual([]);
+      expect(() => second.releaseClaims(scan.id)).toThrow(
+        `Scan ${scan.id} has 1 committed-source batch with unresolved usage and $0.333333 reserved. Resume is blocked to prevent replay.`,
+      );
+      expect(second.units(scan.id, "claimed").map(unit => unit.unitId)).toEqual(["a", "b"]);
+      second.mark(scan.id, ["a", "b"], { status: "pending", reason: "stale scheduler update" });
+      expect(second.reviveAsReviewed(scan.id, ["a", "b"], "late-ordinary-result")).toEqual([]);
+      expect(second.units(scan.id, "claimed").map(unit => unit.unitId)).toEqual(["a", "b"]);
+      const ordinary = coordinator.claim({ scanId: scan.id, gitHead: head, nowMs: 10_000 })!;
+      expect(ordinary.batch).toBe(1);
+      expect(ordinary.budgetShareUsd).toBeCloseTo(1 / 3);
+      const terminal = { scanId: scan.id, batch: claim.batch, leaseId: claim.leaseId, runId: claim.runId, gitHead: head, reviewed: true, costUsd: 0.12, unitIds: claim.units.map(unit => unit.unitId) };
+      expect(() => coordinator.result({ scanId: scan.id, batch: claim.batch, result: { leaseId: claim.leaseId, reviewed: true, costUsd: 0.1 } })).toThrow(/does not match/);
+      expect(coordinator.reconcilePinnedSource(claim.leaseId, 10_001)).toBe("pending");
+      const db = new osecDB(path);
+      try {
+        db.createScan({ target: "fixture", depth: "default", format: "json" }, claim.runId);
+        for (const change of [{ runId: "wrong" }, { gitHead: "b".repeat(40) }, { costUsd: 0.34 }, { unitIds: ["a", "a"] }]) {
+          db.completeScan(claim.runId, { source: "pi-committed-batch", receipt: { ...terminal, ...change } });
+          expect(coordinator.reconcilePinnedSource(claim.leaseId, 10_002)).toBe("pending");
+        }
+        expect(second.getScan(scan.id)?.spentUsd).toBe(0);
+        db.completeScan(claim.runId, { source: "pi-committed-batch", receipt: terminal });
+      } finally { db.close(); }
+
+      const afterReceipt = new CoverageLedger(path);
+      try {
+        const restarted = new LedgerCoordinator(afterReceipt);
+        expect(restarted.reconcilePinnedSource(claim.leaseId, 10_003)).toBe("settled");
+        expect(afterReceipt.units(scan.id, "reviewed").map(unit => unit.unitId)).toEqual(["a", "b"]);
+        expect(afterReceipt.getScan(scan.id)).toMatchObject({ spentUsd: 0.12, threadIds: [claim.runId] });
+        expect(restarted.reconcilePinnedSource(claim.leaseId, 10_004)).toBe("complete");
+        expect(afterReceipt.getScan(scan.id)?.spentUsd).toBe(0.12);
+      } finally { afterReceipt.close(); }
+    } finally { second.close(); }
+  });
+
+  it("settles a measured cancelled run without claiming it was reviewed", () => {
+    const { coordinator, ledger, path } = setup();
+    try {
+      const head = "a".repeat(40);
+      const scan = ledger.createScan({ folder: "/repo", label: "/repo", gitHead: head, batchSize: 8, budgetUsd: 1 }, units);
+      const claim = coordinator.claimPinnedSource({ scanId: scan.id, gitHead: head })!;
+      const db = new osecDB(path);
+      try {
+        db.createScan({ target: "fixture", depth: "default", format: "json" }, claim.runId);
+        db.completeScan(claim.runId, { source: "pi-committed-batch", receipt: {
+          scanId: scan.id, batch: claim.batch, leaseId: claim.leaseId, runId: claim.runId, gitHead: head,
+          reviewed: false, costUsd: 0.1, failureCause: "cancelled", unitIds: claim.units.map(unit => unit.unitId),
+        } });
+      } finally { db.close(); }
+      expect(coordinator.reconcilePinnedSource(claim.leaseId)).toBe("settled");
+      expect(ledger.units(scan.id, "pending")).toHaveLength(units.length);
+      expect(ledger.getScan(scan.id)?.spentUsd).toBe(0.1);
+      expect(ledger.unitResults(scan.id).every(row => row.failureCause === "cancelled")).toBe(true);
+    } finally { ledger.close(); }
   });
 });

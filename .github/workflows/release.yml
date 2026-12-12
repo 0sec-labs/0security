@@ -10,10 +10,9 @@ name: "0: Release"
 # Trigger: pushing a `v*` tag, or manually via workflow_dispatch with the tag.
 #
 # Pre-release gate: everything that is not a real release is a DRY RUN (build +
-# smoke every native binary, publish nothing). It runs automatically when a
-# branch push touches anything the standalone binary depends on (CLI version,
-# this workflow, bun-compile, the smoke scripts, the extension or command tree)
-# and nightly on main, so a broken binary shows up days before tag time.
+# smoke every native binary, publish nothing). Main pushes to the paths
+# below and the nightly schedule run this gate. Feature branches can use
+# workflow_dispatch with dry_run enabled.
 
 on:
   # Branch pushes used to start a four-binary dry run whenever a feature touched
@@ -27,15 +26,83 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "packages/cli/package.json"
+      - "packages/engine/package.json"
+      - "pnpm-lock.yaml"
       - "packages/cli/src/index.ts"
       - "packages/cli/src/commands/index.ts"
       - "packages/cli/src/commands/skills*.ts"
       - "scripts/bun-compile*"
       - "scripts/smoke-standalone-binary.sh"
+      - "scripts/smoke-packaged-pi.sh"
       - "scripts/smoke-extension-runtime.mjs"
       - "scripts/smoke-web-setup.mjs"
       - "scripts/smoke-folder-access.mjs"
       - "scripts/smoke-scan-autostart.mjs"
+      - "scripts/smoke-provider-routes.mjs"
+      - "packages/engine/src/runtime/pi/**"
+      - "packages/engine/src/runtime/cli-native.ts"
+      - "packages/engine/src/runtime/native-api.ts"
+      - "packages/engine/src/runtime/api-runtime.ts"
+      - "packages/engine/src/runtime/providers/diagnostics.ts"
+      - "packages/engine/src/runtime/providers/fallback.ts"
+      - "packages/engine/src/runtime/providers/provider-config.ts"
+      - "packages/engine/src/runtime/providers/provider-detect.ts"
+      - "packages/engine/src/runtime/providers/worker-binding.ts"
+      - "packages/engine/src/console/session-checkpoint.ts"
+      - "packages/cli/src/host-console-*.ts"
+      - "packages/engine/src/runtime/providers/codex-auth.ts"
+      - "packages/engine/src/runtime/providers/azure-entra*.ts"
+      - "packages/engine/src/runtime/codex-models.ts"
+      - "packages/engine/src/agent/native-loop/**"
+      - "packages/engine/src/agent/native-loop.test.ts"
+      - "packages/engine/src/agent/egress-lease*.ts"
+      - "packages/engine/src/agent/tools/exec-helpers.ts"
+      - "packages/engine/src/agent/tools/bash-background.test.ts"
+      - "packages/engine/src/agent/workspace-identity.ts"
+      - "packages/engine/src/sandbox/backend.ts"
+      - "packages/engine/src/shared/sanitized-env.ts"
+      - "packages/engine/src/console/turn-engine/**"
+      - "packages/engine/src/console/turn-engine.test.ts"
+      - "packages/cli/src/commands/scan.ts"
+      - "packages/cli/src/commands/scan-pi-*.ts"
+      - "packages/cli/src/commands/__tests__/scan.test.ts"
+      - "packages/cli/src/scan-pinned-pr-diff.ts"
+      - "packages/cli/src/scan-pinned-source.ts"
+      - "packages/cli/src/scan-report.ts"
+      - "packages/cli/src/scan-pass-summary.ts"
+      - "packages/cli/src/commands/scan-remote-workspace.ts"
+      - "packages/engine/src/storage/coverage-ledger.ts"
+      - "packages/engine/src/storage/schema-migrations.ts"
+      - "packages/cli/src/commands/verify-pi.ts"
+      - "packages/cli/src/commands/burndown.ts"
+      - "packages/cli/src/commands/fix.ts"
+      - "packages/cli/src/commands/fix-*.ts"
+      - "packages/cli/src/commands/review-source-paths.ts"
+      - "packages/cli/src/commands/imported-source-citation.ts"
+      - "packages/cli/src/commands/recorded-pi-source.ts"
+      - "packages/cli/src/commands/verify.ts"
+      - "packages/cli/src/commands/verify-remote-pi.ts"
+      - "packages/cli/src/remote-pi-verification.ts"
+      - "packages/engine/src/storage/finding-helpers.ts"
+      - "packages/cli/src/web/console-source-verification.ts"
+      - "packages/cli/src/commands/scan-remote-source*.ts"
+      - "packages/cli/src/commands/scan-remote-batch-run.ts"
+      - "packages/cli/src/remote-batch-plan.ts"
+      - "packages/cli/src/web/console-source-batch-plan.ts"
+      - "packages/cli/src/web/console-source-central-policy.ts"
+      - "packages/cli/src/policy-bundle/**"
+      - "packages/cli/src/web/workspace-input*.ts"
+      - "packages/cli/src/web/console-source-review*.ts"
+      - "packages/cli/src/commands/bounded-pi-text.ts"
+      - "packages/cli/src/commands/__tests__/bounded-pi-text.test.ts"
+      - "packages/cli/src/web/canonical-responses-route.ts"
+      - "packages/cli/src/web/local-provider-relay*.ts"
+      - "packages/cli/src/web/remote-provider-relay*.ts"
+      - "packages/cli/src/workbench*.ts"
+      - "packages/engine/src/runtime/smolvm*.ts"
+      - "packages/engine/src/runtime/workbench-provider-*.ts"
+      - "packages/cli/src/commands/__tests__/fix-pi.test.ts"
+      - "packages/cli/src/commands/__tests__/verify-pi.test.ts"
       - "scripts/check-host-console-worker-bun.ts"
       - "scripts/bundle-cli.mjs"
       - "scripts/ensure-rust.sh"
@@ -134,6 +201,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Node 24 is the supported runtime; tree-sitter ships N-API prebuilds.
@@ -164,7 +232,7 @@ jobs:
         env:
           # Release-only. Empty when the secret is unset (treated as unprovisioned).
           # A malformed value fails scripts/built-in-sentry-dsn.mjs before compiling.
-          ZERO_RELEASE_SENTRY_DSN: ${{ secrets.ZERO_RELEASE_SENTRY_DSN }}
+          ZERO_RELEASE_SENTRY_DSN: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && secrets.ZERO_RELEASE_SENTRY_DSN || '' }}
           # Release-only public PostHog ingestion key; same rules (unset = no analytics,
           # malformed fails scripts/built-in-posthog-key.mjs before compiling).
           # Embedded only for a real release (a tag push, or a non-dry-run dispatch). Dry runs and
@@ -202,7 +270,7 @@ jobs:
             --signer-workflow "${{ github.repository }}/.github/workflows/foxguard-release.yml"
           reported="$("dist-bin/foxguard-${platform}" --version)"
           echo "foxguard-${platform} --version: $reported"
-          case "$reported" in *"${FOXGUARD_TAG#foxguard-v}") ;; *) echo "::error::pinned ${FOXGUARD_TAG} reports '$reported'"; exit 1 ;; esac
+          case "${reported%$'\r'}" in "foxguard ${FOXGUARD_TAG#foxguard-v}") ;; *) echo "::error::pinned ${FOXGUARD_TAG} reports '$reported'"; exit 1 ;; esac
       - name: Build Foxguard from packages/foxguard
         # Until a foxguard release is pinned: the default scanner ships beside `0` as foxguard-<platform>, built
         # from this commit with the toolchain pinned in packages/foxguard/rust-toolchain.toml.
@@ -244,6 +312,9 @@ jobs:
         # One script shared with `scripts/ci-local.sh --only standalone-smoke`.
         shell: bash
         run: bash scripts/smoke-standalone-binary.sh "dist-bin/${{ matrix.asset }}"
+      - name: Exercise packaged Pi review, remediation, and verification
+        shell: bash
+        run: bash scripts/smoke-packaged-pi.sh "dist-bin/${{ matrix.asset }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}

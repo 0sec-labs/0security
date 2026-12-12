@@ -159,9 +159,13 @@ Run it on a folder or a git URL:
 0security scan ~/code/app --format sarif -o scan.sarif --fail-on high
 ```
 
-A scan is a thread that follows the `scan` skill, so it appears in `0security threads` and in the web app. Findings are stored under the thread id, and `0security findings export --scan <thread id>` gives the same report later.
+Eligible local, single-pass scans of small clean Git checkouts send a bounded snapshot of the committed source to Pi. JSON and SARIF record the commit and the reviewed file count. Run `0security findings export --scan <scan id>` to export the retained report later.
 
-The scan uses the running console, or the engine named by `--engine-url` or `--computer`. With none running, it starts a headless console and stops it afterwards.
+Console-backed scans appear in `0security threads` and in the web app. They use the running console or the engine named by `--engine-url` or `--computer`. When a scan needs a console and none is running, it starts a headless console and stops it afterwards.
+
+An attached single-pass scan can also use bounded Pi review when the selected engine supports it and can access the checkout at the configured path. The engine pins its own clean checkout and stores the report and usage there. This route supports direct OpenAI Responses and Anthropic Messages connections with known pricing. The engine checks its configured workspace and cost limit before starting the review. With `--diff` or `--only-files`, the CLI sends the selected source paths and commit, and the engine checks that commit before reviewing those files. An eligible `--skill pr-diff-review --diff <base>` also pins the base on the engine and validates findings against added lines. If the start response is lost, the CLI checks the original session. Use its session ID to investigate an unresolved run before retrying. Eligible attached batches use Pi when the CLI and engine both have the pinned checkout. Isolated worker profiles and batches that need custom policies still use the console workflow.
+
+For a checkout that only exists on the selected engine, pass its absolute path with `--computer` or `--engine-url`. The default FoxGuard prepass runs against the pinned source on the engine. Use `--prepass off` to skip it. The engine must be configured with `--engine-workspace` that contains the checkout. The engine chooses the files, pins the commit, and retains the report. This path currently requires a small, clean checkout and plain scan settings. With `--diff <ref>`, the engine resolves the ref and pins both commits. Add `--skill pr-diff-review` to require added-line evidence. Pinned diff batches retain both commits in coverage and use the same diff ref on resume. For mirrored attached diff batches, the selected engine verifies the same commits in its configured `--engine-workspace`. With `--only-files <list>`, the CLI reads the list locally and the engine verifies and pins every named file in its own checkout. Large file lists can use the batch ledger on local and remote checkouts. Pass `--context <file>` to include operator-provided background from the CLI machine. The report records the context filenames. Pass `--policy` or `--org-policy` for a bounded policy check. Its report records one verdict per rule and one finding per failure, tied to a line in the reviewed source. With `--repo-context`, the engine reads the threat model and overview from the reviewed commit. Add `--no-overview` to use the threat model alone. For remote-only batches, use the scan skill. The engine runs the default FoxGuard prepass against each pinned batch and the coverage report records how many batches ran it. Use `--prepass off` to skip it. Use `--workers <n>` for concurrent claims or `--serve-ledger` for a single claim worker. The engine plans the batches and the CLI keeps the coverage ledger, so `--resume` uses the same engine, workspace, and commit. Remote-only batches also accept `--context` and `--repo-context`. Use the same provider, model, prepass setting, context, and policy files on resume. Pinned local and remote-only batches support bounded policy checks and operator context. A verified failure is reported even if other batches remain pending. A pass requires a complete set of batch receipts.
 
 Exit codes:
 
@@ -178,14 +182,16 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--local-model` | — | Use a local Responses connection for bounded attached review (OpenAI by default) |
 | `--budget <usd>` | `5` | Stop when the estimated spend reaches this many USD; partial findings are kept. The budget is for this command only: a --resume command gets its own |
 | `--format <format>` | `md` | Report format: json, md, sarif, html, pdf |
 | `-o, --output <file>` | — | Write the report to a file instead of stdout |
 | `--fail-on <severity>` | — | Exit 1 when a finding is at or above this severity (critical, high, medium, low, info) |
 | `--passes <n>` | `1` | Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to 5 |
 | `--diff <ref>` | — | Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing |
-| `--only-files <list>` | — | Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume |
+| `--only-files <list>` | — | Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; repeat the same list when resuming a pinned batch, and do not combine it with --diff |
 | `--prepass-timeout <seconds>` | — | Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan |
+| `--use-engine-rules` | — | Use the engine operator’s configured rule pack with an explicit Semgrep or OpenGrep scanner on an engine-only checkout |
 | `--prepass <mode>` | `auto` | auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them |
 | `--scanner <id>` | — | Scanner for the pre-pass (foxguard, semgrep, opengrep, gitleaks, trivy, osv-scanner, checkov); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted |
 | `--target-url <url>` | — | With --scanner nuclei: test this running app with Nuclei, which you installed. Needs --scope-file or --acknowledge-host. 0 sends no request itself; link-local and cloud metadata addresses are always refused |
@@ -230,10 +236,10 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--concurrency <n>` | — | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). Default: 4 for a scan of more than 10 batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--serve-ledger` | — | Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database |
 | `--workers <n>` | — | In-process claim workers (1 to 16); implies --serve-ledger. Default without the flag: runBatches |
-| `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
+| `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); pinned scans require the original git HEAD |
 | `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
 | `--rescan-units <ids\|glob>` | — | With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units) |
-| `--force` | — | With --resume or --rescan: continue even though the folder's git HEAD changed |
+| `--force` | — | Allow a changed git HEAD for --rescan or an unpinned --resume |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON. Batch numbers start at 1, as in the scan's own lines |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
 | `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |
@@ -321,7 +327,7 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 - The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the operator `triageModel` setting, else the model the scan itself would use.
 - A model id is sent to its own provider when you have already configured credentials for that provider (otherwise to the provider the scan uses), so a triage model from another provider sends unit code there; the scan prints one line naming the provider and model when it differs from the scan model's provider. The same applies to `findings verify --triage-model`, the `ZERO_TRIAGE_MODEL` variable and the `triageModel` setting.
 - Each scoring call is a direct model call from this machine, using your configured provider credentials: no thread, no tools, no file access and no repository instructions, because the text it reads comes from the scanned repository. If no provider can be reached from here, triage fails and the scan runs on every unit.
-- Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. The cap is enforced, not estimated: every scoring call carries a hard output-token limit (24 tokens per unit plus a fixed margin), and a call is started only if its worst-case cost (input tokens, counted as one per byte of the prompt, at the model's input price plus that output limit at its output price) fits what is left of the cap. A model with no known price (including one reached through a router such as OpenRouter, whose price is the router's), or a provider route that cannot enforce an output limit (such as the ChatGPT plan), is refused: triage does not run and the scan covers every unit. After each call the real usage is charged (its worst case when no usage is reported); when no further call fits, units not yet scored are kept and scanned.
+- Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. The cap is enforced, not estimated: every scoring call carries a hard output-token limit (24 tokens per unit plus a fixed margin), and a call is started only if its worst-case cost (input tokens, counted as one per byte of the prompt, at the model's input price plus that output limit at its output price) fits what is left of the cap. A model with no known price (including one reached through a router such as OpenRouter, whose price is the router's), or a provider route that cannot enforce an output limit (such as the ChatGPT plan), is refused: triage does not run and the scan covers every unit. Each call settles from its reported usage at the rates used before dispatch. If usage is unconfirmed, triage applies no scoring decisions and keeps every unit for review. When the remaining budget cannot cover another call, units that have yet to be scored are kept and scanned.
 - Triage counts against the scan's `--timeout`: no scoring call starts after it, a running call is cut at it, and units not scored are kept and scanned.
 - A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
 - If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
@@ -337,7 +343,7 @@ To review a change instead of the whole folder, pass `--diff <ref>`, for example
 0security scan . --diff origin/main --format sarif -o scan.sarif
 ```
 
-0 reviews the files that differ from the ref (committed or not) and the code they connect to. The folder must be a git work tree. An empty diff starts no thread and writes an empty report.
+The folder must be a Git worktree. Eligible committed diffs pin both the base and head. With `--skill pr-diff-review`, findings in a bounded Pi review must cite a line added by the diff. Console-backed diff reviews can also follow related code. An empty diff writes an empty report.
 
 If FoxGuard is installed, the scan runs it first. It takes seconds and costs nothing. The thread treats its hits as leads, checks each against the code, records only the real ones and says which it rejected. A pattern scanner cannot see logic bugs such as a missing ownership check, so the thread still reviews the entry points itself.
 
@@ -396,6 +402,8 @@ rules:
 
 A hit from your rules is a lead like any other. The scan checks it against the code and records it only when it is real. A finding at the rule's lines gets `ruleSource: "custom"` in JSON and in the SARIF properties, and its description names the rule id. Semgrep prefixes the id with the rule file's folder.
 
+For a checkout that exists only on an attached engine, configure the pack with `0security web --engine-rules` and allow its scanner with `--engine-scanners`. Request the configured pack with `0security scan --scanner semgrep --use-engine-rules`. Batched Pi reviews require the original scanner settings and rule pack contents on resume. Start a new scan after changing the rules.
+
 0 never looks for rules in the scanned folder. A `.semgrep` folder there is ignored unless you name it with `--rules`. See [Add your own rules](/ci/#add-your-own-rules) for CI.
 
 #### Infrastructure as code
@@ -418,12 +426,14 @@ Install Checkov with `brew install checkov` or `pipx install checkov`, or set `Z
 
 `--policy <file-or-folder>` checks the code against Markdown policies with the `policy-check` skill and answers pass, fail or not-applicable for each. `--org-policy <folder>` is an organisation's policy folder. It is evaluated first and wins over `--policy` on the same id or a conflicting rule.
 
-A folder with more than 8 entry points, or more than 150 source files, is reviewed in batches: one thread per group of entry points, each recorded in a coverage ledger. The report states what was reviewed, for example `reviewed 41 of 57 entry points; 16 not reached (budget)`, and the exit code is 3 while anything is not reached. When a scan stops early, it prints what stopped it, how much is left and the command that continues it:
+A folder with more than 8 entry points, or more than 150 source files, is reviewed in batches. Each group of entry points has a row in the coverage ledger. The report states what was reviewed, for example `reviewed 41 of 57 entry points; 16 not reached (budget)`, and the exit code is 3 while anything is not reached. When a scan stops early, it prints what stopped it, how much is left and the command that continues it:
 
 ```text
 41 of 57 batches reviewed. Stopped by the $5 budget ($4.98 spent; the $0.02 left is too little for another batch); 16 of 57 entry points not reached.
 Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)
 ```
+
+Eligible serial and parallel batches can review committed source with Pi locally or on an attached engine. For an attachment, the CLI keeps the batch ledger and reserves shared budget before each engine request. The engine verifies the commit and file selection before it starts. They reserve budget before each model request and settle coverage and spend from the stored receipt. Resume recovers completed receipts without resending the request. For an attached batch, reuse the same engine connection to recover a receipt the CLI lost. The receipt must match the saved engine identity, session, commit, and file selection. An attempt with unknown usage holds its reservation and blocks replay. Custom-policy batches continue through their existing execution paths where supported.
 
 Run that command, or read the ledger with `--coverage`:
 
@@ -438,12 +448,14 @@ Run that command, or read the ledger with `--coverage`:
 
 Every time a batch finishes, the ledger appends one row per unit to an append-only result log (`unit_results`): the scan id, unit id, attempt number, the model, a hash of the settings, the ids of the findings, the unit's share of the cost and tokens, the start and finish times and the outcome. A row is never changed afterwards. A resume adds a new attempt and leaves the earlier row as it was.
 
-`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path or `path:line` equals or globs one of the comma-separated names. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`.
+`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path, `path:line`, or grouped file path matches one of the comma-separated names or globs. Selecting a file from a group queues the whole unit. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`. For an engine-only checkout, the rescan also requires the same engine and workspace, and the engine must confirm every selected unit against the current revision.
 
 ```bash
 0security scan ~/code/app --rescan latest --model <newer-model>
 0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
 ```
+
+Standalone Pi reviews reserve budget before inference. If a request returns no usage receipt, the JSON report includes the held amount and scan ID in `sourceReview.reservation`. Resuming that scan never repeats the request. If the receipt is available, `scan --resume` settles it and returns the saved report with zero new model spend. You can also read the report with `findings export --scan`.
 
 The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and SARIF puts the same three fields on each result's `properties`. `findings list --scan` and `findings show` print them for a rescan. The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 
@@ -529,6 +541,8 @@ A thread follows the `threat-model` skill and writes `.0/threat-model.md` in the
 0security threat-model --output THREAT_MODEL.md
 ```
 
+Ctrl+C cancels a pending Pi draft or interview request. The outcome records the interruption and flags unknown cost when a dispatched request returns no usage receipt.
+
 `--interview` asks up to 8 specific questions on the terminal after the draft and writes your answers to the `## Scope` section of SECURITY.md and to a human block of the threat model. It asks one question per class of vulnerability, from the latest scan of the folder and from the code. It needs a terminal and exits with 2 without one.
 
 ```bash
@@ -563,6 +577,8 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--format <format>` | — | json prints the outcome as JSON |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
 | `--model <model>` | — | Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
+| `--provider <provider>` | — | Provider for threat modeling and its optional interview and scan |
+| `--reasoning <effort>` | — | Reasoning effort for threat modeling and its optional interview and scan |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
@@ -638,6 +654,8 @@ Open the local browser workspace for threads and findings.
 | `--engine-workspace <path>` | — | Engine-owned authorized workspace for persistent workflow calls |
 | `--engine-allow-apply` | — | Admit explicitly approved patch application in persistent workflow calls |
 | `--engine-time-cap <ms>` | — | Server workflow deadline ceiling (default 600000 ms) |
+| `--engine-rules <paths...>` | — | Operator-managed Semgrep or OpenGrep rule files or folders for engine-owned reviews |
+| `--engine-scanners <ids>` | — | Static scanners callers may explicitly select for engine-owned reviews, comma-separated (default foxguard) |
 | `--engine-cost-cap <usd>` | — | Server workflow estimated cost ceiling (default $5) |
 | `--server-mode` | — | Serve the console to a network behind a TLS proxy: requires sign-in, an allowed-host list and a single node (off by default) |
 | `--allowed-host <host...>` | — | Server mode: accepted Host header names (default: only the bind host); also ZERO_ALLOWED_HOSTS |
@@ -3045,6 +3063,8 @@ Secret alerts record the type, validity and, for the first 50 alerts, the file a
 
 #### findings fix
 
+Eligible findings use Pi to propose an edit against committed source in a disposable worktree. Use `--pi` to require this path for model-backed edits. For findings from a saved Pi snapshot, the command can infer a source when exactly one eligible committed file is in scope. For an ambiguous location, pass `--source-file <path>` to select a repository-relative file. Repeat `--include-file <path>` to approve up to two additional tracked files. The provider must support an enforced output limit and known pricing. Local checks run according to your existing verification settings. The JSON result and fix history record the exact commit and reported usage for bounded edits. If publishing a bounded fix is interrupted, rerun with `--retry-publication` to open or update a draft for the saved commit without another model call. The configured destination, base and fix branch must still match the saved publication.
+
 Fix one finding in an isolated git work tree and open a pull request for review
 
 ```text
@@ -3055,11 +3075,11 @@ Fix one finding in an isolated git work tree and open a pull request for review
 0security findings fix 3f2a --test "pnpm test"
 ```
 
-A thread follows the `fix-finding` skill in a separate git work tree, so your checkout is never touched. It makes the smallest change it can. Then the command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
+The command prepares the edit in a separate Git worktree. Findings outside the bounded Pi workflow can still use the local `fix-finding` skill. The command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
 
-Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command edits files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
+Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command validates and applies edits on the machine running the CLI. With `--computer` or `--engine-url`, the attached engine produces the bounded Pi proposal.
 
-Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges and your environment. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
+Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges. Git repository overrides are cleared so checks use the fix worktree. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
 
 Exit codes:
 
@@ -3083,6 +3103,9 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--host <host>` | — | Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin) |
 | `--bitbucket-url <url>` | — | Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL) |
 | `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
+| `--local-model` | — | Use a local Responses connection for bounded attached remediation (OpenAI by default) |
+| `--engine-receipt <id>` | — | Recover a pinned remediation proposal from an attached engine without requesting inference |
+| `--engine-workspace <path>` | — | Absolute path to the pinned checkout on the attached engine |
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
 | `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
 | `--ready` | — | Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft |
@@ -3100,8 +3123,14 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
 | `--no-variants` | — | Do not rescan the recorded variants or hunt for the same bug at other sites after the fix |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant thread, in USD |
+| `--retry-publication` | — | Republish the exact saved Pi fix commit as a draft without another model call |
+| `--pi` | — | Require a bounded Pi proposal for a model-backed fix |
+| `--source-file <path>` | — | Select a tracked source file for a finding without a recorded location |
+| `--include-file <path>` | — | Approve up to two additional tracked files for the proposal |
 | `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
+| `--provider <provider>` | — | API provider for bounded Pi remediation |
+| `--reasoning <effort>` | — | Reasoning effort for bounded Pi remediation on a model that supports it |
 | `--model <model>` | — | Model for the fix thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
@@ -3307,7 +3336,7 @@ The report lists what was proposed, committed, opened or updated as pull request
 
 Burndown applies the same [pull request conventions](#pull-request-conventions) as `findings fix`. Pass a policy with `--policy <file>`, or keep one at `~/.0/fix-policy.json`. Use [findings export-fixes](#findings-export-fixes) to report the outcomes.
 
-Burndown edits files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
+Burndown validates and applies edits in local Git worktrees. Use `--computer` or `--engine-url` to request bounded Pi proposals from an attached engine. If the engine checkout is at a different path, pass its absolute path with `--engine-workspace`. The engine and local worktree must agree on the pinned source.
 
 Exit codes:
 
@@ -3340,6 +3369,11 @@ Exit codes:
 | `--max-consecutive-failures <n>` | `3` | Stop after this many failed fixes in a row |
 | `--max-failure-rate <fraction>` | `0.5` | Stop when the share of failed fixes is above this (after --min-attempts) |
 | `--min-attempts <n>` | `4` | Fixes to attempt before the failure share can stop the run |
+| `--engine-workspace <path>` | — | Absolute path to the matching checkout on the attached engine |
+| `--local-model` | — | Use a local Responses connection for attached Pi remediation |
+| `--pi` | — | Require bounded Pi proposals for model-backed fixes |
+| `--provider <provider>` | — | API provider for bounded Pi remediation |
+| `--reasoning <effort>` | — | Reasoning effort for bounded Pi remediation on a model that supports it |
 | `--model <model>` | — | Model for the fix threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for one fix |
 | `--retry` | — | Work again on findings that already have a fix branch or pull request |
@@ -3561,7 +3595,7 @@ A fix closes one site; the same mistake is often at others. A finding can carry 
 
 The command starts a thread that follows the `variant-hunting` skill, seeded from that record. It searches the folder for the same sink shape, checks every hit and answers with the sites that still have the bug. Each site becomes a finding with a `variantOf` link to this one, so [findings show](#findings-show) lists the variants and [findings list](#findings-list) marks them. A site already recorded, or on the finding's own lines, is not recorded again. A finding that is itself a variant cannot start a hunt. A variant is a report nobody has confirmed: it is stored with severity at most medium and a confidence of 0.4 until you run `0security findings verify` on it. `--apply` never suppresses a variant; you decide that. The thread is told not to edit files. That instruction is the only limit; it has the same tools as any other thread.
 
-`--rescan` hunts for no new variants. It checks the variants already recorded again. A variant the thread finds fixed is marked `fixed-pending-merge`, not `fixed`: it is fixed in the fix work tree, and that branch may never merge. It becomes `fixed` only when the fix pull request is seen merged, which `--rescan` and `0security findings export-fixes --check-merged` ask the code host. A variant is left open when the bug is still there or the thread cannot tell. A `fixed` variant is not checked again. `0security findings fix` does this on the fixed work tree after it commits, then hunts, so the result shows next to the pull request; `0security findings verify` hunts after each true-positive verdict. Both take `--no-variants` to skip it and `--variant-budget` to cap each thread. Fix, verification and their follow-ups share the command’s `--budget`; each new thread is limited to the remaining allowance. Missing cost receipts stop further paid work and leave the total unknown. These are receipt-based estimates: in-flight requests can overshoot, so use a provider limit for a hard billing cap. Cross-repository search is not part of this.
+`--rescan` hunts for no new variants. It checks the variants already recorded again. A variant the thread finds fixed is marked `fixed-pending-merge`, not `fixed`: it is fixed in the fix work tree, and that branch may never merge. It becomes `fixed` only when the fix pull request is seen merged, which `--rescan` and `0security findings export-fixes --check-merged` ask the code host. A variant is left open when the bug is still there or the thread cannot tell. A `fixed` variant is not checked again. Console-based `0security findings fix` does this on the fixed worktree after it commits, then hunts, so the result shows next to the pull request. Bounded Pi fixes finish after verifying and recording the change. `0security findings verify` hunts after each true-positive verdict. Both take `--no-variants` to skip it and `--variant-budget` to cap each thread. Fix, verification and their follow-ups share the command’s `--budget`; each new thread is limited to the remaining allowance. Missing cost receipts stop further paid work and leave the total unknown. These are receipt-based estimates: in-flight requests can overshoot, so use a provider limit for a hard billing cap. Cross-repository search is not part of this.
 
 Pass the folder that was scanned with `--folder` (default: the current directory). This command reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
@@ -3593,21 +3627,23 @@ Exit codes:
 
 #### findings verify
 
-Experimental: re-check findings with a fresh thread each and record a verdict next to them
+Experimental: re-check findings against source and record a verdict next to them
 
 ```text
 0security findings verify [options] [finding...]
 ```
 
-Verify re-checks findings the way a second reviewer would. Each finding gets its own thread, or with `--batch` a few findings of one file share one. The thread gets only the finding's title, location, category, description and claimed impact, never the scan that produced it. It follows the experimental `verify-finding` skill: it reads the code, traces the input from an entry point to the sink, looks for a control, and builds a concrete attack or says it cannot. It judges whether the code at the cited place is vulnerable, even when the finding named the wrong source or algorithm (then it answers true-positive and says what the correct one is). It answers true-positive, false-positive, fixed, uncertain or duplicate (a duplicate is only found inside a batch) with reasoning that cites `path:line`, an advisory severity, a confidence (high, medium, low) and a `claimMatchesCode` flag; a false-positive answer needs a control or reason quoted at `path:line`. The thread is told not to change files, use the network or run the code under review. That instruction is the only limit; the thread has the same tools as any other thread.
+Verify reviews the finding's claim against the cited source. For eligible code-only checks, Pi reads the unchanged cited files at the committed revision and records that revision with the verdict. Other working-tree edits can stay in place for advisory checks. This path sends a bounded source snapshot and runs without tools. Explicit `--provider` or `--reasoning` requires the bounded Pi route. The console remains available for default checks that need wider source context.
+
+Verdicts include true-positive, false-positive, fixed, uncertain and, within a batch, duplicate. The verdict records reasoning with source citations, advisory severity, confidence and whether the claim matches the code. A false-positive verdict requires a control or reason cited at `path:line`.
 
 Pass the folder that was scanned with `--folder` (default: the current directory). A finding whose file is not in that folder is skipped with a reason. Name findings by id or id prefix, or select them with `--severity`, `--category` and `--tool`. Findings that are suppressed, fixed or marked false positive are skipped, and so are findings that already have a verdict unless you pass `--force`. `--limit` caps a run; the next run continues with the rest.
 
 The verdict is stored next to the finding by its id. [findings list](#findings-list) and [findings show](#findings-show) print it, for example `verified: likely false positive`. Severity and status do not change, and the advisory severity is kept apart from the finding's own. A thread that returns no verdict for a finding is recorded as uncertain with the reason `no verdict returned`. A thread that fails to run stores nothing, so the next run tries it again.
 
-`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too. The suppression note starts with `False positive (model-verified):` and `0security findings reopen` undoes it. Without `--apply` no status changes.
+`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too. Automatic suppression also requires a complete bounded source snapshot. The write checks that the finding and the clean committed source still match. When the cited files qualify for Pi but a full snapshot is unavailable, `--apply` records an advisory verdict from those files. Use `0security findings reopen` to undo a suppression. Without `--apply` no status changes.
 
-`--budget` is the total for the run and `--per-finding` caps one finding. `--concurrency` (1 to 3) runs threads side by side. The run stops when `--max-consecutive-failures` threads in a row return no verdict, or when the budget is spent. `--dry-run` lists what would be checked. `--format json` prints the report with counts per verdict, the reasoning, the cost and what `--apply` did.
+`--budget` is the total for the run and `--per-finding` caps one finding. `--concurrency` (1 to 3) runs threads side by side. The run stops when `--max-consecutive-failures` threads in a row return no verdict, or when the budget is spent. Ctrl+C stops queued checks and prints a partial report. An interrupted request without a usage receipt leaves the run cost unknown. `--dry-run` lists what would be checked. `--format json` prints the report with counts per verdict, the reasoning, the cost and what `--apply` did.
 
 A true-positive verdict also stores the finding's root cause and starts a hunt for variants, the same bug at other sites ([findings variants](#findings-variants)). `--no-variants` turns that off and `--variant-budget` caps each hunt.
 
@@ -3626,6 +3662,7 @@ Exit codes:
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--policy <file>` | — | Original policy file matching retained Pi evidence (advisory check) |
 | `--folder <dir>` | — | The folder that was scanned; the threads read the code there (default: the current directory) |
 | `--severity <levels>` | — | Only these severities (critical, high, medium, low, info; comma-separated) |
 | `--category <category>` | — | Only this category |
@@ -3633,6 +3670,8 @@ Exit codes:
 | `--scan <id>` | — | Only findings of this scan (id prefix) |
 | `--limit <n>` | — | Check at most this many findings in this run; the next run continues with the rest |
 | `--force` | — | Check findings again that already have a verdict |
+| `--local-model` | — | Use a local Responses connection for bounded attached verification (OpenAI by default) |
+| `--engine-receipt <session>` | — | Recover an attached verification for the original findings without a new model request |
 | `--apply` | — | Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status) |
 | `--batch <n>` | `1` | Findings in one file that share a thread (1 to 5) |
 | `--concurrency <n>` | `1` | Threads at the same time (1 to 3) |
@@ -3640,6 +3679,9 @@ Exit codes:
 | `--per-finding <usd>` | `0.3` | Spend cap for one finding, in USD |
 | `--max-consecutive-failures <n>` | `3` | Stop after this many checks in a row that return no verdict |
 | `--model <model>` | — | Model for the threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
+| `--provider <id>` | — | Provider to use for code verification |
+| `--reasoning <effort>` | — | Reasoning effort for code verification on a model that supports it |
+| `--source-file <path>` | — | Select a repository-relative file for one uncited finding (advisory Pi verification) |
 | `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
@@ -5441,6 +5483,7 @@ Each check prints PASS, FAIL or SKIP, then one `Next step:` line names the first
 | `--repo <repo>` **required** | — | workspace/repo on Cloud, PROJECT/repo on Data Center |
 | `--url <url>` | — | Data Center base URL (default: BITBUCKET_URL) |
 | `--checkout <folder>` | — | Also check this local clone: its origin must be the Bitbucket repository and git ls-remote must work |
+| `--model <model>` | — | Model to check for the review or watcher |
 | `--pr <number>` | — | Also post and delete a marker comment on this pull request |
 | `--read-only` | — | Write nothing: skip the Code Insights report test |
 | `--listen <host:port>` | — | The address you plan to give watch --listen |

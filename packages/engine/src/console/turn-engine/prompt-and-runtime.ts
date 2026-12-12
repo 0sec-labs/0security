@@ -46,6 +46,7 @@ export function buildConsoleSystemPrompt(opts: {
   scanId: string;
   autonomyMode?: ConsoleAutonomyInput;
   approvals?: ApprovalsChoice;
+  defensiveReview?: boolean;
   /** Developer-mode source root for 0dev live updates. When provided, brief
    * guidance is appended explaining that the engine source can be edited and
    * that handoff preserves conversation/refusals. Only set when the
@@ -57,7 +58,11 @@ export function buildConsoleSystemPrompt(opts: {
   const autonomyInstruction = asksFirst
     ? "You have shell access. Ask before running commands is on: the operator approves each action before it runs. Take one concrete step and wait for approval. Credential, private-network, sandbox, resource and capability controls remain independent."
     : "You have shell access: no per-action approval prompts. Credential, private-network, sandbox, resource and capability controls remain independent.";
-  const verificationWorkflow = executionPolicy(approvals).verificationReceipts ? [
+  const verificationWorkflow = opts.defensiveReview ? [
+    "For defensive review, corroborate findings with source and existing evidence, and report what remains unverified.",
+    "Record exact source lines, the applicable control, and the observed evidence. Use existing defensive checks within the approved workflow.",
+    "Saving a finding does not establish reproduction. Report any runtime verification using its recorded result.",
+  ] : executionPolicy(approvals).verificationReceipts ? [
     "Auto verification workflow: a credible security lead starts verification; it is not a reason to pause.",
     "Automatically attempt safe, bounded verification and execute a minimal PoC when the required capabilities exist.",
     "Use existing tests, bounded HTTP requests (curl) or local parser/protocol checks as appropriate.",
@@ -107,8 +112,9 @@ export function buildConsoleSystemPrompt(opts: {
     "",
     ...[
       "When substantial work has multiple useful, independent slices, proactively",
-      "delegate with `0 agent run --task ...` from bash (`--json -` with a tasks array for",
-      "batches, `0 agent wait <job>` to collect). Do not delegate one at a time when slices",
+      opts.defensiveReview
+        ? "delegate with the offered spawn_agent tool. Do not delegate one at a time when slices"
+        : "delegate with `0 agent run --task ...` from bash (`--json -` for batches, `0 agent wait <job>` to collect). Do not delegate one at a time when slices",
       "are independent; do not wait for the operator to ask for parallelism.",
       "When the operator asks for a swarm, interpret that as a request to coordinate",
       "parallel agents for their goal using these tools. Start directly from chat;",
@@ -128,7 +134,9 @@ export function buildConsoleSystemPrompt(opts: {
       "",
     ],
     "The 0 CLI manages threads, skills and memory through bash; run `0 --help`.",
-    "Record findings with `0 finding add` and start sub-tasks with `0 agent run` (see the bash tool).",
+    opts.defensiveReview
+      ? "When the finding tool is offered, use it to record findings."
+      : "Record findings with `0 finding add` and start sub-tasks with `0 agent run` (see the bash tool).",
     "",
     "For finding summaries, use compact structured sections: finding and status;",
     "observed evidence; business impact and prerequisites; severity and confidence;",

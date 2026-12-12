@@ -20,6 +20,8 @@ export interface TokenUsageForPricing {
   cachedInputTokens?: number;
   /** Cache-creation tokens included in inputTokens, not additional prompt tokens. */
   cacheWriteTokens?: number;
+  /** Host broker correlation for this measured workbench request. */
+  workbenchRequestId?: string;
 }
 /** Observed per-model usage from a runtime that performs several requests internally. */
 export interface ModelTokenUsage {
@@ -339,8 +341,9 @@ export interface CostSplit {
   cost_cache_read?: number;
 }
 
-export function splitCost(usage: TokenUsageForPricing, model?: string): CostSplit {
-  const rates = getRates(model);
+/** A bounded caller can settle using the same rates it used to reserve spend. */
+export function splitCost(usage: TokenUsageForPricing, model?: string | Readonly<ModelRates>): CostSplit {
+  const rates = typeof model === "object" ? model : getRates(model);
   const cachedInputRate = rates.cachedInput ?? rates.input;
   const cached = usage.cachedInputTokens ?? 0;
   const writes = usage.cacheWriteTokens ?? 0;

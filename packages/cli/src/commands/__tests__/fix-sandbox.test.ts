@@ -44,8 +44,7 @@ describe("docker run arguments", () => {
   });
 });
 
-// POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
-
+// The fake Docker executable is a POSIX shell script.
 describe.skipIf(process.platform === "win32")("runInSandbox with a fake docker", () => {
   it("passes the command and a copy without .git, and reports the exit code and output", async () => {
     const fake = fakeDocker("echo built; exit 0");
@@ -88,6 +87,17 @@ describe.skipIf(process.platform === "win32")("runInSandbox with a fake docker",
     const result = await runInSandbox(tree(), "x", spec, { env: fake.env, timeoutMs: 300 });
     expect(result.code).toBe(124);
     expect(readFileSync(fake.log, "utf8")).toContain("kill");
+  });
+  it("removes only the interrupted Docker check container", async () => {
+    const fake = fakeDocker('case "$1" in rm) exit 0;; esac\nexec sleep 30');
+    const controller = new AbortController();
+    const check = runInSandbox(tree(), "x", spec, { env: fake.env, signal: controller.signal });
+    await expect.poll(() => existsSync(fake.log)).toBe(true);
+    controller.abort();
+    expect(await check).toMatchObject({ code: 130 });
+    const args = readFileSync(fake.log, "utf8").trim().split("\n");
+    const name = args[args.indexOf("--name") + 1];
+    expect(args.slice(-3)).toEqual(["rm", "--force", name]);
   });
   it("stops output that is too large", async () => {
     const result = await runInSandbox(tree(), "x", spec, { env: fakeDocker("head -c 6000000 /dev/zero | tr '\\0' a").env });
@@ -222,7 +232,7 @@ describe("sandbox setup, cache, canary and pinning", () => {
     expect(() => sandboxSpec({ ...full, sandboxNetwork: true }, {})).toThrow(/do not combine/);
     expect(sandboxSpec(full, {})).toEqual({ image: "a:1", network: false });
   });
-  // POSIX-only by design: the stand-in tool is a #!/bin/sh script, which Windows cannot spawn.
+  // The fixture invokes /bin/sh directly.
   describe.skipIf(process.platform === "win32")("the canary command", () => {
     const run = (dir: string) => { try { execFileSync("/bin/sh", ["-c", networkCanary(dir)], { stdio: "pipe" }); return 0; } catch (error) { return (error as { status: number }).status; } };
     it("passes with only the loopback interface, and fails with another one or with no interface list", () => {

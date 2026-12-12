@@ -43,6 +43,13 @@ describe("readFixDiff", () => {
     expect(out?.diff).toContain("-broken");
     expect(out?.diff).toContain("+fixed");
   });
+  it("shows the recorded fix after the local branch has moved", async () => {
+    repoWithFix();
+    const commit = run("rev-parse", "0/fix-abc").trim();
+    run("branch", "-f", "0/fix-abc", "main");
+    expect((await readFixDiff(dir, "0/fix-abc", commit))?.diff).toContain("+fixed");
+    expect(await readFixDiff(dir, "0/fix-abc", "main")).toBeNull();
+  });
   it("bounds a large diff", async () => {
     repoWithFix("x\n".repeat(MAX_DIFF_BYTES));
     const out = await readFixDiff(dir, "0/fix-abc");

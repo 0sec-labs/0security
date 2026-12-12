@@ -1,3 +1,4 @@
+import { trapInterrupts } from "../scan-interrupt.js";
 /**
  * `0 findings burndown`: work through open findings in batches, one `0 findings fix` each, and report.
  *
@@ -6,24 +7,20 @@
  * merged. The outcome per finding is kept in a small state file under the home state dir, so a second run skips what
  * is finished and continues with the rest; one metrics row per run is kept there too (`--history`).
  */
-import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
-import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { promisify } from "node:util";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Option, type Command } from "commander";
 import { effectiveTriageStatus, homeStateDir, compareFindingsByBusinessContext, parseFindingBusinessContext, type FindingBusinessContext } from "@0/engine/shared";
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleTransportOptions } from "../console-client.js";
 import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelLabel } from "./scan.js";
-import { defaultFixDeps, runFix, type FixDeps, type FixOptions, type FixOutcome } from "./fix.js";
+import { defaultFixDeps, PiFixExecutionError, runFix, type FixDeps, type FixOptions, type FixOutcome, type FixPublicationReceipt } from "./fix.js";
 import { shortFindingId } from "../finding-id.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyBurndownWorkflowDefaults } from "../workflow-defaults.js";
 import { contextOptionsOf, labelFor, loadContextFor, REPOSITORY_FLAG_HELP, type LoadDeps } from "../business-context-load.js";
 
-const exec = promisify(execFile);
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const DONE_STATUSES = new Set(["fixed", "false-positive"]);
@@ -39,16 +36,16 @@ export interface Candidate { id: string; fingerprint: string; title: string; sev
 export type ItemResult = "planned" | "pr-opened" | "pr-updated" | "committed" | "no-change" | "failed" | "skipped";
 export interface BurndownItem {
   finding: string; fingerprint: string; title: string; severity: string; result: ItemResult; branch?: string; pullRequestUrl?: string;
-  draft?: boolean; checksPassing?: boolean; costUsd?: number; reason?: string; businessContext?: FindingBusinessContext;
+  draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; reason?: string; businessContext?: FindingBusinessContext;
 }
 
 /** What is remembered per finding, per repository. */
-export interface FindingRecord { finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; runId: string; updatedAt: string }
+export interface FindingRecord { publicationReceipt?: FixPublicationReceipt; finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; runId: string; updatedAt: string }
 
-/** One row per run (issue: per-run metrics). Tokens are null: the fix flow reports cost, not tokens. */
+/** One row per run. Tokens are null when any attempted fix lacks measured usage. */
 export interface RunMetrics {
   runId: string; startedAt: string; durationSeconds: number; repo: string; selected: number; attempted: number; proposed: number; committed: number;
-  prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number; costUsd: number;
+  prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number; costUsd: number; costUnknown?: true;
   tokens: number | null; ciResult: "passing" | "failing" | "none"; stoppedReason?: string; model: string; noPr: boolean;
 }
 
@@ -58,7 +55,7 @@ export interface StateStore { load(): BurndownState; save(state: BurndownState):
 export interface BurndownDeps {
   listCandidates(dbPath: string | undefined): Candidate[];
   repoRoot(dir: string): Promise<string>;
-  fix(id: string, options: FixOptions): Promise<FixOutcome | undefined>;
+  fix(id: string, options: FixOptions, record: NonNullable<FixDeps["record"]>): Promise<FixOutcome | undefined>;
   store: StateStore;
   now(): number;
   err(text: string): void;
@@ -70,7 +67,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
   repo?: string; base?: string; test?: string[]; ready?: boolean; pr: boolean; model?: string; timeout: string; format?: string; policy?: string; ticket?: string;
   severity?: string; category?: string; tool?: string; source?: string; scan?: string; limit?: string; fingerprint?: string;
   concurrency: string; budget: string; perFix: string; maxConsecutiveFailures: string; maxFailureRate: string; minAttempts?: string;
-  dryRun?: boolean; history?: boolean; retry?: boolean;
+  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string; reasoning?: string; signal?: AbortSignal; engineWorkspace?: string; localModel?: boolean;
   /** Business context file and the repository name its per-repository rules are matched against. */
   context?: string; repository?: string;
 }
@@ -78,7 +75,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
 export interface BurndownReport {
   runId: string; repo: string; dryRun: boolean; selected: number; attempted: number; stoppedReason?: string; items: BurndownItem[];
   totals: { proposed: number; committed: number; prsOpened: number; prsUpdated: number; checksPassing: number; drafts: number; failed: number; skipped: number };
-  costUsd: number; durationSeconds: number;
+  costUsd: number; costUnknown?: true; durationSeconds: number;
 }
 
 const emptyState = (): BurndownState => ({ version: 1, findings: {}, runs: [] });
@@ -147,8 +144,20 @@ export function selectCandidates(all: Candidate[], options: Pick<BurndownOptions
 
 function describe(outcome: FixOutcome | undefined): Partial<BurndownItem> & { result: ItemResult } {
   if (!outcome) return { result: "failed", reason: "the fix flow returned nothing" };
-  const base: Partial<BurndownItem> = { branch: outcome.branch, ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}) };
-  if (!outcome.committed) return { ...base, result: "no-change", reason: outcome.budgetExhausted ? "stopped at the per-fix budget" : outcome.timedOut ? "timed out" : "the thread made no change" };
+  const base: Partial<BurndownItem> = {
+    branch: outcome.branch,
+    ...(outcome.commit ? { commit: outcome.commit } : {}),
+    ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
+    ...(outcome.costUnknown ? { costUnknown: true as const } : {}),
+    ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+  };
+  if (!outcome.committed) {
+    const reason = outcome.cancelled ? "cancelled"
+      : outcome.budgetExhausted ? "stopped at the per-fix budget"
+      : outcome.timedOut ? "timed out"
+      : outcome.proposalError ?? "the thread made no change";
+    return { ...base, result: "no-change", reason };
+  }
   const checks = { checksPassing: outcome.verified, ...(outcome.verified ? {} : { reason: "a check failed or the thread reported an error" }) };
   if (outcome.pullRequest) return { ...base, ...checks, result: outcome.pullRequest.created ? "pr-opened" : "pr-updated", pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft };
   return { ...base, ...checks, result: "committed" };
@@ -173,7 +182,11 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
   const minAttempts = parseNumber("--min-attempts", options.minAttempts ?? "4", n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
   const limit = options.limit === undefined ? Infinity : parseNumber("--limit", options.limit, n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
   parseNumber("--timeout", options.timeout, n => n > 0, "a positive number of seconds");
-  if (options.computer || options.engineUrl) throw new UsageError("0security findings burndown edits files on this machine; run it against the local console.");
+  const attached = Boolean(options.computer || options.engineUrl);
+  if (options.engineWorkspace !== undefined && (!attached || !isAbsolute(options.engineWorkspace))) {
+    throw new UsageError("--engine-workspace requires an attached engine and an absolute checkout path.");
+  }
+  if (options.localModel && !attached) throw new UsageError("--local-model requires --computer or --engine-url.");
 
   let repo: string;
   try { repo = await deps.repoRoot(resolve(options.repo ?? process.cwd())); }
@@ -216,6 +229,7 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
   const work = async () => {
     while (!options.dryRun) {
       const c = queue[next];
+      if (options.signal?.aborted) { stoppedReason ??= "cancelled"; return; }
       if (!c || stoppedReason) return;
       const allowance = Math.min(perFix, total - spent - reserved);
       if (allowance < 0.01) {
@@ -226,18 +240,35 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
       }
       next++; attempted++; reserved += allowance;
       const base = { finding: c.id, fingerprint: c.fingerprint, title: c.title, severity: c.severity, ...(c.businessContext ? { businessContext: c.businessContext } : {}) };
+      const key = recordKey(repo, c.fingerprint);
+      const checkpoint: NonNullable<FixDeps["record"]> = ({ outcome }) => {
+        if (!outcome.publicationReceipt) return;
+        state.findings[key] = {
+          finding: c.id, result: "committed", runId, updatedAt: new Date(deps.now()).toISOString(),
+          branch: outcome.branch, commit: outcome.commit, publicationReceipt: outcome.publicationReceipt,
+          checksPassing: outcome.verified, costUsd: outcome.costUsd, tokens: outcome.tokens, costUnknown: outcome.costUnknown,
+        };
+        deps.store.save(state);
+      };
       let item: BurndownItem;
+      let publicationReceipt: FixPublicationReceipt | undefined;
       try {
         const fixOptions: FixOptions = { ...options, repo, budget: String(Number(allowance.toFixed(4))), timeout: options.timeout, pr: options.pr };
-        item = { ...base, ...describe(await deps.fix(c.id, fixOptions)) };
+        item = { ...base, ...describe(await deps.fix(c.id, fixOptions, checkpoint)) };
       } catch (error) {
-        item = { ...base, result: "failed", reason: error instanceof Error ? error.message : String(error) };
+        if (error instanceof PiFixExecutionError) publicationReceipt = error.committedFix?.publicationReceipt;
+        item = { ...base, ...(error instanceof PiFixExecutionError
+          ? { ...error.accounting, ...(error.committedFix ? describe(error.committedFix) : {}) } : {}), result: "failed", reason: error instanceof Error ? error.message : String(error) };
       }
       reserved -= allowance; spent += item.costUsd ?? 0;
+      if (item.costUnknown) stoppedReason ??= "provider usage is incomplete";
       items.set(c.id, item);
       settle(item.result === "failed" || item.result === "no-change" || item.checksPassing === false);
-      state.findings[recordKey(repo, c.fingerprint)] = {
-        finding: c.id, result: item.result, runId, updatedAt: new Date(deps.now()).toISOString(),
+      if (item.commit || !state.findings[key]?.publicationReceipt) state.findings[key] = {
+        ...(publicationReceipt ? { publicationReceipt } : {}),
+        finding: c.id, result: item.result === "failed" && item.commit ? "committed" : item.result, runId, updatedAt: new Date(deps.now()).toISOString(),
+        ...(item.commit ? { commit: item.commit } : {}), ...(item.tokens !== undefined ? { tokens: item.tokens } : {}),
+        ...(item.costUnknown ? { costUnknown: true as const } : {}),
         ...(item.branch ? { branch: item.branch } : {}), ...(item.pullRequestUrl ? { pullRequestUrl: item.pullRequestUrl } : {}),
         ...(item.draft !== undefined ? { draft: item.draft } : {}), ...(item.checksPassing !== undefined ? { checksPassing: item.checksPassing } : {}), ...(item.costUsd !== undefined ? { costUsd: item.costUsd } : {}),
       };
@@ -259,15 +290,19 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
     failed: count(i => i.result === "failed" || i.result === "no-change"), skipped: count(i => i.result === "skipped"),
   };
   const costUsd = Number(spent.toFixed(6));
+  const costStatus = ordered.some(item => item.costUnknown) ? { costUnknown: true as const } : {};
   const durationSeconds = Math.round((deps.now() - started) / 1000);
-  const report: BurndownReport = { runId, repo, dryRun: Boolean(options.dryRun), selected: selected.length, attempted, ...(stoppedReason ? { stoppedReason } : {}), items: ordered, totals, costUsd, durationSeconds };
+  const report: BurndownReport = { runId, repo, dryRun: Boolean(options.dryRun), selected: selected.length, attempted, ...(stoppedReason ? { stoppedReason } : {}), items: ordered, totals, costUsd, ...costStatus, durationSeconds };
 
   if (!options.dryRun && attempted > 0) {
     const checked = ordered.filter(i => i.checksPassing !== undefined);
+    const attemptedItems = ordered.filter(i => i.result !== "skipped" && i.result !== "planned");
+    const tokens = attemptedItems.every(i => i.tokens !== undefined)
+      ? attemptedItems.reduce((total, item) => total + item.tokens!, 0) : null;
     const row: RunMetrics = {
       runId, startedAt: new Date(started).toISOString(), durationSeconds, repo, selected: selected.length, attempted, proposed: totals.proposed, committed: totals.committed,
-      prsOpened: totals.prsOpened, prsUpdated: totals.prsUpdated, checksPassing: totals.checksPassing, drafts: totals.drafts, failed: totals.failed, skipped: totals.skipped, costUsd,
-      tokens: null, ciResult: !checked.length ? "none" : checked.every(i => i.checksPassing) ? "passing" : "failing", ...(stoppedReason ? { stoppedReason } : {}), model, noPr: !options.pr,
+      prsOpened: totals.prsOpened, prsUpdated: totals.prsUpdated, checksPassing: totals.checksPassing, drafts: totals.drafts, failed: totals.failed, skipped: totals.skipped, costUsd, ...costStatus,
+      tokens, ciResult: !checked.length ? "none" : checked.every(i => i.checksPassing) ? "passing" : "failing", ...(stoppedReason ? { stoppedReason } : {}), model, noPr: !options.pr,
     };
     state.runs = [...state.runs, row].slice(-MAX_HISTORY);
     deps.store.save(state);
@@ -281,7 +316,7 @@ export function renderReport(report: BurndownReport): string {
     `${report.dryRun ? "Burn-down plan" : "Burn-down report"} for ${report.repo}`,
     `Selected ${report.selected}, attempted ${report.attempted}, proposed ${t.proposed}, committed ${t.committed}, pull requests opened ${t.prsOpened} / updated ${t.prsUpdated}`,
     `Checks passing ${t.checksPassing}, draft because a check failed ${t.drafts}, failed or no change ${t.failed}, skipped ${t.skipped}`,
-    `Cost $${report.costUsd.toFixed(4)}, time ${report.durationSeconds}s${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
+    `${report.costUnknown ? "Known cost" : "Cost"} $${report.costUsd.toFixed(4)}, time ${report.durationSeconds}s${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
   ];
   if (report.items.length) lines.push("");
   for (const i of report.items) {
@@ -295,10 +330,9 @@ export function renderReport(report: BurndownReport): string {
 export function renderHistory(runs: RunMetrics[]): string {
   if (!runs.length) return "No burn-down runs yet.";
   return ["started              attempted proposed prs checks  drafts failed cost       time  repo",
-    ...runs.map(r => `${r.startedAt.slice(0, 19)}Z ${String(r.attempted).padStart(9)} ${String(r.proposed).padStart(8)} ${String(r.prsOpened + r.prsUpdated).padStart(3)} ${r.ciResult.padEnd(7)} ${String(r.drafts).padStart(6)} ${String(r.failed).padStart(6)} $${r.costUsd.toFixed(4).padEnd(9)} ${String(r.durationSeconds).padStart(4)}s  ${r.repo}`)].join("\n");
+    ...runs.map(r => `${r.startedAt.slice(0, 19)}Z ${String(r.attempted).padStart(9)} ${String(r.proposed).padStart(8)} ${String(r.prsOpened + r.prsUpdated).padStart(3)} ${r.ciResult.padEnd(7)} ${String(r.drafts).padStart(6)} ${String(r.failed).padStart(6)} ${(`$${r.costUsd.toFixed(4)}${r.costUnknown ? "+" : ""}`).padEnd(10)} ${String(r.durationSeconds).padStart(4)}s  ${r.repo}`)].join("\n");
 }
 
-async function gitRoot(dir: string): Promise<string> { return (await exec("git", ["-C", dir, ...UNTRUSTED_GIT_BASE_CONFIG, "rev-parse", "--show-toplevel"])).stdout.trim(); }
 
 export function registerBurndownCommand(program: Command, fixDeps: FixDeps = defaultFixDeps, store: StateStore = fileStore()): void {
   const collect = (value: string, previous: string[] = []) => [...previous, value];
@@ -326,6 +360,11 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--max-consecutive-failures <n>", "Stop after this many failed fixes in a row", "3")
     .option("--max-failure-rate <fraction>", "Stop when the share of failed fixes is above this (after --min-attempts)", "0.5")
     .option("--min-attempts <n>", "Fixes to attempt before the failure share can stop the run", "4")
+    .option("--engine-workspace <path>", "Absolute path to the matching checkout on the attached engine")
+    .option("--local-model", "Use a local Responses connection for attached Pi remediation")
+    .option("--pi", "Require bounded Pi proposals for model-backed fixes")
+    .option("--provider <provider>", "API provider for bounded Pi remediation")
+    .option("--reasoning <effort>", "Reasoning effort for bounded Pi remediation on a model that supports it")
     .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--timeout <seconds>", "Maximum seconds to wait for one fix", "1800")
     .option("--retry", "Work again on findings that already have a fix branch or pull request")
@@ -344,19 +383,26 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
           process.stdout.write(`${json ? JSON.stringify(runs, null, 2) : renderHistory(runs)}\n`);
           return;
         }
-        // One console for the whole run, not one per fix.
-        let stop: (() => void) | undefined;
-        let shared: FixDeps = { ...fixDeps, record: undefined };
-        if (!options.dryRun) {
-          const connection = await connect(options, fixDeps);
-          stop = connection.stop;
-          shared = { ...fixDeps, record: undefined, open: async () => connection.client, startConsole: async () => () => {}, err: json ? err : fixDeps.err };
-        }
+        const cancellation = new AbortController();
+        const interrupt = trapInterrupts(undefined, () => cancellation.abort());
+        let connection: ReturnType<typeof connect> | undefined;
+        const shared: FixDeps = {
+          ...fixDeps, record: undefined, err: json ? err : fixDeps.err,
+          open: async transport => {
+            if (options.computer || options.engineUrl) return fixDeps.open(transport);
+            connection ??= connect(options, fixDeps).catch(error => { connection = undefined; throw error; });
+            return (await connection).client;
+          },
+          startConsole: async () => () => {},
+        };
         try {
-          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), shared), store, now: Date.now, err });
+          const report = await runBurndown({ ...options, signal: cancellation.signal }, { listCandidates: listOpenCandidates, repoRoot: async dir => (await shared.git(dir, ["rev-parse", "--show-toplevel"])).trim(), fix: async (id, fixOptions, record) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), { ...shared, record }), store, now: Date.now, err });
           process.stdout.write(`${json ? JSON.stringify(report, null, 2) : renderReport(report)}\n`);
-          process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0;
-        } finally { stop?.(); }
+          process.exitCode = interrupt.exitCode() ?? (report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0);
+        } finally {
+          interrupt.dispose();
+          (await connection?.catch(() => undefined))?.stop?.();
+        }
       } catch (error) { finishWithError(error, { err }, json); }
     });
 }
@@ -369,11 +415,18 @@ export function recordStandaloneFix(repo: string, fingerprint: string, outcome: 
   const state = store.load();
   const key = recordKey(repo, fingerprint);
   const result: ItemResult = outcome.pullRequest ? (outcome.pullRequest.created ? "pr-opened" : "pr-updated") : outcome.committed ? "committed" : "no-change";
-  if (result === "no-change" && state.findings[key]?.pullRequestUrl) return;
+  const previous = state.findings[key];
+  if (result === "no-change" && (previous?.pullRequestUrl || previous?.publicationReceipt)) return;
+  const checksPassing = outcome.checks.length ? outcome.verified
+    : outcome.commit && outcome.commit === previous?.commit ? previous.checksPassing : undefined;
   state.findings[key] = {
+    ...(outcome.publicationReceipt ? { publicationReceipt: outcome.publicationReceipt } : {}),
     finding: outcome.finding, result, runId: "fix", updatedAt: now().toISOString(), branch: outcome.branch,
     ...(outcome.pullRequest ? { pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft } : {}),
-    ...(outcome.checks.length ? { checksPassing: outcome.verified } : {}),
+    ...(checksPassing !== undefined ? { checksPassing } : {}),
+    ...(outcome.commit ? { commit: outcome.commit } : {}),
+    ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
+    ...(outcome.costUnknown ? { costUnknown: true as const } : {}),
     ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
   };
   store.save(state);

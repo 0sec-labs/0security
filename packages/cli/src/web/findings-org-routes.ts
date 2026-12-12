@@ -31,11 +31,15 @@ export async function handleFindingsOrgRequest(req: IncomingMessage, res: Server
   }
   const repo = url.searchParams.get("repo") ?? undefined;
   if (repo !== undefined && !REPO.test(repo)) { json(res, 400, { error: "Invalid repository." }); return; }
-  const all = await shared.withDatabase("read", db => db.listOrgFindings());
+  const { all, recentUploads, uploads } = await shared.withDatabase("read", db => {
+    const recentUploads = db.listRecentFindingsUploads();
+    return { all: db.listOrgFindings(), recentUploads, uploads: repo ? db.listRecentFindingsUploads(repo) : recentUploads };
+  });
   const rows = repo ? all.filter(row => row.repo === repo) : all;
   json(res, 200, {
     available: true, canWrite,
-    repos: [...new Set(all.map(row => row.repo))].sort(),
+    repos: [...new Set([...all, ...recentUploads, ...uploads].map(row => row.repo))].sort(),
+    uploads,
     summary: summarizeOrg(rows),
     findings: rows.slice(0, 500),
     truncated: rows.length > 500,

@@ -27,18 +27,26 @@ describe("workflow tool surface", () => {
 
   it("keeps legacy lifecycle calls dispatchable without advertising duplicate schemas", async () => {
     const invoke = vi.fn(async () => ({ workflows: [] }));
+    const replies = [
+      { type: "tool_use", id: "invalid", name: "get_workflow", input: { id: ["draft"] } },
+      { type: "tool_use", id: "legacy", name: "list_workflows", input: {} },
+    ] as const;
     let round = 0;
     const runtime: NativeRuntime = {
       type: "api", isAvailable: async () => true,
-      executeNative: async () => ++round === 1
-        ? { content: [{ type: "tool_use", id: "legacy", name: "list_workflows", input: {} }], stopReason: "tool_use", durationMs: 1 }
-        : { content: [{ type: "text", text: "Done." }], stopReason: "end_turn", durationMs: 1 },
+      executeNative: async () => {
+        const reply = replies[round++];
+        return reply
+          ? { content: [reply], stopReason: "tool_use", durationMs: 1 }
+          : { content: [{ type: "text", text: "Done." }], stopReason: "end_turn", durationMs: 1 };
+      },
     };
     const session = createConsoleSession({ runtime, refineObjective: false, tools: [],
       workflowAuthoring: { list: () => [], save: vi.fn() }, workflowLifecycle: { invoke } });
     try {
-      await session.send("List the workflows.");
-      expect(invoke).toHaveBeenCalledWith("list_workflows", {});
+      const outcome = await session.send("List the workflows.");
+      expect(outcome.toolCalls[0]?.result.error).toBe("Pi rejected the workflow lookup arguments.");
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("list_workflows", {});
     } finally { await session.cleanup(); }
   });
 });

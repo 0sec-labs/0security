@@ -1156,6 +1156,12 @@ Options:
                                   --min-attempts) (default: "0.5")
   --min-attempts <n>              Fixes to attempt before the failure share can stop the run
                                   (default: "4")
+  --engine-workspace <path>       Absolute path to the matching checkout on the attached engine
+  --local-model                   Use a local Responses connection for attached Pi remediation
+  --pi                            Require bounded Pi proposals for model-backed fixes
+  --provider <provider>           API provider for bounded Pi remediation
+  --reasoning <effort>            Reasoning effort for bounded Pi remediation on a model that
+                                  supports it
   --model <model>                 Model for the fix threads (default: gpt-6-luna with an OpenAI key
                                   or ChatGPT sign-in, else the detected provider's default;
                                   ZERO_MODEL or a pinned provider's default when set)
@@ -1290,6 +1296,11 @@ Options:
                                     (or BITBUCKET_URL)
   --repo <dir>                      Git repository the finding is in (default: the current
                                     directory)
+  --local-model                     Use a local Responses connection for bounded attached
+                                    remediation (OpenAI by default)
+  --engine-receipt <id>             Recover a pinned remediation proposal from an attached engine
+                                    without requesting inference
+  --engine-workspace <path>         Absolute path to the pinned checkout on the attached engine
   --base <branch>                   Branch to start from and open the pull request against (default:
                                     the remote's default branch)
   --test <command>                  Check to run after the change; repeat for several. A failing
@@ -1332,9 +1343,18 @@ Options:
   --no-variants                     Do not rescan the recorded variants or hunt for the same bug at
                                     other sites after the fix
   --variant-budget <usd>            Spend cap for each variant thread, in USD (default: "1")
+  --retry-publication               Republish the exact saved Pi fix commit as a draft without
+                                    another model call
+  --pi                              Require a bounded Pi proposal for a model-backed fix
+  --source-file <path>              Select a tracked source file for a finding without a recorded
+                                    location
+  --include-file <path>             Approve up to two additional tracked files for the proposal
   --no-pr                           Commit on the fix branch but do not push or open a pull request
   --budget <usd>                    Stop when the estimated spend reaches this many USD (default:
                                     "3")
+  --provider <provider>             API provider for bounded Pi remediation
+  --reasoning <effort>              Reasoning effort for bounded Pi remediation on a model that
+                                    supports it
   --model <model>                   Model for the fix thread (default: gpt-6-luna with an OpenAI key
                                     or ChatGPT sign-in, else the detected provider's default;
                                     ZERO_MODEL or a pinned provider's default when set)
@@ -1811,6 +1831,8 @@ Usage: 0security findings verify [options] [finding...]
 Experimental: re-check findings with a fresh thread each and record a verdict next to them
 
 Options:
+  --policy <file>                 Original policy file matching retained Pi evidence (advisory
+                                  check)
   --folder <dir>                  The folder that was scanned; the threads read the code there
                                   (default: the current directory)
   --severity <levels>             Only these severities (critical, high, medium, low, info;
@@ -1821,6 +1843,10 @@ Options:
   --limit <n>                     Check at most this many findings in this run; the next run
                                   continues with the rest
   --force                         Check findings again that already have a verdict
+  --local-model                   Use a local Responses connection for bounded attached verification
+                                  (OpenAI by default)
+  --engine-receipt <session>      Recover an attached verification for the original findings without
+                                  a new model request
   --apply                         Suppress findings called false-positive with high confidence, a
                                   matching claim and a control at path:line (default: never change a
                                   status)
@@ -1834,6 +1860,10 @@ Options:
   --model <model>                 Model for the threads (default: gpt-6-luna with an OpenAI key or
                                   ChatGPT sign-in, else the detected provider's default; ZERO_MODEL
                                   or a pinned provider's default when set)
+  --provider <id>                 Provider to use for code verification
+  --reasoning <effort>            Reasoning effort for code verification on a model that supports it
+  --source-file <path>            Select a repository-relative file for one uncited finding
+                                  (advisory Pi verification)
   --triage-model <model>          Optional small model tried first; unclear verdicts escalate to
                                   --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting;
                                   omit both to keep a single-model run
@@ -3056,6 +3086,8 @@ Usage: 0security scan [options] [target]
 Scan a folder or git repository for security bugs; prints the findings as a report
 
 Options:
+  --local-model                Use a local Responses connection for bounded attached review (OpenAI
+                               by default)
   --budget <usd>               Stop when the estimated spend reaches this many USD; partial findings
                                are kept. The budget is for this command only: a --resume command
                                gets its own (default: "5")
@@ -3070,11 +3102,14 @@ Options:
                                origin/main), and what they connect to; an empty diff scans nothing
   --only-files <list>          Review only the files named in this list (one path per line, relative
                                to the folder) and what they connect to, like --diff but without git.
-                               Read from your own file, never from the scanned folder; cannot be
-                               combined with --diff or --resume
+                               Read from your own file, never from the scanned folder; repeat the
+                               same list when resuming a pinned batch, and do not combine it with
+                               --diff
   --prepass-timeout <seconds>  Longest each pattern scanner may run before it is stopped and skipped
                                (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS
                                sets it too). --timeout limits the whole scan
+  --use-engine-rules           Use the engine operator’s configured rule pack with an explicit
+                               Semgrep or OpenGrep scanner on an engine-only checkout
   --prepass <mode>             auto runs the pattern scanners first when they are installed and
                                gives their hits to the scan as leads; off skips them (default:
                                "auto")
@@ -3217,8 +3252,8 @@ Options:
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
                                without the flag: runBatches
   --resume <scan>              Continue the units an earlier batched scan of this folder did not
-                               reach (a scan id from its report, or latest); refuses when the git
-                               HEAD changed unless --force
+                               reach (a scan id from its report, or latest); pinned scans require
+                               the original git HEAD
   --rescan <scan>              Queue the units of an earlier batched scan of this folder again as a
                                new scan linked to it (a scan id, or latest), with whatever --model
                                and settings you give now. The earlier scan and its results are kept;
@@ -3226,8 +3261,7 @@ Options:
                                each
   --rescan-units <ids|glob>    With --rescan: only the units whose id, path or path:line matches one
                                of these comma-separated names or globs (default: all units)
-  --force                      With --resume or --rescan: continue even though the folder's git HEAD
-                               changed
+  --force                      Allow a changed git HEAD for --rescan or an unpinned --resume
   --coverage [scan]            Print the coverage ledger of a batched scan of this folder (the
                                latest, or the id given) and exit; --format json for JSON. Batch
                                numbers start at 1, as in the scan's own lines
@@ -3364,6 +3398,7 @@ Options:
   --url <url>            Data Center base URL (default: BITBUCKET_URL)
   --checkout <folder>    Also check this local clone: its origin must be the Bitbucket repository
                          and git ls-remote must work
+  --model <model>        Model to check for the review or watcher
   --pr <number>          Also post and delete a marker comment on this pull request
   --read-only            Write nothing: skip the Code Insights report test
   --listen <host:port>   The address you plan to give watch --listen
@@ -4477,6 +4512,9 @@ Options:
   --model <model>            Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT
                              sign-in, else the detected provider's default; ZERO_MODEL or a pinned
                              provider's default when set)
+  --provider <provider>      Provider for threat modeling and its optional interview and scan
+  --reasoning <effort>       Reasoning effort for threat modeling and its optional interview and
+                             scan
   --timeout <seconds>        Maximum seconds to wait (default: "1800")
   --engine-url <url>         Attach directly to a running trusted engine
   --engine-token-env <name>  Environment variable holding the attached engine token
@@ -4503,6 +4541,10 @@ Options:
   --engine-allow-apply          Admit explicitly approved patch application in persistent workflow
                                 calls
   --engine-time-cap <ms>        Server workflow deadline ceiling (default 600000 ms)
+  --engine-rules <paths...>     Operator-managed Semgrep or OpenGrep rule files or folders for
+                                engine-owned reviews
+  --engine-scanners <ids>       Static scanners callers may explicitly select for engine-owned
+                                reviews, comma-separated (default foxguard)
   --engine-cost-cap <usd>       Server workflow estimated cost ceiling (default $5)
   --server-mode                 Serve the console to a network behind a TLS proxy: requires sign-in,
                                 an allowed-host list and a single node (off by default)

@@ -28,8 +28,9 @@ fi
 
 [ -f "$pin_file" ] || fail "no pin file at $pin_file" 2
 
-tag=""; tag_lines=0
+tag=""; tag_lines=0; seen_assets=" "
 while IFS= read -r line || [ -n "$line" ]; do
+  line="${line%$'\r'}"
   case "$line" in ''|'#'*) continue ;; esac
   read -r -a w <<< "$line"
   case "${w[0]}" in
@@ -37,7 +38,9 @@ while IFS= read -r line || [ -n "$line" ]; do
     sha256)
       [ ${#w[@]} -eq 3 ] || fail "malformed sha256 line: $line" 2
       printf '%s' "${w[1]}" | grep -Eq '^[0-9a-f]{64}$' || fail "not a lowercase SHA-256: ${w[1]}" 2
-      printf '%s' "${w[2]}" | grep -Eq '^foxguard-[A-Za-z0-9._-]+$' || fail "not a foxguard asset name: ${w[2]}" 2 ;;
+      printf '%s' "${w[2]}" | grep -Eq '^foxguard-[A-Za-z0-9._-]+$' || fail "not a foxguard asset name: ${w[2]}" 2
+      case "$seen_assets" in *" ${w[2]} "*) fail "duplicate sha256 for ${w[2]}" 2 ;; esac
+      seen_assets+="${w[2]} " ;;
     *) fail "unknown pin line: $line" 2 ;;
   esac
 done < "$pin_file"
@@ -59,7 +62,7 @@ base="${FOXGUARD_BASE_URL:-https://github.com/$repo/releases/download/$tag}"
 mkdir -p "$dest"
 for asset in "$@"; do
   printf '%s' "$asset" | grep -Eq '^foxguard-[A-Za-z0-9._-]+$' || fail "not a foxguard asset name: $asset" 2
-  expected="$(awk -v a="$asset" '$1 == "sha256" && $3 == a { print $2; exit }' "$pin_file")"
+  expected="$(awk -v a="$asset" '{ sub(/\r$/, ""); if ($1 == "sha256" && $3 == a) { print $2; exit } }' "$pin_file")"
   [ -n "$expected" ] || fail "$pin_file has no sha256 for $asset"
   tmp="$(mktemp "$dest/.$asset.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT

@@ -40,6 +40,7 @@ export interface ScanUsage {
 }
 
 export interface ScanOutcome {
+  sourceReview?: ScanReport["sourceReview"];
   /** A label that is the same on every machine: a git URL without credentials, or the folder's name. Never an absolute path. */
   target: string;
   /** Explicit operator declarations, used for work ordering only. */
@@ -53,6 +54,14 @@ export interface ScanOutcome {
   completedAt: string;
   budgetUsd: number;
   costUsd?: number;
+  /** Separate, per-invocation accounting for batch triage. */
+  triage?: {
+    status: "completed" | "failed" | "unconfirmed";
+    budgetUsd: number;
+    reportedSpendUsd: number | null;
+    reportedCalls: number | null;
+    model?: string;
+  };
   /** Sum of actual reported input/output usage for this invocation, absent if any thread lacks usage. */
   tokens?: number;
   /** What the scan used, measured the same way for one thread and for batches (see `ScanUsage`). */
@@ -65,6 +74,8 @@ export interface ScanOutcome {
   interrupted?: boolean;
   /** --allow-partial: a scan that stopped early exits by its findings, and its report says "partial". */
   allowPartial?: boolean;
+  /** A PR has no reviewable selection and its complete diff could not be established. */
+  emptyPrSelection?: true;
   /** The thread failed or its answer was not backed by its checks. */
   failed: boolean;
   error?: string;
@@ -96,6 +107,8 @@ export interface ScanOutcome {
   failOnSkip?: boolean;
   /** `--known`: what other tools already reported. Findings are labelled against it; `onlyNew` leaves the matched ones out. */
   known?: { items: readonly KnownItem[]; tools: readonly string[]; onlyNew?: boolean };
+  savedKnownSummary?: ScanKnownSummary;
+  retainedPolicyFailure?: true;
   /** `--scope` or `--repo-scope`: the declared scope. Findings it names out of scope are labelled, listed apart and left out of the counts and the exit code. */
   scope?: ScopeDeclaration;
   /** `--suppressions` or `--suppressions-ref`: committed accepted risks. Findings an active entry covers are labelled accepted, kept in every report and left out of the counts and the exit code. */
@@ -202,7 +215,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
         for (const cluster of candidates) {
           if (!location) { if (!cluster.path && !cluster.passes.has(pass) && cluster.title === title && cluster.members.every(member => isReportableFinding(member.finding))) { match = cluster; break; } continue; }
           if (cluster.start > end || cluster.end < start) continue;
-          if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
+          if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && (finding.category !== "policy-violation" || !finding.templateId.startsWith("policy:") || finding.templateId === member.finding.templateId) && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
         }
       }
       if (match) {
@@ -226,7 +239,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
 
 /** The findings with their status against the known set, those already known left out with --only-new, and the counts of all of them. */
 export function markKnown<T extends Finding>(outcome: ScanOutcome, findings: readonly T[]): { findings: T[]; summary?: ScanKnownSummary } {
-  if (!outcome.known) return { findings: [...findings] };
+  if (!outcome.known) return { findings: [...findings], summary: outcome.savedKnownSummary };
   const marked = classifyKnown(findings, outcome.known.items) as unknown as T[];
   const tally = { new: 0, alreadyKnown: 0, confirmedIndependently: 0 };
   for (const finding of marked) { if (finding.knownStatus === "new") tally.new++; else { tally.alreadyKnown++; if (finding.confirmedIndependently) tally.confirmedIndependently++; } }
@@ -266,7 +279,7 @@ export function applyBusinessContext<T extends Finding>(outcome: ScanOutcome, fi
 }
 
 /** The stored findings as every output of this scan sees them: reported paths, tags, known set, scope and business context; not yet ordered. */
-function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
+export function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
   const known = markKnown(outcome, applySuppressionsOf(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads))));
   return { shaped: applyBusinessContext(outcome, known.findings), known };
 }
@@ -287,6 +300,10 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     return note ? { ...shaped, description: `${shaped.description}\n\n${note}` } : shaped;
   }));
   const totals = findingTotals(findings);
+  const source = outcome.sourceReview;
+  const sourceCoverageWarnings = !outcome.coverage && source?.runner === "pi" && source.reviewed < source.files
+    ? [{ stage: "report" as const, message: `Pi attested to reviewing ${source.reviewed} of ${source.files} selected source files.` }]
+    : [];
   return {
     ...stored,
     // A remote-style label makes the exporters write repo-relative paths (a folder label is read as a checkout location).
@@ -303,11 +320,12 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     ...(outcome.failure ? { scanFailure: failureJson(outcome.failure) } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
+    ...(outcome.sourceReview ? { sourceReview: outcome.sourceReview } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),
     // The stored rows carry a note that the export was rebuilt from a legacy record; a scan is not one.
-    warnings: [...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped (${outcome.coverage.stopStatus ?? "partial"}) by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.failure?.cause === "provider_refusal" && !outcome.coverage && !outcome.failed ? [{ stage: "report" as const, message: outcome.failure.message }] : []),...(outcome.databaseIntegrity && !outcome.databaseIntegrity.ok ? [{ stage: "report" as const, message: `Database integrity check failed at the end of the run${outcome.databaseIntegrity.message ? `: ${outcome.databaseIntegrity.message}` : ""}. Stored findings may be incomplete.` }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
+    warnings: [...sourceCoverageWarnings, ...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped (${outcome.coverage.stopStatus ?? "partial"}) by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.failure?.cause === "provider_refusal" && !outcome.coverage && !outcome.failed ? [{ stage: "report" as const, message: outcome.failure.message }] : []),...(outcome.databaseIntegrity && !outcome.databaseIntegrity.ok ? [{ stage: "report" as const, message: `Database integrity check failed at the end of the run${outcome.databaseIntegrity.message ? `: ${outcome.databaseIntegrity.message}` : ""}. Stored findings may be incomplete.` }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
     executionSuccessful: !outcome.failed,
     ...(outcome.costUsd !== undefined ? { estimatedCostUsd: outcome.costUsd } : {}),
     ...(outcome.budgetExhausted ? { costCeilingExceeded: true, exitReason: "cost_ceiling_exceeded" as const } : {}),
@@ -317,7 +335,11 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
 
 /** Whether the scan stopped before it reviewed everything: the budget, the time limit or units not reached. */
 export function isPartial(outcome: ScanOutcome): boolean {
-  return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true || (outcome.coverage !== undefined && !outcome.coverage.complete);
+  return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true
+    || outcome.emptyPrSelection === true
+    || (outcome.sourceReview?.partialPr === true && (outcome.sourceReview.files === 0 || outcome.allowPartial === true))
+    || (outcome.coverage !== undefined && !outcome.coverage.complete)
+    || (outcome.sourceReview?.runner === "pi" && (outcome.sourceReview.reviewed < outcome.sourceReview.files || (outcome.passes?.failed ?? 0) > 0));
 }
 
 /** The `status` of the JSON report. With --allow-partial every early stop is "partial"; the reason stays in `coverage` and the summary. */
@@ -327,7 +349,7 @@ export function scanStatus(outcome: ScanOutcome): string {
   if (outcome.tier?.skipped) return "skipped";
   if (outcome.tier?.prepassOnly) return "prepass_only";
   if (outcome.allowPartial && isPartial(outcome)) return "partial";
-  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage?.stopStatus === "ceiling_stop" ? "ceiling_stop" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
+  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage?.stopStatus === "ceiling_stop" ? "ceiling_stop" : isPartial(outcome) ? "partial" : "complete";
 }
 
 /** The cost members of the scan JSON, the same for batched and unbatched scans: documented in docs/src/content/docs/data-flow.md. */
@@ -361,6 +383,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     completedAt: outcome.completedAt,
     budgetUsd: outcome.budgetUsd,
     ...(outcome.usage ? usageJson(outcome, outcome.usage) : outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+    ...(outcome.triage ? { triage: outcome.triage } : {}),
     // Input plus output tokens of every thread of the scan, helper threads included (the session charges their calls to it).
     ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
     ...(outcome.threadIds && outcome.threadIds.length > 1 ? { threadIds: outcome.threadIds } : {}),
@@ -370,6 +393,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     ...(outcome.databaseIntegrity ? { databaseIntegrity: outcome.databaseIntegrity } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
+    ...(outcome.sourceReview ? { sourceReview: outcome.sourceReview } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),
@@ -407,15 +431,15 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",
-      ...(finding.reviewAnnotation ? { location: { path: finding.reviewAnnotation.path, startLine: finding.reviewAnnotation.startLine, ...(finding.reviewAnnotation.endLine !== undefined ? { endLine: finding.reviewAnnotation.endLine } : {}) } } : {}),
+      ...(finding.reviewAnnotation ? { location: { path: finding.reviewAnnotation.path, startLine: finding.reviewAnnotation.startLine, ...(finding.reviewAnnotation.baseRevision ? { baseRevision: finding.reviewAnnotation.baseRevision } : {}), ...(finding.reviewAnnotation.endLine !== undefined ? { endLine: finding.reviewAnnotation.endLine } : {}) } } : {}),
       evidence: finding.evidence,
       ...(finding.confidence !== undefined ? { confidence: finding.confidence } : {}),
       ...(finding.cvssScore !== undefined ? { cvssScore: finding.cvssScore } : {}),
       ...(finding.cvssVector ? { cvssVector: finding.cvssVector } : {}),
       ...(finding.impactAssessment ? { impact: finding.impactAssessment } : {}),
       // `explanation` is plain-language advice and may appear without a replacement; `replacement` is code for the cited lines.
-      ...(finding.reviewAnnotation?.suggestion || finding.reviewAnnotation?.fixExplanation ? { suggestedFix: {
-        ...(finding.reviewAnnotation.suggestion ? { replacement: finding.reviewAnnotation.suggestion } : {}),
+      ...((finding.reviewAnnotation?.suggestion && !finding.reviewAnnotation.baseRevision) || finding.reviewAnnotation?.fixExplanation ? { suggestedFix: {
+        ...(finding.reviewAnnotation.suggestion && !finding.reviewAnnotation.baseRevision ? { replacement: finding.reviewAnnotation.suggestion } : {}),
         ...(finding.reviewAnnotation.fixExplanation ? { explanation: finding.reviewAnnotation.fixExplanation } : {}),
       } } : {}),
     })),
@@ -427,7 +451,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
  * everything (budget, time limit, units not reached), else 0. With `allowPartial` a partial scan exits by its findings only.
  */
 export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[], failOn: ScanSeverity | undefined): number {
-  if (outcome.failed) return 1;
+  if (outcome.failed || outcome.retainedPolicyFailure) return 1;
   // A refusal in any pass or batch comes again: a failure, not a stop that --resume or --allow-partial can clear.
   if (outcome.failure?.cause === "provider_refusal") return 1;
   // A refused batch will be refused again, so it is a failure, not a "not finished" stop that --resume or --allow-partial can clear.
@@ -441,3 +465,5 @@ export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[],
   // Units not reviewed mean the review is partial, whatever stopped it.
   return isPartial(outcome) && !outcome.allowPartial ? 3 : 0;
 }
+
+export const emptyStoredReport = (startedAt: string): ScanReport => ({ target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport);

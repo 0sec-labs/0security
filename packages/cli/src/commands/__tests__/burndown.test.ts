@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runBurndown, selectCandidates, renderReport, type BurndownDeps, type BurndownOptions, type BurndownState, type Candidate } from "../burndown.js";
+import { runBurndown, selectCandidates, renderReport, renderHistory, type BurndownDeps, type BurndownOptions, type BurndownState, type Candidate } from "../burndown.js";
 import type { FixOptions, FixOutcome } from "../fix.js";
 
 const candidate = (n: number, extra: Partial<Candidate> = {}): Candidate => ({ id: `f-${n}`, fingerprint: `fp-${n}`, title: `Finding ${n}`, severity: "high", category: "xss", tool: "foxguard", scanId: "scan-1", status: "discovered", triage: "new", timestamp: n, ...extra });
@@ -21,6 +21,36 @@ function harness(candidates: Candidate[], fix: (id: string, o: FixOptions) => Pr
 }
 
 describe("0 findings burndown", () => {
+  it("keeps known spend and the proposal diagnostic when a dispatched fix has no receipt", async () => {
+    const h = harness([candidate(1), candidate(2), candidate(3)], async id => id === "f-1"
+      ? pr(id, { tokens: 240 })
+      : { ...none(id), costUsd: undefined, costUnknown: true, proposalError: "Engine remediation receipt unavailable." });
+    const report = await runBurndown(options(), h.deps);
+    expect(report).toMatchObject({ attempted: 2, costUsd: 0.5, costUnknown: true, stoppedReason: "provider usage is incomplete" });
+    expect(report.items[1]).toMatchObject({ result: "no-change", reason: "Engine remediation receipt unavailable." });
+    expect(report.items[2]).toMatchObject({ result: "skipped" });
+    expect(h.state().runs[0]).toMatchObject({ costUsd: 0.5, costUnknown: true, tokens: null });
+    expect(renderReport(report)).toContain("Known cost $0.5000");
+    expect(renderHistory(h.state().runs)).toContain("$0.5000+");
+  });
+  it("passes attached proposal scope and bounded budget to each fix", async () => {
+    const h = harness([candidate(1)]);
+    const engineWorkspace = process.platform === "win32" ? "C:/remote" : "/remote";
+    await runBurndown(options({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, reasoning: "low", pr: false, perFix: "1" }), h.deps);
+    expect(h.calls[0]?.[1]).toMatchObject({ engineUrl: "https://engine.example", engineWorkspace, localModel: true, reasoning: "low", pr: false, repo: "/repo", budget: "1" });
+  });
+  it("forwards cancellation to the active fix and checkpoints without starting another", async () => {
+    const controller = new AbortController();
+    const h = harness([candidate(1), candidate(2)], async (id, fixOptions) => {
+      expect(fixOptions.signal).toBe(controller.signal);
+      controller.abort();
+      return none(id);
+    });
+    const report = await runBurndown(options({ signal: controller.signal }), h.deps);
+    expect(report).toMatchObject({ attempted: 1, stoppedReason: "cancelled", costUsd: 0.1 });
+    expect(report.items[1]).toMatchObject({ result: "skipped", reason: "not attempted: cancelled" });
+    expect(h.state().runs[0]).toMatchObject({ attempted: 1, stoppedReason: "cancelled", costUsd: 0.1 });
+  });
   it("fixes findings reported twice at one place once, with the worst severity, and reports the others as covered", async () => {
     const at = { path: "src/a.ts", startLine: 5 };
     const all = [candidate(1, { ...at, severity: "medium" }), candidate(2, { ...at, severity: "high" }), candidate(3, { ...at, category: "other" }), candidate(4, { path: "src/a.ts", startLine: 6 }), candidate(5)];
@@ -147,6 +177,7 @@ describe("0 findings burndown", () => {
     const h = harness([]);
     await expect(runBurndown(options({ concurrency: "5" }), h.deps)).rejects.toThrow(/--concurrency/);
     await expect(runBurndown(options({ budget: "0" }), h.deps)).rejects.toThrow(/--budget/);
-    await expect(runBurndown(options({ computer: "c1" }), h.deps)).rejects.toThrow(/local console/);
+    await expect(runBurndown(options({ engineWorkspace: "/remote" }), h.deps)).rejects.toThrow(/--engine-workspace/);
+    await expect(runBurndown(options({ computer: "c1", engineWorkspace: "relative" }), h.deps)).rejects.toThrow(/--engine-workspace/);
   });
 });

@@ -3,7 +3,7 @@
  * diagnostics report, and that credentials and endpoints stay isolated per runtime. The provider is mocked at the HTTP
  * boundary; nothing here reaches the network.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +22,7 @@ const CLEARED = [
   "KIMI_API_KEY", "KIMI_BASE_URL", "QWEN_API_KEY", "QWEN_BASE_URL", "Z_AI_API_KEY", "Z_AI_BASE_URL", "XAI_API_KEY", "XAI_BASE_URL",
   "OPENCODE_API_KEY", "OPENCODE_BASE_URL", "TOGETHER_API_KEY", "TOGETHER_BASE_URL", "GMI_API_KEY", "GMI_BASE_URL", "ZERO_MODEL",
   "ZERO_SELECTED_PROVIDER", "ZERO_FORCE_PROVIDER", "ZERO_REGION_OVERRIDE", "ZERO_CHATGPT_ACCESS_TOKEN", "ZERO_CHATGPT_OAUTH_REFRESH_TOKEN",
-  "ZERO_CHATGPT_ACCOUNT_ID", "ZERO_DEV_SOURCE_ROOT", "ZERO_LLM_FALLBACK",
+  "GEMINI_API_KEY", "GOOGLE_API_KEY", "ZERO_CHATGPT_ACCOUNT_ID", "ZERO_DEV_SOURCE_ROOT", "ZERO_LLM_FALLBACK",
 ];
 
 beforeEach(() => {
@@ -106,11 +106,29 @@ describe("provider selection (PiAiRuntime)", () => {
     expect(make({ provider: "google" }).getConfigurationDiagnostics().valid).toBe(false);
   });
 
+  it("does not let a saved Gemini selection claim an unscoped runtime API key", () => {
+    process.env.ZERO_SELECTED_PROVIDER = "google";
+    process.env.GEMINI_API_KEY = "gemini-fixture";
+    expect(make({ apiKey: "sk-ant-fixture" }).resolvedProvider()).toBe("anthropic");
+    expect(make().resolvedProvider()).toBe("google");
+    expect(make({ provider: "google", apiKey: "explicit-fixture" }).resolvedProvider()).toBe("google");
+  });
+
   it("rejects an explicit provider conflicting with FORCE even with a supplied API key", async () => {
     const rt = make({ provider: "openai", model: "test-model", apiKey: "fixture-key", env: { ZERO_FORCE_PROVIDER: "azure" } });
     const result = await rt.executeNative("s", [user("x")], []);
     expect(result.stopReason).toBe("error");
     expect(result.error).toMatch(/conflicts/);
+  });
+
+  it.each([false, true])("rejects a Gemini API key route that conflicts with the forced provider (explicit=%s)", async explicit => {
+    const rt = make({
+      ...(explicit ? { provider: "google" as const } : {}),
+      env: { ZERO_SELECTED_PROVIDER: "google", ZERO_FORCE_PROVIDER: "openai", GEMINI_API_KEY: "fixture-key" },
+    });
+    const result = await rt.executeNative("s", [user("x")], []);
+    expect(result.stopReason).toBe("error");
+    expect(result.error).toContain("conflicts with ZERO_FORCE_PROVIDER");
   });
 
   it("does not replace an explicitly selected provider when its credential is absent", async () => {
@@ -219,6 +237,30 @@ describe("provider selection (PiAiRuntime)", () => {
       expect(posts()[0]!.headers.get("authorization")).toBeNull();
     });
 
+    it("reports the captured Azure endpoint after restoring without Codex config", () => {
+      const configDir = join(fixtureHome, ".codex");
+      mkdirSync(configDir);
+      const configPath = join(configDir, "config.toml");
+      writeFileSync(configPath, [
+        'model_provider = "azure"',
+        'model = "fixture-deployment"',
+        '[model_providers.azure]',
+        'base_url = "https://fixture.openai.azure.com/openai/v1"',
+      ].join("\n"));
+      process.env.AZURE_OPENAI_API_KEY = "fixture-azure-key";
+      const runtime = make();
+      expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
+      const binding = runtime.exportPrivateWorkerBinding();
+      expect(() => PiAiRuntime.fromPrivateWorkerBinding({ ...binding, baseUrl: "" })).toThrow(/AZURE_OPENAI_BASE_URL/);
+      expect(() => PiAiRuntime.fromPrivateWorkerBinding({
+        ...binding, model: "", config: { ...binding.config, model: "" },
+      })).toThrow(/AZURE_OPENAI_MODEL/);
+      rmSync(configPath);
+      const restored = PiAiRuntime.fromPrivateWorkerBinding(binding);
+      expect(restored.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
+      expect(restored.resolvedModel()).toBe("fixture-deployment");
+    });
+
     it("reports Azure config as invalid when only the key is set", () => {
       process.env.HOME = "/tmp/0-no-codex-config";
       process.env.AZURE_OPENAI_API_KEY = "azure-key-123";
@@ -227,6 +269,23 @@ describe("provider selection (PiAiRuntime)", () => {
       expect(diagnostics.reason).toBe("invalid_config");
       expect(diagnostics.fatalError).toContain("AZURE_OPENAI_BASE_URL");
       expect(diagnostics.fatalError).toContain("AZURE_OPENAI_MODEL");
+    });
+
+    it("rejects an Azure endpoint without an explicit deployment before inference", async () => {
+      process.env.AZURE_OPENAI_API_KEY = "fixture-azure-key";
+      process.env.AZURE_OPENAI_BASE_URL = "https://fixture.openai.azure.com/openai/v1";
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      const runtime = make();
+      expect(runtime.getConfigurationDiagnostics()).toMatchObject({
+        valid: false, provider: "azure", providerLabel: "Azure OpenAI", reason: "invalid_config",
+        fatalError: expect.stringContaining("AZURE_OPENAI_MODEL"),
+      });
+      expect(await runtime.isAvailable()).toBe(false);
+      const result = await runtime.executeNative("system", [user("hello")], []);
+      expect(result.stopReason).toBe("error");
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it("accepts Azure config when base URL and model are provided via env", () => {

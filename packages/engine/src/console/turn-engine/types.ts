@@ -1,6 +1,7 @@
+import type { TokenUsageForPricing } from "../../shared/index.js";
 import { type WorkerPolicy } from "../../workflow-execution-policy.js";
 import { type ApprovalsChoice, type LegacyAutonomyMode } from "../../shared/approvals.js";
-import { type SecurityWorkflowInput, type SecurityWorkflow, type TokenUsageForPricing } from "../../shared/index.js";
+import { type SecurityWorkflowInput, type SecurityWorkflow } from "../../shared/index.js";
 import type { NativeMessage, NativeRuntime, NativeRuntimeResult, RetryNotice } from "../../runtime/types.js";
 import type { McpToolHost } from "../../agent/mcp-host.js";
 import type { ExtensionRunPort } from "../../agent/types.js";
@@ -42,6 +43,8 @@ export interface ConsoleCompactionEvent {
 
 /** Streaming + activity callbacks a renderer (CLI REPL, product UI) hooks into. */
 export interface ConsoleRenderCallbacks {
+  /** Committed transcript immediately before the planner request. */
+  onPlannerTranscript?: (messages: readonly NativeMessage[], completedToolRounds: number) => void;
   /** Incremental visible assistant text (SSE delta fragments, not cumulative). */
   onAssistantDelta?: (text: string) => void;
   /** Incremental hidden reasoning-summary text. */
@@ -248,11 +251,13 @@ export interface ConsoleSendOptions {
 }
 
 export interface ConsoleSessionConfig {
+  /** Evidence analysis with no callable console tools. */
+  analysisOnly?: true;
   /** Mandatory operator-owned ceiling for delegated workers, independent of model task fields. */
   workerPolicy?: WorkerPolicy;
   /**
-   * LLM client. Any `NativeRuntime` works (tests inject a stub); production
-   * passes an `PiAiRuntime`. Build one with {@link createConsoleRuntime}.
+   * LLM client. Production uses the API runtime factory through
+   * {@link createConsoleRuntime}. Tests can inject any `NativeRuntime`.
    */
   runtime: NativeRuntime;
   /**
@@ -399,7 +404,7 @@ export interface ConsoleSessionConfig {
    */
   conversationHistory?: ConsoleConversationHistory;
   /** Caller-owned lifecycle adapter. start_run queues work for an idle boundary; it never launches inside an active turn. */
-  workflowLifecycle?: { invoke(name: string, args: Record<string, unknown>): unknown | Promise<unknown> };
+  workflowLifecycle?: { readOnly?: true; invoke(name: string, args: Record<string, unknown>): unknown | Promise<unknown> };
   /** Caller-owned draft storage only. No execution, schedules or authorization. */
   workflowAuthoring?: {
     /** Current storage-backed context, refreshed for every model request. */

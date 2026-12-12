@@ -37,6 +37,7 @@ export interface PrePassSkip { id: string; reason: "timeout" | "missing" | "fail
 
 export interface PrePassIo {
   env?: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
   /** Where "not installed" and "did not finish" notes go. */
   note?: (text: string) => void;
   /** Overrides every scanner's time limit (tests). */
@@ -171,9 +172,10 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
       try {
         let stdout: string;
         const isolationOptions = { repoIgnores, emptyConfig, emptyIgnore, gitleaksConfig };
-        try { stdout = (await exec(binary, scannerArguments(spec, folder, useRules ? rules : undefined, out, isolationOptions), { env, cwd: scannerCwd, timeout: seconds * 1000, maxBuffer: 128 * 1024 * 1024, windowsHide: true })).stdout; if (spec.outputFile) stdout = report() ?? stdout; }
+        try { stdout = (await exec(binary, scannerArguments(spec, folder, useRules ? rules : undefined, out, isolationOptions), { env, cwd: scannerCwd, signal: io.signal, timeout: seconds * 1000, maxBuffer: 128 * 1024 * 1024, windowsHide: true })).stdout; if (spec.outputFile) stdout = report() ?? stdout; }
         // A scanner that exits non-zero because it found something still wrote its report.
         catch (error) {
+          if (io.signal?.aborted) return undefined;
           const failure = error as { stdout?: string; killed?: boolean; signal?: string; code?: string };
           stdout = report() ?? failure.stdout ?? "";
           if (!stdout.trim().startsWith("{")) {

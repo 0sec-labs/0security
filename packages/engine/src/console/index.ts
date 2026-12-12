@@ -1,6 +1,6 @@
 export {
   DEFAULT_MAX_TOOL_ITERATIONS,
-  createConsoleSession,
+  createConsoleSession, isWorkflowReadTool,
   createConsoleRuntime,
   buildConsoleSystemPrompt,
   isDangerousLocalRoot,

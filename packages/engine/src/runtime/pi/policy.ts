@@ -63,6 +63,7 @@ export interface PolicyState {
   failure?: Error;
   /** Status of a non-2xx response the policy layer already retried/handed back; the outer stream-retry must not repeat it. */
   httpStatus?: number;
+  authenticationRejected?: true;
 }
 
 export interface PolicyFetchOptions {
@@ -84,6 +85,7 @@ export interface PolicyFetchOptions {
   admissionAfterTransform?: boolean;
   /** The base fetch is a remote relay: its error is no proof the request was not dispatched, so a transport failure is never replayed. */
   remoteTransport?: boolean;
+  directAuthenticationProvider?: "deepseek" | "openai" | "anthropic";
 }
 
 export class FailoverRequested extends Error {
@@ -93,6 +95,15 @@ export class FailoverRequested extends Error {
 
 function headersOf(init?: RequestInit): Headers {
   return new Headers(init?.headers as HeadersInit | undefined);
+}
+
+function isDirectAuthenticationEndpoint(provider: PolicyFetchOptions["directAuthenticationProvider"], url: URL): boolean {
+  switch (provider) {
+    case "deepseek": return /^https:\/\/api\.deepseek\.com\/(?:v1\/)?chat\/completions$/.test(url.href);
+    case "openai": return /^https:\/\/api\.openai\.com\/v1\/(?:chat\/completions|responses)$/.test(url.href);
+    case "anthropic": return /^https:\/\/api\.anthropic\.com\/v1\/messages(?:\?beta=true)?$/.test(url.href);
+    default: return false;
+  }
 }
 
 async function gatewayAdmission(
@@ -319,6 +330,12 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]: ${failure.message}`, { cause: error }));
       }
 
+      if (retrySafe && attempt === 0 && res.status === 401
+        && isDirectAuthenticationEndpoint(options.directAuthenticationProvider, url) && !headersOf(init).has("origin")) {
+        state.httpStatus = 401;
+        state.authenticationRejected = true;
+        return res;
+      }
       if (!res.ok && retrySafe && res.headers.get("x-0-retry-safe") !== "1") {
         await res.body?.cancel();
         return fail(new Error(`${label} gateway HTTP ${res.status}; request outcome may be unknown. Automatic replay is disabled`));

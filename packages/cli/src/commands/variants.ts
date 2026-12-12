@@ -22,7 +22,8 @@ import { findingDatabasePaths } from "../finding-focus.js";
 import type { StateStore } from "./burndown.js";
 import { runGh } from "../host/gh.js";
 import { selectHost, type Host } from "../host/index.js";
-import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, defaultScanDeps, type ScanDeps } from "./scan.js";
+import { configureThreadWorkspace, waitForThread } from "./scan-wait.js";
 import { finishWithError, UsageError } from "./output.js";
 import { asJson, finishedThread } from "./thread-output.js";
 
@@ -104,7 +105,7 @@ export interface VariantDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "
   settle?(parent: VariantParent): Promise<{ settled: number; merged: boolean }>;
 }
 
-export interface VariantRunOptions { model?: string; timeout: string; budget: string }
+export interface VariantRunOptions { model?: string; provider?: string; reasoning?: string; timeout: string; budget: string; signal?: AbortSignal }
 
 export interface HuntResult {
   threadId?: string; costUsd?: number; tokens?: number; created: string[]; skipped: number; /** What the code-computed checklist held and how the thread disposed of it. */ checklist?: ChecklistReport; rootCause?: RootCause; rootCauseSource?: "stored" | "derived"; error?: string;
@@ -119,19 +120,31 @@ export interface ChecklistReport {
 export interface RescanItem { id: string; title: string; state: RescanState | "unchecked"; reasoning?: string }
 export interface RescanResult { threadId?: string; costUsd?: number; tokens?: number; items: RescanItem[]; /** Variants moved from fixed-pending-merge to fixed because the fix pull request was merged. */ settled?: number; error?: string }
 
-interface PromptThread { id: string; reply?: string; error?: string; costUsd?: number; tokens?: number; failed: boolean }
+interface PromptThread { id: string; unsettled?: true; reply?: string; error?: string; costUsd?: number; tokens?: number; failed: boolean }
 
 async function runPromptThread(client: ConsoleClient, deps: Pick<ScanDeps, "sleep" | "err">, folder: string, title: string, prompt: string, options: VariantRunOptions): Promise<PromptThread> {
-  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: title.slice(0, 120), costCeilingUsd: Number(options.budget) })).session);
+  options.signal?.throwIfAborted();
+  const deadline = Date.now() + Number(options.timeout) * 1000;
+  const runtime = { ...scanModelField(options), ...(options.provider ? { providerId: options.provider } : {}),
+    ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
+  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime, title: title.slice(0, 120), costCeilingUsd: Number(options.budget) })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
-  await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+  if (!await configureThreadWorkspace(client, path, folder, deadline, options.signal)) {
+    return { id, costUsd: 0, tokens: 0, failed: true,
+      error: options.signal?.aborted ? "the thread was cancelled" : "the thread timed out during session setup" };
+  }
   await client.request("POST", `${path}/messages`, { text: prompt });
-  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000);
+  const { snapshot, timedOut, interrupted, unsettled } = await waitForThread(client, deps, id, deadline, false, () => options.signal?.aborted === true);
+  if (unsettled) return { id, failed: true, unsettled: true,
+    error: interrupted ? "the thread was cancelled before usage settled" : "the thread timed out before usage settled" };
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" && Number.isFinite(done.usage.inputTokens + done.usage.outputTokens) && done.usage.inputTokens >= 0 && done.usage.outputTokens >= 0 ? done.usage.inputTokens + done.usage.outputTokens : undefined;
-  return { id, ...(tokens !== undefined ? { tokens } : {}), ...(done.reply ? { reply: done.reply } : {}), ...(done.error || timedOut ? { error: done.error ?? "the thread timed out" } : {}), ...(costUsd !== undefined ? { costUsd } : {}), failed: done.failed || timedOut };
+  const cancelled = interrupted || options.signal?.aborted;
+  const failed = done.failed || timedOut || cancelled === true;
+  const error = cancelled ? "the thread was cancelled" : done.error ?? (timedOut ? "the thread timed out" : undefined);
+  return { id, ...(tokens !== undefined ? { tokens } : {}), ...(!failed && done.reply ? { reply: done.reply } : {}), ...(error ? { error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), failed };
 }
 
 const overlaps = (a: { path?: string; startLine?: number; endLine?: number }, b: { path?: string; startLine?: number; endLine?: number }): boolean =>
@@ -146,11 +159,13 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
   let seedCause = parent.rootCause;
   let tokens: number | undefined;
   let costUsd: number | undefined;
+  let unsettled = false;
   const add = (t: PromptThread) => {
+    unsettled ||= t.unsettled === true;
     if (t.tokens !== undefined) tokens = (tokens ?? 0) + t.tokens;
     if (t.costUsd !== undefined) costUsd = (costUsd ?? 0) + t.costUsd;
   };
-  const totals = () => ({ ...(tokens !== undefined ? { tokens } : {}), ...(costUsd !== undefined ? { costUsd } : {}) });
+  const totals = () => unsettled ? {} : ({ ...(tokens !== undefined ? { tokens } : {}), ...(costUsd !== undefined ? { costUsd } : {}) });
   const seed = { id: parent.id, title: parent.title, category: parent.category, description: parent.description, ...(parent.path ? { path: parent.path } : {}), ...(parent.startLine ? { startLine: parent.startLine } : {}), ...(parent.endLine ? { endLine: parent.endLine } : {}) };
   const failure = (error: unknown): HuntResult => ({ ...totals(), created: [], skipped: 0, error: error instanceof Error ? error.message.split("\n")[0]! : String(error) });
   try {
@@ -159,6 +174,7 @@ export async function huntVariants(client: ConsoleClient, deps: Pick<VariantDeps
       // The whole hunt stays inside one allowance: a fifth of it for this thread, the rest is split over the batches below.
       const derive = await runPromptThread(client, deps, folder, `Root cause: ${parent.title}`, variantRootCausePrompt(seed), { ...options, budget: String(Number(options.budget) * DERIVE_SHARE) });
       add(derive);
+      if (derive.unsettled || options.signal?.aborted) return failure(derive.error ?? "the thread was cancelled");
       seedCause = parseRootCauseReply(derive.reply);
       if (seedCause) deps.store.saveRootCause(parent, seedCause);
     }

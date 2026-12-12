@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import { LocalProviderSessions } from "./local-provider-sessions.js";
-import type { createLocalProviderRelay } from "./local-provider-relay.js";
+import type { createLocalProviderRelay, LocalProviderRelayOptions } from "./local-provider-relay.js";
 
 function fixture() {
   const order: string[] = [];
   const relays: Array<Awaited<ReturnType<typeof createLocalProviderRelay>>> = [];
-  const createRelay = vi.fn(async () => {
+  const createRelay = vi.fn(async (_options: LocalProviderRelayOptions) => {
     const relay = { grant: { id: `grant-${relays.length}`, epoch: "epoch", provider: "chatgpt-codex" as const, models: ["local-model"], model: "local-model", expiresAt: new Date(Date.now() + 60000).toISOString() }, info: { providerId: "chatgpt-codex", model: "local-model" } as ConsoleRuntimeSnapshot, status: () => ({ phase: "registered" as const, lastPollAt: null, seenRequests: 0, activeRequests: 0, bytesForwarded: 0 }), start: vi.fn(() => { order.push("start"); }), close: vi.fn(async () => { order.push("close"); }) };
     relays.push(relay); order.push("grant"); return relay;
   });
@@ -18,12 +18,37 @@ function fixture() {
 describe("trusted local provider session orchestration", () => {
   it("injects the locally issued grant and starts its pump before returning the remote conversation", async () => {
     const f = fixture();
-    const result = await f.service.create("remote", { title: "Review", role: "discovery", autonomyMode: "standard", runtime: { model: "local-model" } }, "owner");
+    const result = await f.service.create("remote", { title: "Review", costCeilingUsd: 0.05, role: "discovery", autonomyMode: "standard", runtime: { model: "local-model" } }, "owner");
     expect(result.session.id).toBe("chat");
     expect(f.order).toEqual(["grant", "remote", "start"]);
-    expect(f.registry.request).toHaveBeenCalledWith("remote", "/api/console/sessions", expect.objectContaining({ method: "POST", body: expect.objectContaining({ modelSource: { kind: "local", grantId: "grant-0" }, runtime: { model: "local-model", providerId: "chatgpt-codex" } }) }));
+    expect(f.registry.request).toHaveBeenCalledWith("remote", "/api/console/sessions", expect.objectContaining({ method: "POST", body: expect.objectContaining({ costCeilingUsd: 0.05, modelSource: { kind: "local", grantId: "grant-0" }, runtime: { model: "local-model", providerId: "chatgpt-codex" } }) }));
     expect(JSON.stringify(result)).not.toContain("grant-0");
     await f.service.dispose();
+  });
+  it("deletes a newly created review session if the relay service was disposed during creation", async () => {
+    const f = fixture();
+    f.registry.request.mockImplementationOnce(async () => {
+      await f.service.dispose();
+      return Response.json({ session: { id: "chat" } });
+    });
+    f.registry.request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(f.service.create("remote", { role: "review" })).rejects.toMatchObject({ name: "AbortError" });
+    expect(f.relays[0]?.start).not.toHaveBeenCalled();
+    expect(f.relays[0]?.close).toHaveBeenCalledOnce();
+    expect(f.registry.request).toHaveBeenNthCalledWith(2, "remote", "/api/console/sessions/chat/delete",
+      expect.objectContaining({ method: "POST", signal: expect.objectContaining({ aborted: false }) }));
+  });
+
+  it("grants the extra model only to the scoring session, including concurrent creation", async () => {
+    const f = fixture();
+    f.registry.request.mockResolvedValueOnce(Response.json({ session: { id: "plan" } }));
+    try {
+      await Promise.all([f.service.create("remote", {}), f.service.create("remote", {}, "local", "triage-model")]);
+      expect(f.createRelay.mock.calls[0]?.[0]).not.toHaveProperty("additionalModel");
+      expect(f.createRelay).toHaveBeenNthCalledWith(2, expect.objectContaining({ additionalModel: "triage-model" }));
+    } finally {
+      await f.service.dispose();
+    }
   });
   it("rejects browser-supplied grants and foreign workspace/session configuration before touching local credentials", async () => {
     const f = fixture();
@@ -48,6 +73,21 @@ describe("trusted local provider session orchestration", () => {
     await f.service.dispose();
     expect(f.relays[2]!.close).toHaveBeenCalledOnce();
   });
+  it("closes the replacement without starting it when a review relay is released during configuration", async () => {
+    const f = fixture();
+    await f.service.create("remote", { role: "review" }, "owner");
+    f.registry.request.mockImplementationOnce(async () => {
+      await f.service.release("remote", "chat", "owner");
+      return Response.json({ session: { id: "chat" } });
+    });
+    await expect(f.service.configure("remote", "chat", { model: "replacement" }, "owner"))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(f.relays[0]?.close).toHaveBeenCalledOnce();
+    expect(f.relays[1]?.start).not.toHaveBeenCalled();
+    expect(f.relays[1]?.close).toHaveBeenCalledOnce();
+    await f.service.dispose();
+  });
+
   it("cleans a rejected creation and refuses local backend dispatch", async () => {
     const f = fixture();
     await expect(f.service.create("local", {})).rejects.toThrow(/remote host/);

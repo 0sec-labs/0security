@@ -127,7 +127,8 @@ if [ "$ONLY" = standalone-smoke ]; then
     corepack pnpm@"$PNPM_VERSION" --filter "@0/cli..." build
     corepack pnpm@"$PNPM_VERSION" --filter "@0/web..." build
     bash scripts/bun-compile.sh "" "dist-bin/0-local-smoke"
-    bash scripts/smoke-standalone-binary.sh "$bin" ) || { echo "[ci-local] RED: standalone-smoke ($((SECONDS - t0))s)"; exit 1; }
+    bash scripts/smoke-standalone-binary.sh "$bin"
+    PATH="$TMP/shim:$PATH" bash scripts/smoke-packaged-pi.sh "$bin" ) || { echo "[ci-local] RED: standalone-smoke ($((SECONDS - t0))s)"; exit 1; }
   echo "[ci-local] GREEN: standalone-smoke ($((SECONDS - t0))s)"; exit 0
 fi
 

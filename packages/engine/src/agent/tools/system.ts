@@ -30,6 +30,8 @@ const allowedToolsParameter: ToolParam = {
   items: { type: "string" },
 };
 
+export const SHELL_BRIDGE_GUIDANCE = " Record a finding with `0 finding add --title T --severity high --category <id> --evidence-request R --evidence-response S` (put long fields in JSON on stdin: `0 finding add --json - <<'EOF'`), and change one with `0 finding update <id> --status confirmed|false-positive --reason ...`. Delegate with `0 agent run --task '...'`; it prints a job id when the helper is still running, then `0 agent wait <job>`, `0 agent list`, `0 agent stop <id>`. ";
+
 export const systemToolDefinitions: Record<string, ToolDefinition> = {
   str_replace: {
     name: "str_replace",
@@ -90,7 +92,7 @@ export const systemToolDefinitions: Record<string, ToolDefinition> = {
   bash: {
     name: "bash",
     description:
-      "Run a shell command. Use curl, python3, jq, or any installed tool. Supports pipes, redirects, and multi-line scripts. Read files with `cat -n`, and read big files in ranges (`sed -n '100,220p' file`, `head -n 80 file`, `rg -n pattern file`); long output is cut to its start and end (the cut result names a file holding the full output). Every result ends with an `[exit N, X.Xs]` line; read it, a non-zero N means the command failed even when it printed output. Edit files with sed, python, heredocs (`cat > file <<'EOF'`) or `git apply`; skills are plain files, read them with `cat` (`0 skills list`, then `cat <skill dir>/SKILL.md` or `0 skills show <id>`). The 0 CLI manages threads, skills and memory; run `0 --help` and `0 <name> --help`. Record a finding with `0 finding add --title T --severity high --category <id> --evidence-request R --evidence-response S` (put long fields in JSON on stdin: `0 finding add --json - <<'EOF'`), and change one with `0 finding update <id> --status confirmed|false-positive --reason ...`. Delegate with `0 agent run --task '...'`; it prints a job id when the helper is still running, then `0 agent wait <job>`, `0 agent list`, `0 agent stop <id>`. A call ends when the command exits or the timeout is reached (default 30 s, max 120 s). " +
+      "Run a shell command. Use curl, python3, jq, or any installed tool. Supports pipes, redirects, and multi-line scripts. Read files with `cat -n`, and read big files in ranges (`sed -n '100,220p' file`, `head -n 80 file`, `rg -n pattern file`); long output is cut to its start and end (the cut result names a file holding the full output). Every result ends with an `[exit N, X.Xs]` line; read it, a non-zero N means the command failed even when it printed output. Edit files with sed, python, heredocs (`cat > file <<'EOF'`) or `git apply`; skills are plain files, read them with `cat` (`0 skills list`, then `cat <skill dir>/SKILL.md` or `0 skills show <id>`). The 0 CLI manages threads, skills and memory; run `0 --help` and `0 <name> --help`." + SHELL_BRIDGE_GUIDANCE + "A call ends when the command exits or the timeout is reached (default 30 s, max 120 s). " +
       "For a dev server, listener or long scan that must outlive the call: start it in the background with output redirected, `nohup <cmd> > /tmp/x.log 2>&1 & echo $!` (note the pid); " +
       "wait for readiness with a short loop, `for i in $(seq 60); do curl -sf localhost:3000 >/dev/null && break; sleep 1; done` or `grep -q ready /tmp/x.log`; " +
       "read output with `tail -n 50 /tmp/x.log`; stop it with `kill <pid>`. Always redirect output, or the call waits for the process to finish.",

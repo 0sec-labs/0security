@@ -76,7 +76,10 @@ it.each([false, true])("keeps credentials local and completes HTTP-relayed turns
       if (!answer) await new Promise(resolve => setTimeout(resolve, 50));
     }
     expect(answer).toBe("From local account");
+    expect(gateway.get(session.id).lastOutcome?.usage).toEqual({ inputTokens: 4, outputTokens: 3 });
     if (keepalive) await vi.waitFor(() => expect(upstreamClosed).toBe(true));
+    await vi.waitFor(() => expect(relay?.status().activeRequests).toBe(0));
+    expect(broker.status(grantId).cancelledCount).toBe(0);
     const previousRequests = providerRequests;
     // The first turn worked. A dropped background poll must not strand the
     // next ordinary message or turn it into an account sign-in failure.

@@ -6,6 +6,7 @@ import type { Finding, ScanReport } from "@0/engine/shared";
 import type { LedgerScan, LedgerUnit } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
 import { mergePasses, type MergedFinding } from "./scan-report.js";
+import { checkSavedScanFindingLocations } from "./scan-finding-locations.js";
 import { unitRecord } from "./scan-unit-results.js";
 
 /** A finding of a merged rescan: the scans that found it, out of all the scans in the chain. */
@@ -28,7 +29,7 @@ export function validateRescan(options: RescanOptions, target: string | undefine
 const globToRegExp = (glob: string): RegExp => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "\u0001").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0001/g, "(?:.*/)?").replace(/\u0000/g, ".*")}$`);
 
 /**
- * The units a rescan queues: all of them, or those whose id, path or `path:line` equals or globs one of the comma-separated
+ * The units a rescan queues: all of them, or those whose id, path, `path:line`, or grouped file equals or globs one of the comma-separated
  * entries of `--rescan-units`. Throws when an entry matches nothing, so a typo does not silently rescan less.
  */
 export function selectRescanUnits(units: readonly LedgerUnit[], spec: string | undefined): LedgerUnit[] {
@@ -38,7 +39,12 @@ export function selectRescanUnits(units: readonly LedgerUnit[], spec: string | u
   const chosen = new Set<string>();
   for (const entry of entries) {
     const matches = globToRegExp(entry);
-    const hits = units.filter(unit => [unit.unitId, unit.path, unit.startLine ? `${unit.path}:${unit.startLine}` : unit.path].some(name => name === entry || matches.test(name)));
+    const hits = units.filter(unit => {
+      const names = [unit.unitId, unit.path];
+      if (unit.startLine) names.push(`${unit.path}:${unit.startLine}`);
+      if (unit.kind === "other" && unit.files) names.push(...unit.files);
+      return names.some(name => name === entry || matches.test(name));
+    });
     if (!hits.length) throw new UsageError(`--rescan-units ${entry} matches no unit of the earlier scan. List its units with \`0security scan <folder> --coverage <scan>\`.`);
     for (const hit of hits) chosen.add(hit.unitId);
   }
@@ -88,7 +94,7 @@ export async function mergeScanFindings(input: {
   const chain = input.ledger.scanChain(input.scan.id);
   const scans = chain.length ? chain : [input.scan];
   const current = scans[scans.length - 1]!;
-  const reports = new Map<string, ScanReport[]>();
+  const inputs: Array<{ scan: LedgerScan; reports: ScanReport[] }> = [];
   for (const scan of scans) {
     const loaded: ScanReport[] = [];
     for (const id of scan.threadIds) {
@@ -98,14 +104,15 @@ export async function mergeScanFindings(input: {
       try { loaded.push(await input.load(id)); }
       catch (error) { if (held) { loaded.push(held.stored); continue; } input.err(`could not read the findings of thread ${id} from ${scan.id === current.id ? "an earlier run" : `scan ${scan.id}`}: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    reports.set(scan.id, loaded);
+    inputs.push({ scan, reports: loaded });
   }
-  const stored = reports.get(current.id) ?? [];
+  const reports = checkSavedScanFindingLocations(inputs);
+  const stored = reports.at(-1) ?? [];
   // A scan that is not a rescan keeps one pass per thread. Flattening those threads would stop same-titled findings with no location from merging.
   if (scans.length <= 1) {
     return { stored, merged: mergePasses(stored.map(report => report.findings), input.roots, { dedupe: input.dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding) };
   }
-  const perScan = scans.map(scan => (reports.get(scan.id) ?? []).flatMap(report => report.findings));
+  const perScan = reports.map(group => group.flatMap(report => report.findings));
   return { stored, merged: markRescanOrigins(scans, perScan, input.roots, input.dedupe) };
 }
 

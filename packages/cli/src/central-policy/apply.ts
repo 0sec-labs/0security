@@ -3,11 +3,12 @@ import { resolve } from "node:path";
 import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
 import { scanModelLabel, scanProviderOf, type ScanOptions } from "../commands/scan.js";
+import type { VerifyOptions } from "../commands/verify.js";
 import type { FixOptions } from "../commands/fix.js";
 import { repoIdentifier } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { isProviderConfigured } from "../state/provider-status.js";
-import { enforceCentralPolicy, type EnforceDeps, type Enforced } from "./enforce.js";
+import { enforceCentralPolicy, scopedPolicyDigest, type EnforceDeps, type Enforced } from "./enforce.js";
 import { mergeFixPolicy } from "./fix-policy.js";
 import { applyPrecedence, type Decision, type Effective, type RunRequest } from "./precedence.js";
 import { SEVERITIES, type Severity } from "./schema.js";
@@ -68,7 +69,17 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
     }
     return withEffective(next, again.effective);
   };
-  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard };
+  const centralPiAdmission: NonNullable<ScanOptions["centralPiAdmission"]> = (next, provider, model) => {
+    // A policy substitution would change an already constructed connection.
+    const request = scanRequest({ ...next, provider, model }, typedBudget, model, env);
+    const decision = applyPrecedence(rules, request);
+    return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
+  };
+  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(rules.severity?.failOn ? { centralFailOn: rules.severity.failOn } : {}),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
+    ...(rules.keySources?.storedCredentials === false ? { centralEnvironmentCredentialsOnly: true } : {}),
+  };
 }
 
 /** Called by the fix command before it does anything. `typedBudget` and `typedTimeout` tell whether the person typed the flag. */
@@ -87,7 +98,13 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
   if (!enforced) return options;
   const { effective } = enforced.outcome;
   const cap = enforced.scoped.rules.budgets?.maxFixUsd;
-  const next: FixOptions = { ...options, ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}), ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}) };
+  const next: FixOptions = {
+    ...options, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
+    ...(effective.model !== undefined ? { model: effective.model } : {}),
+    ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}),
+    ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}),
+  };
   // A variant thread has its own cap; it may not exceed the fix cap either.
   if (cap !== undefined && options.variantBudget !== undefined && Number(options.variantBudget) > cap) next.variantBudget = String(cap);
   const central = enforced.fixPolicy;
@@ -103,4 +120,34 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
     };
   }
   return next;
+}
+
+/** The attached engine proves credential provenance and repository scope independently before submitting inference. */
+export async function applyCentralPolicyToAttachedVerification(
+  options: VerifyOptions, err: (text: string) => void, env: NodeJS.ProcessEnv, deps: EnforceDeps = {},
+): Promise<VerifyOptions> {
+  const enforced = await enforceCentralPolicy({
+    command: "scan", scanRoots: [process.cwd()], detectRepo: async () => undefined, err, dbPath: options.dbPath,
+    request: model => {
+      const selected = { ...options, ...(model ? { model } : {}) };
+      const label = scanModelLabel(selected, env);
+      return {
+        command: "scan", skill: "verify", model: label === "provider default" ? undefined : label,
+        modelTyped: selected.model !== undefined, provider: scanProviderOf({ ...selected, model: label === "provider default" ? undefined : label }, env),
+        // The engine checks the captured key against its own environment at admission.
+        providerKeyInEnv: true,
+        budgetUsd: Number(options.budget), budgetTyped: true, timeoutSeconds: Number(options.timeout), timeoutTyped: true,
+        exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false,
+      };
+    },
+  }, env, deps);
+  if (!enforced) return options;
+  const effective = enforced.outcome.effective;
+  return {
+    ...options, centralPolicyDigest: scopedPolicyDigest(enforced),
+    ...(env.ZERO_POLICY_FORWARD_BUNDLE === "1" ? { attachedPolicyEnvelope: enforced.resolution.bundle.signedEnvelope } : {}),
+    ...(effective.model !== undefined ? { model: effective.model } : {}),
+    ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}),
+    ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}),
+  };
 }

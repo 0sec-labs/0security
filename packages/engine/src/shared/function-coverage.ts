@@ -181,26 +181,34 @@ export function extractRiskyFunctions(
     } catch {
       continue;
     }
-    const lang = detectLanguage(file);
-    const lines = text.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const match = matchFunctionStart(lines[i]!, lang);
-      if (!match) continue;
-      const endLine = match.isPython
-        ? pythonEndLine(lines, i, match.indentLen ?? 0)
-        : braceEndLine(lines, i);
-      const bodyStart = Math.max(0, i - 1);
-      const body = lines.slice(bodyStart, endLine).join("\n");
-      const categories = classifyBody(body);
-      if (categories.length === 0) continue;
-      out.push({
-        file,
-        name: match.name,
-        line: i + 1,
-        endLine,
-        categories,
-      });
-    }
+    out.push(...riskyFunctionsInSource(file, text));
+  }
+  return out;
+}
+
+/** Inspect already captured source using the same hotspot rules as workspace scans. */
+export function riskyFunctionsInSource(file: string, text: string): RiskyFunction[] {
+  if (!isRepoRelativePath(file) || Buffer.byteLength(text) > MAX_FILE_BYTES) return [];
+  const out: RiskyFunction[] = [];
+  const lang = detectLanguage(file);
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const match = matchFunctionStart(lines[i]!, lang);
+    if (!match) continue;
+    const endLine = match.isPython
+      ? pythonEndLine(lines, i, match.indentLen ?? 0)
+      : braceEndLine(lines, i);
+    const bodyStart = Math.max(0, i - 1);
+    const body = lines.slice(bodyStart, endLine).join("\n");
+    const categories = classifyBody(body);
+    if (categories.length === 0) continue;
+    out.push({
+      file,
+      name: match.name,
+      line: i + 1,
+      endLine,
+      categories,
+    });
   }
   return out;
 }

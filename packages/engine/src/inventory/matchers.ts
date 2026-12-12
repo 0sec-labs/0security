@@ -12,11 +12,21 @@ export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "py", "go", "java", "kt", "kts", "scala", "rb", "php", "rs", "cs", "swift", "ex", "exs", "erb", "c", "cc", "cpp", "h", "hpp", "sh",
   // The Groovy spellings Foxguard scans (packages/foxguard/src/engine/scanner.rs), so a Gradle or Jenkins repository is not counted as empty.
   "groovy", "gradle", "gvy", "gy", "gsh",
+  "hh", "tf", "sql", "bash", "ps1", "psm1",
 ]);
+
+export function isJavaBuildFileName(name: string): boolean {
+  return /^(?:pom\.xml|build\.gradle(?:\.kts)?|libs\.versions\.toml)$/.test(name);
+}
+
+export function isDeploymentConfigFileName(name: string): boolean {
+  return /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|(?:nginx|httpd|apache2)\.conf|Caddyfile)$/.test(name)
+    || /^[A-Za-z0-9_@.-]+\.(?:service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$/.test(name);
+}
 
 /** Jenkins pipelines are conventionally extensionless (`Jenkinsfile`, `Jenkinsfile.release`) but are Groovy. */
 export function isSourceFileName(name: string): boolean {
-  return SOURCE_EXTENSIONS.has(extname(name).slice(1).toLowerCase()) || name === "Jenkinsfile" || name.startsWith("Jenkinsfile.");
+  return SOURCE_EXTENSIONS.has(extname(name).slice(1).toLowerCase()) || name === "Jenkinsfile" || name.startsWith("Jenkinsfile.") || isDeploymentConfigFileName(name) || isJavaBuildFileName(name);
 }
 
 let cachedBuiltin: CompiledMatchers | undefined;

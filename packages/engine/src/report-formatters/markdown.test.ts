@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, ScanReport } from "../shared/index.js";
+import { formatHtml } from "./html.js";
+import { formatSarif } from "./sarif.js";
 import { formatMarkdown } from "./markdown.js";
 
 const report: ScanReport = {
@@ -19,6 +21,33 @@ describe("markdown report", () => {
     expect(imported).toContain("| Target | sarif:0 |");
     expect(imported).toContain("| Imported from | results.sarif: 0 SARIF |");
     expect(formatMarkdown(report)).not.toContain("Imported from");
+  });
+
+  it("retains pass, fail and not-applicable policy evidence across exports", () => {
+    const policyReport: ScanReport = { ...report, sourceReview: { runner: "pi", head: "a".repeat(40), files: 1, reviewed: 1,
+      policyVerdicts: [
+        { id: "retention", title: "Retention", source: "org", verdict: "fail", path: "app.ts", line: 3, evidence: "The limit exceeds 14 days." },
+        { id: "login", title: "Login", source: "org", verdict: "pass", path: "app.ts", line: 5, evidence: "Access is checked." },
+        { id: "storage", title: "Storage", source: "policy", verdict: "not-applicable", evidence: "<storage> is absent." },
+      ],
+    } };
+    expect(formatMarkdown(policyReport)).toContain("| retention — Retention | FAIL | app.ts:3");
+    expect(formatMarkdown(policyReport)).toContain("| storage — Storage | N/A | &lt;storage&gt;");
+    expect(formatHtml(policyReport)).toContain("login · Login · PASS");
+    expect(formatHtml(policyReport)).toContain("&lt;storage&gt; is absent.");
+    expect(JSON.parse(formatSarif(policyReport)).runs[0].properties.sourceReview.policyVerdicts).toEqual(policyReport.sourceReview?.policyVerdicts);
+  });
+
+  it("retains incomplete policy verdicts and their batch evidence", () => {
+    const tally = { total: 2, reviewed: 1, pending: 1, skipped: 0 };
+    const batched: ScanReport = { ...report, coverage: {
+      scanId: "scan-test", complete: false, statement: "reviewed one batch", entryPoints: tally, otherGroups: tally,
+      byKind: {}, notReached: {}, batches: { total: 2, reviewed: 1, pending: 1 }, pendingUnits: [],
+      policyVerdicts: [{ id: "login", title: "Login checks", source: "org", verdict: "incomplete", reviewedBatches: 1, totalBatches: 2 }],
+    } };
+    expect(formatMarkdown(batched)).toContain("| login — Login checks | INCOMPLETE | 1 of 2 batches returned a verdict. |");
+    expect(formatHtml(batched)).toContain("login · Login checks · INCOMPLETE</h3><p>1 of 2 batches returned a verdict.");
+    expect(JSON.parse(formatSarif(batched)).runs[0].properties.coverage.policyVerdicts).toEqual(batched.coverage?.policyVerdicts);
   });
 
   it("marks an unsuccessful scan without findings as incomplete instead of clean", () => {

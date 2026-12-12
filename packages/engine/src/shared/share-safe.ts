@@ -19,6 +19,7 @@ const ShareSafeLocationSchema = z.object({
   path: short(1024),
   startLine: z.number().int().nonnegative(),
   endLine: z.number().int().nonnegative().optional(),
+  baseRevision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
 }).strip();
 
 const ShareSafeFindingSchema = z.object({
@@ -112,7 +113,7 @@ export function shareSafeTarget(target: string): string {
 }
 
 type LooseFinding = ScanReport["findings"][number] & {
-  reviewAnnotation?: { path?: unknown; startLine?: unknown; endLine?: unknown };
+  reviewAnnotation?: { path?: unknown; startLine?: unknown; endLine?: unknown; baseRevision?: unknown };
 };
 
 function locationOf(finding: LooseFinding) {
@@ -122,6 +123,7 @@ function locationOf(finding: LooseFinding) {
   return {
     path: annotation.path,
     startLine: annotation.startLine,
+    ...(typeof annotation.baseRevision === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(annotation.baseRevision) ? { baseRevision: annotation.baseRevision } : {}),
     ...(typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}),
   };
 }

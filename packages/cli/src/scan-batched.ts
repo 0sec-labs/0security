@@ -4,11 +4,13 @@
  */
 import { buildInventory, inventorySummaryText, javaModuleResolver, planBatches, type Batch, type Inventory, type InventoryUnit } from "@0/engine";
 import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
-import { coverageSentence, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
+import { coverageSentence, isDirectorySnapshotKey, LedgerCoordinator, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
 import { unitFromLedger } from "./scan-batches.js";
+import { fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, pinnedSourceByteLimit, type ReviewSource } from "./scan-pinned-source.js";
 import { selectRescanUnits } from "./scan-rescan.js";
 
 export const DEFAULT_BATCH_SIZE = 8;
@@ -64,12 +66,20 @@ export interface PlanInput {
   passes: number;
   /** The scan has a reason to stay one thread (another skill, policies). */
   singleThread: boolean;
+  pinnedSource?: boolean;
+  pinnedBase?: string;
+  pinnedManifestPaths?: readonly string[];
+  pinnedManifestSizes?: ReadonlyMap<string, number>;
+  pinnedDeletedPaths?: readonly string[];
+  worktreeSource?: ReviewSource;
+  pinnedSettingsKey?: string;
   scope?: readonly string[];
   /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
   matchers?: MatcherFlags;
   dbPath?: string;
   openLedger: (dbPath?: string) => CoverageLedger;
   gitHead: (folder: string) => Promise<string | undefined>;
+  recoverAttached?: (setup: Pick<BatchedSetup, "ledger" | "scan">) => Promise<void>;
   err: (text: string) => void;
 }
 
@@ -95,15 +105,120 @@ export function shouldBatch(inventory: Inventory, batchSize: number): boolean {
   return inventory.summary.entryPoints > batchSize || inventory.summary.sourceFiles > AUTO_BATCH_FILES;
 }
 
+function worktreeBatchFits(source: ReviewSource): (units: readonly InventoryUnit[]) => boolean {
+  const captured = new Map(source.files.map(file => [file.path, file]));
+  return units => {
+    const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+    const files = [...paths].flatMap(path => captured.get(path) ?? []);
+    return files.length === paths.size && fitsPinnedInferenceSource(files);
+  };
+}
+
+export function committedBatchFits(sizes: ReadonlyMap<string, number>): (units: readonly InventoryUnit[]) => boolean {
+  return units => {
+    const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+    return paths.size <= MAX_PINNED_SOURCE_FILES
+      && [...paths].reduce((sum, path) => sum + (sizes.get(path) ?? Infinity), 0) <= pinnedSourceByteLimit(paths.size);
+  };
+}
+
+async function batchFits(input: PlanInput, head: string | undefined, units: readonly InventoryUnit[]) {
+  if (input.worktreeSource) return worktreeBatchFits(input.worktreeSource);
+  if (input.pinnedManifestSizes) return committedBatchFits(input.pinnedManifestSizes);
+  if (!input.pinnedSource || input.pinnedManifestPaths || !head) return;
+  const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+  if (!paths.size) return;
+  const sizes = await pinnedCommitFileSizes(input.folder, head, paths).catch(() => undefined);
+  // Preserve the existing admission path when the commit cannot supply individually bounded files.
+  if (!sizes || sizes.size !== paths.size || [...sizes.values()].some(size => size > MAX_PINNED_SINGLE_FILE_BYTES)) return;
+  return committedBatchFits(sizes);
+}
+
+function partitionPinnedItems<T>(items: readonly T[], fits: (items: readonly T[]) => boolean): T[][] {
+  const partitions: T[][] = [];
+  let group: T[] = [];
+  for (const item of items) {
+    if (!fits([...group, item])) {
+      if (!fits([item])) throw new UsageError("A source review unit exceeds the Pi request limits. Use a narrower --only-files selection.");
+      partitions.push(group);
+      group = [];
+    }
+    group.push(item);
+  }
+  if (group.length) partitions.push(group);
+  return partitions;
+}
+
+/** Keep entry points intact and partition oversized ordinary-file groups before assigning owners or modules. */
+export function fitPinnedInventory(inventory: Inventory, fits: (units: readonly InventoryUnit[]) => boolean): Inventory {
+  const units = inventory.units.flatMap(unit => {
+    if (unit.kind !== "other" || !unit.files?.length || fits([unit])) return [unit];
+    return partitionPinnedItems(unit.files, files => fits([{ ...unit, files: [...files] }])).map((files, index) => ({
+      ...unit, files,
+      id: createHash("sha256").update(JSON.stringify([unit.id, files])).digest("hex").slice(0, 16),
+      name: `${files.length} file${files.length === 1 ? "" : "s"} (snapshot part ${index + 1})`,
+    }));
+  });
+  const otherUnits = units.length - inventory.summary.entryPoints;
+  return { units, summary: { ...inventory.summary, otherUnits,
+    byKind: { ...inventory.summary.byKind, ...(otherUnits ? { other: otherUnits } : {}) } } };
+}
+
+/** Split at review-unit boundaries while retaining the plan's priority, module and owner ordering. */
+export function splitPinnedBatches(batches: Batch[], fits?: (units: readonly InventoryUnit[]) => boolean): Batch[] {
+  if (!fits) return batches;
+  const result: Batch[] = [];
+  for (const batch of batches) {
+    for (const units of partitionPinnedItems(batch.units, fits)) {
+      result.push({ ...batch, index: result.length, units });
+    }
+  }
+  return result;
+}
+
+export const STANDALONE_PI_REVIEW_KEY = "standalone-pi-review-v1";
+export function isStandalonePiReviewKey(key?: string): boolean {
+  return key === STANDALONE_PI_REVIEW_KEY || isDirectorySnapshotKey(key);
+}
+
+export function addDeletedReviewUnits(inventory: Inventory, paths: readonly string[]): void {
+  const directories = new Map(inventory.summary.directories.map(dir => [dir.path, dir]));
+  for (const path of paths) {
+    const id = createHash("sha256").update(JSON.stringify(["base-side", path])).digest("hex").slice(0, 16);
+    const directory = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".";
+    inventory.units.push({ id, kind: "other", path: directory, files: [path] });
+    const topLevel = directory.split("/")[0]!;
+    const previous = directories.get(topLevel);
+    directories.set(topLevel, { path: topLevel, files: (previous?.files ?? 0) + 1, entryPoints: previous?.entryPoints ?? 0 });
+  }
+  inventory.summary.directories = [...directories.values()].sort((a, b) => b.files - a.files || a.path.localeCompare(b.path)).slice(0, 20);
+  inventory.summary.sourceFiles += paths.length;
+  inventory.summary.otherUnits += paths.length;
+  inventory.summary.byKind.other = inventory.summary.otherUnits;
+}
+
 /** The plan for a batched scan, or undefined when the scan runs as one thread as before. Throws UsageError on a bad resume. */
 export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | undefined> {
   const ownersOf = ownersOfFile(input.codeowners);
   const resuming = input.resume !== undefined;
   if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
-  const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
-  const summaryText = inventorySummaryText(inventory.summary);
+  const deletedPaths = input.pinnedSource ? input.pinnedDeletedPaths ?? [] : [];
+  const deleted = new Set(deletedPaths);
+  const headScope = deleted.size ? input.scope?.filter(path => !deleted.has(path)) : input.scope;
+  const discovered = buildInventory(input.folder, inventoryOptions(headScope, input.matchers));
+  if (deleted.size) addDeletedReviewUnits(discovered, deletedPaths);
+  if (input.pinnedSource && input.pinnedManifestPaths) {
+    const planned = new Set(discovered.units.flatMap(unit => unit.files ?? [unit.path]));
+    const expected = input.scope ?? input.pinnedManifestPaths;
+    if (planned.size !== expected.length || expected.some(path => !planned.has(path) || !input.pinnedManifestPaths!.includes(path))) {
+      throw new UsageError("The selected batches do not match the pinned source snapshot.");
+    }
+  }
   const head = await input.gitHead(input.folder);
+  const fits = !resuming || input.worktreeSource ? await batchFits(input, head, discovered.units) : undefined;
+  const inventory = fits ? fitPinnedInventory(discovered, fits) : discovered;
+  const summaryText = inventorySummaryText(inventory.summary);
 
   if (resuming) {
     const ledger = input.openLedger(input.dbPath);
@@ -112,26 +227,66 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       const scan = wanted === "latest" || wanted === "" ? ledger.latestScan(input.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
       if (!scan) throw new UsageError(wanted === "latest" || wanted === "" ? `No batched scan of ${input.folder} to resume. Run \`0security scan\` on it first.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works. List what a folder has with \`0security scan <folder> --coverage\`.`);
       if (scan.folder !== input.folder) throw new UsageError(`Scan ${scan.id} was of ${scan.folder}, not ${input.folder}.`);
+      if (isStandalonePiReviewKey(scan.attachedSelectionKey)) {
+        const coordinator = new LedgerCoordinator(ledger);
+        for (const lease of ledger.activeLeases(scan.id)) coordinator.reconcilePinnedSource(lease.leaseId);
+        if (ledger.activeLeases(scan.id).length) throw new UsageError(`Scan ${scan.id} still has an unresolved usage receipt. Resume would replay a paid request.`);
+        throw new UsageError(`Scan ${scan.id} was a standalone Pi review. Use findings export --scan ${scan.id} to read its saved report.`);
+      }
+      if (input.scope && scan.executionMode !== "pinned-source") throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
+      if (scan.executionMode === "pinned-source" && (scan.attachedSelectionKey !== input.pinnedSettingsKey || scan.gitBase !== input.pinnedBase || !input.pinnedSource)) {
+        throw new UsageError(scan.gitHead ? "Resume requires the original committed-source review settings."
+          : "Resume requires the original directory snapshot and review settings. Use --rescan to review changed files.");
+      }
       if ((scan.gitHead ?? undefined) !== head) {
+        if (scan.executionMode === "pinned-source") {
+          throw new UsageError(`Resume requires the original pinned git HEAD (${short(scan.gitHead)}, now ${short(head)}). Start a new scan or use --rescan --force to review the current revision.`);
+        }
         if (!input.force) throw new UsageError(`The git HEAD of ${input.folder} changed since scan ${scan.id} began (${short(scan.gitHead)}, now ${short(head)}), so its unit ids may not match the code. Run a new scan, or pass --force to continue anyway.`);
         input.err(`warning: continuing scan ${scan.id} although the git HEAD changed (${short(scan.gitHead)}, now ${short(head)}); some units may no longer match the code`);
       }
-      // A coordinator that held leases on this scan is superseded: drop its leases and return its claimed units to pending,
+      const coordinator = new LedgerCoordinator(ledger);
+      for (const lease of ledger.activeLeases(scan.id)) {
+        if (lease.pinnedRunId) coordinator.reconcilePinnedSource(lease.leaseId);
+      }
+      await input.recoverAttached?.({ ledger, scan });
+      // A coordinator that held ordinary leases on this scan is superseded: drop its leases and return its claimed units to pending,
       // so a later lease expiry cannot revert units this run reviews.
       ledger.releaseClaims(scan.id);
       const pending = ledger.units(scan.id, "pending");
-      return { ledger, scan, inventory, summaryText, resumed: true, batches: pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
+      const batches = pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+      const fits = input.worktreeSource && worktreeBatchFits(input.worktreeSource);
+      if (fits && !batches.every(batch => fits(batch.units))) {
+        throw new UsageError("A saved worktree batch exceeds the Pi request limits. Start a new scan to replan it.");
+      }
+      let resumeSummary = summaryText;
+      if (scan.executionMode === "pinned-source") {
+        const saved = ledger.units(scan.id);
+        const byKind: Inventory["summary"]["byKind"] = {};
+        for (const row of saved) {
+          const { kind } = unitFromLedger(row);
+          byKind[kind] = (byKind[kind] ?? 0) + 1;
+        }
+        const otherUnits = byKind.other ?? 0;
+        resumeSummary = inventorySummaryText({ ...inventory.summary, byKind, otherUnits, entryPoints: saved.length - otherUnits });
+      }
+      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText: resumeSummary, resumed: true, batches };
     } catch (error) { ledger.close(); throw error; }
   }
 
-  if (input.mode === "auto" && !shouldBatch(inventory, input.batchSize)) return undefined;
+  if (input.mode === "auto" && !shouldBatch(inventory, input.batchSize) && (!fits || fits(inventory.units))) return undefined;
   if (!inventory.units.length) return undefined;
-  const batches = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+  if (input.pinnedSource && input.scope) {
+    const plannedFiles = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    if (input.scope.some(file => !plannedFiles.has(file))) throw new UsageError("The pinned scan could not plan every file in the selected scope.");
+  }
+  const planned = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+  const batches = splitPinnedBatches(planned, fits);
   const batchOf = new Map<string, number>();
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);
   try {
-    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd, ...(input.pinnedSource && (input.worktreeSource || (head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head))) ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey, ...(input.pinnedBase ? { gitBase: input.pinnedBase } : {}) } : {}) }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     return { ledger, scan, inventory, summaryText, resumed: false, batches };
   } catch (error) { ledger.close(); throw error; }
 }
@@ -174,10 +329,20 @@ async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOf
     }
     const all = ledger.units(previous.id);
     const chosen = selectRescanUnits(all, input.rescanUnits);
-    const batches = planBatches(chosen.map(unitFromLedger), input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const units = chosen.map(unitFromLedger);
+    const available = new Set(input.worktreeSource
+      ? input.worktreeSource.files.map(file => file.path)
+      : inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    const pinned = input.pinnedSource && (input.worktreeSource || (head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)))
+      && units.every(unit => (unit.files ?? [unit.path]).every(path => available.has(path)));
+    const fits = pinned ? await batchFits(input, head, units) : undefined;
+    const planned = planBatches(units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const batches = splitPinnedBatches(planned, fits);
     const batchOf = new Map<string, number>();
     for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
-    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd }, chosen.map(unit => ({ ...unitFromLedger(unit), batch: batchOf.get(unit.unitId) ?? 0 })));
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd,
+      ...(pinned ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey } : {}),
+    }, units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     ledger.linkRescan({ scanId: scan.id, previousScanId: previous.id, ...(chosen.length < all.length ? { unitIds: chosen.map(unit => unit.unitId) } : {}), model: input.rescanRecord?.model ?? "provider default", settingsHash: input.rescanRecord?.settingsHash ?? "" });
     return { ledger, scan, inventory, summaryText: `${chosen.length} of ${all.length} units of scan ${previous.id}`, resumed: false, rescanOf: previous.id, batches };
   } catch (error) { ledger.close(); throw error; }

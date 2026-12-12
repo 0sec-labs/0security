@@ -184,6 +184,14 @@ describe("findings.verificationResult round-trip", () => {
   });
 });
 
+it("retains a validated base revision and strips replacement suggestions for deleted files", async () => {
+  const { parseFindingReviewAnnotation } = await import("./finding-helpers.js");
+  const baseRevision = "b".repeat(40);
+  expect(parseFindingReviewAnnotation({ path: "removed.ts", startLine: 3, baseRevision, suggestion: "ignored" }))
+    .toEqual({ path: "removed.ts", startLine: 3, baseRevision });
+  expect(parseFindingReviewAnnotation({ path: "removed.ts", startLine: 3, baseRevision: "main" })).toBeUndefined();
+});
+
 describe("findings.reviewAnnotation round-trip", () => {
   it("preserves the scoped source reference including path", () => {
     withTempDb((db) => {

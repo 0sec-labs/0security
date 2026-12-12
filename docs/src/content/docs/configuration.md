@@ -114,7 +114,9 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 
 ### Agent loop
 
-The agent loop adds nothing around the model except a one-line meter at the end of each tool-results message. There are no budget or cost warnings, repeated-call nudges, foothold re-listing or "keep going" prompts. A reply without tool calls ends the run, and a reply with no text and no tool calls is retried up to three times before the run ends with an error.
+The API provider runtime uses Pi for all provider routes. Finding-impact analysis and console reviews restricted to supported tools also use Pi to schedule turns. Finding-impact analysis resumes without tools, including on host and workbench workers. The host still owns permissions, approvals, saved history, and spend limits.
+
+The general-purpose agent loop adds nothing around the model except a one-line meter at the end of each tool-results message. There are no budget or cost warnings, repeated-call nudges, foothold re-listing or "keep going" prompts. A reply without tool calls ends the run, and a reply with no text and no tool calls is retried up to three times before the run ends with an error.
 
 ```text
 [harness] turn 4 | context 12840 / 200000 tokens | total in 41200 (cached 30000) out 3100 | $0.1234 | 2.3 min elapsed

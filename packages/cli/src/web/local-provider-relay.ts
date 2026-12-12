@@ -1,41 +1,76 @@
+import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute, isQualifiedOpenAiChatRoute } from "./canonical-responses-route.js";
 import type { ConsoleRuntimeSelection, ConsoleRuntimeSnapshot } from "@0/engine/shared";
-import type { WorkbenchProviderGrant } from "@0/engine";
+import type { ConsoleRuntime, WorkbenchProviderGrant } from "@0/engine";
+import type { RelayProvider } from "./remote-provider-relay.js";
 import type { WorkbenchProviderTransport } from "../workbench-console-session.js";
 
 export interface LocalRelayProvider {
   info: ConsoleRuntimeSnapshot;
+  wireApi?: "chat_completions" | "anthropic_messages";
+  azureChatSse?: true;
   grant: WorkbenchProviderGrant;
   transport: WorkbenchProviderTransport;
 }
 
+/** Use the same provider wire checks for the model picker and grant issuer. */
+export function localRelayWire(
+  provider: string,
+  route: ReturnType<ConsoleRuntime["workbenchBrokerRoute"]>,
+  runtime: Pick<ConsoleRuntime, "exportPrivateWorkerBinding">,
+  modelCount = 1,
+): "responses" | NonNullable<LocalRelayProvider["wireApi"]> | undefined {
+  if (provider === "anthropic") {
+    if (route.wireApi === "anthropic_messages" && route.baseUrl.replace(/\/$/, "") === "https://api.anthropic.com") return "anthropic_messages";
+    return undefined;
+  }
+  if (provider === "chatgpt-codex" ? route.wireApi === "responses" : isCanonicalResponsesRoute(provider, route)) return "responses";
+  if (route.wireApi !== "chat_completions" || modelCount !== 1) return undefined;
+  const binding = runtime.exportPrivateWorkerBinding();
+  if (isQualifiedAzureChatRoute(binding) || isQualifiedOpenAiChatRoute(binding)) return "chat_completions";
+}
+
 /** Resolve the selected local account without exporting credentials or host resources. */
-export async function createLocalRelayProvider(selection: ConsoleRuntimeSelection = {}, signal?: AbortSignal): Promise<LocalRelayProvider> {
+export async function createLocalRelayProvider(selection: ConsoleRuntimeSelection = {}, signal?: AbortSignal, additionalModel?: string): Promise<LocalRelayProvider> {
   const [{ createWebConsoleRuntime }, { createWorkbenchProviderBroker }] = await Promise.all([
     import("./operator-services.js"), import("@0/engine"),
   ]);
   signal?.throwIfAborted();
-  if (selection.providerId && selection.providerId !== "chatgpt-codex") throw new Error("Local model relay currently supports ChatGPT Codex only. Choose the local ChatGPT connection.");
-  const { runtime, info } = await createWebConsoleRuntime({ ...selection, providerId: "chatgpt-codex" }).catch((error: unknown) => {
-    if (error instanceof Error && /no configured credentials/.test(error.message)) throw new Error("Threads on another computer use the ChatGPT sign-in on this computer, and this computer is not signed in to ChatGPT yet. Connect ChatGPT in Settings, then start the thread again.", { cause: error });
+  const providerId = selection.providerId ?? "chatgpt-codex";
+  if (providerId !== "chatgpt-codex" && providerId !== "openai" && providerId !== "azure" && providerId !== "anthropic") {
+    throw new Error("Choose a local ChatGPT Codex, OpenAI, Azure, or Anthropic connection.");
+  }
+  const { runtime, info } = await createWebConsoleRuntime({ ...selection, providerId }).catch((error: unknown) => {
+    if (providerId === "chatgpt-codex" && error instanceof Error && /no configured credentials/.test(error.message)) throw new Error("Threads on another computer use the ChatGPT sign-in on this computer, and this computer is not signed in to ChatGPT yet. Connect ChatGPT in Settings, then start the thread again.", { cause: error });
     throw error;
   });
   signal?.throwIfAborted();
   const provider = runtime.resolvedProvider();
   const model = runtime.resolvedModel();
-  if (provider !== "chatgpt-codex" || !model || !info.configured || !info.diagnostics.valid) throw new Error("Local model relay requires a connected ChatGPT Codex account and an explicit model.");
+  if (provider !== providerId || !model || !info.configured || !info.diagnostics.valid) {
+    throw new Error(providerId === "chatgpt-codex"
+      ? "Local model relay requires a connected ChatGPT Codex account and an explicit model."
+      : "Local model relay requires a configured provider connection and an explicit model.");
+  }
   const routing = runtime.modelSelection();
-  const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])];
+  const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto"), ...(additionalModel ? [additionalModel] : [])])];
   const route = runtime.workbenchBrokerRoute();
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, signal });
-  return { info, grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
+  const wire = localRelayWire(provider, route, runtime, models.length);
+  if (!wire) {
+    throw new Error("Local model relay requires the canonical Responses endpoint or a qualified Chat Completions deployment.");
+  }
+  const wireApi = wire === "responses" ? undefined : wire;
+  const azureChatJson = provider === "azure" && wireApi === "chat_completions";
+  const azureChatSse = azureChatJson && new URL(route.baseUrl).hostname.endsWith(".cognitiveservices.azure.com");
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, azureChatJson, azureChatSse, signal });
+  return { info, ...(wireApi ? { wireApi } : {}), ...(azureChatSse ? { azureChatSse: true as const } : {}), grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
 
 export interface RelayRegistry {
-  handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string } }>;
+  handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string; capabilities?: readonly string[] } }>;
   request(id: string, path: string, options: { method: string; body?: unknown; signal: AbortSignal }): Promise<Response>;
 }
-interface LocalProviderRelayGrant { id: string; epoch: string; provider: "chatgpt-codex"; models: string[]; model: string; expiresAt: string }
-interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: "chatgpt-codex"; model: string; body: string }
+interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; wireApi?: LocalRelayProvider["wireApi"]; azureChatSse?: true; models: string[]; model: string; expiresAt: string }
+interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string }
 export interface LocalProviderRelayStatus {
   phase: "registered" | "polling" | "reconnecting" | "requesting" | "streaming" | "failed" | "closed";
   lastPollAt: string | null;
@@ -55,10 +90,11 @@ export interface LocalProviderRelayOptions {
   registry: RelayRegistry;
   backendId: string;
   selection?: ConsoleRuntimeSelection;
+  additionalModel?: string;
   signal?: AbortSignal;
   onError?: (message: string) => void;
   /** Trusted local injection for tests; never accepted from a browser/remote host. */
-  createProvider?: (selection: ConsoleRuntimeSelection, signal: AbortSignal) => Promise<LocalRelayProvider>;
+  createProvider?: (selection: ConsoleRuntimeSelection, signal: AbortSignal, additionalModel?: string) => Promise<LocalRelayProvider>;
 }
 function object(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 function id(value: unknown): value is string { return typeof value === "string" && value.length > 0 && value.length <= 160 && !/[\x00-\x20\x7f]/.test(value); }
@@ -77,6 +113,7 @@ export function safeRelayFailure(error: unknown): { name: string; code: string }
     "Provider request exceeds its byte limit": "provider_input_limit",
     "Invalid provider request JSON": "provider_input_json",
     "Provider broker permits only stateless streamed Responses requests": "provider_body_shape",
+    "Provider broker requires bounded Azure Chat Completions JSON": "provider_body_shape",
     "Provider broker refuses hosted tools and external tool destinations": "provider_tool_destination",
     "Unsupported provider input item": "provider_input_type",
     "Provider broker permits text input only": "provider_text_only",
@@ -122,6 +159,21 @@ function failureTransportStatus(error: unknown, fallback?: number): number | und
   return fallback;
 }
 
+/** Preserve SSE event boundaries for downstream parsers that only split on LF. */
+function normalizeSseLineEndings() {
+  let previousCr = false;
+  return (chunk: Uint8Array): Uint8Array => {
+    if (!previousCr && !chunk.includes(13)) return chunk;
+    const normalized = new Uint8Array(chunk.byteLength);
+    let length = 0;
+    for (const byte of chunk) {
+      if (byte !== 10 || !previousCr) normalized[length++] = byte === 13 ? 10 : byte;
+      previousCr = byte === 13;
+    }
+    return normalized.subarray(0, length);
+  };
+}
+
 /** Responses SSE can finish semantically while the HTTP socket remains open. */
 export function providerSseCompletion(maximumBytes = 8 * 1024 * 1024) {
   const decoder = new TextDecoder();
@@ -139,7 +191,7 @@ export function providerSseCompletion(maximumBytes = 8 * 1024 * 1024) {
       if (data === "[DONE]") { completed = true; break; }
       try {
         const event = JSON.parse(data) as { type?: unknown } | null;
-        if (event && ["response.completed", "response.failed", "response.incomplete", "error"].includes(String(event.type))) { completed = true; break; }
+        if (event && ["response.completed", "response.done", "response.failed", "response.incomplete", "message_stop", "error"].includes(String(event.type))) { completed = true; break; }
       } catch { /* Non-JSON/comment events cannot terminate a response. */ }
     }
     if (Buffer.byteLength(buffer) > maximumBytes) throw new Error("Provider SSE event exceeds response limit.");
@@ -156,13 +208,14 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
   const peer = await options.registry.handshake(options.backendId);
   const epoch = peer.handshake?.serverInstanceId;
   if (peer.backend.status !== "connected" || !id(epoch)) throw new Error("Provider relay requires a connected, identified host.");
-  const local = await (options.createProvider ?? createLocalRelayProvider)(options.selection ?? {}, signal);
+  const local = await (options.createProvider ?? createLocalRelayProvider)(options.selection ?? {}, signal, options.additionalModel);
+  const azureChatSse = local.azureChatSse && peer.handshake?.capabilities?.includes("provider-relay-azure-chat-sse-v1") ? true : undefined;
   const base = "/api/console/provider-relays";
   let grant: LocalProviderRelayGrant;
   try {
-    const response = await json(await options.registry.request(options.backendId, base, { method: "POST", body: { epoch, provider: local.grant.provider, models: local.grant.models, model: local.info.model }, signal }));
+    const response = await json(await options.registry.request(options.backendId, base, { method: "POST", body: { epoch, provider: local.grant.provider, ...(local.wireApi ? { wireApi: local.wireApi } : {}), ...(azureChatSse ? { azureChatSse } : {}), models: local.grant.models, model: local.info.model }, signal }));
     const candidate = object(response.grant);
-    if (!id(candidate.id) || candidate.epoch !== epoch || candidate.provider !== local.grant.provider || !Array.isArray(candidate.models) || candidate.models.length !== local.grant.models.length || new Set(candidate.models).size !== candidate.models.length || candidate.models.some(model => typeof model !== "string" || !local.grant.models.includes(model)) || candidate.model !== local.info.model || typeof candidate.expiresAt !== "string" || !Number.isFinite(Date.parse(candidate.expiresAt))) throw new Error("Remote provider relay grant does not match the local approval.");
+    if (!id(candidate.id) || candidate.epoch !== epoch || candidate.provider !== local.grant.provider || candidate.wireApi !== local.wireApi || candidate.azureChatSse !== azureChatSse || !Array.isArray(candidate.models) || candidate.models.length !== local.grant.models.length || new Set(candidate.models).size !== candidate.models.length || candidate.models.some(model => typeof model !== "string" || !local.grant.models.includes(model)) || candidate.model !== local.info.model || typeof candidate.expiresAt !== "string" || !Number.isFinite(Date.parse(candidate.expiresAt))) throw new Error("Remote provider relay grant does not match the local approval.");
     grant = candidate as unknown as LocalProviderRelayGrant;
   } catch (error) { await local.transport.close?.(); throw error; }
   const diagnostic: LocalProviderRelayStatus = { phase: "registered", lastPollAt: null, seenRequests: 0, activeRequests: 0, bytesForwarded: 0 };
@@ -192,27 +245,39 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
     try {
       const response = await local.transport.request({ provider: request.provider, model: request.model, body: request.body }, requestSignal);
       diagnostic.lastUpstreamStatus = response.status;
+      reader = response.body?.getReader();
+      requestSignal.throwIfAborted();
+      const contentType = response.headers.get("content-type") || "text/event-stream";
       stage = "headers_post";
-      await send(request, [{ kind: "headers", status: response.status, contentType: response.headers.get("content-type") || "text/event-stream" }], requestSignal);
+      await send(request, [{ kind: "headers", status: response.status, contentType }], requestSignal);
       diagnostic.phase = "streaming";
-      if (response.body) {
-        reader = response.body.getReader();
+      if (reader) {
         let bytes = 0;
-        const completed = response.headers.get("content-type")?.toLowerCase().includes("text/event-stream") ? providerSseCompletion(local.grant.limits.maxResponseBytes) : undefined;
+        const sse = contentType.toLowerCase().includes("text/event-stream");
+        const normalize = sse ? normalizeSseLineEndings() : undefined;
+        const completed = sse ? providerSseCompletion(local.grant.limits.maxResponseBytes) : undefined;
         while (!requestSignal.aborted) {
           stage = "reader_read";
           const chunk = await reader.read();
           if (chunk.done) break;
           bytes += chunk.value.byteLength;
           if (bytes > local.grant.limits.maxResponseBytes) throw new Error("Provider output exceeds approval.");
-          stage = "chunk_post";
-          for (let offset = 0; offset < chunk.value.byteLength; offset += 32 * 1024) {
-            const portion = chunk.value.subarray(offset, offset + 32 * 1024);
-            await send(request, [{ kind: "chunk", data: Buffer.from(portion).toString("base64") }], requestSignal);
+          const data = normalize?.(chunk.value) ?? chunk.value;
+          for (let offset = 0; offset < data.byteLength; offset += 32 * 1024) {
+            const portion = data.subarray(offset, offset + 32 * 1024);
+            stage = "sse_parse";
+            const terminal = completed?.(portion);
+            const events: Array<{ kind: "chunk"; data: string } | { kind: "end" }> = [
+              { kind: "chunk", data: Buffer.from(portion).toString("base64") },
+            ];
+            // The consumer may cancel its reader as soon as it sees the
+            // terminal frame. Mark the transport complete in the same batch.
+            if (terminal) events.push({ kind: "end" });
+            stage = "chunk_post";
+            await send(request, events, requestSignal);
             diagnostic.bytesForwarded += portion.byteLength;
+            if (terminal) return;
           }
-          stage = "sse_parse";
-          if (completed?.(chunk.value)) break;
         }
         requestSignal.throwIfAborted();
       }
@@ -225,7 +290,7 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
         const failure = safeRelayFailure(error);
         diagnostic.lastFailureStage = stage; diagnostic.lastFailureName = failure.name; diagnostic.lastFailureCode = failure.code;
         diagnostic.lastFailureTransportStatus = failureTransportStatus(error, diagnostic.lastTransportStatus);
-        diagnostic.error = diagnostic.phase === "requesting" ? "upstream_failed" : "response_rejected";
+        diagnostic.error = stage === "provider_request" ? "upstream_failed" : "response_rejected";
         // No local exception text, auth details or host paths cross this boundary.
         await send(request, [{ kind: "error" }], AbortSignal.any([signal, AbortSignal.timeout(5000)])).catch(() => {});
       }

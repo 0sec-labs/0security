@@ -93,6 +93,10 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   /** Entry points not reached, by reason. */
   notReached: Record<string, number>;
   batches: { total: number; reviewed: number; pending: number };
+  pinnedDiff?: { base: string; head: string };
+  pinnedWorktree?: { head?: string; digest: string };
+  prepass?: { tools: readonly string[]; leads: number; batches: number; input?: "worktree" };
+  policyVerdicts?: Array<{ id: string; title: string; source: "org" | "policy"; verdict: CommittedPolicyVerdict["verdict"] | "incomplete"; policyDigest?: string; evidence?: string; path?: string; line?: number; reviewedBatches: number; totalBatches: number }>;
   /** Current invocation only, including retries. Costs stay null when any attempted thread did not report cost. */
   batchRuns?: Array<{ batch: number; module?: string; owners?: string[]; attempts: number; durationMs: number; costUsd: number | null; threadIds: string[]; reviewedUnits: number; totalUnits: number; /** Helper threads this batch's thread started (spawn_agent). */ children?: number }>;
   /** Totals of the helper threads of every batch, so delegated work is part of the coverage; the list is in the report's `children`. */
@@ -101,7 +105,7 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   /** Batches that are not reviewed and why (units counted by the most common reason of the batch). Batch numbers start at 1. */
   notReviewed?: Array<{ batch: number; units: number; reason: string }>;
   /** This run's draw on the budget pool and each batch's share of it. The scan's own `budgetUsd`, `spentUsd`, `costUsd` and `batches` stay at the top of the report; these are the extra fields. Costs are null when a thread did not report one. */
-  budget?: { runSpentUsd: number; remainingUsd: number; batchCeilingUsd: number; perBatch: Array<{ batch: number; spentUsd: number | null; allowedUsd: number; attempts: number; ceilingHit?: boolean }> };
+  budget?: { runSpentUsd: number; reservedUsd?: number; remainingUsd: number; batchCeilingUsd: number; perBatch: Array<{ batch: number; spentUsd: number | null; allowedUsd: number; attempts: number; ceilingHit?: boolean }> };
   /** The first units not reached (at most 100). `batch` is the 1-based batch number the scan prints; `files` are a group's files. */
   pendingUnits: Array<{ kind: string; path: string; startLine?: number; name?: string; files?: string[]; batch?: number; reason?: string }>;
   /** What stopped the scan, when it ended with units pending: the budget, the time limit or failed batches. */
@@ -166,7 +170,22 @@ export interface ScanKnownSummary {
   hidden?: number;
 }
 
+export interface CommittedPolicyVerdict {
+  id: string;
+  /** SHA-256 of the normalized operator policy entry, excluding its file name. */
+  policyDigest?: string;
+  title: string;
+  source: "org" | "policy";
+  verdict: "pass" | "fail" | "not-applicable";
+  evidence: string;
+  path?: string;
+  line?: number;
+}
+
+export interface CommittedSourceReview { reservation?: { scanId: string; reservedUsd: number }; runner: "pi"; model?: string; head?: string; base?: string; /** The PR review covers an explicit subset of changed files. */ partialPr?: true; /** The captured source digest. Head identifies the Git baseline when available. */ worktreeDigest?: string; files: number; reviewed: number; contextFiles?: readonly string[]; repositoryContext?: "threat-model" | "with-overview"; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number; input?: "worktree" } }
+
 export interface ScanReport extends ScanPlanExecution {
+  sourceReview?: CommittedSourceReview;
   /** Present when the scan ran in batches: what was and was not reviewed. */
   coverage?: ScanCoverage;
   /** Present when the scan ran as one thread: which source files it opened. */
@@ -181,6 +200,8 @@ export interface ScanReport extends ScanPlanExecution {
   scopeInfo?: { source: string; inScopeVectors: string[]; outOfScopeVectors: string[]; unmatched?: number; sarifSuppress?: boolean };
   /** How the scan ended (complete, partial, budget_exhausted, timed_out, skipped, prepass_only, failed); written to the SARIF run properties. */
   scanStatus?: string;
+  /** Whether the original signed severity check failed for this retained review. */
+  retainedPolicyFailure?: true;
   /** Why a failed or stopped scan did not finish: a cause such as provider_connection or timeout, and a plain message without secrets. Written to the SARIF run properties. */
   scanFailure?: { cause: string; message: string; refusal?: { provider: string; model: string | null; signal: string } };
   /** Present on a report built from another scanner's SARIF file (`findings import`): the file it came from and the tool names in it. `target` keeps its `sarif:<tool>` value. */

@@ -26,6 +26,7 @@ export const DEFAULT_TRIAGE_MIN = 0;
 export const DEFAULT_TRIAGE_BUDGET_SHARE = 0.05;
 /** Units scored in one model call. */
 export const TRIAGE_BATCH_UNITS = 20;
+export const MAX_PINNED_TRIAGE_BYTES = 4 * 1024 * 1024;
 /** The most one unit's text may cost, in tokens, however big the unit is. Counted as 4 characters a token. */
 export const TRIAGE_UNIT_TOKEN_CAP = 250;
 const CHARS_PER_TOKEN = 4;
@@ -46,7 +47,7 @@ const ASSUMED_USD_PER_MTOK_IN = 0.5;
 const ASSUMED_USD_PER_MTOK_OUT = 2;
 /** The most a valid reply needs per unit (one small JSON object), and a fixed margin. Every call is capped at this many output tokens. */
 export const OUT_TOKENS_PER_UNIT = 24;
-export const OUT_TOKENS_OVERHEAD = 40;
+export const OUT_TOKENS_OVERHEAD = 256;
 export const maxOutputTokens = (units: number): number => units * OUT_TOKENS_PER_UNIT + OUT_TOKENS_OVERHEAD;
 const PROMPT_OVERHEAD_TOKENS = 300;
 
@@ -123,13 +124,16 @@ function openInside(folder: string, relative: string): { fd: number; size: numbe
 /** Whether every file of the unit resolves inside the folder. A unit that fails this sends no size and no text, and is never skipped. */
 export const unitReadable = (unit: InventoryUnit, folder: string): boolean => (unit.files ?? [unit.path]).every(file => { const open = openInside(folder, file); if (open) closeSync(open.fd); return open !== undefined; });
 
+function snippet(text: string, startLine: number | undefined): string {
+  const from = Math.max(0, (startLine ?? 1) - 1);
+  return text.split("\n").slice(from, from + HEAD_LINES).map(line => line.trim()).filter(Boolean).join("\n");
+}
+
 function headOf(opened: { fd: number; size: number }, startLine: number | undefined): string {
   try {
     const buffer = Buffer.alloc(Math.min(opened.size, MAX_READ_BYTES));
     const read = readSync(opened.fd, buffer, 0, buffer.length, 0);
-    const lines = buffer.subarray(0, read).toString("utf8").split("\n");
-    const from = Math.max(0, (startLine ?? 1) - 1);
-    return lines.slice(from, from + HEAD_LINES).map(line => line.trim()).filter(Boolean).join("\n");
+    return snippet(buffer.subarray(0, read).toString("utf8"), startLine);
   } catch { return ""; }
 }
 
@@ -145,12 +149,16 @@ export function unitText(index: number, unit: InventoryUnit, folder: string, lea
     head = headOf(opened[0]!, unit.startLine);
   }
   for (const open of opened) if (open) try { closeSync(open.fd); } catch { /* already closed */ }
-  const first = { head };
+  return renderUnitText(index, unit, leads, head, size);
+}
+
+function renderUnitText(index: number, unit: InventoryUnit, leads: readonly TriageLead[], head: string, size?: number): string {
+  const files = unit.files ?? [unit.path];
   const own = leads.filter(lead => lead.path !== undefined && files.includes(lead.path)).slice(0, MAX_LEADS_PER_UNIT);
   const raw = [
     `u${index} kind=${unit.kind} path=${unit.path}${unit.startLine ? `:${unit.startLine}` : ""}${unit.name ? ` name=${unit.name.replace(/\s+/g, " ").slice(0, 80)}` : ""} files=${files.length}${size === undefined ? " path not readable" : ` bytes=${size}`}`,
     ...own.map(lead => `lead: ${lead.ruleId} ${lead.title.replace(/\s+/g, " ").slice(0, 100)}`),
-    ...(first.head ? ["head:", first.head] : []),
+    ...(head ? ["head:", head] : []),
   ].join("\n");
   // The header is first, so the cut takes the tail of the head. Neutralise first, so the cap counts what is sent.
   return neutraliseDelimiters(raw).slice(0, TRIAGE_UNIT_CHAR_CAP);
@@ -223,7 +231,7 @@ export interface TriageDecision { unitId: string; kind: string; path: string; st
 
 export type TriageResult =
   | { ok: true; decisions: TriageDecision[]; spentUsd: number; calls: number; budgetStopped: boolean }
-  | { ok: false; reason: string; spentUsd: number; calls: number };
+  | { ok: false; reason: string; spentUsd: number; calls: number; usageUnconfirmed?: true };
 
 export interface TriageInput {
   units: readonly InventoryUnit[];
@@ -235,6 +243,9 @@ export interface TriageInput {
   budgetUsd: number;
   skipHighRisk: boolean;
   batchUnits?: number;
+  requireUsageReceipt?: boolean;
+  readSource?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+  signal?: AbortSignal;
   /** Epoch milliseconds after which no call is started: the scan's own time limit also bounds triage. Units not scored are kept. */
   deadline?: number;
 }
@@ -246,15 +257,29 @@ const callEstimateUsd = (units: number): number => (units * TRIAGE_UNIT_TOKEN_CA
 export async function triageUnits(input: TriageInput): Promise<TriageResult> {
   const size = Math.max(1, input.batchUnits ?? TRIAGE_BATCH_UNITS);
   const scores = new Map<string, number>();
+  const captured = new Set<string>();
   let spent = 0;
   let calls = 0;
   let budgetStopped = false;
+  const cancelled = (): TriageResult => ({ ok: false, reason: "triage was cancelled", spentUsd: spent, calls });
   for (let from = 0; from < input.units.length; from += size) {
+    if (input.signal?.aborted) return cancelled();
     if (input.deadline !== undefined && Date.now() >= input.deadline) { budgetStopped = true; break; }
     const remaining = input.budgetUsd - spent;
     const slice = input.units.slice(from, from + size);
     // Texts are built once; a smaller call is the first k of them, so ids stay u1..uk.
-    const texts = slice.map((unit, index) => unitText(index + 1, unit, input.folder, input.leads));
+    let source: ReadonlyMap<string, string> | undefined;
+    try { source = await input.readSource?.([...new Set(slice.flatMap(unit => unit.files ?? [unit.path]))]); }
+    catch { return { ok: false, reason: "the pinned source could not be captured", spentUsd: spent, calls }; }
+    const texts = slice.map((unit, index) => {
+      if (!source) return unitText(index + 1, unit, input.folder, input.leads);
+      const files = unit.files ?? [unit.path];
+      if (!files.length || !files.every(path => source.has(path))) return renderUnitText(index + 1, unit, input.leads, "");
+      captured.add(unit.id);
+      const size = files.reduce((bytes, path) => bytes + Buffer.byteLength(source.get(path)!), 0);
+      const first = Buffer.from(source.get(files[0]!)!).subarray(0, MAX_READ_BYTES).toString("utf8");
+      return renderUnitText(index + 1, unit, input.leads, snippet(first, unit.startLine), size);
+    });
     const worst = async (count: number): Promise<number> => {
       const prompt = promptFromTexts(texts.slice(0, count));
       return input.model.worstCaseUsd ? input.model.worstCaseUsd(prompt, maxOutputTokens(count)) : callEstimateUsd(count) * CALL_MARGIN;
@@ -263,15 +288,25 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     let fit = slice.length;
     try { while (fit > 0 && await worst(fit) > remaining) fit--; }
     catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error), spentUsd: spent, calls }; }
+    if (input.signal?.aborted) return cancelled();
     if (remaining < MIN_CALL_USD || fit < 1) { budgetStopped = true; break; }
     const group = slice.slice(0, fit);
     from += fit - size;
     calls++;
+    const unconfirmed = (): TriageResult => ({
+      ok: false, reason: "the triage provider did not return a usable usage receipt", spentUsd: spent, calls, usageUnconfirmed: true,
+    });
     let reply: TriageReply;
     try { reply = await input.model(promptFromTexts(texts.slice(0, fit)), remaining, maxOutputTokens(fit)); }
-    catch (error) { return { ok: false, reason: `the model call failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), spentUsd: spent, calls }; }
-    // A reply that reports no usage is charged its worst case, never zero.
-    spent += reply.costUsd ?? await worst(fit);
+    catch (error) {
+      if (input.requireUsageReceipt) return unconfirmed();
+      return { ok: false, reason: `the model call failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), spentUsd: spent, calls };
+    }
+    const cost = reply.costUsd;
+    if (input.requireUsageReceipt && (cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > remaining)) return unconfirmed();
+    // Local triage can retain the conservative estimate when a provider omits usage.
+    spent += cost ?? await worst(fit);
+    if (input.signal?.aborted) return cancelled();
     if (reply.refused) return { ok: false, reason: "the model provider refused the triage request", spentUsd: spent, calls };
     if (reply.error) return { ok: false, reason: reply.error.slice(0, 240), spentUsd: spent, calls };
     const parsed = parseTriageScores(reply.text, group.length);
@@ -285,7 +320,7 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     if (score === undefined) return { ...base, skipped: false, kept: "not scored" };
     if (score >= input.min) return { ...base, score, skipped: false };
     // The model saw no size or text for this unit: a low score says nothing, so it is kept whatever --triage-skip-high-risk says.
-    if (!unitReadable(unit, input.folder)) return { ...base, score, skipped: false, kept: "path not readable" };
+    if (!(input.readSource ? captured.has(unit.id) : unitReadable(unit, input.folder))) return { ...base, score, skipped: false, kept: "path not readable" };
     const kept: KeptReason | undefined = input.skipHighRisk ? undefined : HIGH_RISK_KINDS.has(unit.kind) ? "high-risk kind" : withLead(unit) ? "pre-pass lead" : undefined;
     return { ...base, score, skipped: kept === undefined, ...(kept ? { kept } : {}) };
   });
@@ -319,10 +354,11 @@ export function triageSummary(result: Extract<TriageResult, { ok: true }>, min: 
   const skipped = decisions.filter(item => item.skipped);
   const kept = decisions.filter(item => item.kept);
   const keptBy = (why: KeptReason): number => kept.filter(item => item.kept === why).length;
+  const scored = decisions.length - keptBy("not scored");
   const where = (item: TriageDecision): string => `${item.path}${item.startLine ? `:${item.startLine}` : ""}`;
   return [
-    `triage (model ${modelName}): ${decisions.length} unit${decisions.length === 1 ? "" : "s"} scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
-    `triage: ${min === 0 ? "ordered by score, none skipped (no --triage-min)" : `${skipped.length} skipped (score below ${min})`}; kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
+    `triage (model ${modelName}): ${scored} of ${decisions.length} units scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
+    `triage: ${min === 0 ? "ordered by score, none skipped (no --triage-min)" : `${skipped.length} skipped (score below ${min})`}; kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored before the triage budget or deadline limit` : ""}. The rest are scanned highest score first.`,
     ...skipped.slice(0, 25).map(item => `  skipped ${item.kind} ${where(item)} (score ${item.score})`),
     ...(skipped.length > 25 ? [`  ... and ${skipped.length - 25} more; \`--coverage\` lists them all`] : []),
     `triage is not benchmarked: its effect on recall is unmeasured. To skip nothing, leave out --triage-min (or run without --triage).`,

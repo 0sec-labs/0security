@@ -328,6 +328,8 @@ export interface Finding {
     path: string;
     startLine: number;
     endLine?: number;
+    /** Base commit for a cited line in a file deleted by a pull request. */
+    baseRevision?: string;
     /** Replacement text for a provider-native suggestion block. */
     suggestion?: string;
     /**
@@ -343,6 +345,8 @@ export interface Finding {
     knownMarker?: boolean;
     /** True when cited code symbols were absent from the cited line window and found elsewhere (in the file, or in another finding's file). The finding gets `publishability = needs_verify`. */
     locationMismatch?: boolean;
+    /** Result of checking cited symbols against the captured source for this finding. */
+    locationAnchor?: "grounded" | "ungrounded";
   };
   /**
    * Ordered proof-of-concept step graph (0#170). Optional and additive —

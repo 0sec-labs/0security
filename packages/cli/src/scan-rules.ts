@@ -2,8 +2,9 @@
  * Rules the operator names with `0 scan --rules`. They are passed to the pattern scanners as given and are never found by
  * looking inside the scanned folder: a change under review could otherwise delete the rule that catches its own bug.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseScannerList, scannerById, scannerTakesRules, type ImportedFinding } from "@0/engine/shared";
 import type { Finding } from "@0/engine/shared";
 
@@ -19,6 +20,22 @@ export function resolveRulePaths(values: readonly string[] | undefined): string[
     if (!out.includes(real)) out.push(real);
   }
   return out;
+}
+
+function ruleDigest(path: string): string {
+  const kind = lstatSync(path);
+  const hash = createHash("sha256");
+  if (kind.isFile()) return hash.update(readFileSync(path)).digest("hex");
+  if (!kind.isDirectory()) throw new Error("Cannot bind a non-regular rule pack entry.");
+  const entries = readdirSync(path).sort().map(name => [name, ruleDigest(join(path, name))]);
+  return `directory:${hash.update(JSON.stringify(entries)).digest("hex")}`;
+}
+
+/** Bind durable reviews to the contents and layout of the operator's rule packs. */
+export function rulePackDigests(values: readonly string[] | undefined): Array<[string, string]> | undefined {
+  try {
+    return resolveRulePaths(values).map(path => [path, ruleDigest(path)]);
+  } catch { return undefined; }
 }
 
 /** Throws unless a scanner that reads these rules is selected, and the pre-pass is on. */
@@ -41,6 +58,8 @@ export function tagCustomFindings<T extends Finding>(findings: readonly T[], lea
     const hit = leads.find(lead => sameRule(lead.ruleId, finding.templateId)
       || (where && lead.path === where.path && lead.startLine !== undefined && where.startLine >= lead.startLine - GAP && where.startLine <= (lead.endLine ?? lead.startLine) + GAP));
     if (!hit) return finding;
-    return { ...finding, ruleSource: "custom" as const, description: `${finding.description}\n\nFlagged by your rule ${hit.ruleId} (from --rules).` };
+    const note = `Flagged by your rule ${hit.ruleId} (from --rules).`;
+    if (finding.ruleSource === "custom" && finding.description.endsWith(note)) return finding;
+    return { ...finding, ruleSource: "custom" as const, description: `${finding.description}\n\n${note}` };
   });
 }

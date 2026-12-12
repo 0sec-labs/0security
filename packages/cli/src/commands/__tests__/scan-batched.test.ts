@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { planBatchedScan } from "../../scan-batched.js";
 import { runScan, type ScanDeps } from "../scan.js";
 
 const dirs: string[] = [];
@@ -61,6 +62,27 @@ const opts = (dbPath: string, extra: Record<string, unknown> = {}) => ({ budget:
 const report = (h: Harness) => JSON.parse(h.out.join(""));
 
 describe("batched scan", () => {
+  it("plans a deleted manifest file once alongside surviving files", async () => {
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const folder = temp();
+    const paths = ["retired.ts", "current.ts"];
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    writeFileSync(join(folder, "current.ts"), "export const current = true;\n");
+    const dbPath = join(temp(), "db.sqlite");
+    const setup = await planBatchedScan({
+      folder, label: folder, mode: "on", batchSize: 1, budgetUsd: 1, passes: 1, singleThread: false,
+      pinnedSource: true, pinnedBase: base, pinnedManifestPaths: paths,
+      pinnedManifestSizes: new Map(paths.map(path => [path, 30])), pinnedDeletedPaths: ["retired.ts"], scope: paths,
+      dbPath, openLedger: db => new CoverageLedger(db), gitHead: async () => head, err: () => {},
+    });
+    try {
+      expect(setup?.scan).toMatchObject({ gitHead: head, gitBase: base, executionMode: "pinned-source" });
+      expect(setup?.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])).sort())
+        .toEqual(["current.ts", "retired.ts"]);
+    } finally { setup?.ledger.close(); }
+  });
+
   it("stays one thread for a small folder, with no coverage claim", async () => {
     const dir = app(3);
     const h = harness(join(temp(), "db.sqlite"));
@@ -311,7 +333,7 @@ describe("batched scan", () => {
   it("rejects bad batch options and resume on nothing", async () => {
     const dir = app(2);
     const db = join(temp(), "db.sqlite");
-    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /drop --diff/], [{ workers: "0" }, /--workers must be a whole number from 1 to 16/], [{ workers: "17" }, /--workers must be a whole number from 1 to 16/], [{ workers: "abc" }, /--workers must be a whole number/], [{ serveLedger: true, batches: "off" }, /--serve-ledger and --workers need a batched scan/], [{ workers: "2", passes: "2" }, /--serve-ledger and --workers cannot be combined with --passes/]] as const) {
+    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /No batched scan .* to resume/], [{ workers: "0" }, /--workers must be a whole number from 1 to 16/], [{ workers: "17" }, /--workers must be a whole number from 1 to 16/], [{ workers: "abc" }, /--workers must be a whole number/], [{ serveLedger: true, batches: "off" }, /--serve-ledger and --workers need a batched scan/], [{ workers: "2", passes: "2" }, /--serve-ledger and --workers cannot be combined with --passes/]] as const) {
       const h = harness(db);
       await runScan(dir, opts(db, extra), h.deps);
       expect(h.err.join("\n")).toMatch(message);
@@ -467,8 +489,8 @@ describe("batched scan", () => {
     const planned = harness(db);
     await runScan(dir, opts(db, { plan: true }), planned.deps);
     const plan = JSON.parse(planned.out.join(""));
-    expect(plan.batchCount).toBe(2);
-    expect(plan.modules.map((row: { module: string; batches: number }) => [row.module, row.batches])).toEqual([["core", 1], ["web", 1]]);
+    expect(plan.batchCount).toBe(4); // Each module has a route batch and a Maven descriptor batch.
+    expect(plan.modules.map((row: { module: string; batches: number }) => [row.module, row.batches])).toEqual([["core", 2], ["web", 2]]);
     const text = harness(db);
     await runScan(dir, opts(db, { plan: true, format: "md" }), text.deps);
     expect(text.out.join("")).toMatch(/Modules: 2/);
@@ -479,6 +501,10 @@ describe("batched scan", () => {
     expect(first.messages[0]).not.toContain("web/src");
     expect(first.messages[1]).toContain("build module web");
     expect(first.messages[1]).not.toContain("core/src");
+    for (const module of ["core", "web"]) {
+      const descriptorBatch = first.messages.find(message => message.includes(`${module}/pom.xml`));
+      expect(descriptorBatch).toContain(`build module ${module}`);
+    }
     process.exitCode = undefined;
 
     const second = harness(db, () => "ok", () => "abc1234567", 10);

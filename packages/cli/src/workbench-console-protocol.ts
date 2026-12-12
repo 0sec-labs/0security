@@ -51,8 +51,33 @@ export function validateWorkbenchSourceContext(value: unknown, workspace: string
   });
   return { sourceLinks };
 }
+// JSON turns Infinity into null. Keep the representation local to typed budget fields.
+const UNBOUNDED_BUDGET = "unbounded";
+function mapBudgetFields(value: unknown, fields: string[], map: (value: unknown) => unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const result = { ...value } as Record<string, unknown>;
+  for (const field of fields) {
+    if (Object.hasOwn(result, field)) result[field] = map(result[field]);
+  }
+  return result;
+}
+
+function mapFrameBudgets(frame: WorkbenchFrame, map: (value: unknown) => unknown): WorkbenchFrame {
+  if (frame.type === "init" && frame.config) {
+    return { ...frame, config: mapBudgetFields(frame.config, ["maxTurnTokens", "maxToolIterations"], map) };
+  }
+  if (frame.type === "event" && frame.name === "onUsage" && Array.isArray(frame.args) && frame.args.length > 0) {
+    const [report, ...rest] = frame.args;
+    return { ...frame, args: [mapBudgetFields(report, ["turnTokenBudget", "maxToolIterations"], map), ...rest] };
+  }
+  if (frame.type === "result" && frame.value && typeof frame.value === "object" && "budget" in frame.value) {
+    return { ...frame, value: mapBudgetFields(frame.value, ["budget"],
+      budget => mapBudgetFields(budget, ["tokenBudget", "maxToolIterations"], map)) };
+  }
+  return frame;
+}
 export function encodeWorkbenchFrame(frame: WorkbenchFrame): string {
-  const encoded = JSON.stringify(frame);
+  const encoded = JSON.stringify(mapFrameBudgets(frame, value => value === Infinity ? UNBOUNDED_BUDGET : value));
   if (Buffer.byteLength(encoded) > WORKBENCH_FRAME_BYTES) throw new Error("Workbench protocol frame exceeds its byte limit");
   return encoded + "\n";
 }
@@ -68,35 +93,45 @@ export class WorkbenchFrameReader {
       if (!frame || typeof frame !== "object" || Array.isArray(frame) || typeof (frame as WorkbenchFrame).type !== "string") throw new Error("Invalid workbench protocol frame");
       const parsed = frame as WorkbenchFrame;
       if (parsed.id !== undefined && (typeof parsed.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(parsed.id))) throw new Error("Invalid workbench protocol request id");
-      receive(parsed);
+      receive(mapFrameBudgets(parsed, value => value === UNBOUNDED_BUDGET ? Infinity : value));
     }
     if (Buffer.byteLength(this.#pending) > WORKBENCH_FRAME_BYTES) throw new Error("Workbench protocol input exceeds its byte limit");
   }
 }
 export function guestWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
-    // The guest is Linux whatever the host is, so its paths are normalised with POSIX rules.
     const normalized = posix.resolve(path);
-    if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
+    if (/[\\\x00]/u.test(path) || (normalized !== "/workspace" && !normalized.startsWith("/workspace/"))) throw new Error("Invalid guest workspace path");
     return normalized;
   }
   if (!isAbsolute(path)) throw new Error("Workbench scope requires an absolute host path");
-  const suffix = relative(workspace, path);
-  if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) throw new Error("Requested host path is outside the granted workbench workspace");
+  const outsideWorkspace = (suffix: string) => isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`);
+  let suffix = relative(workspace, path);
+  if (outsideWorkspace(suffix)) {
+    // macOS commonly exposes the same workspace through /tmp and /private/tmp.
+    try { suffix = relative(workspace, realpathSync(path)); } catch { /* Keep the original outside scope. */ }
+    if (outsideWorkspace(suffix)) throw new Error("Requested host path is outside the granted workbench workspace");
+  }
   return suffix ? `/workspace/${suffix.split(sep).join("/")}` : "/workspace";
 }
 export function hostWorkspacePath(path: string, workspace: string): string {
   if (path === "/workspace" || path.startsWith("/workspace/")) {
     const normalized = posix.resolve(path);
-    if (normalized !== "/workspace" && !normalized.startsWith("/workspace/")) throw new Error("Invalid guest workspace path");
-    return resolve(workspace, posix.relative("/workspace", normalized));
+    if (/[\\\x00]/u.test(path) || (normalized !== "/workspace" && !normalized.startsWith("/workspace/"))) throw new Error("Invalid guest workspace path");
+    const suffix = posix.relative("/workspace", normalized);
+    if (process.platform === "win32" && suffix.includes(":")) throw new Error("Invalid guest workspace path");
+    const hostPath = resolve(workspace, suffix);
+    const relativeHostPath = relative(workspace, hostPath);
+    if (isAbsolute(relativeHostPath) || relativeHostPath === ".." || relativeHostPath.startsWith(`..${sep}`)) throw new Error("Invalid guest workspace path");
+    return hostPath;
   }
   throw new Error("Guest local scope is outside the granted workspace");
 }
 export function mapWorkbenchTarget(target: string, workspace: string, host = false): string {
   const map = host ? hostWorkspacePath : guestWorkspacePath;
-  if (isAbsolute(target)) return map(target, workspace);
-  if (target.startsWith("source:") && isAbsolute(target.slice(7))) return `source:${map(target.slice(7), workspace)}`;
+  const absolute = host ? posix.isAbsolute : isAbsolute;
+  if (absolute(target)) return map(target, workspace);
+  if (target.startsWith("source:") && absolute(target.slice(7))) return `source:${map(target.slice(7), workspace)}`;
   return target;
 }
 export function mapWorkbenchCheckpoint(checkpoint: ConsoleSessionCheckpoint, workspace: string, host: boolean): ConsoleSessionCheckpoint {
@@ -116,10 +151,19 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
     if (config[key] !== undefined) throw new Error(`Host ${key} cannot execute through the workbench controller`);
   }
   const result: Record<string, unknown> = { workspaceRoot: "/workspace" };
-  for (const key of ["role", "tools", "scanId", "maxToolIterations", "webSearchEnabled", "workerPolicy", "systemPrompt", "autonomyMode", "approvals", "refineObjective", "costModel", "contextWindowTokens", "compaction", "initialMessages"] as const) {
+  for (const key of ["role", "analysisOnly", "tools", "scanId", "maxToolIterations", "webSearchEnabled", "workerPolicy", "systemPrompt", "autonomyMode", "approvals", "refineObjective", "costModel", "contextWindowTokens", "compaction", "initialMessages", "operatorInstructions"] as const) {
     if (config[key] !== undefined) result[key] = structuredClone(config[key]);
   }
-  if (config.maxTurnTokens !== undefined && Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;
+  const configuredDiscovery = config.skillDiscoveryOptions;
+  const discovery = typeof configuredDiscovery === "function" ? configuredDiscovery() : configuredDiscovery;
+  if (discovery?.allowedSkillIds !== undefined || discovery?.homeDir === null) {
+    result.skillDiscoveryOptions = {
+      ...(discovery.allowedSkillIds === undefined ? {} : { allowedSkillIds: [...discovery.allowedSkillIds] }),
+      ...(discovery.homeDir === null ? { homeDir: null } : {}),
+    };
+  }
+  if (config.workflowLifecycle?.readOnly === true) result.workflowLifecycleReadOnly = true;
+  if (config.maxTurnTokens === Infinity || Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;
   if (config.initialCheckpoint) result.initialCheckpoint = mapWorkbenchCheckpoint(config.initialCheckpoint, workspace, false);
   if (config.agentMessaging && typeof config.agentMessaging === "object") {
     const messaging = config.agentMessaging as Record<string, unknown>;
@@ -130,13 +174,18 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
   return result;
 }
 
-/** Interpret only known path-valued CLI options; operator prose is never rewritten. */
-export function mapWorkbenchCliArguments(args: readonly string[], workspace: string): string[] {
+/** Map known path options and the scan target when its operand index is available. */
+export function mapWorkbenchCliArguments(args: readonly string[], workspace: string, scanTarget = args[1] === "--" ? 2 : 1): string[] {
   const targetFlags = new Set(["--target", "-t", "--repo"]);
   const pathFlags = new Set(["--db-path", "--workspace", "--workspace-root", "--cwd", "--output", "-o", "--config", "--inputs"]);
   const result = [...args];
+  if (result[0] === "scan" && result[scanTarget] && !result[scanTarget]!.startsWith("-")) {
+    result[scanTarget] = mapWorkbenchTarget(result[scanTarget]!, workspace);
+  }
   for (let index = 0; index < result.length; index++) {
-    const argument = result[index]!; const equal = argument.indexOf("=");
+    const argument = result[index]!;
+    if (argument === "--") break;
+    const equal = argument.indexOf("=");
     const flag = equal < 0 ? argument : argument.slice(0, equal);
     if (!targetFlags.has(flag) && !pathFlags.has(flag)) continue;
     const valueIndex = equal < 0 ? index + 1 : index;

@@ -17,7 +17,7 @@ const guest = vi.hoisted(() => ({ admitted: true }));
 vi.mock("../smolvm-broker.js", () => ({ isAdmittedSmolvmWorkbench: () => guest.admitted }));
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
-import { createWorkbenchProviderBroker, type WorkbenchProviderBroker } from "../workbench-provider-broker.js";
+import { createWorkbenchProviderBroker, WORKBENCH_REQUEST_ID_HEADER, type WorkbenchProviderBroker } from "../workbench-provider-broker.js";
 import type { NativeMessage, NativeRuntime, RuntimeConfig } from "../types.js";
 
 const hostSecret = "host-only-loopback-fixture-token";
@@ -43,6 +43,7 @@ interface Upstream { url: string; headers: Headers; body: Record<string, any> }
 let upstream: Upstream[] = [];
 let broker: WorkbenchProviderBroker | undefined;
 let server: Server | undefined;
+let brokerRequestIds: Array<string | null> = [];
 let proxyCalls: Array<{ body: string; authorization: string | undefined }> = [];
 
 /** A loopback proxy in front of a host broker whose upstream is a mock, as the controller runs it. */
@@ -59,6 +60,7 @@ async function startProxy(host: PiAiRuntime, provider: "chatgpt-codex" | "openai
     proxyCalls.push({ body, authorization: incoming.headers.authorization });
     try {
       const response = await broker!.request(JSON.parse(body));
+      brokerRequestIds.push(response.headers.get(WORKBENCH_REQUEST_ID_HEADER));
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       const reader = response.body!.getReader();
       for (;;) { const chunk = await reader.read(); if (chunk.done) break; outgoing.write(chunk.value); }
@@ -71,7 +73,7 @@ async function startProxy(host: PiAiRuntime, provider: "chatgpt-codex" | "openai
 
 const saved = { ...process.env };
 beforeEach(() => {
-  guest.admitted = true; upstream = []; proxyCalls = [];
+  guest.admitted = true; upstream = []; proxyCalls = []; brokerRequestIds = [];
   process.env["ZERO_LLM_MAX_RETRIES"] = "0"; process.env["ZERO_LLM_429_MAX_RETRIES"] = "0";
   for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE|TOGETHER|GMI)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|REQUIRE|CHATGPT|CODEX|MAX_COMPLETION|WORKBENCH)/.test(k)) delete process.env[k];
 });
@@ -94,7 +96,12 @@ const guests = { "pi-ai": (c: RuntimeConfig): NativeRuntime & PiAiRuntime => new
 describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime on %s over a real loopback proxy and a pi-ai host broker", (impl) => {
   it("round-trips a Codex request without a guest credential and keeps the host secret out of the proxy traffic", async () => {
     const host = hostCodex();
-    const url = await startProxy(host, "chatgpt-codex", "gpt-5.6-sol");
+    const upstreamId = "00000000-0000-0000-0000-000000000000";
+    const url = await startProxy(host, "chatgpt-codex", "gpt-5.6-sol", () => {
+      const response = responsesReply("brokered reply");
+      response.headers.set(WORKBENCH_REQUEST_ID_HEADER, upstreamId);
+      return response;
+    });
     // Ambient guest-looking secrets must never become wire credentials in proxy mode.
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "guest-ambient-must-not-forward");
     vi.stubEnv("ZERO_CHATGPT_OAUTH_REFRESH_TOKEN", "guest-refresh-must-not-forward");
@@ -105,12 +112,20 @@ describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime 
     expect(() => runtime.workbenchBrokerRoute()).toThrow("captured provider credential");
     expect(runtime.accessibleProviders()).toEqual(["chatgpt-codex"]);
     expect(runtime.accessibleModels()).toEqual(["gpt-5.6-sol"]);
-    const result = await runtime.executeNative("Reply briefly.", [user("Hello")], []);
+    const onUsage = vi.fn();
+    const result = await runtime.executeNative("Reply briefly.", [user("Hello")], [], { onUsage });
     expect(result.stopReason).toBe("end_turn");
     expect(result.content).toEqual([{ type: "text", text: "brokered reply" }]);
     const plain = await runtime.execute("Hello", { systemPrompt: "Reply briefly." });
     expect(plain.exitCode).toBe(0); expect(plain.output).toBe("brokered reply");
     expect(proxyCalls).toHaveLength(2); expect(upstream).toHaveLength(2);
+    expect(new Set(brokerRequestIds).size).toBe(2);
+    for (const requestId of brokerRequestIds) {
+      expect(requestId).toMatch(/^[a-f0-9-]{36}$/);
+      expect(requestId).not.toBe(upstreamId);
+    }
+    expect(result.usage).toMatchObject({ inputTokens: 11, outputTokens: 3, workbenchRequestId: brokerRequestIds[0] });
+    expect(onUsage).toHaveBeenCalledWith(result.usage);
     expect(proxyCalls[0]!.authorization).toBeUndefined();
     for (const call of proxyCalls) {
       expect(Object.keys(JSON.parse(call.body)).sort()).toEqual(["body", "model", "provider"]);
@@ -129,10 +144,9 @@ describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime 
     const host = hostCodex();
     const url = await startProxy(host, "chatgpt-codex", "gpt-5.6-sol");
     const global = vi.fn(async () => { throw new Error("unexpected"); });
-    // A model the host did not grant: the broker answers 403 through the proxy, the runtime reports an error and sends nothing upstream.
-    const runtime = guests[impl]({ type: "api", timeout: 5_000, model: "gpt-ungranted", env: proxyEnv(url) });
-    const result = await runtime.executeNative("", [user("a")], []);
-    expect(result.stopReason).toBe("error");
+    // A model outside the host grant is rejected before the runtime can send anything upstream.
+    expect(() => guests[impl]({ type: "api", timeout: 5_000, model: "gpt-ungranted", env: proxyEnv(url) }))
+      .toThrow("outside the explicit workbench provider grant");
     expect(upstream).toHaveLength(0);
     expect(global).not.toHaveBeenCalled();
   });
@@ -152,6 +166,17 @@ describe("guest proxy runtime on pi-ai: selection and policy rules", () => {
       expect(() => makers[impl]({ type: "api", timeout: 5_000, provider: "openai", env: proxyEnv(url) })).toThrow("must match the host grant");
       expect(() => makers[impl]({ type: "api", timeout: 5_000, env: proxyEnv(url, { ZERO_WORKBENCH_PROVIDER: "bedrock" }) })).toThrow("does not support this provider");
       expect(() => makers[impl]({ type: "api", timeout: 5_000, env: { ...proxyEnv(url), ZERO_WORKBENCH_PROVIDER_MODEL: "bad model!" } })).toThrow("exact workbench provider model");
+    });
+
+    it(`${impl}: admits an additional model only when it appears in the workbench grant`, () => {
+      guest.admitted = true;
+      const model = "gpt-6-luna";
+      const env = proxyEnv(url, { ZERO_WORKBENCH_PROVIDER_MODELS: JSON.stringify(["gpt-5.6-sol", model]) });
+      const runtime = makers[impl]({ type: "api", timeout: 5_000, model, env });
+      expect(runtime.resolvedModel()).toBe(model);
+      expect(() => makers[impl]({ type: "api", timeout: 5_000, model: "gpt-6-sol", env })).toThrow(/outside the explicit workbench/);
+      expect(() => makers[impl]({ type: "api", timeout: 5_000, model, env: { ...env, ZERO_WORKBENCH_PROVIDER_MODELS: JSON.stringify([model]) } }))
+        .toThrow(/Invalid workbench provider model grant/);
     });
 
     it(`${impl}: a gateway admission policy refuses before any request is sent`, async () => {
@@ -203,15 +228,14 @@ describe("host broker fed by a pi-ai runtime", () => {
     vi.stubEnv("OPENAI_API_KEY", "guest-ambient-must-not-forward");
     const runtime = new PiAiRuntime({ type: "api", timeout: 5_000, env: { ZERO_WORKBENCH_PROVIDER_PROXY: url, ZERO_WORKBENCH_PROVIDER_MODEL: "gpt-6-luna", ZERO_WORKBENCH_PROVIDER: "openai", OPENAI_WIRE_API: "responses" } });
     expect(runtime.resolvedProvider()).toBe("openai");
-    // The broker's Responses allow-list wants `instructions`, which only the Codex body carries: an Azure-style
-    // OpenAI body is refused by the broker, as the legacy guest did, and nothing reaches the upstream.
     const result = await runtime.executeNative("SYS", [user("hi")], []);
-    expect(result.stopReason).toBe("error");
-    expect(upstream).toHaveLength(0);
-    expect(proxyCalls.every((c) => !c.body.includes("sk-openai-host") && !c.body.includes("guest-ambient"))).toBe(true);
-    // Direct broker use with a hand-built, allow-listed request still injects the host key and only on the OpenAI host.
-    const direct = await broker!.request({ provider: "openai", model: "gpt-6-luna", body: JSON.stringify({ model: "gpt-6-luna", instructions: "SYS", input: [], store: false, stream: true }) });
-    expect(await direct.text()).toContain("brokered reply");
+    expect(result.error).toBeUndefined();
+    expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 11, outputTokens: 3 },
+      content: [{ type: "text", text: "brokered reply" }] });
+    expect(upstream).toHaveLength(1);
+    expect(proxyCalls.every(c => c.authorization === undefined && !c.body.includes("sk-openai-host") && !c.body.includes("guest-ambient"))).toBe(true);
+    expect(upstream[0]!.body).toMatchObject({ instructions: "SYS", store: false, stream: true, max_output_tokens: expect.any(Number),
+      input: [{ role: "user" }] });
     expect(upstream[0]!.url).toBe("https://api.openai.com/v1/responses");
     expect(upstream[0]!.headers.get("authorization")).toBe("Bearer sk-openai-host-0123456789");
   });

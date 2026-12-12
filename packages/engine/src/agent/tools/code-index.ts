@@ -46,6 +46,14 @@ export const traceToSinkSchema = z.object({
   max_paths: z.number().int().min(1).max(20).default(8),
 }).strip();
 
+/** Canonical argument checks for passive code-index lookups scheduled by Pi. */
+export const piCodeIndexReadSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
+  ["callers_of", callersOfSchema.strict()],
+  ["callees_of", calleesOfSchema.strict()],
+  ["routes", routesSchema.strict()],
+  ["trace_to_sink", traceToSinkSchema.strict()],
+]);
+
 const FALLBACK = "The index is name-based and covers TypeScript, JavaScript and Python, plus Java when the Foxguard binary is installed. For anything it does not show, search with rg and read the code with cat -n.";
 
 export const codeIndexToolDefinitions: Record<string, ToolDefinition> = {

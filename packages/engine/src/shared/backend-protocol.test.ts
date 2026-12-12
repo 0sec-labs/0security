@@ -40,6 +40,8 @@ describe("backend frontend/engine contract", () => {
     expect(backendCapabilitiesForApiPath("/api/console/sessions/same/events")).toEqual(["sessions", "events"]);
     expect(backendCapabilitiesForApiPath("/api/console/sessions/same/models")).toEqual(["sessions", "model-connections"]);
     expect(backendCapabilitiesForApiPath("/api/console/sessions/same/files")).toEqual(["sessions", "workspaces"]);
+    expect(backendCapabilitiesForApiPath("/api/console/sessions/same/source-review/preflight")).toEqual(["sessions", "workspaces", "model-connections"]);
+    expect(backendCapabilitiesForApiPath("/api/console/sessions/same/source-review/start")).toEqual(["sessions", "workspaces", "model-connections", "source-review-v1"]);
     expect(backendCapabilitiesForApiPath("/api/console/fixes/fix1/publish")).toEqual(["workflows", "approvals"]);
     expect(backendCapabilitiesForApiPath("/api/console/fixes/apply")).toEqual(["workflows", "approvals"]);
     expect(backendCapabilitiesForApiPath("/api/console/fixes/publish")).toEqual(["workflows", "approvals"]);

@@ -49,7 +49,7 @@ export function buildSentinelSarif(sentinelName: string, findings: ShareSafeRepo
   const ordered = [...findings].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity.toLowerCase()) - SEVERITY_ORDER.indexOf(b.severity.toLowerCase()));
   for (const finding of ordered) {
     const path = safePath(finding.location?.path);
-    if (!path || results.length >= MAX_SARIF_RESULTS) { skipped += 1; continue; }
+    if (!path || finding.location?.baseRevision || results.length >= MAX_SARIF_RESULTS) { skipped += 1; continue; }
     const line = Math.max(1, Math.floor(finding.location?.startLine ?? 1));
     const ruleId = slug(finding.templateId || finding.category || "finding", 80);
     if (!rules.has(ruleId)) rules.set(ruleId, { id: ruleId, name: ruleId, shortDescription: { text: neutralise(finding.category || ruleId, 100) || ruleId }, properties: { "security-severity": securitySeverity(finding.severity) } });

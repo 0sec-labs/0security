@@ -1,8 +1,8 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled } from "./workbench.js";
+import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled, workbenchTriageGrant, workbenchWorkflowArguments } from "./workbench.js";
 import type { WorkbenchConfig } from "./workbench.js";
 import { DEFAULT_SETTINGS } from "./state/settings.js";
 import * as settings from "./state/settings.js";
@@ -33,6 +33,23 @@ describe("workbench authority boundary", () => {
     const persist = vi.spyOn(settings, "saveSettings");
     await expect(launchConfiguredWorkbench(["automation", "list", "--engine", "engine-one"])).resolves.toBeUndefined();
     expect(settingsRead).not.toHaveBeenCalled(); expect(runtime).not.toHaveBeenCalled(); expect(persist).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== "darwin")("retries saved publication without opening a provider connection or a VM", async () => {
+    const home = realpathSync(temporaryHome());
+    saveWorkbenchConfig({ schemaVersion: 1, image: "/approved/image.tar", imageDigest: `sha256:${"a".repeat(64)}`,
+      stateRoot: join(home, "workbench"), workspaceRoot: home, providers: ["openai"], github: false, cpus: 2, memoryMb: 4096, storageGb: 20 }, home);
+    vi.stubEnv("HOME", home);
+    vi.spyOn(settings, "loadGlobalSettings").mockReturnValue({ ...DEFAULT_SETTINGS, executionProfile: "smolvm" });
+    const select = vi.spyOn(await import("./workbench-fix-protocol.js"), "configureWorkbenchFix").mockImplementation(() => {});
+    const status = vi.spyOn(core, "getSmolvmWorkbenchStatus");
+    const runtime = vi.spyOn(core, "createConsoleRuntime");
+    try {
+      await expect(launchConfiguredWorkbench(["findings", "fix", "fixture", "--retry-publication"])).resolves.toBeUndefined();
+      expect(select).toHaveBeenCalledExactlyOnceWith({ kind: "publication-retry", workspace: home });
+      expect(status).not.toHaveBeenCalled();
+      expect(runtime).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("rejects unsupported credential forwarding instead of exposing host secrets", () => {
@@ -94,5 +111,57 @@ describe("workbench authority boundary", () => {
       const windows = await import("./workbench.js");
       expect(windows.loadWorkbenchConfig(home)).toEqual(config);
     } finally { Object.defineProperty(process, "platform", original); vi.resetModules(); }
+  });
+});
+
+it("grants only the selected priced triage model on the authorized connection", () => {
+  const settings = { triageModel: "gpt-6-sol" };
+  const env = { ZERO_TRIAGE_MODEL: "gpt-6-luna" };
+  expect(workbenchTriageGrant({ workflow: "scan" }, "openai", settings, env)).toBeUndefined();
+  expect(workbenchTriageGrant({ workflow: "scan", triage: true }, "openai", settings, env)).toBe("gpt-6-luna");
+  expect(workbenchTriageGrant({ workflow: "verify" }, "openai", settings, env)).toBe("gpt-6-luna");
+  expect(workbenchTriageGrant({ workflow: "verify" }, "openai", settings, {})).toBe("gpt-6-sol");
+  expect(workbenchTriageGrant({ workflow: "verify", triage: "gpt-6-sol" }, "openai", settings, env)).toBe("gpt-6-sol");
+  expect(workbenchTriageGrant({ workflow: "verify", engineReceipt: "saved" }, "openai", settings, env)).toBeUndefined();
+  expect(workbenchTriageGrant({ workflow: "verify", dryRun: true }, "openai", settings, env)).toBeUndefined();
+  expect(() => workbenchTriageGrant({ workflow: "verify", triage: "claude-haiku-4-5" }, "openai", settings, env)).toThrow(/provider connection/);
+});
+
+describe("workbench workflow arguments", () => {
+  it("locates the absolute target after options even if an option repeats its value", async () => {
+    expect(await workbenchWorkflowArguments(["scan", "--output", "/workspace/report", "--passes=2", "/workspace/report"])).toMatchObject({ targetIndex: 4 });
+    expect(await workbenchWorkflowArguments(["scan", "--triage", "auto", "--", "/workspace/repo"])).toMatchObject({ targetIndex: 4 });
+    expect(await workbenchWorkflowArguments(["scan", "--output", "/workspace/report", "."])).toMatchObject({ targetIndex: undefined });
+  });
+  it("reads the last explicit provider and model without treating operands as flags", async () => {
+    expect(await workbenchWorkflowArguments(["scan", "--provider=anthropic", "--provider", "openai", "--model=gpt-6-luna", "/workspace/repo"]))
+      .toEqual({ workflow: "scan", provider: "openai", model: "gpt-6-luna", targetIndex: 5 });
+    expect(await workbenchWorkflowArguments(["scan", ".", "--provider=azure"]))
+      .toEqual({ workflow: "scan", provider: "azure", model: undefined, targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["scan", "--", "--provider=openai"]))
+      .toEqual({ workflow: "scan", provider: undefined, model: undefined, targetIndex: undefined });
+  });
+  it.each(["fix", "verify"])("uses the findings %s option syntax for provider and model selection", async workflow => {
+    expect(await workbenchWorkflowArguments(["findings", workflow, "--provider", "openai", "--model=gpt-6-luna", "fixture"]))
+      .toEqual({ workflow, provider: "openai", model: "gpt-6-luna", targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["findings", workflow, "--", "--provider=openai"]))
+      .toMatchObject({ workflow, provider: undefined });
+  });
+  it("parses triage and preserves the option terminator", async () => {
+    expect(await workbenchWorkflowArguments(["scan", ".", "--triage"])).toMatchObject({ triage: true });
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--triage-model=gpt-6-luna", "fixture"]))
+      .toMatchObject({ triage: "gpt-6-luna" });
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--", "--triage-model=gpt-6-sol"]))
+      .not.toHaveProperty("triage");
+  });
+  it("detects a publication retry only as an explicit fix option", async () => {
+    expect(await workbenchWorkflowArguments(["findings", "fix", "fixture", "--retry-publication"]))
+      .toMatchObject({ workflow: "fix", retryPublication: true });
+    expect(await workbenchWorkflowArguments(["findings", "fix", "--", "--retry-publication"]))
+      .not.toHaveProperty("retryPublication");
+  });
+  it("keeps model-free verification outside workflow broker selection", async () => {
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--live", "fixture.json", "--provider=openai"]))
+      .toEqual({});
   });
 });

@@ -118,6 +118,39 @@ describe("bridge authentication and scope", () => {
 });
 
 describe("finding routes", () => {
+  it.each(["policy", "cancel"] as const)("rechecks %s before dispatching a queued finding", async reason => {
+    const firstStarted = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<void>();
+    const controller = new AbortController();
+    let allowed = ["finding"];
+    const allowedTools = vi.fn(() => allowed);
+    const { executor, calls } = stubExecutor(async call => {
+      if (call.arguments.title === "First fixture finding") {
+        firstStarted.resolve();
+        await releaseFirst.promise;
+      }
+      return { success: true, output: { message: "saved" } };
+    });
+    const bridge = await start(executor, { allowedTools, signal: controller.signal });
+    const first = post(bridge, "finding.add", { ...finding, title: "First fixture finding" });
+    let queued: ReturnType<typeof post> | undefined;
+    try {
+      await firstStarted.promise;
+      const checksBeforeQueue = allowedTools.mock.calls.length;
+      queued = post(bridge, "finding.add", { ...finding, title: "Queued fixture finding" });
+      await vi.waitFor(() => expect(allowedTools.mock.calls.length).toBeGreaterThan(checksBeforeQueue));
+      if (reason === "policy") allowed = ["bash"];
+      else controller.abort();
+    } finally {
+      releaseFirst.resolve();
+    }
+    expect((await first).json.ok).toBe(true);
+    expect((await queued)!.json).toMatchObject({ ok: false, error: expect.stringMatching(
+      reason === "policy" ? /not permitted/ : /cancelled/,
+    ) });
+    expect(calls.map(({ call }) => call.arguments.title)).toEqual(["First fixture finding"]);
+  });
+
   it("dispatches finding.add into the finding tool with bridge dispatch and runs the post-call hook with the same call", async () => {
     const { executor, calls } = stubExecutor(() => ({ success: true, output: { findingId: "f1", message: "Finding saved" } }));
     const afterCall = vi.fn();

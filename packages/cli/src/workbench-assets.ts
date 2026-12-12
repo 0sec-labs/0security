@@ -1,22 +1,46 @@
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { embeddedWorkbenchCli } from "./workbench-cli.generated.js";
+
+let extractedWorkbenchCli: string | undefined;
+
+function unpackEmbeddedWorkbenchCli(archive: string): string {
+  if (extractedWorkbenchCli) return extractedWorkbenchCli;
+  // SmolVM refuses mounts under /private/var, where macOS normally sets TMPDIR.
+  const directory = mkdtempSync("/private/tmp/0-workbench-cli-");
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  try {
+    execFileSync("/usr/bin/tar", ["-xzf", "-", "-C", directory], {
+      input: Buffer.from(archive, "base64"), stdio: ["pipe", "ignore", "pipe"],
+    });
+    if (!lstatSync(join(directory, "0.js")).isFile()) throw new Error("Embedded workbench CLI entry is invalid.");
+    extractedWorkbenchCli = realpathSync(directory);
+    process.once("exit", remove);
+    return extractedWorkbenchCli;
+  } catch (error) {
+    remove();
+    throw new Error("Could not unpack the embedded workbench CLI distribution.", { cause: error });
+  }
+}
 
 /** Mount the running distribution, rather than trusting an older image's bundled CLI. */
 export function currentWorkbenchAssets(moduleUrl: string = import.meta.url, executablePath: string = process.execPath): { cliDist: string } {
-  let directory = dirname(fileURLToPath(moduleUrl));
-  for (let depth = 0; depth < 5; depth++) {
-    for (const candidate of [directory, join(directory, "dist")]) {
-      const entry = join(candidate, "0.js");
-      if (existsSync(entry) && lstatSync(entry).isFile() && !lstatSync(entry).isSymbolicLink()) return { cliDist: realpathSync(candidate) };
-    }
-    const parent = dirname(directory); if (parent === directory) break; directory = parent;
-  }
-  // Standalone binaries have a virtual module URL; use their installed guest distribution.
   if (moduleUrl.includes("/$bunfs/")) {
+    if (embeddedWorkbenchCli) return { cliDist: unpackEmbeddedWorkbenchCli(embeddedWorkbenchCli) };
     const candidate = join(dirname(executablePath), "..", "lib", "workbench-cli");
     const entry = join(candidate, "0.js");
     if (existsSync(entry) && lstatSync(entry).isFile() && !lstatSync(entry).isSymbolicLink()) return { cliDist: realpathSync(candidate) };
+  } else {
+    let directory = dirname(fileURLToPath(moduleUrl));
+    for (let depth = 0; depth < 5; depth++) {
+      for (const candidate of [directory, join(directory, "dist")]) {
+        const entry = join(candidate, "0.js");
+        if (existsSync(entry) && lstatSync(entry).isFile() && !lstatSync(entry).isSymbolicLink()) return { cliDist: realpathSync(candidate) };
+      }
+      const parent = dirname(directory); if (parent === directory) break; directory = parent;
+    }
   }
   throw new Error("Current workbench CLI distribution is unavailable. Build/install the current CLI bundle before isolated execution; an older image CLI is not used.");
 }

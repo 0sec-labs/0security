@@ -178,7 +178,7 @@ validate_scan() {
 # summarise_sarif <sarif> <code> <mode-label>: sets STATUS and COVERAGE, writes the job summary.
 read_report() {
   local sarif=$1 code=$2 meta
-  STATUS=failed; COVERAGE=""; FAILURE=""; FILES=""
+  STATUS=failed; COVERAGE=""; FAILURE=""; FILES=""; PINNED_DIFF=""
   M_OUT=0; M_TOTAL=0; M_CRIT=0; M_HIGH=0; M_MED=0; M_LOW=0; M_INFO=0
   TIER=""; KNOWN_NEW=""; KNOWN_OLD=""; KNOWN_HIDDEN=""
   if [ "$code" = 2 ] || [ ! -s "$sarif" ]; then return; fi
@@ -189,10 +189,12 @@ read_report() {
     | [($r.results // [])[] | select((.properties.severity // null) != null)] as $all
     | [$all[] | select((.properties.scope // "") != "out-of-scope")] as $f
     | [$all[] | select((.properties.scope // "") == "out-of-scope")] as $o
-    | { status: ($r.properties.status // ""),
+    | ($r.properties.coverage.pinnedDiff // $r.properties.sourceReview // {}) as $pin
+    | { pinnedDiff: (if ([$pin.base, $pin.head] | all(type == "string" and test("^([a-f0-9]{40}|[a-f0-9]{64})$"))) then "\($pin.base) → \($pin.head)" else "" end),
+        status: ($r.properties.status // ""),
         coverage: ($r.properties.coverage.statement // ""),
         failure: ($r.properties.failure.message // ""),
-        files: (($r.properties.coverage // $r.properties.fileCoverage // {}) as $c | if ($c.opened // null) != null and ($c.inScope // null) != null then "\($c.opened) of \($c.inScope) source files opened, \($c.rounds.used // 0) follow-up round\(if ($c.rounds.used // 0) == 1 then "" else "s" end)" else "" end),
+        files: (($r.properties.coverage.files // $r.properties.fileCoverage // $r.properties.coverage // {}) as $c | if ($c.opened // null) != null and ($c.inScope // null) != null then "\($c.opened) of \($c.inScope) source files opened, \($c.rounds.used // 0) follow-up round\(if ($c.rounds.used // 0) == 1 then "" else "s" end)" else "" end),
         total: ($f | length),
         outOfScope: ($o | length),
         critical: ([$f[] | select(.properties.severity == "critical")] | length),
@@ -208,10 +210,11 @@ read_report() {
   s=$(jq -r '.status' <<< "$meta")
   case $s in
     complete|partial|skipped|prepass_only|failed) STATUS=$s ;;
-    budget_exhausted|timed_out) STATUS=partial ;;
+    budget_exhausted|timed_out|ceiling_stop) STATUS=partial ;;
   esac
   COVERAGE=$(clean "$(jq -r '.coverage' <<< "$meta")")
   FAILURE=$(clean "$(jq -r '.failure' <<< "$meta")")
+  PINNED_DIFF=$(jq -r '.pinnedDiff // empty' <<< "$meta")
   FILES=$(clean "$(jq -r '.files' <<< "$meta")")
   M_TOTAL=$(num "$(jq -r '.total' <<< "$meta")"); M_CRIT=$(num "$(jq -r '.critical' <<< "$meta")")
   M_HIGH=$(num "$(jq -r '.high' <<< "$meta")"); M_MED=$(num "$(jq -r '.medium' <<< "$meta")")
@@ -225,7 +228,7 @@ read_report() {
   [ -z "$KNOWN_HIDDEN" ] || KNOWN_HIDDEN=$(num "$KNOWN_HIDDEN")
   if [ -z "$COVERAGE" ]; then
     case $STATUS in
-      partial) COVERAGE="The review stopped early (budget or time limit); the findings are partial." ;;
+      partial) COVERAGE="The findings cover only part of the requested review scope." ;;
       skipped) COVERAGE="Nothing was scanned: the tier skipped this repository." ;;
       prepass_only) COVERAGE="Only the pattern scanners ran; no model reviewed the code." ;;
       complete) COVERAGE="The scan finished the review it planned." ;;
@@ -238,6 +241,7 @@ write_summary() {
   summary ""
   summary "- Status: $STATUS"
   summary "- Coverage: ${COVERAGE:-not reported}"
+  [ -z "$PINNED_DIFF" ] || summary "- Reviewed commits: $PINNED_DIFF"
   [ -z "$FILES" ] || summary "- Files opened: $FILES"
   [ -z "$FAILURE" ] || summary "- Why it stopped: $FAILURE"
   summary "- Exit code: $1"
@@ -484,7 +488,7 @@ cmd_result() {
   case "$status" in
     skipped) echo "::notice::The scan was skipped by the tier map. Nothing was reviewed." ;;
     prepass_only) warn "Only the pattern scanners ran. No model reviewed the code." ;;
-    partial) warn "The scan did not review everything, so the findings are partial. Raise budget, or continue with: 0 scan <folder> --resume latest" ;;
+    partial) warn "The scan reviewed only part of the requested scope. See the report for coverage and any available resume command." ;;
   esac
   case "$code" in
     0) ;;

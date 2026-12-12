@@ -1,18 +1,23 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
-import { homeStateDir } from "@0/engine/shared";
+import { ensurePricingCatalogue, hasKnownPricing, homeStateDir, modelProvider } from "@0/engine/shared";
 import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage, SmolvmWorkbenchResult } from "@0/engine";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
 import { mapWorkbenchCliArguments } from "./workbench-console-protocol.js";
-import { runWorkbenchCli } from "./workbench-console-session.js";
+import { configureWorkbenchFix } from "./workbench-fix-protocol.js";
+import { runWorkbenchCli, runWorkbenchFixInference } from "./workbench-console-session.js";
 import { remoteBackendClientId } from "./backend-client-mode.js";
 import { PROVIDERS } from "./state/provider-status.js";
 import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/settings.js";
-import type { TuiSettings } from "./state/settings.js";
+import type { TuiSettings, WorkflowName } from "./state/settings.js";
 import { enforceLinuxProfile } from "./linux-profile.js";
+import { resolveTriageModel } from "./triage-model.js";
+import { scanModelField } from "./commands/scan-provider-note.js";
 import { FEEDBACK_OPT_OUT_ENV, submissionBlockedReason } from "./state/feedback.js";
 
 // Windows has no POSIX permission bits (Node reports 0666), so the private-mode check only applies elsewhere.
@@ -150,6 +155,75 @@ export function workbenchNetworkEnabled(): boolean {
   return true;
 }
 
+interface WorkbenchWorkflowArguments {
+  workflow?: WorkflowName;
+  targetIndex?: number;
+  provider?: string;
+  model?: string;
+  triage?: string | boolean;
+  engineReceipt?: string;
+  retryPublication?: boolean;
+  dryRun?: boolean;
+}
+
+export function workbenchTriageGrant(args: WorkbenchWorkflowArguments, provider: string, settings: Pick<TuiSettings, "triageModel">, env = process.env): string | undefined {
+  if ((args.workflow !== "verify" && !(args.workflow === "scan" && args.triage !== undefined)) || args.engineReceipt || args.dryRun) return;
+  const choice = resolveTriageModel({ flag: args.triage, setting: settings.triageModel, env });
+  if (choice.kind !== "chosen") return;
+  const selected = modelProvider(choice.model);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(choice.model) || !hasKnownPricing(choice.model)
+    || (selected !== provider && !(selected === "openai" && (provider === "azure" || provider === "chatgpt-codex")))) {
+    throw new Error("Choose a priced triage model on the workbench provider connection.");
+  }
+  return choice.model;
+}
+
+/** Read the broker selection with the guest command's option syntax. */
+export async function workbenchWorkflowArguments(args: readonly string[]): Promise<WorkbenchWorkflowArguments> {
+  const workflow = args[0] === "scan" ? "scan"
+    : args[0] === "findings" && (args[1] === "verify" || args[1] === "fix") ? args[1] : undefined;
+  if (!workflow) return {};
+  const offset = workflow === "scan" ? 1 : 2;
+  // A path may occur both as an option value and as the positional target.
+  const candidates = new Map<string, number>();
+  const marker = randomUUID();
+  const operands = args.slice(offset).map((arg, index) => {
+    if (workflow !== "scan" || (!isAbsolute(arg) && !(arg.startsWith("source:") && isAbsolute(arg.slice(7))))) return arg;
+    const key = `${marker}-${index}`;
+    candidates.set(key, index + offset);
+    return key;
+  });
+  const [{ Command }, register] = await Promise.all([
+    import("commander"),
+    workflow === "scan" ? import("./commands/scan.js").then(module => module.registerScanCommand)
+      : workflow === "verify" ? import("./commands/verify.js").then(module => module.registerVerifyCommand)
+        : import("./commands/fix.js").then(module => module.registerFixCommand),
+  ]);
+  const parent = new Command();
+  register(parent);
+  // Parse syntax only. The guest evaluates option values and runs the command.
+  const parser = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+  for (const option of parent.commands[0]!.options) parser.option(option.flags);
+  try {
+    const { operands: parsed, unknown } = parser.parseOptions(operands);
+    if (unknown.length) return { workflow };
+    const { provider, model, live, triage, triageModel, engineReceipt, retryPublication, dryRun } = parser.opts<
+      WorkbenchWorkflowArguments & { live?: string; triageModel?: string }
+    >();
+    if (workflow === "verify" && live !== undefined) return {};
+    const original = (value: string | undefined) => value === undefined ? undefined : args[candidates.get(value) ?? -1] ?? value;
+    const flag = workflow === "verify" ? triageModel : triage;
+    return { workflow, targetIndex: candidates.get(parsed[0]!), provider: original(provider), model: original(model),
+      ...(flag !== undefined ? { triage: typeof flag === "string" ? original(flag) : flag } : {}),
+      ...(engineReceipt !== undefined ? { engineReceipt: original(engineReceipt) } : {}),
+      ...(dryRun ? { dryRun } : {}),
+      ...(retryPublication ? { retryPublication } : {}),
+    };
+  } catch {
+    return { workflow };
+  }
+}
+
 /** Leave admitted guest processes and explicitly local invocations in this process. */
 export async function launchConfiguredWorkbench(args: readonly string[]): Promise<number | undefined> {
   const home = process.env.HOME || homedir();
@@ -176,23 +250,66 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!config) throw new Error("SmolVM profile is selected but no workbench is configured. Run 0security config doctor workbench setup --image <approved-archive>.");
   const workspaceRoot = realpathSync(config.workspaceRoot ?? process.cwd());
   if (!lstatSync(workspaceRoot).isDirectory()) throw new Error("The configured workbench workspace is not a directory.");
+  const workflowArguments = await workbenchWorkflowArguments(args);
+  const { workflow, provider: explicitProvider } = workflowArguments;
+  if (workflow === "fix" && workflowArguments.retryPublication) {
+    configureWorkbenchFix({ kind: "publication-retry", workspace: workspaceRoot });
+    return undefined;
+  }
   const status = await getSmolvmWorkbenchStatus({ stateRoot: config.stateRoot, image: config.image });
   if (!status.platformSupported || !status.runtimeReady || !status.imageApproved) {
     throw new Error(status.error ?? "SmolVM runtime or approved image is unavailable. Run 0security config doctor workbench setup; host fallback is refused.");
   }
+  if (explicitProvider !== undefined && (!isWorkbenchBrokerProvider(explicitProvider) || !config.providers.includes(explicitProvider))) {
+    throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
+  }
   const modelIndex = args.findIndex(argument => argument === "--model" || argument === "-m");
   const modelArgument = modelIndex >= 0 ? args[modelIndex + 1] : args.find(argument => argument.startsWith("--model="))?.slice("--model=".length);
-  const runtime = createConsoleRuntime({ model: modelArgument });
+  const modelSelection = workflow
+    ? scanModelField({ provider: explicitProvider, model: workflowArguments.model ?? hostSettings.workflows[workflow]?.model })
+    : { model: modelArgument };
+  const runtime = createConsoleRuntime({ provider: explicitProvider, ...modelSelection });
   const providerId = runtime.resolvedProvider();
   if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();
   const routing = runtime.modelSelection();
+  await ensurePricingCatalogue();
+  const triageModel = workbenchTriageGrant(workflowArguments, providerId, hostSettings);
+  if (triageModel) (await import("./web/operator-services.js")).assertSelectionModelsEnabled({ providerId, model: triageModel });
   const route = runtime.workbenchBrokerRoute();
   const broker = createWorkbenchProviderBroker({ provider: providerId,
-    models: [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
+    models: [...new Set([model, ...(triageModel ? [triageModel] : []), ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
     resolveCredentials: runtime.workbenchCredentialResolver(),
     baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
+  if (workflow === "fix") {
+    configureWorkbenchFix({ kind: "proposal", workspace: workspaceRoot, async check(folder, commands, files, signal) {
+      const { runWorkbenchFixChecks } = await import("./workbench-fix-checks.js");
+      return runWorkbenchFixChecks(config, folder, commands, files, signal);
+    }, async requestProposal(head, payloadDigest, signal, request) {
+      let emptyWorkspace: string | undefined;
+      try {
+        emptyWorkspace = await mkdtemp("/tmp/0-workbench-fix-");
+        const result = await runWorkbenchFixInference({
+          workbench: { ...config, workspaceRoot: emptyWorkspace },
+          selection: { provider: providerId, model },
+          provider: { ...broker.grant, request: broker.request, close: broker.close },
+          assets: currentWorkbenchAssets(), network: false,
+          guestSettings: resolveWorkbenchGuestSettings(hostSettings),
+        }, { ...request, head, payloadDigest, provider: providerId, model }, signal);
+        const { output, payloadDigest: returnedDigest, ...receipt } = result;
+        return { ...receipt, ...(output ? { proposal: { payloadDigest: returnedDigest, output } } : {}) };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.slice(0, 300) : "Unknown workbench error";
+        return { failed: true, timedOut: signal.reason?.name === "TimeoutError", budgetExhausted: false, costUnknown: true,
+          error: `The isolated Pi proposal did not return a complete receipt: ${detail}` };
+      } finally {
+        await broker.close();
+        if (emptyWorkspace) await rm(emptyWorkspace, { recursive: true, force: true });
+      }
+    } });
+    return undefined;
+  }
   const network = workbenchNetworkEnabled();
   const controller = new AbortController();
   let signalCode: number | undefined;
@@ -203,11 +320,15 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   process.once("SIGTERM", terminate);
   process.once("SIGHUP", hangup);
   let result: SmolvmWorkbenchResult;
+  const sourceVerification = command[0] === "findings" && command[1] === "verify"
+    && !args.some(arg => arg === "--live" || arg.startsWith("--live="));
   try {
     result = await runWorkbenchCli({
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
-      assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(hostSettings),
-      network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
+      assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
+      network, args: mapWorkbenchCliArguments(args, workspaceRoot, workflowArguments.targetIndex), signal: controller.signal,
+      sourceManifest: command[0] === "scan" || sourceVerification
+        ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args, { sourceVerification }) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),
     });
   } finally {

@@ -47,8 +47,16 @@ if (process.argv.includes("--host-console-worker")) {
 // Cross the execution boundary before reading host login state, applying updates
 // or starting the console. The guest receives the original argv and terminal.
 try {
+  const workbenchInner = process.argv[2] === "--workbench-inner";
   const workbenchExitCode = await launchConfiguredWorkbench(process.argv.slice(2));
   if (workbenchExitCode !== undefined) process.exit(workbenchExitCode);
+  // The controller protocol starts only after launchConfiguredWorkbench validates guest admission.
+  const entry = process.argv[3];
+  if (workbenchInner && process.argv[2] === "workbench" && process.argv.length === 4
+      && (entry === "run-agent" || entry === "console-agent")) {
+    const guest = await import("./workbench-console-guest.js");
+    process.exit(await (entry === "run-agent" ? guest.runWorkbenchCliGuest() : guest.runWorkbenchConsoleGuest()));
+  }
 } catch (error) {
   process.stderr.write(`[0] ${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(125);

@@ -2,10 +2,11 @@
  * The inputs of a second-opinion scan (`--known`) and of a pre-pass-only tier: other tools' SARIF, read as data, and
  * scanner leads turned into findings that say no model reviewed them.
  */
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { locationLabel, parseSarif, type Finding, type ImportedFinding, type KnownItem } from "@0/engine/shared";
+import { MAX_KNOWN_LISTED, locationLabel, parseSarif, type Finding, type ImportedFinding, type KnownItem } from "@0/engine/shared";
 import { UsageError } from "./commands/output.js";
 
 const MAX_KNOWN_FILE_BYTES = 20 * 1024 * 1024;
@@ -14,7 +15,7 @@ const MAX_KNOWN_ITEMS = 20_000;
 export interface KnownSet { items: ImportedFinding[]; tools: string[]; files: string[] }
 
 /** The items in the SARIF files named with --known. Paths are made relative to the scanned folder; an item outside it keeps no location. */
-export function loadKnown(files: readonly string[], roots: readonly string[]): KnownSet {
+export function loadKnown(files: readonly string[], roots: readonly string[], { engineOnly = false } = {}): KnownSet {
   const items: ImportedFinding[] = [];
   const tools = new Set<string>();
   const used: string[] = [];
@@ -26,7 +27,7 @@ export function loadKnown(files: readonly string[], roots: readonly string[]): K
     if (size > MAX_KNOWN_FILE_BYTES) throw new UsageError(`--known ${raw} is ${size} bytes; the limit is ${MAX_KNOWN_FILE_BYTES}.`);
     try {
       const parsed = parseSarif(readFileSync(path, "utf8"), { roots });
-      items.push(...parsed.findings.map(item => withoutFolderPrefix(item, roots)));
+      items.push(...(engineOnly ? parsed.findings : parsed.findings.map(item => withoutFolderPrefix(item, roots))));
       for (const tool of parsed.tools) tools.add(tool);
     } catch (error) { throw new UsageError(`--known ${raw}: ${error instanceof Error ? error.message : String(error)}`); }
     used.push(path);
@@ -54,6 +55,29 @@ export function withoutFolderPrefix<T extends { path?: string | undefined }>(ite
 /** The known items that sit in these files (a batch lists only its own), keeping those without a location out of it. */
 export function knownIn(items: readonly KnownItem[], files: ReadonlySet<string>): KnownItem[] {
   return items.filter(item => item.path !== undefined && files.has(item.path));
+}
+
+/** Bind the advisory and reporting fields, without retaining the source SARIF. */
+export function knownReviewSettings(known: KnownSet, onlyNew: boolean) {
+  return {
+    tools: known.tools, onlyNew,
+    items: known.items.map(({ tool, ruleId, title, category, path, startLine, endLine }) => ({ tool, ruleId, title, category, path, startLine, endLine })),
+  };
+}
+
+export const SOURCE_KNOWN_CAPABILITY = "source-review-known-v1";
+export const boundedKnownSchema = z.array(z.object({
+  tool: z.string().max(100), ruleId: z.string().max(160), title: z.string().max(200), category: z.string().max(100),
+  path: z.string().min(1).max(256).optional(), startLine: z.number().int().positive().safe().optional(),
+  endLine: z.number().int().positive().safe().optional(),
+}).strict()).max(MAX_KNOWN_LISTED);
+
+/** Send only the fields used by the bounded advisory prompt. The report still uses the original local set. */
+export function boundedKnownHints(items: readonly KnownItem[]): z.infer<typeof boundedKnownSchema> {
+  return items.slice(0, MAX_KNOWN_LISTED).map(({ tool, ruleId, title, category, path, startLine, endLine }) => ({
+    tool: tool.slice(0, 100), ruleId: ruleId.slice(0, 160), title: title.slice(0, 200), category: category.slice(0, 100),
+    ...(path && path.length <= 256 ? { path, startLine, endLine } : {}),
+  }));
 }
 
 export const PREPASS_ONLY_LABEL = "Pre-pass only, not reviewed by a model.";

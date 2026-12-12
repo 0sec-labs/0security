@@ -40,6 +40,23 @@ test("--status reports pinned and unpinned", () => {
   none.done();
 });
 
+test("Windows checkout line endings preserve tag and checksum lookup", (context) => {
+  const pinned = setup();
+  const unpinned = setup({ pin: ["tag none"] });
+  context.after(() => {
+    pinned.done();
+    unpinned.done();
+  });
+  for (const fixture of [pinned, unpinned]) {
+    writeFileSync(fixture.pinFile, readFileSync(fixture.pinFile, "utf8").replaceAll("\n", "\r\n"));
+  }
+  assert.equal(unpinned.run("--status").stdout.trim(), "unpinned");
+  assert.equal(pinned.run("--status").stdout.trim(), "pinned foxguard-v1.2.3");
+  const result = pinned.run(pinned.out, "foxguard-linux-x64");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(pinned.out, "foxguard-linux-x64"), "utf8"), "linux bytes");
+});
+
 test("a verified download is installed executable", () => {
   const t = setup();
   const result = t.run(t.out, "foxguard-linux-x64", "foxguard-darwin-arm64");
@@ -77,6 +94,16 @@ test("malformed pins are rejected", () => {
     assert.equal(t.run("--status").status, 2, pin.join("|"));
     t.done();
   }
+});
+
+test("an asset can have only one pinned checksum", () => {
+  const t = setup({ pin: ["tag foxguard-v1.2.3", `sha256 ${"a".repeat(64)} foxguard-linux-x64`,
+    `sha256 ${"b".repeat(64)} foxguard-linux-x64`] });
+  try {
+    const result = t.run("--status");
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /duplicate sha256 for foxguard-linux-x64/);
+  } finally { t.done(); }
 });
 
 test("the offline cache serves a verified copy without the network and is filled after a download", () => {

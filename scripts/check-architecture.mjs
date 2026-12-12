@@ -53,11 +53,10 @@ export const ALLOWED_EXCEPTIONS = [
  */
 export const RUNTIME_CONSTRUCTION_ALLOWED = [
   "packages/engine/src/runtime/api-runtime.ts",
+  "packages/engine/src/runtime/native-api.ts",
   "packages/engine/src/runtime/pi/runtime.ts",
-  "packages/engine/src/runtime/roder/runtime.ts",
 ];
-const DIRECT_RUNTIME_RE =
-  /\bnew\s+(?:PiAiRuntime|RoderRuntime)\s*\(|\b(?:PiAiRuntime|RoderRuntime)\.fromPrivateWorkerBinding\s*\(/;
+const DIRECT_RUNTIME_RE = /\bnew\s+(?:PiAiRuntime|ApiRuntime)\s*\(|\b(?:PiAiRuntime|ApiRuntime)\.fromPrivateWorkerBinding\s*\(/;
 const isTestFile = (rel) => /\.test\.[cm]?[jt]sx?$/.test(rel) || /(^|\/)test\//.test(rel) || /(^|\/)__tests__\//.test(rel);
 
 /** File-size ratchet: a non-test, non-generated source file over MAX_FILE_LINES must be in the baseline and may grow by at most FILE_GROWTH. */
@@ -215,7 +214,7 @@ export function checkArchitecture({ root, baselinePath = join(root, "scripts", "
       const rel = relative(root, file);
       const relPosix = rel.split(sep).join("/");
       if (!isTestFile(relPosix) && !RUNTIME_CONSTRUCTION_ALLOWED.includes(relPosix) && DIRECT_RUNTIME_RE.test(readFileSync(file, "utf8")) && !directReported.has(relPosix) && directReported.add(relPosix))
-        errors.push(`${rel}: constructs an LLM runtime directly; use createNativeApiRuntime() (the factory decides pi-ai vs legacy)`);
+        errors.push(`${rel}: constructs an LLM runtime directly; use createNativeApiRuntime() or runtimeFromPrivateWorkerBinding()`);
       for (const spec of extractSpecifiers(readFileSync(file, "utf8"))) {
         if (ALLOWED_EXCEPTIONS.some((e) => e.file === rel.split(sep).join("/") && e.spec === spec)) continue;
         if (spec.startsWith(".")) {
@@ -259,7 +258,7 @@ export function checkArchitecture({ root, baselinePath = join(root, "scripts", "
       const rel = relative(root, file).split(sep).join("/");
       if (isTestFile(rel) || rel === "scripts/check-architecture.mjs") continue;
       if (DIRECT_RUNTIME_RE.test(readFileSync(file, "utf8")) && !directReported.has(rel) && directReported.add(rel))
-        errors.push(`${rel}: constructs an LLM runtime directly; use createNativeApiRuntime() (the factory decides pi-ai vs legacy)`);
+        errors.push(`${rel}: constructs an LLM runtime directly; use createNativeApiRuntime() or runtimeFromPrivateWorkerBinding()`);
     }
   }
 

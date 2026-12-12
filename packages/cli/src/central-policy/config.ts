@@ -38,6 +38,10 @@ export function centralPolicyRequested(env: NodeJS.ProcessEnv = process.env): bo
   return Boolean(clean(env.ZERO_POLICY_URL) || clean(env.ZERO_POLICY_FILE));
 }
 
+export function engineCentralPolicyRequested(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT === "1" || centralPolicyRequested(env);
+}
+
 function positiveInt(name: string, value: string | undefined, max: number): number | undefined {
   const v = clean(value);
   if (v === undefined) return undefined;

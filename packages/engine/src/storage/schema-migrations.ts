@@ -262,11 +262,14 @@ CREATE TABLE IF NOT EXISTS coverage_scans (
   folder TEXT NOT NULL,
   label TEXT NOT NULL,
   gitHead TEXT,
+  gitBase TEXT,
+  attachedSelectionKey TEXT,
   batchSize INTEGER NOT NULL,
   budgetUsd REAL NOT NULL,
   spentUsd REAL NOT NULL DEFAULT 0,
   threadIds TEXT,
   status TEXT,
+  executionMode TEXT,
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL
 );
@@ -303,7 +306,9 @@ CREATE TABLE IF NOT EXISTS coverage_leases (
   expiresAtMs INTEGER NOT NULL,
   createdAtMs INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'active',
-  closedAtMs INTEGER
+  closedAtMs INTEGER,
+  pinnedRunId TEXT,
+  attachedReview TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_coverage_leases_active_batch ON coverage_leases(scanId, batch) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS idx_coverage_leases_scan ON coverage_leases(scanId, expiresAtMs);
