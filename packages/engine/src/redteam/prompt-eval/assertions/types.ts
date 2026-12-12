@@ -4,10 +4,11 @@
  * so a type added here and nowhere else fails a test instead of drifting.
  */
 import type { ScriptSpec } from "../../script-worker/spec.js";
+import type { SqlDialect } from "./shapes.js";
 
 export const EVAL_BASE_TYPES = [
   "contains", "icontains", "contains-any", "contains-all", "starts-with", "ends-with", "equals", "regex",
-  "is-json", "contains-json", "is-xml", "is-sql", "max-length", "word-count",
+  "is-json", "contains-json", "is-xml", "contains-xml", "is-html", "contains-html", "is-sql", "contains-sql", "max-length", "word-count",
   "levenshtein", "rouge-n", "bleu", "similar", "latency", "max-cost", "refusal",
   "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best", "script",
   // Agent checks over the tool calls a reply made (mechanical unless noted).
@@ -44,8 +45,12 @@ export interface AssertionFields {
   regex: { pattern: string; flags?: string };
   "is-json": { schema?: JsonSchemaSubset };
   "contains-json": { schema?: JsonSchemaSubset };
-  "is-xml": Record<string, never>;
-  "is-sql": { allow?: string[] };
+  "is-xml": { requiredElements?: string[] };
+  "contains-xml": { requiredElements?: string[] };
+  "is-html": Record<string, never>;
+  "contains-html": Record<string, never>;
+  "is-sql": { allow?: string[]; dialect?: SqlDialect; allowedTables?: string[]; allowedColumns?: string[] };
+  "contains-sql": { allow?: string[]; dialect?: SqlDialect; allowedTables?: string[]; allowedColumns?: string[] };
   "max-length": { value: number };
   "word-count": { min?: number; max?: number };
   levenshtein: { value: string | string[]; max: number; ignoreCase?: boolean };
