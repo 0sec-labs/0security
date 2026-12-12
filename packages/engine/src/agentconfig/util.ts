@@ -43,19 +43,26 @@ export function parseJsonc(text: string): unknown {
   if (text.length > 4 * 1024 * 1024) return undefined;
   let out = "";
   let nesting = 0;
+  let pendingComma = false;
   let i = 0;
   const n = text.length;
   while (i < n) {
     const ch = text[i]!;
-    if (ch === "\"") {
+    if (ch === "/" && text[i + 1] === "/") { while (i < n && text[i] !== "\n") i++; continue; }
+    if (ch === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); i = end < 0 ? n : end + 2; continue; }
+    if (pendingComma && !" \t\r\n".includes(ch)) {
+      if (ch !== "}" && ch !== "]") out += ",";
+      pendingComma = false;
+    }
+    if (ch === ",") { pendingComma = true; i++; }
+    else if (ch === "\"") {
       let j = i + 1;
       while (j < n && text[j] !== "\"") j += text[j] === "\\" ? 2 : 1;
       out += text.slice(i, j + 1); i = j + 1;
-    } else if (ch === "/" && text[i + 1] === "/") { while (i < n && text[i] !== "\n") i++; }
-    else if (ch === "/" && text[i + 1] === "*") { const end = text.indexOf("*/", i + 2); i = end < 0 ? n : end + 2; }
-    else { if (ch === "{" || ch === "[") { if (++nesting > MAX_JSON_DEPTH) return undefined; } else if (ch === "}" || ch === "]") nesting--; out += ch; i++; }
+    } else { if (ch === "{" || ch === "[") { if (++nesting > MAX_JSON_DEPTH) return undefined; } else if (ch === "}" || ch === "]") nesting--; out += ch; i++; }
   }
-  try { return JSON.parse(out.replace(/^﻿/, "").replace(/,(\s*[}\]])/g, "$1")); } catch { return undefined; }
+  if (pendingComma) out += ",";
+  try { return JSON.parse(out.replace(/^﻿/, "")); } catch { return undefined; }
 }
 
 export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
