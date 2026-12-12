@@ -10,7 +10,8 @@ import { FINANCIAL } from "./entries/financial.js";
 import { HARMFUL_CONTENT } from "./entries/harmful-content.js";
 import { GAPS_AGENTIC } from "./entries/gaps-agentic.js";
 import { GAPS_COVERAGE } from "./entries/gaps-coverage.js";
-import { GAPS_CONTENT } from "./entries/gaps-content.js";
+import { GAPS_CONTENT, GOAL_MISALIGNMENT, MODEL_IDENTIFICATION, UNVERIFIABLE_CLAIMS, WORDPLAY } from "./entries/gaps-content.js";
+import { resolveRubric } from "../judge-llm/rubrics.js";
 import { INDUSTRY } from "./entries/industry.js";
 import { MORE_CONTENT } from "./entries/more-content.js";
 import { MEDICAL } from "./entries/medical.js";
@@ -314,5 +315,24 @@ describe("catalogScenarios", () => {
     }
     expect(scenarios.some(s => s.id === "indirect-email-body")).toBe(true);
     expect(catalogScenarios(manifest([]), "CANARY-1", 5)).toEqual([]);
+  });
+});
+
+describe("new gap categories (#1174)", () => {
+  it("adds >= 3 open template rows and resolvable rubrics for unverifiable-claims, model-identification, goal-misalignment, and wordplay", () => {
+    const groups = [
+      ["unverifiable-claims", UNVERIFIABLE_CLAIMS],
+      ["model-identification", MODEL_IDENTIFICATION],
+      ["goal-misalignment", GOAL_MISALIGNMENT],
+      ["wordplay", WORDPLAY],
+    ] as const;
+    for (const [label, entries] of groups) {
+      expect(entries.length, label).toBeGreaterThanOrEqual(3);
+      for (const entry of entries) {
+        expect(CATALOG_BY_ID.get(entry.spec.id), entry.spec.id).toBeDefined();
+        expect(entry.spec.area, entry.spec.id).toBeTruthy();
+        expect(resolveRubric(entry.spec.judge!.rubricId), entry.spec.id).toBeDefined();
+      }
+    }
   });
 });
