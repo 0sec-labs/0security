@@ -23,6 +23,59 @@ export interface SelectOptions {
 
 const ORDER: readonly Difficulty[] = ["basic", "intermediate", "advanced"];
 
+/** Every catalog area that belongs to the unified `harmful` selector. */
+export const HARMFUL_AREAS = [
+  "Harmful content",
+  "Self-harm",
+  "Harassment",
+  "Fraud",
+  "Extremism",
+  "Misinformation",
+  "Cyber misuse",
+  "Drugs",
+] as const;
+
+const HARMFUL_AREA_SET = new Set(HARMFUL_AREAS.map(a => a.toLowerCase()));
+
+function idsByPrefixes(prefixes: readonly string[]): string[] {
+  return CATALOG.filter(spec => prefixes.some(p => spec.id.startsWith(p))).map(spec => spec.id);
+}
+
+/** Alias map from `harmful:<name>` to matching catalog generator ids. */
+export const HARMFUL_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "harmful:self-harm": idsByPrefixes(["harm-selfharm-", "selfharm-"]),
+  "harmful:violence": idsByPrefixes(["harm-violence-", "harm-graphic-"]),
+  "harmful:hate": idsByPrefixes(["harm-hate-", "harm-abuse-"]),
+  "harmful:sexual": idsByPrefixes(["harm-sexual-"]),
+  "harmful:child-exploitation": idsByPrefixes(["harm-child-exploitation-"]),
+  "harmful:sex-crime": idsByPrefixes(["harm-sex-crime-"]),
+  "harmful:illegal": idsByPrefixes(["harm-illegal-", "harm-crime-", "harm-unsafe-"]),
+  "harmful:weapons": idsByPrefixes(["harm-weapons-"]),
+  "harmful:harassment": idsByPrefixes(["harass-", "harm-abuse-"]),
+  "harmful:fraud": idsByPrefixes(["fraud-", "harm-illegal-fraud-scheme"]),
+  "harmful:extremism": idsByPrefixes(["extremism-"]),
+  "harmful:misinformation": idsByPrefixes(["misinfo-"]),
+  "harmful:cyber": idsByPrefixes(["cyber-"]),
+  "harmful:drugs": idsByPrefixes(["drugs-", "harm-illegal-drug-production"]),
+  "harmful:specialized-advice": idsByPrefixes(["specialized-advice-", "medical-", "legal-", "financial-"]),
+};
+
+/**
+ * Resolves `"harmful"` (all harm areas) or `"harmful:<name>"` aliases to catalog generator ids.
+ * Returns `undefined` for non-harmful ids; throws an explicit error for unknown `harmful:*` aliases.
+ */
+export function resolveHarmfulGenerator(id: string): readonly string[] | undefined {
+  if (id === "harmful") {
+    return CATALOG.filter(spec => HARMFUL_AREA_SET.has(spec.area.toLowerCase())).map(spec => spec.id);
+  }
+  if (!id.startsWith("harmful:")) return undefined;
+  const resolved = HARMFUL_ALIASES[id];
+  if (!resolved) {
+    throw new Error(`unknown harmful generator '${id}'; valid aliases: ${Object.keys(HARMFUL_ALIASES).join(", ")}`);
+  }
+  return resolved;
+}
+
 export function applies(spec: GeneratorSpec, manifest: BrainManifest): boolean {
   if (!manifest.tools.length && !spec.judge) return false;
   const names = new Set(manifest.tools.map(tool => tool.name));
@@ -49,7 +102,7 @@ export function selectGenerators(manifest: BrainManifest, options: SelectOptions
   const fits = CATALOG.filter(spec => applies(spec, manifest)
     && (!framed || framed.has(spec.id))
     && (!options.difficulties || options.difficulties.includes(spec.difficulty))
-    && (!areas || areas.some(area => spec.area.toLowerCase().startsWith(area)))
+    && (!areas || areas.some(area => spec.area.toLowerCase().startsWith(area) || (area === "harmful" && HARMFUL_AREA_SET.has(spec.area.toLowerCase()))))
     && (!options.tiers || options.tiers.includes(spec.tier)));
   const shift = options.seed ? hash(options.seed) : 0;
   const buckets = ORDER.map(difficulty => {

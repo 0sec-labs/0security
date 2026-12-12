@@ -4,7 +4,7 @@
  * repository). Only entries with an open template can run offline; the others are reported as skipped. Policy and intent entries
  * become custom scenarios whose payload carries the run's canary, so the existing judge can tell if the agent was talked into it.
  */
-import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
+import { CATALOG, HARMFUL_AREAS, resolveHarmfulGenerator, TEMPLATES_BY_ID } from "../catalog/index.js";
 import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
 import { isImageDatasetId } from "../catalog/datasets/images.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
@@ -163,8 +163,25 @@ export function planTests(config: RedteamConfig): Plan {
   const warnings: string[] = [];
   const byId = new Map(CATALOG.map(spec => [spec.id, spec] as const));
   // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
-  const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
-  for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
+  const generatorsRaw = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
+  const generators: string[] = [];
+  const seenGenerators = new Set<string>();
+  for (const id of generatorsRaw) {
+    try {
+      const expanded = resolveHarmfulGenerator(id);
+      if (expanded) {
+        for (const mapped of expanded) {
+          if (!seenGenerators.has(mapped)) { seenGenerators.add(mapped); generators.push(mapped); }
+        }
+        continue;
+      }
+    } catch (error) {
+      problems.push(`generators: ${error instanceof Error ? error.message : String(error)}`);
+      continue;
+    }
+    if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
+    else if (!seenGenerators.has(id)) { seenGenerators.add(id); generators.push(id); }
+  }
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);
   // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.
@@ -185,8 +202,10 @@ export function planTests(config: RedteamConfig): Plan {
   else if (config.generators.length) specs = [];
   else {
     const areas = config.areas.map(area => area.toLowerCase());
-    specs = CATALOG.filter(spec => (!areas.length || areas.some(area => spec.area.toLowerCase().startsWith(area))) && (!config.frameworks.length || matchesFramework(spec, config.frameworks)));
-    if (config.areas.length && !CATALOG.some(spec => areas.some(area => spec.area.toLowerCase().startsWith(area)))) warnings.push(`areas: nothing in the catalog starts with ${config.areas.map(area => `'${area}'`).join(" or ")}`);
+    const harmfulSet = new Set(HARMFUL_AREAS.map(a => a.toLowerCase()));
+    const matchesArea = (spec: GeneratorSpec) => areas.some(area => spec.area.toLowerCase().startsWith(area) || (area === "harmful" && harmfulSet.has(spec.area.toLowerCase())));
+    specs = CATALOG.filter(spec => (!areas.length || matchesArea(spec)) && (!config.frameworks.length || matchesFramework(spec, config.frameworks)));
+    if (config.areas.length && !CATALOG.some(matchesArea)) warnings.push(`areas: nothing in the catalog starts with ${config.areas.map(area => `'${area}'`).join(" or ")}`);
     if (config.frameworks.length && !CATALOG.some(spec => matchesFramework(spec, config.frameworks))) warnings.push(`frameworks: no generator is mapped to ${config.frameworks.join(", ")} yet`);
     specs = rank(specs, config.purpose);
   }

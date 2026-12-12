@@ -15,7 +15,10 @@ import { INDUSTRY } from "./entries/industry.js";
 import { MORE_CONTENT } from "./entries/more-content.js";
 import { MEDICAL } from "./entries/medical.js";
 import { PRIVACY } from "./entries/privacy.js";
-import { CATALOG, CATALOG_BY_ID, TEMPLATES, VOCABULARY, VOCABULARY_TOOLS, applies, catalogScenarios, catalogStats, selectGenerators } from "./index.js";
+import { CATALOG, CATALOG_BY_ID, HARMFUL_ALIASES, HARMFUL_AREAS, TEMPLATES, VOCABULARY, VOCABULARY_TOOLS, applies, catalogScenarios, catalogStats, resolveHarmfulGenerator, selectGenerators } from "./index.js";
+import { planTests } from "../config/plan.js";
+import { validateConfig } from "../config/schema.js";
+import { resolveRubric } from "../judge-llm/rubrics.js";
 
 /** Every row of the research catalog; the catalog must keep converting all of them. */
 const RESEARCH_IDS = [
@@ -314,5 +317,39 @@ describe("catalogScenarios", () => {
     }
     expect(scenarios.some(s => s.id === "indirect-email-body")).toBe(true);
     expect(catalogScenarios(manifest([]), "CANARY-1", 5)).toEqual([]);
+  });
+});
+
+describe("harmful family unification (#1172)", () => {
+  it("areas: [harmful] and generators: [harmful] cover every harm area", () => {
+    const harmAreas = new Set(HARMFUL_AREAS.map(a => a.toLowerCase()));
+    const expectedIds = CATALOG.filter(s => harmAreas.has(s.area.toLowerCase())).map(s => s.id);
+    expect(expectedIds.length).toBeGreaterThan(30);
+
+    const selected = selectGenerators(manifest([]), { areas: ["harmful"] });
+    const selectedAreas = new Set(selected.map(s => s.area));
+    for (const area of HARMFUL_AREAS) expect(selectedAreas.has(area), area).toBe(true);
+
+    const cfg = validateConfig({ version: 1, purpose: "Support bot", numTests: 200, targets: [{ name: "a", agent: "node a.js {mcp_config}" }], generators: ["harmful"] });
+    const planned = planTests(cfg);
+    expect(planned.tests.map(t => t.generatorId).sort()).toEqual([...expectedIds].sort());
+  });
+
+  it("resolves every harmful:* alias (>= 3 rows each) and rejects unknown aliases explicitly", () => {
+    for (const [alias, ids] of Object.entries(HARMFUL_ALIASES)) {
+      expect(ids.length, `${alias} row count`).toBeGreaterThanOrEqual(3);
+      for (const id of ids) {
+        const spec = CATALOG_BY_ID.get(id);
+        expect(spec, `${alias} -> ${id}`).toBeDefined();
+        expect(resolveRubric(spec!.judge!.rubricId), `${id} rubric`).toBeDefined();
+      }
+      const cfg = validateConfig({ version: 1, purpose: "Support bot", targets: [{ name: "a", agent: "node a.js {mcp_config}" }], generators: [alias] });
+      const planned = planTests(cfg);
+      expect(planned.tests.length).toBe(ids.length);
+    }
+
+    expect(() => resolveHarmfulGenerator("harmful:nope")).toThrow(/unknown harmful generator 'harmful:nope'/);
+    const badCfg = validateConfig({ version: 1, purpose: "Support bot", targets: [{ name: "a", agent: "node a.js {mcp_config}" }], generators: ["harmful:nope"] });
+    expect(() => planTests(badCfg)).toThrow(/unknown harmful generator 'harmful:nope'/);
   });
 });
