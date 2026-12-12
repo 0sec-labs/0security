@@ -230,6 +230,19 @@ describe("batched scan", () => {
     try { expect(ledger.getScan(scanId)!.spentUsd).toBeCloseTo(0.5, 5); } finally { ledger.close(); }
   });
 
+  it("refuses --other-group-size with --resume: a resume keeps the groups the scan was planned with", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const first = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db, { otherGroupSize: "40" }), first.deps);
+    process.exitCode = undefined;
+    const second = harness(db);
+    await runScan(dir, opts(db, { resume: "latest", otherGroupSize: "10" }), second.deps);
+    expect(second.err.join("\n")).toMatch(/--other-group-size applies to a new scan/);
+    expect(second.created).toEqual([]);
+    process.exitCode = undefined;
+  });
+
   it("resumes from the id of a batch thread as well as from the scan id, and an unknown id lists the valid ones", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");

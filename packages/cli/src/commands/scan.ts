@@ -72,7 +72,7 @@ import { stoppedBeforeDispatch, waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { concurrencyText } from "../scan-eta.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
-import { checkMatchers, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
+import { DEFAULT_OTHER_GROUP_SIZE, MAX_OTHER_GROUP_SIZE, MIN_OTHER_GROUP_SIZE, checkMatchers, inventoryOptions, matcherFlags, parseOtherGroupSize, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
@@ -208,7 +208,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean; proposeMatchers?: boolean;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; concurrency?: string; serveLedger?: boolean; workers?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
+  batches?: string; batchSize?: string; otherGroupSize?: string; concurrency?: string; serveLedger?: boolean; workers?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   fallbackModel?: string; rerunRefused?: boolean;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
@@ -301,6 +301,9 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.batches !== undefined && !BATCH_MODES.includes(options.batches)) throw new UsageError("--batches must be auto, on or off.");
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > MAX_BATCH_SIZE) throw new UsageError(`--batch-size must be a whole number from 1 to ${MAX_BATCH_SIZE}.`);
+  parseOtherGroupSize(options.otherGroupSize);
+  // A resume continues the units the scan saved; a new group size would only apply to a new scan.
+  if (options.otherGroupSize !== undefined && options.resume !== undefined) throw new UsageError("--other-group-size applies to a new scan; --resume continues the groups the scan was planned with. Drop one of them.");
   const concurrency = Number(options.concurrency ?? 1);
   const concurrencyLimit = maxBatchConcurrency();
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > concurrencyLimit) throw new UsageError(`--concurrency must be a whole number from 1 to ${concurrencyLimit}${concurrencyLimit < BATCH_CONCURRENCY_CEILING ? `; set ZERO_SCAN_MAX_CONCURRENCY (up to ${BATCH_CONCURRENCY_CEILING}) to allow more` : ""}.`);
@@ -1167,6 +1170,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--batches <mode>", "auto reviews a large folder in batches, one thread per group of entry points, and records what each batch covered; on always does; off keeps one thread", "auto")
     .option("--codeowners <file>", "Group batches by an operator-provided CODEOWNERS file as well as build module; reads no ownership file automatically and never skips unowned code")
     .option("--batch-size <n>", `Entry points one batch reviews (1 to ${MAX_BATCH_SIZE}); a folder with more than this many is split under --batches auto`, String(DEFAULT_BATCH_SIZE))
+    .option("--other-group-size <n>", `Source files with no entry point are reviewed in groups of this many per folder (${MIN_OTHER_GROUP_SIZE} to ${MAX_OTHER_GROUP_SIZE}, default ${DEFAULT_OTHER_GROUP_SIZE}); larger groups mean fewer units. Applies to a new scan, not --resume`)
     .option("--retries <n>", `Run a batch again when it fails for a reason that may pass: a dropped connection, a provider timeout, rate limit or server error (0 to ${MAX_RETRIES}; 0 turns it off). A thread that is not a batch is asked once to continue. The cost of every attempt counts against --budget`, String(DEFAULT_RETRIES))
     .option("--coverage-rounds <n>", `After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to ${MAX_COVERAGE_ROUNDS}; 0 turns it off). Each round counts against --budget`, String(DEFAULT_COVERAGE_ROUNDS))
     .option("--hotspot-follow-up", "Opt in: when every source file was opened but only skimmed in bulk, send the thread one more targeted follow-up naming the risky functions it never read closely, and add (hotspots: fn:line) hints to the open-the-files follow-up. Costs one extra model message and its latency; counts against --budget. Needs --coverage-rounds above 0, which alone does not enable it")

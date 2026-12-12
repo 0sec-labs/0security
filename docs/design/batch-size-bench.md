@@ -51,7 +51,7 @@ The default stays at 8. The data shows a cost saving at larger sizes on one smal
 
 ## Not done
 
-- **Fewer groups of "other files".** There is no flag for the group size (`otherChunk`, 25 files, in `buildInventory`), and `inventory-options.ts` says the inventory settings come from flags only, so no environment knob was added. A batch also holds at most 40 files, so a larger group changes the number of batches only for more than 40 non-entry files. A run needs a corpus with that many such files, and a model run on it did not fit the budget. The script has an `other50` setting that needs a build with the default changed from 25 to 50 (`--cli-other-chunk-50 <path to that build's dist/0.js>`). It was planned (`--dry-plan`) and never run against the model.
+- **Fewer groups of "other files".** `0security scan --other-group-size <n>` (5 to 40, default 25) sets the group size (`otherChunk` in `buildInventory`). It is a flag because `inventory-options.ts` takes inventory settings from flags only. The cap is 40 because a batch prompt lists at most 40 files of one unit. A larger group changes the number of batches only when a folder has more than 25 non-entry files. A run needs a corpus with that many such files, and a model run on it did not fit the budget. The script's `other40` setting passes `--other-group-size 40`. It has not been run against the model.
 - **A larger corpus.** One earlier run on 34 entry points plus 50 unkeyed library files (6 batches, size 8) used 15.2M input tokens and cost about $1.11 alone. It found all 24 of the 24 real files in its 32-file key. That run is why the corpus above is small, and it is not part of the table.
 - **Wall time** was not compared. Concurrency was 4 and the machine was shared.
 
