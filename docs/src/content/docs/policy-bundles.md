@@ -8,6 +8,9 @@ description: Use a fix policy that was signed by a key you trust, and refuse tam
 ```
 
 `--policy-bundle` takes a file or https URL, replaces `--policy`, and is refused without a trusted Ed25519 public key.
+For an authenticated HTTPS endpoint, set `ZERO_POLICY_BUNDLE_TOKEN` in the environment to send an `Authorization: Bearer` header. Use the endpoint URL without credentials or a token in the path.
+
+When the bundle comes from a 0security Cloud policy hub, point `0security findings fix --policy-bundle` at the pull URL with `?format=fix`, for example `https://<hub>/api/policy/pull?format=fix`. The plain `/api/policy/pull` serves the central policy format for runners configured with `ZERO_POLICY_URL`, which `--policy-bundle` does not read.
 
 ## Keys
 

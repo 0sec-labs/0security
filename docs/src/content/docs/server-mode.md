@@ -417,9 +417,66 @@ The yearly true-up counts people who committed to a connected repository in the 
 0security license usage --repos-file repos.txt --json -o usage.json
 ```
 
-It counts distinct commit authors by normalized email across all branches, leaving out bots (add more with `--exclude <glob>`). `--days <n>` changes the window. Use full clones: shallow ones undercount.
+It counts distinct commit authors by normalized email across all branches, leaving out bots (add more with `--exclude <glob>`). Use Git’s `.mailmap` to map multiple email addresses for one person to the same canonical address. `--days <n>` changes the window. Use full clones: shallow ones undercount.
 
 JSON lists each developer as a salted SHA-256 of the email. The salt is public, so that is an id, not protection. `--show-emails` adds addresses; do not send that output outside your company.
+
+In this example, one developer contributed to both repositories. The repository counts are 1 and 2, and the de-duplicated total is 2.
+
+```text
+Active developers: commit authors in the last 90 days (2026-09-13 to 2026-12-12).
+
+REPOSITORY  DEVELOPERS  COMMITS  BOTS LEFT OUT  HISTORY
+api         1           1        0              full
+web         2           2        0              full
+
+Total, de-duplicated across 2 repositories: 2
+```
+
+The same report with `--json` (example paths shown)
+
+```json
+{
+  "windowDays": 90,
+  "since": "2026-09-13T18:54:22.000Z",
+  "until": "2026-12-12T18:54:22.792Z",
+  "identity": "sha256 of the normalized author email with a fixed salt",
+  "hashSalt": "0security-license-usage-v1:",
+  "totalDevelopers": 2,
+  "developers": [
+    { "id": "b93d02b56364b24d7b2dbfdabced9d010f5888ad7953e6822a62d90d662f9da1" },
+    { "id": "4a467a619884695ebf5b49ddc3d868b6b706e8349d7d4bfc51261317e847d4af" }
+  ],
+  "repositories": [
+    {
+      "path": "/home/example/code/api",
+      "name": "api",
+      "activeDevelopers": 1,
+      "commits": 1,
+      "botsExcluded": 0,
+      "shallow": false,
+      "empty": false,
+      "developers": [
+        { "id": "b93d02b56364b24d7b2dbfdabced9d010f5888ad7953e6822a62d90d662f9da1" }
+      ]
+    },
+    {
+      "path": "/home/example/code/web",
+      "name": "web",
+      "activeDevelopers": 2,
+      "commits": 2,
+      "botsExcluded": 0,
+      "shallow": false,
+      "empty": false,
+      "developers": [
+        { "id": "b93d02b56364b24d7b2dbfdabced9d010f5888ad7953e6822a62d90d662f9da1" },
+        { "id": "4a467a619884695ebf5b49ddc3d868b6b706e8349d7d4bfc51261317e847d4af" }
+      ]
+    }
+  ],
+  "warnings": []
+}
+```
 
 ### Collect findings from many repositories
 
