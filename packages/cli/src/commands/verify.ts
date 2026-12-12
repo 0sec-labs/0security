@@ -115,7 +115,7 @@ export function verifyMetric(report: VerifyReport, options: Pick<VerifyOptions, 
   if (report.dryRun || attempted === 0) return undefined;
   return {
     at: new Date(startedAt).toISOString(), command: "verify", model: scanModelLabel(options), budgetUsd: Number(options.budget), costUsd: report.costUsd,
-    durationSeconds: Math.max(0, Math.round((endedAt - startedAt) / 1000)), findingsAttempted: attempted, findingsProposed: verified.length, checksPassed: null,
+    durationSeconds: Math.max(0, Math.round((endedAt - startedAt) / 1000)), findingsAttempted: attempted, findingsProposed: verified.length, checksPassed: null, findingsConfirmed: verified.filter(item => item.verdict === "true-positive").length,
     tokens: report.tokens ?? null, status: report.stoppedReason === BUDGET_SPENT ? "budget" : report.failed > 0 || report.stoppedReason ? "failed" : "ok", findingIds: verified.map(item => item.finding),
   };
 }

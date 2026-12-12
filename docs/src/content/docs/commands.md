@@ -4026,7 +4026,9 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 
 `--since` takes hours, days or weeks (`36h`, `7d`, `2w`) or a date. `--format json` prints the summary as JSON.
 
-`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. Add `--format csv` to export the rows.
+`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. `--by repository` shows one row per repository. Only fix runs that opened a pull request record one, as an opaque hash of the host origin and path (the table shows its first 12 characters), so every other run is `unassigned`. Add `--format csv` to export the rows.
+
+Verify runs also record how many findings they judged true-positive. Cost per confirmed finding is the cost of those verify runs divided by that count, and is `n/a` when none was confirmed or a run has no cost receipt. Verify runs from before the count was recorded are left out.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -4035,7 +4037,7 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 | `--bitbucket-url <url>` | — | Bitbucket Data Center server base for the explicit checkout |
 | `--since <when>` | — | Only runs since then: 36h, 7d, 2w or a date such as 2026-11-01 |
 | `--command <name>` | — | Only this command: scan, fix, verify, sentinel |
-| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel or trigger Choices: command, week, model, sentinel, trigger. |
+| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel, trigger or repository (fix runs that opened a pull request) Choices: command, week, model, sentinel, trigger, repository. |
 | `--format <format>` | — | Output: text, json, or csv (with --by) Choices: text, json, csv. |
 
 #### findings rollup
