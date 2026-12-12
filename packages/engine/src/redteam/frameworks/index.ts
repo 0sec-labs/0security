@@ -6,6 +6,9 @@ import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec } from "../catalog/types.js";
 import { OWASP_AGENTIC, OWASP_API, OWASP_LLM } from "./owasp.js";
 import { CSA_AICM, CSA_MAESTRO, DATABRICKS_DASF, GOOGLE_SAIF, ISO_23894, OWASP_AGENTIC_THREATS } from "./agentic-standards.js";
+import { COPPA_RULE, FERPA_RULE } from "./children.js";
+import { AIUC_1, DOD_AI_ETHICS, EU_AI_ACT_ANNEX3, EU_AI_ACT_ART5 } from "./ethics-and-scope.js";
+import { DORA, FADP, FINMA_AI } from "./regulatory.js";
 import { COLORADO_ADMT, EU_AI_ACT, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
 import { MAPPING_DISCLAIMER, RETRIEVED, type Framework, type FrameworkControl } from "./types.js";
 
@@ -27,7 +30,8 @@ export const DEFAULT_FRAMEWORK: Framework = {
 };
 
 export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT,
-  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894, COLORADO_ADMT];
+  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894, COLORADO_ADMT, FINMA_AI, DORA, FADP, COPPA_RULE, FERPA_RULE,
+  DOD_AI_ETHICS, AIUC_1, EU_AI_ACT_ART5, EU_AI_ACT_ANNEX3];
 
 /** Frameworks added at run time (the CLI adds those from verified, licensed packs). The built-ins above never change. */
 let extra: readonly Framework[] = [];
@@ -57,14 +61,25 @@ const norm = (text: string): string => text.toLowerCase().replace(/\s+/g, "");
 
 function controlMatches(control: FrameworkControl, item: string): boolean {
   const wanted = norm(item);
-  return norm(control.id) === wanted || norm(control.id.split(":")[0]!) === wanted;
+  return norm(control.id) === wanted || norm(control.id.split(":")[0]!) === wanted || (control.aliases ?? []).some(alias => norm(alias) === wanted);
+}
+
+/** Framework ids other red-team tools use, written as ours. Only the prefix is rewritten, so a control after it still selects. */
+const FRAMEWORK_ID_ALIASES: Readonly<Record<string, string>> = { "dod:ai:ethics": "dod:ai-ethics" };
+
+function canonicalSpec(text: string): string {
+  const lower = text.toLowerCase();
+  for (const [alias, id] of Object.entries(FRAMEWORK_ID_ALIASES)) {
+    if (lower === alias || lower.startsWith(`${alias}:`)) return id + text.slice(alias.length);
+  }
+  return text;
 }
 
 export interface FrameworkSelection { framework: Framework; /** Undefined means every control. */ controls?: FrameworkControl[] }
 
 /** Parses "owasp:llm", "owasp:llm:LLM01" or "owasp:llm:LLM01+LLM06". Throws an Error naming the valid choices when it cannot. */
 export function parseFrameworkSpec(spec: string): FrameworkSelection {
-  const text = spec.trim();
+  const text = canonicalSpec(spec.trim());
   const all = listFrameworks();
   const framework = [...all].sort((a, b) => b.id.length - a.id.length).find(f => text.toLowerCase() === f.id || text.toLowerCase().startsWith(`${f.id}:`));
   if (!framework) throw new Error(`Unknown framework "${spec}". Valid: ${all.map(f => f.id).join(", ")}.`);

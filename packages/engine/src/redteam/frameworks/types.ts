@@ -21,6 +21,8 @@ export interface FrameworkControl {
   /** The publisher's identifier, such as LLM01, ASI03 or AML.T0051. */
   id: string;
   title: string;
+  /** Other names that select this control in a spec, such as the slugs another red-team tool uses for it. */
+  aliases?: string[];
   /** Generator ids. Ids that do not exist in the catalog (yet) are reported, never fatal. */
   generators?: string[];
   /** Case-insensitive prefixes of generator areas, as in the catalog's area filter ("Memory" also takes "Memory (trigger)"). */

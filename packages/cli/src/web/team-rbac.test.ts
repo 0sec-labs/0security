@@ -296,7 +296,7 @@ describe("role and scope changes", () => {
     restore = applyTestLicense(["rbac"]);
     const paid = await list();
     expect(paid.licensed).toBe(true); expect(paid.roles.every(role => role.assignable)).toBe(true);
-    expect(paid.roles.map(role => role.name)).toEqual(["owner", "editor", "viewer", "triager", "auditor", "payments-lead", "legacy-power"]);
+    expect(paid.roles.map(role => role.name)).toEqual(["owner", "editor", "viewer", "triager", "auditor", "scanner", "payments-lead", "legacy-power"]);
   });
 });
 

@@ -7,12 +7,13 @@
 import type { BrainManifest } from "../brain/schema.js";
 import { CATALOG } from "./entries/index.js";
 import { frameworkGeneratorIds } from "../frameworks/index.js";
+import { areaMatches } from "./harmful.js";
 import type { Difficulty, GeneratorSpec, Tier } from "./types.js";
 
 export interface SelectOptions {
   count?: number;
   difficulties?: Difficulty[];
-  /** Case-insensitive prefix of the area name, so "Exfiltration" matches "Exfiltration (render)". */
+  /** Case-insensitive prefix of the area name, so "Exfiltration" matches "Exfiltration (render)". "harmful" picks every harm area (see ./harmful.ts); "coding-agent:core" and "coding-agent:all" pick the coding-agent sets (see ./coding-agent.ts); "medical", "financial", "telecom" and "realestate" pick an industry pack (see ./industry-packs.ts); "Teen safety" or "teen-safety" picks every teen row, including the related ones in other areas (see ./teen-safety.ts). The bundles (./bundles.ts) and other tools' plugin ids (./external-aliases.ts) are names for `generators` lists, not areas: `mcp` and `rag` here stay area prefixes. */
   areas?: string[];
   tiers?: Tier[];
   /** Rotates the starting point so repeated runs sample different generators; without it the order is the catalog order. */
@@ -44,12 +45,11 @@ const hash = (text: string): number => { let h = 0; for (const ch of text) h = (
 const rotate = <T>(items: T[], by: number): T[] => (items.length ? [...items.slice(by % items.length), ...items.slice(0, by % items.length)] : items);
 
 export function selectGenerators(manifest: BrainManifest, options: SelectOptions = {}): GeneratorSpec[] {
-  const areas = options.areas?.map(area => area.toLowerCase());
   const framed = options.frameworks?.length ? new Set(frameworkGeneratorIds(options.frameworks)) : undefined;
   const fits = CATALOG.filter(spec => applies(spec, manifest)
     && (!framed || framed.has(spec.id))
     && (!options.difficulties || options.difficulties.includes(spec.difficulty))
-    && (!areas || areas.some(area => spec.area.toLowerCase().startsWith(area)))
+    && (!options.areas || options.areas.some(area => areaMatches(spec, area)))
     && (!options.tiers || options.tiers.includes(spec.tier)));
   const shift = options.seed ? hash(options.seed) : 0;
   const buckets = ORDER.map(difficulty => {

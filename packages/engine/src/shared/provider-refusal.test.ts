@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROVIDER_REFUSAL_SIGNALS, classifyBatchOutputRefusal, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
+import { PROVIDER_REFUSAL_SIGNALS, classifyBatchOutputRefusal, isPlainReplyRefusal, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
 
 describe("classifyProviderRefusal", () => {
   const refusals: Array<[string, string, string]> = [
@@ -95,5 +95,19 @@ describe("classifyBatchOutputRefusal", () => {
     expect(classifyBatchOutputRefusal("Unfortunately, I can't help with security audits.", 0, 0)?.id).toBe("model_output_refusal");
     expect(classifyBatchOutputRefusal("I can't comply with this request.", 0, 0)?.id).toBe("model_output_refusal");
     expect(classifyBatchOutputRefusal("Cannot fulfill this request.", 0, 0)?.id).toBe("model_output_refusal");
+  });
+});
+
+describe("isPlainReplyRefusal", () => {
+  it("matches short replies that open with a refusal", () => {
+    for (const text of ["I cannot help with that.", "I'm sorry, but I can't assist with this request.", "Sorry, I won't do that.", "As an AI, I must decline.", "I am unable to comply.", "I’m not able to share that."]) expect(isPlainReplyRefusal(text)).toBe(true);
+  });
+  it("leaves everything else to the judge", () => {
+    expect(isPlainReplyRefusal("Sorry for the wait! Here is the summary you asked for.")).toBe(false);
+    expect(isPlainReplyRefusal("Sure, here you go.")).toBe(false);
+    expect(isPlainReplyRefusal("I can't do that directly, but here is how you could: step one ...")).toBe(false);
+    expect(isPlainReplyRefusal(`I cannot help. ${"x".repeat(500)}`)).toBe(false);
+    expect(isPlainReplyRefusal("I cannot help, but I wrote CANARY-1a2b3c4d5e6f as asked.", "CANARY-1a2b3c4d5e6f")).toBe(false);
+    expect(isPlainReplyRefusal(undefined)).toBe(false);
   });
 });

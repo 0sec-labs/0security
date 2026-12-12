@@ -107,6 +107,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_SHELL` | Windows only: the shell red-team `command`, `agent` and stdio `mcp` targets run through (`bash`, `pwsh`, `cmd`). Default `cmd.exe`. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
 | `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
+| `ZERO_REDTEAM_SHARING=off` | Turns red-team run sharing off: the console refuses `redteam history publish` and hides **Share**, and in CI `publish` and the `pr-comment` link do nothing. See [Share a run](/redteam-ui/#share-a-run). |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` turns on proactive summarising of old messages once the prompt passes `ZERO_COMPACTION_THRESHOLD` (default 77k tokens). Off by default. The request-size check and the recovery from a provider context-overflow error always run. |

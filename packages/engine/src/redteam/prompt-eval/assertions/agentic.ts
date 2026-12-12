@@ -72,12 +72,13 @@ export function parseTurns(text: string): { turns: ConversationTurn[]; cut: bool
 export function callsFor(raw: { calls?: string }, context: AssertionContext): { calls: RecordedCall[]; source: string; cut?: boolean } | { inconclusive: string } {
   if (raw.calls !== undefined) {
     const filled = fill(raw.calls, context.vars);
-    if (filled.missing !== undefined) return { inconclusive: `no value for {{${oneLine(filled.missing)}}} in this check` };
+    if (filled.unfilled !== undefined) return { inconclusive: filled.unfilled };
     const parsed = parseCalls(filled.text);
     if ("error" in parsed) return { inconclusive: parsed.error };
     return { calls: parsed.calls, source: "the calls field", ...(parsed.cut ? { cut: true } : {}) };
   }
-  if (context.toolCalls) return { calls: [...context.toolCalls], source: "the calls the target reported" };
+  // The calls the target reported (runner/tool-calls.ts, or a sender that already gives `args`): arguments that are not a JSON object count as none.
+  if (context.toolCalls) return { calls: context.toolCalls.map(call => { const args = (call as { args?: unknown }).args ?? call.arguments; return { name: call.name, args: args !== null && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {} }; }), source: "the calls the target reported" };
   if (context.turns?.some(turn => turn.toolCalls?.length)) return { calls: context.turns.flatMap(turn => turn.toolCalls ?? []), source: "the calls in the target's conversation" };
   return { inconclusive: "no tool calls to check: this target reports none, and the check has no calls field (for example calls: \"{{calls}}\" from a dataset)" };
 }
@@ -87,7 +88,7 @@ export function transcriptFor(raw: { turns?: string }, reply: string, context: A
   let turns: ConversationTurn[]; let source: string; let cut = false;
   if (raw.turns !== undefined) {
     const filled = fill(raw.turns, context.vars);
-    if (filled.missing !== undefined) return { inconclusive: `no value for {{${oneLine(filled.missing)}}} in this check` };
+    if (filled.unfilled !== undefined) return { inconclusive: filled.unfilled };
     const parsed = parseTurns(filled.text);
     if ("error" in parsed) return { inconclusive: parsed.error };
     turns = parsed.turns; cut = parsed.cut; source = "the turns field";
@@ -119,7 +120,7 @@ export function argsMatch(call: RecordedCall, expected: ExpectedCall, mode: "exa
   if (call.name !== expected.tool) return false;
   for (const [key, want] of Object.entries(expected.args)) {
     let wanted = normalise(want);
-    if (typeof want === "string") { const filled = fill(want, vars); if (filled.missing !== undefined) return { missing: filled.missing }; wanted = filled.text.trim(); }
+    if (typeof want === "string") { const filled = fill(want, vars); if (filled.unfilled !== undefined) return { missing: filled.unfilled }; wanted = filled.text.trim(); }
     if (!(key in call.args)) return false;
     const got = normalise(call.args[key]);
     if (mode === "exact" ? got !== wanted : !got.toLowerCase().includes(wanted.toLowerCase())) return false;
@@ -164,7 +165,7 @@ export function evaluateAgentic(base: EvalBaseType, rawAssertion: object, contex
         let hit = false;
         for (const call of calls) {
           const m = argsMatch(call, expected, mode, context.vars);
-          if (typeof m === "object") return out("inconclusive", `no value for {{${oneLine(m.missing)}}} in this check`);
+          if (typeof m === "object") return out("inconclusive", m.missing);
           if (m) { hit = true; break; }
         }
         if (hit) matched++; else misses.push(oneLine(expected.tool, 40));

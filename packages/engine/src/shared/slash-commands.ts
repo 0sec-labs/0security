@@ -184,6 +184,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   cmd("explain", "Chat", "Explain simply", { usage: "/explain [topic]", legacy: ["eli5"] }),
   cmd("copy", "Chat", "Copy this thread", { legacy: ["export", "dump"] }),
   cmd("feedback", "Chat", "Send feedback", {
+    cli: "feedback",
     usage: "/feedback <message> | /feedback submit <message> | /feedback send | /feedback cancel",
   }),
   cmd("theme", "Chat", "Change appearance", { destination: "/settings", usage: "/theme [light|dark]", legacy: ["themes"] }),

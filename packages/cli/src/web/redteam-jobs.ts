@@ -33,6 +33,8 @@ export interface JobView {
   resume?: string;
   /** Why the job ended without an exit code, such as "console restarted". */
   reason?: string;
+  /** The team that owned the config when the job started (server team mode); absent means shared. */
+  team?: string;
 }
 export interface JobDetail extends JobView { log: string; truncated: boolean }
 export type JobEvent = { type: "output"; lines: string[] } | { type: "end"; job: JobView };
@@ -54,6 +56,7 @@ export const ONLY_FAILED_PREVIOUS = "previous";
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
 const SAVED_SCHEMA = "0.redteam.jobs.v1";
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const TEAM = /^[a-z][a-z0-9_-]{0,63}$/;
 
 /** This CLI again: the same executable, plus the entry script when it runs from source or a bundle (not a compiled binary). */
 export function cliLaunch(): { command: string; prefix: string[] } {
@@ -179,7 +182,7 @@ export class RedteamJobs {
    * Starts `redteam <kind> --config <file>` in the config's folder. `root` is the project folder, `configPath` already resolved inside it.
    * `onlyFailed` ("previous" or a run id) and `resume` (a run id) are for kind run only; anything else throws.
    */
-  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string }): JobView {
+  start(input: { root: string; configPath: string; runsDir: string; kind: JobKind; unsafeNoIsolation: boolean; onlyFailed?: string; resume?: string; team?: string }): JobView {
     if ((input.onlyFailed !== undefined || input.resume !== undefined) && input.kind !== "run") throw new Error("onlyFailed and resume are for kind run.");
     if (input.onlyFailed !== undefined && input.resume !== undefined) throw new Error("onlyFailed and resume are alternatives.");
     if (input.onlyFailed !== undefined && input.onlyFailed !== ONLY_FAILED_PREVIOUS && !RUN_ID.test(input.onlyFailed)) throw new Error("onlyFailed must be previous or a run id.");
@@ -193,6 +196,7 @@ export class RedteamJobs {
       kind: input.kind, status: "running", config: relative(realpathSync(input.root), input.configPath) || basename(input.configPath),
       startedAt: now().toISOString(), unsafeNoIsolation: input.unsafeNoIsolation,
       ...(input.onlyFailed !== undefined ? { onlyFailed: input.onlyFailed } : {}), ...(input.resume !== undefined ? { resume: input.resume } : {}),
+      ...(input.team !== undefined && TEAM.test(input.team) ? { team: input.team } : {}),
     };
     const job: Job = { view, configPath: input.configPath, runsDir: input.runsDir, before: runIds(input.runsDir), lines: [], bytes: 0, truncated: false, partial: { stdout: "", stderr: "" }, cancelled: false, listeners: new Set() };
     this.jobs.set(view.id, job);
@@ -322,6 +326,8 @@ function savedJob(raw: unknown): { view: JobView; lines: string[]; truncated: bo
   if (r["needsUnsafe"] === true) view.needsUnsafe = true;
   if (typeof r["onlyFailed"] === "string" && (r["onlyFailed"] === ONLY_FAILED_PREVIOUS || RUN_ID.test(r["onlyFailed"]))) view.onlyFailed = r["onlyFailed"];
   if (typeof r["resume"] === "string" && RUN_ID.test(r["resume"])) view.resume = r["resume"];
+  if (typeof r["team"] === "string" && TEAM.test(r["team"])) view.team = r["team"];
+  else if (r["team"] !== undefined) return undefined; // An owner that cannot be read must not turn into "shared".
   if (typeof r["reason"] === "string" && r["reason"]) view.reason = cleanLine(r["reason"]).slice(0, 200);
   const lines = Array.isArray(r["log"]) ? r["log"].filter((line): line is string => typeof line === "string").map(cleanLine) : [];
   return { view, lines, truncated: r["truncated"] === true };

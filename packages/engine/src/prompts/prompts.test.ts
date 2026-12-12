@@ -136,7 +136,7 @@ describe("evals with prompt references", () => {
   it("the schema accepts ref and refuses ref with template", () => {
     const problems: string[] = [];
     validateEvals({ prompts: [{ id: "p", ref: "greet", template: "x" }, { id: "q", ref: "bad ref" }], cases: [{ id: "c", assert: [{ type: "contains", value: "x" }] }] }, problems);
-    expect(problems.join("\n")).toMatch(/either template or ref/);
+    expect(problems.join("\n")).toMatch(/either template, script or ref/);
     expect(problems.join("\n")).toMatch(/must be name, name@version or name:label/);
   });
   it("resolves a label to its template and full version", () => {

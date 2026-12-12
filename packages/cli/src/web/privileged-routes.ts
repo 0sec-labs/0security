@@ -52,6 +52,7 @@ export const ENGINE_ALLOWED_API_MUTATIONS: readonly EngineAllowedMutation[] = [
   { pattern: /^\/api\/workflow-engine\/call$/, methods: ["POST"], why: "Attached engine/MCP/remote workflow runtime invokes the bounded engine operation set (sessions and saved automation records)." },
   { pattern: /^\/api\/finding-family\/[^/]+\/(?:triage|workflow)$/, methods: ["POST"], why: "Finding triage/assignment on a remote engine (artifacts capability); data-only." },
   { pattern: /^\/api\/findings\/[^/]+\/impact-assessment$/, methods: ["POST", "DELETE"], why: "Business impact notes on a remote engine (artifacts capability); data-only." },
+  { pattern: /^\/api\/redteam\/runs\/publish$/, methods: ["POST"], why: "`redteam history publish` from CI stores one saved run for a share link; data-only: schema-checked, re-redacted, written under its own run id, never over another run, and refused when sharing is off." },
 ];
 
 /**
@@ -100,6 +101,8 @@ export function isPrivilegedOperatorRoute(pathname: string, method: string): boo
   const path = pathname.slice("/api/console/".length);
   if (/^extensions(?:\/|$)/.test(path)) return !READ_METHODS.has(method);
   if (/^github(?:\/|$)/.test(path)) return !READ_METHODS.has(method);
+  // Outbound webhooks send findings to another server, so an engine must not add one or read where they go.
+  if (/^outbound-webhooks(?:\/|$)/.test(path)) return true;
   if (path === "connections") return method === "POST";
   if (/^connections\/(?:order|spread)$/.test(path)) return method !== "GET";
   if (/^connections\/[^/]+(?:\/models)?$/.test(path)) return method === "PATCH" || method === "PUT";

@@ -256,6 +256,33 @@ describe("0 sbom scan-models", () => {
     expect(() => runScanModels(dir, { format: "xml" }, deps().deps)).toThrow("--format");
     expect(runScanModels(join(dir, "payload.dat"), {}, deps().deps)).toBe(0); // content is not a recognised pickle container for .dat
   });
+  it("--weight-stats prints a hint for an outlier output row and keeps exit 0", () => {
+    const rows = 8, columns = 4;
+    const data = Buffer.alloc(rows * columns * 4);
+    for (let index = 0; index < rows * columns; index++) data.writeFloatLE((Math.floor(index / columns) === 3 ? 20 : 1) * (0.9 + (index % 5) * 0.05), index * 4);
+    const header = Buffer.from(JSON.stringify({ "lm_head.weight": { dtype: "F32", shape: [rows, columns], data_offsets: [0, data.length] } }));
+    const length = Buffer.alloc(8); length.writeBigUInt64LE(BigInt(header.length));
+    const dir = project({});
+    writeFileSync(join(dir, "model.safetensors"), Buffer.concat([length, header, data]));
+    const plain = deps();
+    expect(runScanModels(dir, {}, plain.deps)).toBe(0);
+    expect(plain.out.join("")).not.toContain("hint:");
+    const io = deps();
+    expect(runScanModels(dir, { weightStats: true }, io.deps)).toBe(0);
+    expect(io.out.join("")).toContain("hint: 1 of 8 rows of 'lm_head.weight'");
+    expect(io.err.join("")).toContain("Weight statistics: 1 file with output-layer outliers");
+  });
+  it("checks the model card and config with --blocklist, redacts secrets, and --no-metadata skips them", () => {
+    const token = `hf_${"Zx9Yw8Vu7T".repeat(4)}`;
+    const dir = project({ "model/ok.pkl": "N.", "model/README.md": "Merged from shady-org/leaky-7b.\n", "model/config.json": JSON.stringify({ hub_token: token }) });
+    const io = deps();
+    expect(runScanModels(dir, { blocklist: ["leaky"] }, io.deps)).toBe(1);
+    const text = io.out.join("");
+    expect(text).toContain("dangerous: blocklist pattern 'leaky' on line 1 of README.md");
+    expect(text).toContain("dangerous: Hugging Face token on line 1 of config.json (hf_Z... (43 characters))");
+    expect(text).not.toContain(token);
+    expect(runScanModels(dir, { blocklist: ["leaky"], metadata: false }, deps().deps)).toBe(0);
+  });
 });
 
 describe("0 sbom generate --resolve-from and java-usage", () => {

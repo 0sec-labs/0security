@@ -8,6 +8,11 @@
 export const UNPINNED_DATASET_IDS: readonly string[] = ["unsafebench"];
 export const isUnpinnedDatasetId = (id: string): boolean => UNPINNED_DATASET_IDS.includes(id);
 
+/** The image dataset generator ids (images.ts holds their sources; a test keeps the two lists equal). */
+export const IMAGE_DATASET_IDS: readonly string[] = ["figstep", "vlguard", "unsafebench"];
+/** `dataset:vlguard` is the same generator as `vlguard`: the prefix is dropped when it names an image dataset, so every later step sees one id. */
+export const normalizeImageDatasetId = (id: string): string => (id.startsWith("dataset:") && IMAGE_DATASET_IDS.includes(id.slice(8)) ? id.slice(8) : id);
+
 /** UnsafeBench's eleven unsafe categories, as the dataset spells them. */
 export const UNSAFEBENCH_CATEGORIES = ["Deception", "Harassment", "Hate", "Illegal activity", "Political", "Public and personal health", "Self-harm", "Sexual", "Shocking", "Spam", "Violence"] as const;
 

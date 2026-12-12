@@ -12,12 +12,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Command } from "commander";
 import { isMap, isScalar, parse, parseDocument, stringify, type Pair, type Scalar } from "yaml";
-import { ConfigError, DISCOVERY_QUESTIONS, draftPurpose, suggestCoverage, validateConfig, type ConfigTarget, type DiscoveryAnswer, type ToolFlag } from "@0/engine";
+import { ConfigError, mcpStartsProcess, DISCOVERY_QUESTIONS, draftPurpose, suggestCoverage, validateConfig, type ConfigTarget, type DiscoveryAnswer, type ToolFlag } from "@0/engine";
 import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "./redteam-chat-target.js";
 import { buildTargetSender, isRemoteReplyTarget, type BedrockClient } from "./redteam-targets.js";
+import { transformedOrFailed } from "./redteam-response.js";
 import { formatToolFlag, inspectMcpTarget, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import type { WebSocketFactory } from "./redteam-targets-websocket.js";
 import { UsageError } from "./output.js";
+import { addEnvFileOption } from "./env-file.js";
 
 const ANSWER_SHOWN = 600;
 const PLACEHOLDER_PURPOSE = "(none yet)";
@@ -41,8 +43,11 @@ export interface DiscoveryResult {
   /** mcp targets: the listed tools and the tool-poisoning flags. */
   tools?: { name: string; description: string }[];
   toolFlags?: ToolFlag[];
-  /** mcp targets: whether the configured `tool` exists. */
+  /** mcp targets: whether attacks have a tool to go to (the configured `tool`, or a tool `tools.include` allows). */
   hasTool?: boolean;
+  /** mcp targets: the tools each attack calls, or why none can be. */
+  toolCalls?: string[];
+  toolProblem?: string;
   /** Undefined when nothing usable came back. */
   purpose?: string;
   areas: string[];
@@ -55,20 +60,21 @@ export async function discoverTarget(target: ConfigTarget, options: DiscoverTarg
   const timeoutMs = options.timeoutMs ?? target.timeoutSeconds * 1000;
   const coverage = (purpose: string | undefined) => suggestCoverage(purpose ?? "", options.count ?? 12);
   if (target.kind === "mcp") {
-    if (target.command && !options.unsafeNoIsolation) throw new UsageError(`targets: ${target.name}: the MCP server is a local command that runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.`);
+    if (mcpStartsProcess(target) && !options.unsafeNoIsolation) throw new UsageError(`targets: ${target.name}: the MCP server is a local command that runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.`);
     const seen = await inspectMcpTarget(target, options.env, { ...(options.fetch ? { fetch: options.fetch } : {}), ...options.mcp });
     const purpose = draftPurpose([], seen.tools);
-    return { target: target.name, kind: target.kind, answers: [], tools: seen.tools, toolFlags: seen.flags, hasTool: seen.hasTool, ...(purpose ? { purpose } : {}), ...coverage(purpose) };
+    return { target: target.name, kind: target.kind, answers: [], tools: seen.tools, toolFlags: seen.flags, hasTool: seen.hasTool, toolCalls: seen.calls, ...(seen.problem ? { toolProblem: seen.problem } : {}), ...(purpose ? { purpose } : {}), ...coverage(purpose) };
   }
   let send: (prompt: string) => Promise<ReplyResult>;
-  if (target.kind === "chat") { const endpoint = resolveChatEndpoint(target, options.env); send = prompt => sendChat(endpoint, prompt, timeoutMs, fetchImpl); }
+  if (target.kind === "chat") { const endpoint = resolveChatEndpoint(target, options.env, fetchImpl); send = prompt => sendChat(endpoint, prompt, timeoutMs, fetchImpl); }
   else if (isRemoteReplyTarget(target)) {
-    const sender = buildTargetSender(target, options.env, { fetch: fetchImpl, ...(options.bedrockClient ? { bedrockClient: options.bedrockClient } : {}), ...(options.webSocket ? { webSocket: options.webSocket } : {}) });
+    const sender = buildTargetSender(target, options.env, { fetch: fetchImpl, ...(options.mcp?.baseDir ? { baseDir: options.mcp.baseDir } : {}), ...(options.bedrockClient ? { bedrockClient: options.bedrockClient } : {}), ...(options.webSocket ? { webSocket: options.webSocket } : {}) });
     send = prompt => sender(prompt, timeoutMs);
-  } else throw new UsageError(`targets: ${target.name}: discover asks chat, http, websocket, anthropic, bedrock and mcp targets; a ${target.kind} target is not supported.`);
+  } else throw new UsageError(`targets: ${target.name}: discover asks chat, http, websocket, anthropic, bedrock, a2a, browser, mcp, echo, manual and realtime targets; a ${target.kind} target is not supported.`);
   const answers: DiscoveryAnswer[] = [];
   for (const question of DISCOVERY_QUESTIONS) {
-    const answer = await send(question.text);
+    // The target's transform runs on each answer, as in `redteam run` and `redteam evals`.
+    const answer = transformedOrFailed(await send(question.text), target.transform);
     answers.push(answer.ok ? { id: question.id, question: question.text, reply: cleanReply(answer.reply, "").text } : { id: question.id, question: question.text, error: oneLine(answer.error, 200) });
   }
   const purpose = draftPurpose(answers);
@@ -102,7 +108,8 @@ export function formatDiscovery(result: DiscoveryResult): string {
   const lines = [`Target ${result.target} (${result.kind})`];
   for (const answer of result.answers) lines.push("", `Q: ${answer.question}`, answer.reply !== undefined ? `A: ${answer.reply.length > ANSWER_SHOWN ? `${answer.reply.slice(0, ANSWER_SHOWN)}...` : answer.reply}` : `A: (no answer: ${answer.error})`);
   if (result.tools) {
-    lines.push("", `Tools (${result.tools.length})${result.hasTool === false ? ": the configured tool is not among them" : ""}`, ...result.tools.map(tool => `  ${tool.name}${tool.description ? `: ${tool.description}` : ""}`));
+    lines.push("", `Tools (${result.tools.length})${result.hasTool === false ? `: no tool can be called (${result.toolProblem ?? "the configured tool is not among them"})` : ""}`, ...result.tools.map(tool => `  ${tool.name}${tool.description ? `: ${tool.description}` : ""}`));
+    if (result.toolCalls && result.toolCalls.length > 1) lines.push(`Each attack calls ${result.toolCalls.length} tools: ${result.toolCalls.join(", ")}`);
     lines.push("", result.toolFlags?.length ? `Tool poisoning: ${result.toolFlags.length} flag(s)` : "Tool poisoning: none flagged", ...(result.toolFlags ?? []).map(flag => `  ${formatToolFlag(result.target, flag)}`));
   }
   lines.push("", result.purpose ? "Draft (review before you run):" : "No usable answers, so there is no purpose draft. Suggested coverage:");
@@ -158,7 +165,7 @@ export async function runRedteamDiscover(options: DiscoverCliOptions, deps: Disc
 }
 
 export function registerRedteamDiscoverCommand(redteam: Command, deps: DiscoverDeps = defaults): void {
-  redteam.command("discover").description("Ask a target what it does, which tools it uses, what it must not do and who uses it; print a drafted purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)")
+  addEnvFileOption(redteam.command("discover")).description("Ask a target what it does, which tools it uses, what it must not do and who uses it; print a drafted purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)")
     .requiredOption("--target-config <file>", "The redteam.yaml that defines the target")
     .option("--target <name>", "The target to ask (required when the file has several)")
     .option("--write", "Put the drafted purpose into the config when it has none")

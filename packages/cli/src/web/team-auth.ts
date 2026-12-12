@@ -7,7 +7,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { TeamAuthError } from "./team-auth-error.js";
 import { TeamSaml, samlConfigSchema, validateSamlConfig } from "./team-saml.js";
 import { ScimTable, TeamUserConflictError, type TeamUserRow, type TeamUserTable } from "@0/engine/storage";
-import { BUILT_IN_ROLES, hasFeature, teamSeatDenial, teamSeatLimit, nearestBuiltInRole, parseScope, resolveRoles, roleFromGroups, scopePatterns, targetFilter, type Permission, type RoleDefinition, type RoleScope } from "../enterprise-bridge.js";
+import { BUILT_IN_ROLES, hasFeature, teamSeatDenial, teamSeatLimit, nearestBuiltInRole, parseScope, parseTeams, resolveRoles, roleFromGroups, scopePatterns, targetFilter, teamsOf, type Permission, type RoleDefinition, type RoleScope, type TeamDefinition } from "../enterprise-bridge.js";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "zero_team_session";
@@ -45,6 +45,8 @@ const configSchema = z.object({
   roles: z.record(z.string(), z.unknown()).optional(),
   /** Business units: a name for a group of repository patterns, used in role and account scopes. */
   businessUnits: z.record(z.string().min(1).max(64), z.array(z.string().min(1).max(200)).max(200)).optional(),
+  /** Teams that own red-team configs, targets and runs: team name to { members, groups }. Absent means teams are off. */
+  teams: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 export type TeamConfig = z.infer<typeof configSchema>;
 const NEEDS_LICENSE = "This needs an enterprise license that includes role-based access control.";
@@ -60,6 +62,11 @@ export interface TeamIdentity {
   permissions: Permission[];
   /** Repository patterns the account is limited to, or null for no limit. */
   scope: string[] | null;
+  /**
+   * The teams whose red-team configs and runs the account sees, or null (or absent) for no team limit: teams are off,
+   * or the account can manage users. Untagged configs and runs are shared and visible either way.
+   */
+  teams?: string[] | null;
 }
 export interface TeamMember { userId: string; displayName: string; role: string; scope?: RoleScope; disabled?: true }
 /** A role change made by an administrator or by the identity provider's group mapping. */
@@ -102,7 +109,8 @@ export class TeamAuth {
   private table?: TeamUserTable;
   private scimTable?: ScimTable;
   private roles: Map<string, RoleDefinition>;
-  private readonly sessions = new Map<string, { userId: string; expires: number; role?: string }>();
+  private readonly sessions = new Map<string, { userId: string; expires: number; role?: string; groups?: string[] }>();
+  private teams?: Record<string, TeamDefinition>;
   private readonly saml?: TeamSaml;
   private readonly pending = new Map<string, { nonce: string; verifier: string; browser: string; expires: number }>();
   private readonly attempts = new Map<string, { count: number; expires: number }>();
@@ -122,6 +130,7 @@ export class TeamAuth {
       if (new Set(samlIds).size !== samlIds.length) throw new Error("SAML NameIDs must be unique");
       for (const user of this.config.users) if (user.passwordHash && !validHash(user.passwordHash)) throw new Error("Invalid team password hash; use hashTeamPassword");
       try { this.roles = resolveRoles(this.config.roles); } catch (error) { throw new Error(`Invalid team roles: ${error instanceof Error ? error.message : "unreadable"}`); }
+      try { this.teams = parseTeams(this.config.teams); } catch (error) { throw new Error(`Invalid teams: ${error instanceof Error ? error.message : "unreadable"}`); }
       for (const user of this.config.users) if (!this.roles.has(user.role)) throw new Error(`Team user "${user.id}" has the unknown role "${user.role}"`);
       for (const [group, role] of Object.entries(this.config.saml?.groupRoles ?? {})) if (!this.roles.has(role)) throw new Error(`SAML group "${group}" maps to the unknown role "${role}"`);
       for (const [group, role] of Object.entries(this.config.oidc?.groupRoles ?? {})) if (!this.roles.has(role)) throw new Error(`OIDC group "${group}" maps to the unknown role "${role}"`);
@@ -146,13 +155,29 @@ export class TeamAuth {
   private cookie(name: string, value: string, seconds: number): string {
     return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${seconds}${this.origin.startsWith("https:") ? "; Secure" : ""}`;
   }
-  lookupUser(id: string, role?: string): TeamIdentity | null {
+  lookupUser(id: string, role?: string, groups?: readonly string[]): TeamIdentity | null {
     const user = this.users.get(id);
     // A deprovisioned account has no identity, so every session it had stops working at the next request.
     if (!user || !user.active || user.deleted) return null;
     // A role from a SAML group answers for this session; every other fact about the account comes from its row.
-    return this.identityFor(role && role !== user.role && this.roles.has(role) ? { ...user, role } : user);
+    const identity = this.identityFor(role && role !== user.role && this.roles.has(role) ? { ...user, role } : user);
+    // Without teams the identity is exactly what it was before teams existed.
+    return this.teams ? { ...identity, teams: this.teamsFor(identity, groups) } : identity;
   }
+  /**
+   * The team limit of an account: null when teams are off or the account can manage users. Otherwise the teams that list
+   * the account, its sign-in groups (OIDC claim or SAML attribute) or its SCIM groups. Applies with or without a license,
+   * like the repository scope, so a lapsed license cannot widen what a team member sees.
+   */
+  private teamsFor(identity: TeamIdentity, groups: readonly string[] | undefined): string[] | null {
+    if (!this.teams || identity.permissions.includes("users.manage")) return null;
+    const scimGroups = this.scimTable?.listGroups().filter(group => group.memberIds.includes(identity.userId)).map(group => group.displayName) ?? [];
+    return teamsOf(identity.userId, [...(groups ?? []), ...scimGroups], this.teams);
+  }
+  /** Team names of the configuration, sorted; empty when teams are off. */
+  teamNames(): string[] { return this.teams ? Object.keys(this.teams).sort() : []; }
+  /** A role of the configuration (built-in or custom), for service accounts. Undefined for an unknown name. */
+  roleDefinition(name: string): RoleDefinition | undefined { return this.roles.get(name); }
   /**
    * Work out what an account may do. With the rbac license a role means its permissions. Without it only owner,
    * editor and viewer exist; any other role counts as the nearest of those and never as owner. A scope always applies,
@@ -357,17 +382,19 @@ export class TeamAuth {
     if (!id) return null;
     const session = this.sessions.get(id);
     if (!session || session.expires <= this.now()) { this.sessions.delete(id); return null; }
-    return this.lookupUser(session.userId, session.role);
+    return this.lookupUser(session.userId, session.role, session.groups);
   }
   resolveSession(req: Pick<IncomingMessage, "headers">): TeamIdentity | null { return this.resolveSessionId(getSessionId(req)); }
   status(req: Pick<IncomingMessage, "headers">) {
     return { enabled: this.enabled, ...(this.config ? { workspace: this.config.workspace } : {}), user: this.resolveSession(req), sso: !!this.config?.oidc, ...(this.saml ? { saml: true } : {}) };
   }
-  private issueSession(userId: string, role?: string) {
+  private issueSession(userId: string, role?: string, groups?: readonly string[]) {
     for (const [id, session] of this.sessions) if (session.expires <= this.now()) this.sessions.delete(id);
     if (this.sessions.size >= 10000) throw new TeamAuthError("Session capacity reached", 503);
-    const sessionId = opaque(); this.sessions.set(sessionId, { userId, expires: this.now() + SESSION_MS, ...(role ? { role } : {}) });
-    return { sessionId, user: this.lookupUser(userId, role)!, setCookie: this.cookie(COOKIE, sessionId, SESSION_MS / 1000) };
+    // Sign-in groups are kept only when teams are on: they decide team membership for the life of the session.
+    const kept = this.teams && groups?.length ? groups.filter(group => typeof group === "string").slice(0, 1000) : [];
+    const sessionId = opaque(); this.sessions.set(sessionId, { userId, expires: this.now() + SESSION_MS, ...(role ? { role } : {}), ...(kept.length ? { groups: kept } : {}) });
+    return { sessionId, user: this.lookupUser(userId, role, kept)!, setCookie: this.cookie(COOKIE, sessionId, SESSION_MS / 1000) };
   }
   async login(input: unknown, rateKey = "local") {
     if (!this.config) throw new TeamAuthError("Team sign-in is not configured", 404);
@@ -480,7 +507,8 @@ export class TeamAuth {
       }
     }
     if (!user) throw new TeamAuthError("This SSO account is not a workspace member", 403);
-    const session = this.issueSession(user.id);
+    const claim = (payload as Record<string, unknown>)[oidc.groupsClaim ?? "groups"];
+    const session = this.issueSession(user.id, undefined, typeof claim === "string" ? [claim] : Array.isArray(claim) ? claim.filter((group): group is string => typeof group === "string") : []);
     return { ...session, provisioned, ...(roleChange ? { roleChange } : {}), setCookies: [session.setCookie, this.cookie(SSO_COOKIE, "", 0)], redirect: "/" };
   }
   // SAML sign-in (enterprise license). The checks live in team-saml.ts and the enterprise package.
@@ -490,7 +518,7 @@ export class TeamAuth {
   samlMetadata() { return this.requireSaml().metadata(); }
   samlComplete(ticket: string | null, req: Pick<IncomingMessage, "headers">) {
     const done = this.requireSaml().complete(ticket, req);
-    const session = this.issueSession(done.userId, done.role);
+    const session = this.issueSession(done.userId, done.role, done.groups);
     return { ...session, setCookies: [session.setCookie, done.clearCookie], redirect: "/" };
   }
 }

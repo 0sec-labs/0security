@@ -32,6 +32,14 @@ describe("ingestFindings", () => {
     expect(db.listFindingHistory("fx:1")).toHaveLength(1);
   });
 
+  it("reports new fingerprints and severity changes, and the stored severity follows the newest upload", () => {
+    expect(upload("fx-1", "acme/api", [finding(1), finding(2)])).toMatchObject({ createdFingerprints: ["fx:1", "fx:2"], severityChanges: [] });
+    const lowered = { ...finding(1), id: "up-fx:1-b", severity: "low" } as Finding;
+    expect(upload("fx-2", "acme/api", [lowered, finding(2), finding(3)])).toMatchObject({ createdFingerprints: ["fx:3"], severityChanges: [{ fingerprint: "fx:1", from: "high", to: "low" }] });
+    expect(db.listOrgFindings().find(r => r.fingerprint === "fx:1")?.severity).toBe("low");
+    expect(upload("fx-3", "acme/api", [lowered])).toMatchObject({ severityChanges: [] });
+  });
+
   it("keeps the same fingerprint in two repositories apart and filters by repository", () => {
     upload("fx-1", "acme/api", [finding(1)]);
     upload("fx-2", "acme/web", [finding(2)]);

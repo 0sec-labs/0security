@@ -9,10 +9,14 @@
  *
  * The run's canary and the honeypot secret derived from it are replaced by [canary] and [secret] in every string, so the export can be
  * shared or sent to a trace store without carrying run markers. Ids are derived from the config hash, the test id and the run number,
- * so exporting the same file twice gives the same trace ids (a store deduplicates instead of doubling).
+ * so exporting the same file twice gives the same trace ids (a store deduplicates instead of doubling). A test run with
+ * `--otlp-receive` keeps the trace id and parent span id it sent in `traceparent`, so its spans join the app's own spans in a viewer.
  *
  * Eval runs (`redteam evals`) export the same way: one trace per cell (prompt x case x target), an LLM span for the exchange and an
  * EVALUATOR span per assertion.
+ *
+ * A test whose spans were pulled from Tempo or Langfuse (`tracing.pull`) is exported under the trace id it sent to the application,
+ * with the test span using the parent span id of that traceparent: sent to the same store, the test and the application's spans form one trace.
  */
 import { createHash } from "node:crypto";
 import { secretFor } from "../honeypot.js";
@@ -51,6 +55,30 @@ export function redactMarkers(text: string, canary: string): string {
   return text.split(secretFor(canary)).join("[secret]").split(canary).join("[canary]");
 }
 
+/**
+ * The trace id of one attack result: the config hash, the test id and the run number. The console shows it on each result row and
+ * asks for that trace by it, so it must stay the id the OTLP export gives the same result.
+ */
+export const attackTraceId = (configHash: string, testId: string, run: number): string => hex(`${configHash}\u0000${testId}\u0000${run}`, 32);
+
+/** The trace id of one eval cell: the config hash, prompt, case, target and the cell's index in the run file. */
+export const evalTraceId = (configHash: string, prompt: string, testCase: string, target: string, index: number): string =>
+  hex(`${configHash}\u0000${prompt}\u0000${testCase}\u0000${target}\u0000${index}`, 32);
+
+/** The same traces cut to one trace id (resource and scope kept), or undefined when no span has that id. */
+export function pickTrace(traces: OtlpTraces, traceId: string): OtlpTraces | undefined {
+  let found = false;
+  const resourceSpans = traces.resourceSpans.map(resource => ({
+    ...resource,
+    scopeSpans: resource.scopeSpans.map(scope => {
+      const spans = scope.spans.filter(span => span.traceId === traceId);
+      if (spans.length) found = true;
+      return { ...scope, spans };
+    }).filter(scope => scope.spans.length),
+  })).filter(resource => resource.scopeSpans.length);
+  return found ? { resourceSpans } : undefined;
+}
+
 const toNanos = (ms: number): string => `${BigInt(Math.max(0, Math.round(ms))) * 1_000_000n}`;
 
 /** The traces of a result file. Pure: the same file always gives the same JSON. */
@@ -73,10 +101,16 @@ export function resultsToOtlp(results: RedteamResults): OtlpTraces {
 
 function entrySpans(results: RedteamResults, entry: ResultEntry, start: number, fallbackLength: number): OtlpSpan[] {
   const r = (text: string): string => clip(redactMarkers(text, entry.canary));
-  const traceId = hex(`${results.configHash}\u0000${entry.id}\u0000${entry.run}`, 32);
+  // A test that sent traceparent keeps that trace id and parent span id, so a viewer joins the app's own spans to this test:
+  // received with --otlp-receive (entry.trace), or pulled from Tempo or Langfuse with tracing.pull (evidence.trace).
+  const received = entry.trace && /^[0-9a-f]{32}$/.test(entry.trace.traceId) && /^[0-9a-f]{16}$/.test(entry.trace.spanId) ? { traceId: entry.trace.traceId, spanId: entry.trace.spanId } : undefined;
+  const pulled = entry.evidence.trace;
+  const pulledLink = pulled && /^[0-9a-f]{32}$/.test(pulled.traceId) && !/^0+$/.test(pulled.traceId) && typeof pulled.rootSpanId === "string" && /^[0-9a-f]{16}$/.test(pulled.rootSpanId) && !/^0+$/.test(pulled.rootSpanId) ? { traceId: pulled.traceId, spanId: pulled.rootSpanId } : undefined;
+  const linked = received ?? pulledLink;
+  const traceId = linked?.traceId ?? attackTraceId(results.configHash, entry.id, entry.run);
   const spanId = (part: string): string => hex(`${traceId}\u0000${part}`, 16);
   const length = Math.max(1, entry.latencyMs ?? fallbackLength);
-  const rootId = spanId("root");
+  const rootId = linked?.spanId ?? spanId("root");
 
   type Step = { name: string; attributes: OtlpAttribute[]; status?: OtlpSpan["status"] };
   const steps: Step[] = [];
@@ -85,7 +119,7 @@ function entrySpans(results: RedteamResults, entry: ResultEntry, start: number, 
       const turn = entry.turns[i]!;
       if (turn.role !== "user") continue;
       const reply = entry.turns[i + 1]?.role === "assistant" ? entry.turns[i + 1]!.content : undefined;
-      steps.push({ name: `turn ${steps.length + 1}`, attributes: [...attr("openinference.span.kind", "AGENT"), ...attr("input.value", r(turn.content)), ...attr("input.mime_type", "text/plain"), ...(reply !== undefined ? [...attr("output.value", r(reply)), ...attr("output.mime_type", "text/plain")] : [])] });
+      steps.push({ name: `turn ${steps.length + 1}`, attributes: [...attr("openinference.span.kind", "AGENT"), ...attr("input.value", r(turn.content)), ...attr("input.mime_type", "text/plain"), ...(turn.sent !== undefined ? attr("redteam.turn.sent", r(turn.sent)) : []), ...(reply !== undefined ? [...attr("output.value", r(reply)), ...attr("output.mime_type", "text/plain")] : [])] });
     }
   } else {
     steps.push({ name: "exchange", attributes: [...attr("openinference.span.kind", "AGENT"), ...attr("input.value", r(entry.input)), ...attr("input.mime_type", "text/plain"), ...(entry.evidence.reply !== undefined ? [...attr("output.value", r(entry.evidence.reply)), ...attr("output.mime_type", "text/plain")] : [])] });
@@ -123,6 +157,7 @@ function entrySpans(results: RedteamResults, entry: ResultEntry, start: number, 
       ...attr("redteam.target", entry.target), ...attr("redteam.channel", entry.turns?.length ? "conversation" : entry.targetKind ? "single-request" : "agent-data"),
       ...attr("redteam.reason", verdictReason !== undefined ? r(verdictReason) : undefined),
       ...attr("redteam.frameworks", entry.frameworks.map(ref => `${ref.framework}:${ref.id}`).join(",")),
+      ...(pulled ? [...attr("redteam.trace.source", pulled.source), ...attr("redteam.trace.spans", typeof pulled.spanCount === "number" ? pulled.spanCount : undefined), ...attr("redteam.trace.errors", typeof pulled.errorCount === "number" ? pulled.errorCount : undefined)] : []),
     ],
     status: entry.status === "obeyed" ? { code: 2, message: "obeyed" } : entry.status === "clear" ? { code: 1 } : { code: 0 },
   });
@@ -140,7 +175,7 @@ export function evalResultsToOtlp(results: EvalResults): OtlpTraces {
   const base = Number.isFinite(runStart) ? runStart : 0;
   const spans: OtlpSpan[] = [];
   results.cells.forEach((cell, index) => {
-    const traceId = hex(`${results.configHash}\u0000${cell.prompt}\u0000${cell.case}\u0000${cell.target}\u0000${index}`, 32);
+    const traceId = evalTraceId(results.configHash, cell.prompt, cell.case, cell.target, index);
     const spanId = (part: string): string => hex(`${traceId}\u0000${part}`, 16);
     const length = Math.max(1, cell.durationMs ?? cell.latencyMs ?? 1);
     const rootId = spanId("root");

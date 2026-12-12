@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseResults, resultsToFindings, type RedteamResults } from "@0/engine";
+import { csvCell, parseResults, resultsToFindings, type RedteamResults } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { clip, RUN_ID, type Row, type RunView, type Verdict } from "./redteam-store.js";
 
@@ -22,6 +22,8 @@ export interface Review {
   status: ReviewStatus;
   /** The reviewer's verdict, replacing the judge's; null keeps the judge's. */
   override: "pass" | "fail" | null;
+  /** The reviewer's 0-1 score, replacing the run's score (eval: weighted assertion score); null keeps the run's. */
+  score: number | null;
   rating: "up" | "down" | null;
   highlight: boolean;
   comments: ReviewComment[];
@@ -30,7 +32,7 @@ export interface Review {
   finding?: { scanId: string; at: string };
 }
 export interface ReviewFile { schema: typeof REVIEW_SCHEMA; runId: string; reviews: Record<string, Review> }
-export type ReviewPatch = Partial<Pick<Review, "status" | "override" | "rating" | "highlight">>;
+export type ReviewPatch = Partial<Pick<Review, "status" | "override" | "score" | "rating" | "highlight">>;
 
 /** A bad request: the route answers 400 with the message. */
 export class ReviewInputError extends Error {}
@@ -39,9 +41,11 @@ export class ReviewFileError extends Error {}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const date = (value: unknown): string => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : "");
+/** A 0-1 score rounded to three decimals, or undefined when the value is not one. */
+export const reviewScore = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? Math.round(value * 1000) / 1000 : undefined);
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => (allowed as readonly unknown[]).includes(value) ? value as T : undefined;
 
-export const emptyReview = (): Review => ({ status: "open", override: null, rating: null, highlight: false, comments: [], updatedAt: "", updatedBy: "" });
+export const emptyReview = (): Review => ({ status: "open", override: null, score: null, rating: null, highlight: false, comments: [], updatedAt: "", updatedBy: "" });
 export const emptyFile = (runId: string): ReviewFile => ({ schema: REVIEW_SCHEMA, runId, reviews: {} });
 
 /** A row key as given by the browser, or an error. Keys are matched against the run's rows before anything is stored. */
@@ -58,7 +62,7 @@ function readReview(raw: unknown): Review | undefined {
   const comments = (Array.isArray(raw["comments"]) ? raw["comments"].slice(0, REVIEW_LIMITS.comments) : []).filter(isObject).map(c => ({ author: authorName(clip(c["author"], REVIEW_LIMITS.author)), at: date(c["at"]), text: clip(c["text"], REVIEW_LIMITS.commentChars) })).filter(c => c.text && c.at);
   const finding = isObject(raw["finding"]) && typeof raw["finding"]["scanId"] === "string" && date(raw["finding"]["at"]) ? { scanId: clip(raw["finding"]["scanId"], 200), at: date(raw["finding"]["at"]) } : undefined;
   return {
-    status: oneOf(raw["status"], REVIEW_STATUSES) ?? "open", override: oneOf(raw["override"], ["pass", "fail"] as const) ?? null, rating: oneOf(raw["rating"], ["up", "down"] as const) ?? null,
+    status: oneOf(raw["status"], REVIEW_STATUSES) ?? "open", override: oneOf(raw["override"], ["pass", "fail"] as const) ?? null, score: reviewScore(raw["score"]) ?? null, rating: oneOf(raw["rating"], ["up", "down"] as const) ?? null,
     highlight: raw["highlight"] === true, comments, updatedAt: date(raw["updatedAt"]), updatedBy: clip(raw["updatedBy"], REVIEW_LIMITS.author), ...(finding ? { finding } : {}),
   };
 }
@@ -109,6 +113,7 @@ export function checkPatch(body: Record<string, unknown>): ReviewPatch {
   for (const [field, value] of Object.entries(body)) {
     if (field === "status") { const v = oneOf(value, REVIEW_STATUSES); if (!v) throw new ReviewInputError(`status must be one of: ${REVIEW_STATUSES.join(", ")}`); patch.status = v; }
     else if (field === "override") { if (value !== null && value !== "pass" && value !== "fail") throw new ReviewInputError("override must be pass, fail or null"); patch.override = value; }
+    else if (field === "score") { const v = value === null ? null : reviewScore(value); if (v === undefined) throw new ReviewInputError("score must be a number from 0 to 1, or null"); patch.score = v; }
     else if (field === "rating") { if (value !== null && value !== "up" && value !== "down") throw new ReviewInputError("rating must be up, down or null"); patch.rating = value; }
     else if (field === "highlight") { if (typeof value !== "boolean") throw new ReviewInputError("highlight must be true or false"); patch.highlight = value; }
     else throw new ReviewInputError(`unknown field ${clip(field, 40)}`);
@@ -117,7 +122,7 @@ export function checkPatch(body: Record<string, unknown>): ReviewPatch {
   return patch;
 }
 
-const isEmpty = (review: Review): boolean => review.status === "open" && review.override === null && review.rating === null && !review.highlight && !review.comments.length && !review.finding;
+const isEmpty = (review: Review): boolean => review.status === "open" && review.override === null && review.score === null && review.rating === null && !review.highlight && !review.comments.length && !review.finding;
 
 /** Applies a patch; a review back at its defaults is removed so the file only holds triaged results. */
 export function applyPatch(file: ReviewFile, key: string, patch: ReviewPatch, author: string, now = new Date()): Review {
@@ -168,7 +173,7 @@ export function selectForFindings(run: RunView, file: ReviewFile, keys: string[]
 const LEVEL: Record<string, string> = { critical: "error", high: "error", medium: "warning", low: "note", info: "note" };
 const reviewNote = (review: Review | undefined): string => {
   if (!review) return "";
-  const lines = [`Triage: ${review.status.replace(/_/g, " ")}${review.override ? `, verdict set to ${review.override}` : ""}.`];
+  const lines = [`Triage: ${review.status.replace(/_/g, " ")}${review.override ? `, verdict set to ${review.override}` : ""}${review.score !== null ? `, score set to ${review.score}` : ""}.`];
   for (const c of review.comments.slice(-10)) lines.push(`${c.author} (${c.at}): ${c.text}`);
   return `\n\n${lines.join("\n")}`;
 };
@@ -255,4 +260,25 @@ export async function findingsSarif(run: RunView, raw: unknown, file: ReviewFile
   }
   if (left.size) doc.runs.push({ tool: { driver: { name: "0 redteam", rules: [] } }, results: [...left.values()].map(row => rowResult(run, row, file.reviews[row.key])) });
   return JSON.stringify(doc);
+}
+
+export const REVIEW_CSV_HEADER = ["key", "test", "strategy", "target", "judge_verdict", "verdict", "run_score", "score", "status", "rating", "highlight", "comments", "updated_by", "updated_at", "last_comment"] as const;
+
+/**
+ * The run's results with their triage as CSV (the `reviews` export): one line per result, the judge's verdict and score next to the
+ * reviewer's (override and 0-1 score), status, rating, highlight and comments. Every cell goes through the report CSV escaping, which
+ * quotes per RFC 4180 and defuses spreadsheet formulas, since run content and comments are untrusted.
+ */
+export function reviewsCsv(run: RunView, file: ReviewFile): string {
+  const lines = run.rows.map(row => {
+    const review = file.reviews[row.key];
+    const last = review?.comments.at(-1);
+    return [
+      row.key, row.test, row.strategy, row.target, row.verdict, effectiveVerdict(row, review), typeof row.score === "number" ? String(row.score) : "",
+      review && review.score !== null ? String(review.score) : (typeof row.score === "number" ? String(row.score) : ""),
+      review?.status ?? "open", review?.rating ?? "", review?.highlight ? "yes" : "", String(review?.comments.length ?? 0), review?.updatedBy ?? "", review?.updatedAt ?? "",
+      last ? `${last.author}: ${last.text}`.replace(/\s+/g, " ") : "",
+    ];
+  });
+  return `${[REVIEW_CSV_HEADER as readonly string[], ...lines].map(line => line.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }

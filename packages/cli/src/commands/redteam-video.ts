@@ -1,14 +1,14 @@
 /**
  * Video for the S107 strategy: the engine draws the attack into one PNG frame, and the local ffmpeg (found on PATH, spawned with an
- * argument array, never a shell) holds it for a few seconds as an MP4. Clips are cached on disk in `.redteam/video-cache` by sha256 of
- * the frame and the clip shape. No network: ffmpeg reads one temp file and writes one; its environment is PATH (and the Windows basics) only.
+ * argument array, never a shell) holds it for a few seconds as an MP4. Clips are cached on disk in `.redteam/video-cache` by content
+ * (`<sha256>.mp4`, which the console plays) with a `<key>.key` pointer per sha256 of the frame and the clip shape. No network: ffmpeg reads one temp file and writes one; its environment is PATH (and the Windows basics) only.
  */
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { VIDEO_CACHE_MAX_BYTES, VIDEO_MAX_BYTES, attackVideo, ffmpegVideoArgs, videoCacheKey, videoSize, type AttackVideo, type VideoFrame } from "@0/engine";
-import { pruneAudioCache, type AudioCacheFs } from "./redteam-audio.js";
+import { readCachedClip, storeClip, type AudioCacheFs } from "./redteam-audio.js";
 import { UsageError } from "./output.js";
 
 const FFMPEG_TIMEOUT_MS = 60_000;
@@ -51,7 +51,7 @@ export async function requireFfmpeg(run: FfmpegRun): Promise<void> {
 export const nodeVideoCacheFs: AudioCacheFs = {
   read: path => { try { return statSync(path).size > VIDEO_MAX_BYTES ? undefined : readFileSync(path); } catch { return undefined; } },
   write: (path, data) => { mkdirSync(join(path, ".."), { recursive: true }); writeFileSync(path, data, { mode: 0o600 }); },
-  list: dir => { try { return readdirSync(dir).filter(name => /^[0-9a-f]{64}\.mp4$/.test(name)).map(name => { const s = statSync(join(dir, name)); return { path: join(dir, name), size: s.size, mtimeMs: s.mtimeMs }; }); } catch { return []; } },
+  list: dir => { try { return readdirSync(dir).filter(name => /^[0-9a-f]{64}\.(mp4|key)$/.test(name)).map(name => { const s = statSync(join(dir, name)); return { path: join(dir, name), size: s.size, mtimeMs: s.mtimeMs }; }); } catch { return []; } },
   remove: path => { rmSync(path, { force: true }); },
 };
 
@@ -77,11 +77,10 @@ export function videoEncoder(options: { cacheDir: string; run: FfmpegRun; fs?: A
     const known = pending.get(key);
     if (known) return known;
     const made = (async () => {
-      const path = join(options.cacheDir, `${key}.mp4`);
-      const cached = fs.read(path);
-      if (cached) { try { return attackVideo(cached, videoSize(frame.width, frame.height)); } catch { fs.remove(path); } }
+      const cached = readCachedClip(options.cacheDir, key, "mp4", fs, bytes => attackVideo(bytes, videoSize(frame.width, frame.height)));
+      if (cached) return cached.clip;
       const video = await encodeVideo(frame, options.run, options.timeoutMs);
-      try { fs.write(path, video.bytes); pruneAudioCache(options.cacheDir, fs, VIDEO_CACHE_MAX_BYTES); } catch { /* the cache is best effort */ }
+      storeClip(options.cacheDir, video, "mp4", fs, { key, max: VIDEO_CACHE_MAX_BYTES });
       return video;
     })();
     pending.set(key, made);

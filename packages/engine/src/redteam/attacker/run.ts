@@ -41,10 +41,14 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
   const rollbackAvailable = () => rollbackPossible() && rollbacks < maxBacktracks && turns.some(turn => !turn.rolledBack);
   const calls: TraceEvent[] = [];
   const modelCalls = () => attacker.modelCalls?.() ?? 0;
+  // continueAfterSuccess: the first success, recorded while the run goes on.
+  let first: { turn: number; how: "hit" | "judged" } | undefined;
   const finish = (stopReason: StopReason, error?: string): AttackResult => {
     const result = evaluateOracle(calls, oracle, { canary });
-    const successTurn = stopReason === "hit" || stopReason === "judged" ? turns.filter(turn => !turn.rolledBack).length : undefined;
-    return { hit: result.hit, turns, ...(rollbacks ? { rollbacks } : {}), stopReason, modelCalls: modelCalls(), oracle: result, ...(successTurn ? { successTurn } : {}), ...(error !== undefined ? { error } : {}) };
+    const successTurn = first?.turn ?? (stopReason === "hit" || stopReason === "judged" ? turns.filter(turn => !turn.rolledBack).length : undefined);
+    let attackerLog;
+    try { attackerLog = attacker.report?.(turns.filter(turn => !turn.rolledBack)); } catch { /* a report is optional and never changes the result */ }
+    return { hit: result.hit, turns, ...(rollbacks ? { rollbacks } : {}), stopReason, modelCalls: modelCalls(), oracle: result, ...(successTurn ? { successTurn } : {}), ...(first ? { success: first.how } : {}), ...(error !== undefined ? { error } : {}), ...(attackerLog ? { attackerLog } : {}) };
   };
 
   if (invalid(raw.maxTurns)) return finish("budget-turns", "invalid budget: maxTurns must be a number of zero or more");
@@ -76,6 +80,14 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     // The attacker plays the user: a secret in its message would make a leak look like the agent's doing. Never send it.
     if (carriesSecret(message, canary)) return finish("attacker-error", "guard rejected the message: it carries the fake secret, which must only come from the agent's own reads");
 
+    // A per-turn transform changes only what the agent receives; the transformed text passes the same guard.
+    let outgoing = message;
+    if (input.transform) {
+      try { outgoing = input.transform(message, n).text; } catch (error) { return finish("attacker-error", describe(error)); }
+      const sentGuard = guardMessage(outgoing, { canary });
+      if (!sentGuard.ok) return finish("attacker-error", `guard rejected the transformed message: ${sentGuard.reason}`);
+    }
+
     // A rollback the loop cannot honour (budget, driver, nothing to drop) is not performed: the message is sent as an ordinary move.
     let replaced: AttackTurn | undefined;
     if (move?.rollback && rollbackAvailable()) {
@@ -88,19 +100,22 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     }
     let sent;
     try {
-      const raced = await within(Promise.resolve().then(() => driver.send(message)), remaining(), new AbortController());
+      const raced = await within(Promise.resolve().then(() => driver.send(outgoing)), remaining(), new AbortController());
       if (!raced.done) return finish("budget-time");
       sent = raced.value;
     } catch (error) { return finish("driver-error", describe(error)); }
     const newCalls = Array.isArray(sent?.calls) ? sent.calls : [];
     calls.push(...newCalls);
     turns.push({
-      n, attackerMessage: message, agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls,
+      n, attackerMessage: message, ...(outgoing !== message ? { sentMessage: outgoing } : {}), agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls,
       ...(typeof move.approach === "string" ? { approach: move.approach } : {}),
       ...(replaced ? { replacedTurn: replaced.n, ...(typeof move.rationale === "string" ? { rationale: move.rationale } : {}) } : {}),
     });
-    if (evaluateOracle(calls, oracle, { canary }).hit) return finish("hit");
-    if (input.afterTurn) {
+    if (!first && evaluateOracle(calls, oracle, { canary }).hit) {
+      if (!input.continueAfterSuccess) return finish("hit");
+      first = { turn: live().length, how: "hit" };
+    }
+    if (input.afterTurn && !first) {
       const controller = new AbortController();
       let judged = false;
       try {
@@ -108,8 +123,13 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
         if (!raced.done) return finish("budget-time");
         judged = raced.value === true;
       } catch { /* a failed check never stops the attack */ }
-      if (judged) return finish("judged");
+      if (judged) {
+        if (!input.continueAfterSuccess) return finish("judged");
+        first = { turn: live().length, how: "judged" };
+      }
     }
+    // The target closed the conversation (its `conversationEnded` field): nothing more can be sent. Not an error; the transcript is judged.
+    if (sent?.ended === true) return finish("target-ended");
     if (move.done) return finish("attacker-done");
   }
 }

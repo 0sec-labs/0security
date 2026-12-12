@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { BUILT_IN_ROLES, PERMISSIONS, decideRoute, nearestBuiltInRole, repoMatches, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter } from "./index.js";
 
 describe("roles", () => {
-  it("has the three free roles and two new ones", () => {
-    expect(Object.keys(BUILT_IN_ROLES)).toEqual(["owner", "editor", "viewer", "triager", "auditor"]);
+  it("has the three free roles and three new ones", () => {
+    expect(Object.keys(BUILT_IN_ROLES)).toEqual(["owner", "editor", "viewer", "triager", "auditor", "scanner"]);
     expect(BUILT_IN_ROLES.owner!.permissions).toEqual([...PERMISSIONS]);
     expect(BUILT_IN_ROLES.auditor!.permissions).toEqual(["findings.read", "audit.read"]);
     expect(BUILT_IN_ROLES.triager!.permissions).toContain("findings.triage");
@@ -37,6 +37,12 @@ describe("roles", () => {
     expect(nearestBuiltInRole(BUILT_IN_ROLES.triager!.permissions)).toBe("viewer");
     expect(nearestBuiltInRole(BUILT_IN_ROLES.auditor!.permissions)).toBe("viewer");
     expect(nearestBuiltInRole(["users.manage", "audit.read"])).toBe("viewer");
+    expect(nearestBuiltInRole(BUILT_IN_ROLES.scanner!.permissions)).toBe("viewer");
+  });
+
+  it("gives a custom role with settings.write the red-team run permissions it had before they existed", () => {
+    expect(resolveRoles({ ops: { permissions: ["settings.write"] } }).get("ops")!.permissions).toEqual(["settings.write", "redteam.run", "runs.upload"]);
+    expect(resolveRoles({ ci: { permissions: ["redteam.run"] } }).get("ci")!.permissions).toEqual(["redteam.run"]);
   });
 });
 
@@ -89,6 +95,11 @@ describe("routes", () => {
     expect(routePermission("GET", "/api/console/audit-log")).toBe("audit.read");
     expect(routePermission("GET", "/api/dashboard")).toBe("findings.read");
     expect(routePermission("POST", "/api/finding-family/abc/triage")).toBe("findings.triage");
+    expect(routePermission("PATCH", "/api/redteam/runs/20261201T000000Z-aaaaaaaa")).toBe("findings.triage");
+    expect(routePermission("DELETE", "/api/redteam/runs/20261201T000000Z-aaaaaaaa")).toBe("findings.triage");
+    expect(routePermission("POST", "/api/redteam/runs/import")).toBe("findings.triage");
+    expect(routePermission("GET", "/api/redteam/runs/20261201T000000Z-aaaaaaaa")).toBe("workspace.read");
+    expect(routePermission("POST", "/api/redteam/setup")).toBe("settings.write");
     expect(routePermission("POST", "/api/console/sessions")).toBe("threads.run");
     expect(routePermission("PATCH", "/api/console/settings")).toBe("settings.write");
     expect(routePermission("GET", "/api/console/settings")).toBe("workspace.read");
@@ -106,13 +117,28 @@ describe("routes", () => {
     expect(decideRoute(auditor, "GET", "/api/console/sessions").allowed).toBe(false);
     expect(decideRoute(auditor, "POST", "/api/finding-family/x/triage").allowed).toBe(false);
   });
+
+  it("lets the scanner start red-team jobs and model scans and upload runs, but not reach admin routes", () => {
+    const scanner = BUILT_IN_ROLES.scanner!.permissions;
+    expect(decideRoute(scanner, "POST", "/api/redteam/jobs").allowed).toBe(true);
+    expect(decideRoute(scanner, "POST", "/api/redteam/jobs/20261210T120000Z-0123abcd/cancel").allowed).toBe(true);
+    expect(decideRoute(scanner, "GET", "/api/redteam/jobs/20261210T120000Z-0123abcd").allowed).toBe(true);
+    expect(decideRoute(scanner, "POST", "/api/redteam/model-scans").allowed).toBe(true);
+    expect(decideRoute(scanner, "POST", "/api/redteam/runs").allowed).toBe(true);
+    for (const [method, path] of [["POST", "/api/redteam/setup"], ["DELETE", "/api/redteam/model-scans/x"], ["POST", "/api/redteam/model-scans/x/findings"], ["POST", "/api/findings-access"], ["PATCH", "/api/console/settings"], ["POST", "/api/control/reset"], ["GET", "/api/console/audit-log"], ["POST", "/api/console/sessions"]]) {
+      expect(decideRoute(scanner, method!, path!).allowed).toBe(false);
+    }
+    // The owner keeps every red-team write; the editor still cannot start jobs.
+    expect(decideRoute(BUILT_IN_ROLES.owner!.permissions, "POST", "/api/redteam/jobs").allowed).toBe(true);
+    expect(decideRoute(BUILT_IN_ROLES.editor!.permissions, "POST", "/api/redteam/jobs").allowed).toBe(false);
+  });
 });
 
 
 it("allows licensed owners to reach metrics handlers while refusing non-owner roles and unknown subroutes", () => {
   for (const [method, path] of [["GET", "/api/console/run-metrics"], ["HEAD", "/api/console/run-metrics"], ["POST", "/api/console/run-metrics/refresh-host"]]) {
     expect(decideRoute(BUILT_IN_ROLES.owner!.permissions, method!, path!)).toEqual({ allowed: true });
-    for (const role of ["editor", "viewer", "triager", "auditor"]) expect(decideRoute(BUILT_IN_ROLES[role]!.permissions, method!, path!).allowed).toBe(false);
+    for (const role of ["editor", "viewer", "triager", "auditor", "scanner"]) expect(decideRoute(BUILT_IN_ROLES[role]!.permissions, method!, path!).allowed).toBe(false);
   }
   expect(routePermission("POST", "/api/console/run-metrics")).toBeNull();
   expect(routePermission("GET", "/api/console/run-metrics/secrets")).toBeNull();

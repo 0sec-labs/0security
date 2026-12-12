@@ -3,7 +3,7 @@ title: Findings events
 description: The versioned JSON event that describes a finding to a webhook receiver, a ticket tool or any other consumer.
 ---
 
-One finding as versioned JSON. `@0/engine` exports `serializeFindingEvent` and `findingEventJsonSchema` (draft 2020-12). Webhook delivery is unchanged.
+One finding as versioned JSON. `@0/engine` exports `serializeFindingEvent` and `findingEventJsonSchema` (draft 2020-12). [Outbound webhooks](/webhooks/) carry the same `finding` object inside a signed event.
 
 ## Example
 

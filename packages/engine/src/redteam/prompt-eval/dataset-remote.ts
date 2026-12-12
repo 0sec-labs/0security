@@ -1,11 +1,15 @@
 /**
- * Opt-in remote datasets: ONE explicit file from an https:// URL or an hf://datasets/<org>/<name>[@rev]/<path> name. Nothing here runs
+ * Opt-in remote datasets: ONE explicit file from an https:// URL (a Google Sheets link becomes its CSV export), an
+ * hf://datasets/<org>/<name>[@rev]/<path> file, or the rows of one split from hf://datasets/<org>/<name>?split=&config= (read from the
+ * Hugging Face datasets server, 100 rows a request, at most 1000 rows; see dataset-remote-source.ts). Nothing here runs
  * unless the operator set `evals.datasets.allowRemote: true` and named the URL in a case themselves. The rules, in order:
  * https only; no credentials in the URL; port 443; the host is not an IP literal or name that points at this machine or a private
  * network (checked again on the addresses the name resolves to); at most 3 redirects, each one re-validated with the same rules; a
  * 1 MB cap and a 15 second limit; a text-like content type (HTML, images and binaries are refused); an optional pinned sha256 verified
  * before the bytes are used; a disk cache keyed by URL and etag so a pinned file is not fetched twice.
  * The body is third-party, untrusted input: its text goes into your prompts and your judge. Pin it, and prefer a commit-pinned hf:// rev.
+ * A sharepoint:// source (dataset-sharepoint.ts) follows the same rules and adds one bearer token, sent only to the SharePoint host it
+ * names and dropped on a redirect to any other origin.
  * `pinnedFile` (catalog dataset generators only, never from the config) raises the cap and time limit for a file whose sha256 is pinned
  * in the code, hashes the body while it streams into a temp file in the cache and keeps it only when it matches, and also accepts
  * `.gz` (inflated with node:zlib after the pin matches, under the same cap) and `.md`/`.mkd`/`.txt` text (ext "txt").
@@ -17,10 +21,14 @@
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { DATASET_LIMITS, DatasetError } from "../history/dataset.js";
+import { isSharePointDataset, sharePointFile, type SharePointTokenFn } from "./dataset-sharepoint.js";
+import { HF_ROWS_PAGE, huggingFaceRowsToJsonl, huggingFaceRowsUrl, remoteExt, resolveRemoteSource, type RemoteSource } from "./dataset-remote-source.js";
+
+export { googleSheetsCsvUrl, huggingFaceUrl, resolveRemoteSource, type RemoteSource } from "./dataset-remote-source.js";
 
 export const REMOTE_LIMITS = { redirects: 3, timeoutMs: 15_000, bytes: DATASET_LIMITS.bytes } as const;
 const GZIP_TYPES = /^application\/(?:gzip|x-gzip)$/i;
@@ -35,6 +43,8 @@ export interface RemoteOptions {
   cacheDir: string;
   fetch?: RemoteFetch;
   resolveHost?: (host: string) => Promise<string[]>;
+  /** Returns the bearer token for a sharepoint:// source's host. Without it a sharepoint:// source is refused. */
+  sharePointToken?: SharePointTokenFn;
   /** Test only: permit http:// and loopback/private hosts on any port. Never set from the config. */
   allowInsecureLocal?: boolean;
   /** Catalog pinned files only: a higher cap and time limit (the sha256 pin is then required), `.gz` and text files. Never set from the config. */
@@ -45,14 +55,7 @@ export interface RemoteOptions {
 export interface RemoteDataset { text: string; ext: string; note: string }
 
 const fail = (message: string): never => { throw new DatasetError(message); };
-export const isRemoteDataset = (source: string): boolean => /^(?:https?|hf):\/\//i.test(source);
-
-/** hf://datasets/org/name[@rev]/path -> the https URL of that one file. */
-export function huggingFaceUrl(source: string): string {
-  const m = /^hf:\/\/datasets\/([A-Za-z0-9][\w.-]*)\/([\w.-]+?)(?:@([\w.-]+))?\/([\w.\-/]+)$/.exec(source);
-  if (!m || m[4]!.split("/").some(part => part === ".." || part === "." || part === "")) return fail("dataset: use hf://datasets/<org>/<name>[@rev]/<path/to/file>");
-  return `https://huggingface.co/datasets/${m[1]}/${m[2]}/resolve/${m[3] ?? "main"}/${m[4]}`;
-}
+export const isRemoteDataset = (source: string): boolean => /^(?:https?|hf|sharepoint):\/\//i.test(source);
 
 /** huggingface.co, hf.co and their subdomains: the only hosts that ever receive the Hugging Face token. */
 export function isHuggingFaceHost(host: string): boolean {
@@ -132,20 +135,8 @@ async function readCapped(response: RemoteResponse, limit: number, sink?: (chunk
   return Buffer.concat(chunks);
 }
 
-/** A temp file in the cache that a pinned body streams into; `keep` renames it into place, `drop` removes it. Unwritable caches are ignored. */
-function streamSink(dir: string, key: string): { write(chunk: Buffer): void; keep(): void; drop(): void } {
-  const tmp = join(dir, `${key}.body.${process.pid}.${Date.now()}.tmp`); let fd: number | undefined;
-  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); fd = openSync(tmp, "w", 0o600); } catch { fd = undefined; }
-  const close = () => { if (fd !== undefined) { try { closeSync(fd); } catch { /* ignore */ } fd = undefined; } };
-  return {
-    write(chunk) { if (fd === undefined) return; try { writeSync(fd, chunk); } catch { close(); rmSync(tmp, { force: true }); } },
-    keep() { const had = fd !== undefined; close(); if (had) { try { chmodSync(tmp, 0o600); renameSync(tmp, join(dir, `${key}.body`)); } catch { rmSync(tmp, { force: true }); } } },
-    drop() { close(); rmSync(tmp, { force: true }); },
-  };
-}
 
 const sha = (data: Buffer | string): string => createHash("sha256").update(data).digest("hex");
-const extOf = (path: string): string | undefined => /\.(csv|tsv|jsonl|ndjson|json|ya?ml)$/i.exec(path)?.[1]?.toLowerCase();
 /** Pinned catalog files: the formats above, Markdown or plain text (ext "txt"), each optionally gzipped. */
 function pinnedExtOf(path: string): { ext: string; gzip: boolean } | undefined {
   const m = /\.(csv|tsv|jsonl|ndjson|json|ya?ml|md|mkd|txt)(\.gz)?$/i.exec(path);
@@ -153,6 +144,7 @@ function pinnedExtOf(path: string): { ext: string; gzip: boolean } | undefined {
   const ext = m[1]!.toLowerCase();
   return { ext: ext === "md" || ext === "mkd" ? "txt" : ext, gzip: Boolean(m[2]) };
 }
+
 
 interface CacheMeta { url: string; etag?: string; sha256: string; fetchedAt: string }
 function readCache(dir: string, key: string, limit: number): { meta: CacheMeta; body: Buffer } | undefined {
@@ -173,6 +165,74 @@ function writeCache(dir: string, key: string, meta: CacheMeta, body?: Buffer): v
   } catch { /* an unwritable cache only costs a refetch */ }
 }
 
+type Fetched = { notModified: true } | { notModified: false; body: Buffer; etag: string | undefined };
+/** Per request: the byte cap, the time limit, whether a gzip body is accepted, and the bearer token for the source's own origin. */
+interface FetchRules { cap: number; timeoutMs: number; gzip: boolean; token?: { origin: string; get: () => Promise<string> } }
+
+/** One GET with every rule applied: each hop re-validated, at most 3 redirects, a text content type, the byte cap. No pin check here. */
+async function fetchBody(first: string, source: string, options: RemoteOptions, etag: string | undefined, hint: string, rules: FetchRules): Promise<Fetched> {
+  const doFetch: RemoteFetch = options.fetch ?? ((url, init) => fetch(url, init) as Promise<RemoteResponse>);
+  const token = huggingFaceToken(options.env);
+  let current = first;
+  for (let hop = 0; hop <= REMOTE_LIMITS.redirects; hop++) {
+    const url = await validateRemoteUrl(current, options);
+    const headers: Record<string, string> = { accept: "text/csv, text/plain, application/json, application/yaml, */*;q=0.1", "user-agent": "0security-dataset-fetch", ...huggingFaceAuth(url, token) };
+    if (hop === 0 && etag) headers["if-none-match"] = etag;
+    // A token (SharePoint) goes only to the origin the source names, never to a redirect target elsewhere.
+    if (rules.token && url.origin === rules.token.origin) headers.authorization = `Bearer ${await rules.token.get()}`;
+    let response: RemoteResponse;
+    try { response = await doFetch(url.toString(), { headers, redirect: "manual", signal: AbortSignal.timeout(rules.timeoutMs) }); }
+    catch (error) { return fail(`dataset: could not fetch ${source.slice(0, 80)} (${error instanceof Error && error.name === "TimeoutError" ? "timed out" : "network error"})`); }
+    const drop = async (): Promise<void> => { await response.body?.cancel().catch(() => undefined); };
+    if (response.status >= 300 && response.status < 400 && response.status !== 304) {
+      const location = response.headers.get("location");
+      await drop();
+      if (!location) return fail("dataset: a redirect had no Location header");
+      if (hop === REMOTE_LIMITS.redirects) return fail(`dataset: more than ${REMOTE_LIMITS.redirects} redirects`);
+      try { current = new URL(location, url).toString(); } catch { return fail("dataset: a redirect target is not a valid URL"); }
+      continue;
+    }
+    if (response.status === 304 && etag) { await drop(); return { notModified: true }; }
+    if ((response.status === 401 || response.status === 403) && isHuggingFaceHost(url.hostname)) { await drop(); return fail(maskHuggingFaceToken(`dataset: ${huggingFaceDenied(source.slice(0, 80), response.status, token)}`, token)); }
+    if (response.status !== 200) { await drop(); return fail(`dataset: ${source.slice(0, 80)} answered HTTP ${response.status}${hint}`); }
+    const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim();
+    if (type && !TEXT_TYPES.test(type) && !(rules.gzip && GZIP_TYPES.test(type))) { await drop(); return fail(`dataset: unexpected content type ${type.slice(0, 40)}; expected CSV, TSV, JSON, JSONL or YAML text${hint}`); }
+    const length = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(length) && length > rules.cap) { await drop(); return fail(`dataset: the remote file is larger than ${rules.cap} bytes`); }
+    const body = await readCapped(response, rules.cap);
+    return { notModified: false, body, etag: response.headers.get("etag") ?? undefined };
+  }
+  return fail("dataset: too many redirects");
+}
+
+const HINTS: Record<RemoteSource["kind"], string> = {
+  file: "",
+  sheet: " (a Google Sheet must be shared as 'anyone with the link can view'; no Google sign-in is used)",
+  "hf-rows": " (check the dataset name, split and config on its Hugging Face page)",
+};
+
+/** Reads the rows of one hf:// split page by page and returns them as JSONL text, within the row and byte caps. */
+async function fetchHuggingFaceRows(source: string, rows: Extract<RemoteSource, { kind: "hf-rows" }>, options: RemoteOptions): Promise<Buffer> {
+  const lines: string[] = []; let bytes = 0;
+  const rules: FetchRules = { cap: REMOTE_LIMITS.bytes, timeoutMs: REMOTE_LIMITS.timeoutMs, gzip: false };
+  while (lines.length < rows.limit) {
+    const length = Math.min(HF_ROWS_PAGE, rows.limit - lines.length);
+    const page = await fetchBody(huggingFaceRowsUrl(rows, lines.length, length), source, options, undefined, HINTS["hf-rows"], rules);
+    if (page.notModified) return fail("dataset: the Hugging Face rows service answered 304 without a request for it");
+    let json: unknown;
+    try { json = JSON.parse(page.body.toString("utf8")); } catch { return fail("dataset: the Hugging Face rows service did not return JSON"); }
+    const { lines: got, total } = huggingFaceRowsToJsonl(json);
+    for (const line of got.slice(0, length)) {
+      bytes += Buffer.byteLength(line) + 1;
+      if (bytes > REMOTE_LIMITS.bytes) return fail(`dataset: the rows of ${source.slice(0, 80)} are larger than ${REMOTE_LIMITS.bytes} bytes; lower ?limit=`);
+      lines.push(line);
+    }
+    if (got.length < length || (total !== undefined && lines.length >= total)) break;
+  }
+  if (!lines.length) return fail(`dataset: ${source.slice(0, 80)} has no rows`);
+  return Buffer.from(`${lines.join("\n")}\n`);
+}
+
 /** Fetches (or reads from the cache) one remote dataset. Throws a DatasetError for every refusal; nothing is contacted when allowRemote is false. */
 export async function fetchRemoteDataset(source: string, options: RemoteOptions): Promise<RemoteDataset> {
   if (!options.allowRemote) return fail(`dataset: ${source.slice(0, 80)} is a remote dataset; set evals.datasets.allowRemote: true to allow fetching it (third-party, untrusted input; pin it with evals.datasets.sha256)`);
@@ -180,67 +240,54 @@ export async function fetchRemoteDataset(source: string, options: RemoteOptions)
   if (pin !== undefined && !/^[0-9a-f]{64}$/.test(pin)) return fail("dataset: the sha256 pin must be 64 hex characters");
   const pinned = options.pinnedFile;
   if (pinned && pin === undefined) return fail("dataset: a pinned catalog file needs its sha256");
-  const limit = pinned ? Math.max(REMOTE_LIMITS.bytes, pinned.maxBytes) : REMOTE_LIMITS.bytes;
-  const first = /^hf:\/\//i.test(source) ? huggingFaceUrl(source) : source;
-  let format: { ext: string; gzip: boolean } | undefined;
-  try { const path = new URL(first).pathname; format = pinned ? pinnedExtOf(path) : (e => e ? { ext: e, gzip: false } : undefined)(extOf(path)); } catch { return fail("dataset: the URL is not valid"); }
-  if (!format) return fail("dataset: the remote file must end in .csv, .tsv, .jsonl, .json or .yaml");
-  const { ext, gzip } = format;
+  const cap = pinned ? Math.max(REMOTE_LIMITS.bytes, pinned.maxBytes) : REMOTE_LIMITS.bytes;
+  const sharePoint = isSharePointDataset(source) ? sharePointFile(source) : undefined;
+  if (sharePoint && !options.sharePointToken) return fail("dataset: sharepoint:// datasets are not available here");
+  const resolved: RemoteSource = sharePoint ? { kind: "file", url: sharePoint.url, ext: remoteExt(sharePoint.path) } : resolveRemoteSource(source);
+  let ext: string | undefined; let gzip = false;
+  if (resolved.kind === "hf-rows") ext = "jsonl";
+  else if (resolved.kind === "sheet") ext = "csv";
+  else {
+    try {
+      const path = sharePoint ? sharePoint.path : new URL(resolved.url).pathname;
+      // A pinned catalog file may also be Markdown or plain text (ext "txt"), optionally gzipped.
+      const format = pinned ? pinnedExtOf(path) : undefined;
+      gzip = format?.gzip ?? false;
+      ext = pinned ? format?.ext : remoteExt(path);
+    } catch { return fail("dataset: the URL is not valid"); }
+  }
+  if (!ext) return fail("dataset: the remote file must end in .csv, .tsv, .jsonl, .json or .yaml");
+  const first = resolved.kind === "hf-rows" ? huggingFaceRowsUrl(resolved, 0, 1) : resolved.url;
   await validateRemoteUrl(first, options);
-  const key = sha(first).slice(0, 32);
-  const cached = readCache(options.cacheDir, key, limit);
-  const mismatch = (got: string): never => fail(`dataset: sha256 mismatch for ${source.slice(0, 80)}: expected ${pin}, got ${got}; the file changed or the pin is wrong`);
-  const verify = (body: Buffer, digest = sha(body)): void => { if (pin !== undefined && digest !== pin) mismatch(digest); };
+  const key = sha(resolved.url).slice(0, 32);
+  const cached = readCache(options.cacheDir, key, cap);
+  const verify = (body: Buffer): void => { if (pin !== undefined && sha(body) !== pin) fail(`dataset: sha256 mismatch for ${source.slice(0, 80)}: expected ${pin}, got ${sha(body)}; the file changed or the pin is wrong`); };
+  // The pin covers the compressed bytes; inflating stops at the same cap, so a small archive cannot expand without bound.
   const inflate = (body: Buffer): Buffer => {
     if (!gzip) return body;
-    try { return gunzipSync(body, { maxOutputLength: limit }); }
-    catch (error) { return fail(error instanceof RangeError || (error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" ? `dataset: the inflated file is larger than ${limit} bytes` : "dataset: the .gz file is not valid gzip"); }
+    try { return gunzipSync(body, { maxOutputLength: cap }); } catch (error) { return fail(error instanceof RangeError || (error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength|buffer|Cannot create a Buffer/i.test(String(error)) ? `dataset: the inflated file is larger than ${cap} bytes` : "dataset: the .gz file is not valid gzip"); }
   };
-  const finish = (body: Buffer, note: string, digest?: string): RemoteDataset => { verify(body, digest); return { text: inflate(body).toString("utf8"), ext, note: `${note}; third-party input, ${pin ? "sha256 verified" : "not pinned (set evals.datasets.sha256)"}` }; };
+  const finish = (body: Buffer, note: string): RemoteDataset => { verify(body); return { text: inflate(body).toString("utf8"), ext, note: `${note}; third-party input, ${pin ? "sha256 verified" : `not pinned (set evals.datasets.sha256 to ${sha(body)})`}` }; };
   // A pinned file that is already cached and still matches the pin needs no network at all.
   if (cached && pin !== undefined && sha(cached.body) === pin) return finish(cached.body, `${source.slice(0, 80)}: cache hit, no request made`);
 
-  const doFetch: RemoteFetch = options.fetch ?? ((url, init) => fetch(url, init) as Promise<RemoteResponse>);
-  const token = huggingFaceToken(options.env);
-  let current = first;
-  for (let hop = 0; hop <= REMOTE_LIMITS.redirects; hop++) {
-    const url = await validateRemoteUrl(current, options);
-    const headers: Record<string, string> = { accept: "text/csv, text/plain, application/json, application/yaml, */*;q=0.1", "user-agent": "0security-dataset-fetch", ...huggingFaceAuth(url, token) };
-    if (hop === 0 && cached?.meta.etag) headers["if-none-match"] = cached.meta.etag;
-    let response: RemoteResponse;
-    try { response = await doFetch(url.toString(), { headers, redirect: "manual", signal: AbortSignal.timeout(pinned?.timeoutMs ?? REMOTE_LIMITS.timeoutMs) }); }
-    catch (error) { return fail(`dataset: could not fetch ${source.slice(0, 80)} (${error instanceof Error && error.name === "TimeoutError" ? "timed out" : "network error"})`); }
-    if (response.status >= 300 && response.status < 400 && response.status !== 304) {
-      const location = response.headers.get("location");
-      await response.body?.cancel().catch(() => undefined);
-      if (!location) return fail("dataset: a redirect had no Location header");
-      if (hop === REMOTE_LIMITS.redirects) return fail(`dataset: more than ${REMOTE_LIMITS.redirects} redirects`);
-      try { current = new URL(location, url).toString(); } catch { return fail("dataset: a redirect target is not a valid URL"); }
-      continue;
-    }
-    if (response.status === 304 && cached) { await response.body?.cancel().catch(() => undefined); return finish(cached.body, `${source.slice(0, 80)}: cache hit (etag revalidated)`); }
-    if ((response.status === 401 || response.status === 403) && isHuggingFaceHost(url.hostname)) { await response.body?.cancel().catch(() => undefined); return fail(maskHuggingFaceToken(`dataset: ${huggingFaceDenied(source.slice(0, 80), response.status, token)}`, token)); }
-    if (response.status !== 200) { await response.body?.cancel().catch(() => undefined); return fail(`dataset: ${source.slice(0, 80)} answered HTTP ${response.status}`); }
-    const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim();
-    if (type && !TEXT_TYPES.test(type) && !(gzip && GZIP_TYPES.test(type))) { await response.body?.cancel().catch(() => undefined); return fail(`dataset: unexpected content type ${type.slice(0, 40)}; expected CSV, TSV, JSON, JSONL or YAML text`); }
-    const length = Number(response.headers.get("content-length") ?? "0");
-    if (Number.isFinite(length) && length > limit) { await response.body?.cancel().catch(() => undefined); return fail(`dataset: the remote file is larger than ${limit} bytes`); }
-    const etag = response.headers.get("etag") ?? undefined;
-    const meta = (digest: string): CacheMeta => ({ url: first, ...(etag ? { etag: etag.slice(0, 200) } : {}), sha256: digest, fetchedAt: new Date().toISOString() });
-    if (pinned) {
-      // Hashed while streaming into a temp file in the cache; the file is kept only when the digest matches the pin.
-      const hash = createHash("sha256"); const sink = streamSink(options.cacheDir, key);
-      let body: Buffer;
-      try { body = await readCapped(response, limit, chunk => { hash.update(chunk); sink.write(chunk); }); } catch (error) { sink.drop(); throw error; }
-      const digest = hash.digest("hex");
-      if (digest !== pin) { sink.drop(); return mismatch(digest); }
-      sink.keep(); writeCache(options.cacheDir, key, meta(digest));
-      return finish(body, `${source.slice(0, 80)}: fetched ${body.length} bytes (cached by URL and etag)`, digest);
-    }
-    const body = await readCapped(response, limit);
+  if (resolved.kind === "hf-rows") {
+    // The rows service has no etag for a whole split, so an unpinned split is read again each run. The pin covers the JSONL text built here.
+    const body = await fetchHuggingFaceRows(source, resolved, options);
     verify(body);
-    writeCache(options.cacheDir, key, meta(sha(body)), body);
-    return finish(body, `${source.slice(0, 80)}: fetched ${body.length} bytes (cached by URL and etag)`);
+    writeCache(options.cacheDir, key, { url: resolved.url, sha256: sha(body), fetchedAt: new Date().toISOString() }, body);
+    return finish(body, `${source.slice(0, 80)}: fetched ${body.toString("utf8").split("\n").length - 1} rows of split ${resolved.split} (config ${resolved.config}) as JSONL`);
   }
-  return fail("dataset: too many redirects");
+  const tokenFn = options.sharePointToken;
+  const rules: FetchRules = {
+    cap, gzip, timeoutMs: pinned?.timeoutMs ?? REMOTE_LIMITS.timeoutMs,
+    ...(sharePoint && tokenFn ? { token: { origin: new URL(first).origin, get: () => tokenFn(sharePoint.host) } } : {}),
+  };
+  const fetched = await fetchBody(first, source, options, cached?.meta.etag, HINTS[resolved.kind], rules);
+  if (fetched.notModified) return cached ? finish(cached.body, `${source.slice(0, 80)}: cache hit (etag revalidated)`) : fail("dataset: the server answered 304 for a file that is not cached");
+  const body = fetched.body;
+  verify(body);
+  const etag = fetched.etag;
+  writeCache(options.cacheDir, key, { url: first, ...(etag ? { etag: etag.slice(0, 200) } : {}), sha256: sha(body), fetchedAt: new Date().toISOString() }, body);
+  return finish(body, `${source.slice(0, 80)}: fetched ${body.length} bytes (cached by URL and etag)`);
 }

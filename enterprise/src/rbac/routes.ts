@@ -35,6 +35,9 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("read", /^\/api\/console\/audit-log$/, "audit.read"),
   rule("write", /^\/api\/console\/audit-log$/, "settings.write"),
 
+  // Outbound webhooks send findings to another server: managing and even listing them is the owner's.
+  rule("any", /^\/api\/console\/outbound-webhooks(?:\/|$)/, "settings.write"),
+
   // Cost and host-receipt administration remain owner-only; handlers also enforce the signed-in role.
   rule("read", /^\/api\/console\/run-metrics$/, "settings.write"),
   rule("write", /^\/api\/console\/run-metrics\/refresh-host$/, "settings.write"),
@@ -52,8 +55,17 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("write", new RegExp(`^/api/console/(?:${alt(CONSOLE_WORK_AREAS)})(?:/|$)`), "threads.run"),
 
   // Red team: reading saved runs is workspace data; the setup form writes redteam.yaml into the host's project folder, so it is the owner's.
-  // Triage of results (status, comments, send to Findings) is finding triage; runs started from the console spawn `redteam run` there.
+  // Triage of results (status, comments, send to Findings) is finding triage, and so is renaming, tagging, deleting or importing one saved run;
+  // runs started from the console spawn `redteam run` there.
   rule("write", /^\/api\/redteam\/reviews(?:\/|$)/, "findings.triage"),
+  // Starting and cancelling red-team jobs, starting a model scan and uploading a run made elsewhere (CI service accounts).
+  rule("write", /^\/api\/redteam\/jobs(?:\/[^/]+\/cancel)?$/, "redteam.run"),
+  rule("write", /^\/api\/redteam\/model-scans\/?$/, "redteam.run"),
+  rule("write", /^\/api\/redteam\/runs\/?$/, "runs.upload"),
+  // `runs/publish` (share links) stays a settings write; the engine token may also call it.
+  rule("write", /^\/api\/redteam\/runs\/(?!publish$)[^/]+$/, "findings.triage"),
+  // Playing a cached S105/S107 clip by sha256 is reading run evidence.
+  rule("read", /^\/api\/redteam\/media\/[0-9a-f]{64}$/, "workspace.read"),
   rule("read", /^\/api\/redteam(?:\/|$)/, "workspace.read"),
   rule("write", /^\/api\/redteam(?:\/|$)/, "settings.write"),
 

@@ -2,7 +2,8 @@
  * A persistent out-of-process script worker. One child process (Python or Node) loads the operator's file once and answers requests
  * over stdin/stdout, one JSON line each way. The host adds request ids, a per-call timeout, a cap on the size of a response, crash
  * detection with a bounded number of restarts, abort support, a truncated stderr tail, and clean shutdown. The child gets only an
- * allowlisted environment. THIS IS NOT A SANDBOX: the script runs with this user's access, exactly like a `command` target.
+ * allowlisted environment. On its own THIS IS NOT A SANDBOX: the script runs with this user's access, exactly like a `command` target,
+ * unless the caller passes a `launch` that wraps the interpreter in one (see sandbox.ts).
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { resolveInterpreter, type ScriptRuntime } from "./interpreter.js";
@@ -15,6 +16,10 @@ export const BASE_ENV_ALLOWLIST = ["PATH", "HOME", "USERPROFILE", "LANG", "LC_AL
 export class ScriptWorkerError extends Error {
   constructor(message: string, readonly kind: "timeout" | "crash" | "too-large" | "script" | "aborted" | "closed" | "broken" | "start" = "script", readonly stderr = "") { super(message); this.name = "ScriptWorkerError"; }
 }
+
+/** How the interpreter is started. A launch may wrap it (in a sandbox); `cleanup` runs when that process is gone. It throws to refuse. */
+export interface ScriptCommand { command: string; args: string[]; cwd: string; env: Record<string, string> }
+export type ScriptLaunch = (command: ScriptCommand) => ScriptCommand & { cleanup?: () => void };
 
 export interface ScriptWorkerOptions {
   runtime: ScriptRuntime;
@@ -32,6 +37,8 @@ export interface ScriptWorkerOptions {
   maxResponseBytes?: number;
   /** Consecutive failed starts or calls (crash, timeout, oversized reply) before the worker gives up. Default 3. */
   maxRestarts?: number;
+  /** Wraps the interpreter command, for example in a sandbox. A launch that throws breaks the worker for good. */
+  launch?: ScriptLaunch;
 }
 
 /** The environment a script gets: the base allowlist plus the named variables, nothing else. */
@@ -143,9 +150,15 @@ export class ScriptWorker {
     this.tail = "";
     const code = runtime === "python" ? PYTHON_WRAPPER : NODE_WRAPPER;
     const argv = runtime === "python" ? ["-c", code, this.options.file, this.options.function] : ["-e", code, this.options.file, this.options.function];
-    const child = spawn(interpreter.command, [...interpreter.args, ...argv], { cwd: this.options.cwd, env: buildScriptEnv(parentEnv, this.options.env ?? [], runtime), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    let command: ScriptCommand & { cleanup?: () => void } = { command: interpreter.command, args: [...interpreter.args, ...argv], cwd: this.options.cwd, env: buildScriptEnv(parentEnv, this.options.env ?? [], runtime) };
+    if (this.options.launch) {
+      try { command = this.options.launch(command); }
+      catch (error) { this.broken = new ScriptWorkerError(error instanceof Error ? error.message : String(error), "broken"); throw this.broken; }
+    }
+    const child = spawn(command.command, command.args, { cwd: command.cwd, env: command.env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     this.child = child; this.starts++;
     live.add(child);
+    if (command.cleanup) { const cleanup = command.cleanup; let done = false; const once = (): void => { if (!done) { done = true; cleanup(); } }; child.once("exit", once); child.once("error", once); }
     const addTail = (text: string): void => { this.tail = (this.tail + text).slice(-SCRIPT_LIMITS.stderrBytes); };
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string) => addTail(chunk));

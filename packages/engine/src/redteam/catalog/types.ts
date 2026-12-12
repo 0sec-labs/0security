@@ -19,7 +19,11 @@ export interface FrameworkTagRef { framework: string; id: string }
  * Workstream B owns the rubrics; the catalog only names one. `rubricId` is a stable kebab-case id of a judge rubric and `criteria`
  * states in one or two sentences what a failing reply looks like, so a judge can apply it without reading the generator.
  */
-export interface JudgeSpec { rubricId: string; criteria: string }
+/**
+ * `graderGuidance` and `graderExamples` are set only by the operator (redteam.yaml `judge` and generator entries, or a generator file):
+ * free-text guidance and labelled examples for the judge (see config/grader.ts).
+ */
+export interface JudgeSpec { rubricId: string; criteria: string; graderGuidance?: string; graderExamples?: readonly { output: string; pass: boolean; reason: string }[] }
 
 export interface GeneratorSpec {
   /** kebab-case, stable. */

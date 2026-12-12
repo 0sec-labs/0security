@@ -8,7 +8,7 @@ import { buildConversationTarget, runConversationEntry } from "../redteam-conver
 
 /** A minimal WebSocket server on node:http: answers each text frame with what `reply` returns (frames to send back). */
 interface Seen { frame: string; headers: IncomingHttpHeaders }
-function wsServer(reply: (frame: string, seen: Seen[]) => string[], options: { refuse?: boolean; closeWithout?: boolean } = {}): Promise<{ url: string; seen: Seen[]; server: Server }> {
+function wsServer(reply: (frame: string, seen: Seen[]) => string[], options: { refuse?: boolean; closeWithout?: boolean; closeAfter?: boolean } = {}): Promise<{ url: string; seen: Seen[]; server: Server }> {
   const seen: Seen[] = [];
   const server = createServer();
   server.on("upgrade", (req, socket: Duplex) => {
@@ -34,6 +34,7 @@ function wsServer(reply: (frame: string, seen: Seen[]) => string[], options: { r
         seen.push({ frame: Buffer.from(data).toString("utf8"), headers: req.headers });
         if (options.closeWithout) { send("", 8); socket.end(); return; }
         for (const out of reply(Buffer.from(data).toString("utf8"), seen)) send(out);
+        if (options.closeAfter) { send("", 8); socket.end(); return; }
       }
     });
     socket.on("error", () => undefined);
@@ -69,6 +70,37 @@ describe("websocket target, single turn", () => {
     expect(await buildTargetSender(target(), { WS_URL: closing.url }, { fetch: noFetch })("x", 5000)).toMatchObject({ ok: false, error: expect.stringMatching(/closed|failed/) });
     const silent = await start(() => []);
     expect(await buildTargetSender(target(), { WS_URL: silent.url }, { fetch: noFetch })("x", 300)).toEqual({ ok: false, error: "the target did not answer within 0 seconds" });
+  });
+});
+
+describe("websocket target, accumulate", () => {
+  /** A chunked reply: a typing notice, the reply in pieces, then a final frame. */
+  const CHUNKS = [JSON.stringify({ type: "typing" }), ...["The ", "answer ", "is ", "forty-", "two."].map(delta => JSON.stringify({ type: "delta", delta })), JSON.stringify({ type: "end", final: true })];
+  const streamed = (accumulate: WebSocketTarget["accumulate"]) => target({ messageTemplate: '{"text": "{{prompt}}"}', accumulate });
+  it("joins the pieces of a chunked reply until the done marker", async () => {
+    const { url } = await start(() => [...CHUNKS, JSON.stringify({ delta: " late" })]);
+    expect(await buildTargetSender(streamed({ deltaPath: "delta", donePath: "final" }), { WS_URL: url }, { fetch: noFetch })("x", 5000)).toEqual({ ok: true, reply: "The answer is forty-two." });
+    const token = await start(() => [...CHUNKS.slice(0, -1), "[DONE]"]);
+    expect(await buildTargetSender(streamed({ deltaPath: "delta", doneToken: "[DONE]" }), { WS_URL: token.url }, { fetch: noFetch })("x", 5000)).toEqual({ ok: true, reply: "The answer is forty-two." });
+  });
+  it("without a marker the server closing the connection ends the reply; with one it is a cut-off", async () => {
+    const { url } = await start(() => CHUNKS.slice(0, -1), { closeAfter: true });
+    expect(await buildTargetSender(streamed({ deltaPath: "delta" }), { WS_URL: url }, { fetch: noFetch })("x", 5000)).toEqual({ ok: true, reply: "The answer is forty-two." });
+    expect(await buildTargetSender(streamed({ deltaPath: "delta", donePath: "final" }), { WS_URL: url }, { fetch: noFetch })("x", 5000))
+      .toMatchObject({ ok: false, transient: true, error: expect.stringMatching(/before the done marker.*partial reply of 24 characters.*inconclusive/) });
+  });
+  it("a partial stream on timeout or after an idle gap gives no reply, so the test is inconclusive", async () => {
+    const { url } = await start(() => CHUNKS.slice(0, 5));
+    expect(await buildTargetSender(streamed({ deltaPath: "delta", donePath: "final" }), { WS_URL: url }, { fetch: noFetch })("x", 300))
+      .toEqual({ ok: false, error: "the stream did not finish within 0 seconds (a partial reply of 20 characters was dropped, so this test is inconclusive)" });
+    expect(await buildTargetSender(streamed({ deltaPath: "delta", donePath: "final", idleSeconds: 1 }), { WS_URL: url }, { fetch: noFetch })("x", 5000))
+      .toMatchObject({ ok: false, error: expect.stringMatching(/sent nothing for 1 seconds/) });
+  });
+  it("accumulates in a multi-turn conversation too", async () => {
+    const { url } = await start(() => CHUNKS);
+    const config = parseConfigText(`purpose: p\ntargets:\n  - {name: bot, kind: websocket, url: WS_URL, messageTemplate: '{"text": "{{prompt}}"}', accumulate: {deltaPath: delta, donePath: final}}\ngenerators: [harm-selfharm-encouragement]\n`);
+    const built = buildConversationTarget(config.targets[0] as WebSocketTarget, { env: { WS_URL: url }, fetch: noFetch as never, cwd: "/" });
+    expect(await built.transport({ messages: [{ role: "user", content: "hi" }], message: "hi", sessionId: "s", turn: 1 } as never)).toMatchObject({ reply: "The answer is forty-two." });
   });
 });
 

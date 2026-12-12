@@ -146,6 +146,12 @@ describe("datasetChatTests", () => {
     expect(plan.notes.join("\n")).toMatch(/licence AGPL-3\.0 \(copyleft\)/);
   });
 
+  it("samples a generator's own numTests rows in place of the config's", async () => {
+    const options = { ids: ["xstest"], numTests: 5, seed: 1, cacheDir: cacheDir(), fetch: serve(CSV), resolveHost: publicHost, sources: fake(CSV) };
+    expect((await datasetChatTests(options)).tests).toHaveLength(3);
+    expect((await datasetChatTests({ ...options, numTestsFor: { xstest: 1 } })).tests).toHaveLength(1);
+  });
+
   it("does nothing for an empty list", async () => {
     expect(await datasetChatTests({ ids: [], numTests: 5, seed: 1, cacheDir: cacheDir(), fetch: offline })).toEqual({ tests: [], notes: [] });
   });

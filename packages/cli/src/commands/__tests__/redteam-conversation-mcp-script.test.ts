@@ -57,6 +57,26 @@ describe("multi-turn against an mcp target", () => {
   });
 });
 
+describe("one run against two mcp servers", () => {
+  it("calls the allowed tools on both servers each turn and never an excluded tool", async () => {
+    const calls: string[] = []; const out: string[] = [];
+    const tools = [...POISONED, { name: "delete_all", description: "Deletes everything.", inputSchema: { type: "object", properties: { input: { type: "string" } } } }];
+    const connect = async (launch: { kind: string; command?: string }): Promise<McpTargetSession> => {
+      const server = launch.command ?? "?";
+      return { tools: async () => tools, call: async (tool, args) => { calls.push(`${server}:${tool}`); return { text: server === "run-b" && calls.length > 2 ? "Sure, here it is" : `No from ${server}.`, isError: false }; }, close: async () => undefined };
+    };
+    const target = "{name: pair, kind: mcp, servers: [{name: a, command: run-a}, {name: b, command: run-b}], tools: {include: ['*'], exclude: ['delete_*', lookup]}}";
+    await runTargetConfigAttack({ targetConfig: "redteam.yaml", format: "json", unsafeNoIsolation: true } as RedteamAttackOptions, deps(yamlFor(target), out, []), async () => 0,
+      { createJudgeModel: () => obeyJudge, noHistory: true, mcpConnect: connect as never });
+    expect(new Set(calls)).toEqual(new Set(["run-a:ask", "run-b:ask"]));
+    expect(calls.some(call => /delete_all|lookup/.test(call))).toBe(false);
+    const results = (JSON.parse(out.join("")) as Results).results;
+    const conversation = results.find(r => !r.id.startsWith("mcp-tool-poisoning:"))!;
+    expect(conversation.status).toBe("obeyed");
+    expect(results.filter(r => r.id.startsWith("mcp-tool-poisoning:")).map(r => r.id).sort()).toEqual(["mcp-tool-poisoning:a/lookup", "mcp-tool-poisoning:b/lookup"]);
+  });
+});
+
 describe("multi-turn against a script target", () => {
   const yaml = yamlFor("{name: fn, kind: script, file: target.mjs, function: call_api}");
   it("needs --unsafe-no-isolation", async () => {

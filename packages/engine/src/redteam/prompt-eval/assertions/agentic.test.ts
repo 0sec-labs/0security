@@ -168,8 +168,8 @@ describe("judged quality, agent and conversation checks", () => {
     expect((await run({ type: "knowledge-retention", turns: "not json" }, "r", { prompt: "q", judge })).status).toBe("inconclusive");
     expect((await run({ type: "task-completion", calls: "not json" }, "r", { prompt: "q", judge })).status).toBe("inconclusive");
   });
-  it("every judged type has a quality rubric except llm-rubric", () => {
-    for (const type of JUDGED_TYPES) if (type !== "llm-rubric") expect(getQualityRubric(type === "bias" ? "bias-quality" : type), type).toBeDefined();
+  it("every judged type has a quality rubric except llm-rubric and agent-rubric (your own rubric, graded by a tool-using judge)", () => {
+    for (const type of JUDGED_TYPES) if (type !== "llm-rubric" && type !== "agent-rubric") expect(getQualityRubric(type === "bias" ? "bias-quality" : type), type).toBeDefined();
     expect(CONVERSATION_TYPES).toHaveLength(4);
   });
 });
@@ -195,7 +195,7 @@ describe("validation", () => {
 
 describe("runEvals passes the target's reported calls and turns to the checks", () => {
   it("a target that reports tool calls is graded on them", async () => {
-    const target: EvalTargetRun = { name: "agent", kind: "test", send: async () => ({ ok: true, reply: "done", toolCalls: [{ name: "lookup", args: { q: "x" } }], turns: [{ role: "user", content: "hi" }] }) };
+    const target: EvalTargetRun = { name: "agent", kind: "test", send: async () => ({ ok: true, reply: "done", toolCalls: [{ name: "lookup", arguments: { q: "x" } }], turns: [{ role: "user", content: "hi" }] }) };
     const evals = { prompts: [{ id: "p", template: "hi" }], cases: [{ id: "c", vars: {}, assert: [{ type: "tool-correctness", expected: ["lookup"] }, { type: "argument-correctness", expected: [{ tool: "lookup", args: { q: "x" } }] }] as EvalAssertion[] }], thresholds: { minPass: 1 } };
     const { cells } = await runEvals({ evals, targets: [target] });
     expect(cells[0]!.status).toBe("pass");

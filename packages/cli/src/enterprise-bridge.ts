@@ -125,8 +125,8 @@ export function samlLicenseDenial(): string | null {
 }
 // Role-based access control. These are pure functions of their input; the license is checked at the call site with hasFeature("rbac").
 export { scimFixtures, ScimError, applyPatch, errorFrom, matchesFilter, paginate, parseFilter, resourceTypes, schemaDocuments, serviceProviderConfig, SCHEMA_GROUP, SCHEMA_USER } from "@0/enterprise";
-export { BUILT_IN_ROLES, PERMISSIONS, ROUTE_RULES, decideRoute, nearestBuiltInRole, parseScope, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter } from "@0/enterprise";
-export type { Permission, RoleDefinition, RoleScope, RouteDecision } from "@0/enterprise";
+export { BUILT_IN_ROLES, PERMISSIONS, ROUTE_RULES, decideRoute, nearestBuiltInRole, parseScope, parseTeams, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter, teamAllows, teamsOf } from "@0/enterprise";
+export type { Permission, RoleDefinition, RoleScope, RouteDecision, TeamDefinition } from "@0/enterprise";
 
 /**
  * The raw license token for the hosted attack generation service, or undefined. Only a token that verifies

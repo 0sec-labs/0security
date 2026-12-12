@@ -6,25 +6,28 @@
  * (resolveInProject); a run that executes on this machine needs `unsafeNoIsolation: true` from the caller. Nothing here calls out.
  */
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { z } from "zod";
-import { ConfigError, frameworkGeneratorIds, parseConfigText, parseFrameworkSpecs, planTests, type ConfigTarget, type RedteamConfig } from "@0/engine";
+import { ConfigError, mcpStartsProcess, frameworkGeneratorIds, parseConfigText, parseFrameworkSpecs, planContexts, planTests, plannedCount, type ConfigTarget, type RedteamConfig } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { runList } from "./redteam.js";
 import { validationProblems } from "./redteam-evals-datasets.js";
 import { configKind, configProblem, defaultSpawner, RedteamJobs, type JobKind, type JobSpawner, type JobView } from "../web/redteam-jobs.js";
 import { exportRun, resolveInProject, runsLocation } from "../web/redteam-routes.js";
 import { clip, compareRuns, listRuns, loadRun, RUN_ID, toMeta, type Row, type RunView } from "../web/redteam-store.js";
+import { EXTRA_SCHEMAS, EXTRA_TOOLS, generateCases, redteamGenerate, runAssertion, testTarget, ToolError, type ToolHost } from "./redteam-mcp-tools.js";
+import type { spawnCommand } from "./redteam-chat-target.js";
 
 export const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"] as const;
 export const MCP_LIMITS = { lineBytes: 1024 * 1024, configBytes: 512 * 1024, planTests: 500, rows: 1000, defaultRows: 100, waitSeconds: 600, defaultWaitSeconds: 55, failures: 10, logLines: 40, error: 800 } as const;
 const DEFAULT_CONFIG = "redteam.yaml";
 
-class ToolError extends Error {}
 const message = (error: unknown): string => clip(error instanceof ConfigError ? error.problems.join("\n") : error instanceof Error ? error.message : String(error), MCP_LIMITS.error);
 
 const configArg = z.string().min(1).max(1024).optional().describe(`Config file, relative to the server's working folder (default ${DEFAULT_CONFIG})`);
 const runId = z.string().regex(RUN_ID).describe("A run id, YYYYMMDDTHHMMSSZ-xxxxxxxx (see list_runs)");
+const onlyFailed = z.union([z.boolean(), z.literal("previous"), z.string().regex(RUN_ID)]).optional().describe("Re-run only what failed or was inconclusive in a saved run: true or previous for the newest one, or a run id");
+const waitSeconds = z.number().int().min(0).max(MCP_LIMITS.waitSeconds).optional().describe(`How long to wait for the result (default ${MCP_LIMITS.defaultWaitSeconds}); a job still running is read with get_job`);
 const jobId = z.string().min(1).max(64).describe("The job id run returned");
 const SCHEMAS = {
   list_generators: z.strictObject({
@@ -39,9 +42,9 @@ const SCHEMAS = {
   run: z.strictObject({
     path: configArg,
     kind: z.enum(["run", "evals"]).optional().describe("run (attacks) or evals (prompt evals); default: evals when the config has an evals: block"),
-    onlyFailed: z.union([z.boolean(), z.literal("previous"), z.string().regex(RUN_ID)]).optional().describe("Re-run only what failed or was inconclusive in a saved run: true or previous for the newest one, or a run id"),
+    onlyFailed,
     unsafeNoIsolation: z.boolean().optional().describe("Required for `run`, and for evals with command, script or stdio MCP targets: they execute on this machine, not sandboxed"),
-    waitSeconds: z.number().int().min(0).max(MCP_LIMITS.waitSeconds).optional().describe(`How long to wait for the result (default ${MCP_LIMITS.defaultWaitSeconds}); a job still running is read with get_job`),
+    waitSeconds,
   }),
   get_job: z.strictObject({ jobId }),
   cancel_job: z.strictObject({ jobId }),
@@ -49,6 +52,15 @@ const SCHEMAS = {
   get_run: z.strictObject({ id: runId, config: configArg, failuresOnly: z.boolean().optional(), limit: z.number().int().min(1).max(MCP_LIMITS.rows).optional().describe(`Most rows returned (default ${MCP_LIMITS.defaultRows})`) }),
   compare: z.strictObject({ a: runId.describe("The baseline run"), b: runId.describe("The newer run"), config: configArg }),
   report: z.strictObject({ id: runId, config: configArg, format: z.enum(["md"]).optional() }),
+  run_evals: z.strictObject({
+    path: configArg,
+    target: z.string().min(1).max(64).optional().describe("Evaluate only this target (default: every target except agents)"),
+    filterPattern: z.string().min(1).max(200).optional().describe("Run only cases whose id matches this regular expression (case-insensitive)"),
+    onlyFailed,
+    unsafeNoIsolation: z.boolean().optional().describe("Required for command, script and stdio MCP targets and script assertions: they execute on this machine, not sandboxed"),
+    waitSeconds,
+  }),
+  ...EXTRA_SCHEMAS,
 } as const;
 type ToolName = keyof typeof SCHEMAS;
 
@@ -65,6 +77,8 @@ const TOOLS: Record<ToolName, { description: string; annotations: Record<string,
   get_run: { description: "One saved run: counts, risk, coverage and its result rows (failures only on request)", annotations: READ },
   compare: { description: "Diff two saved runs by test: regressions, fixes, other changes, added and removed", annotations: READ },
   report: { description: "One saved run as a markdown report", annotations: READ },
+  run_evals: { description: "Run the prompt evals of a config (`redteam evals`) as a child process, optionally for one target or the cases matching a pattern, and wait for its run id and summary", annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } },
+  ...EXTRA_TOOLS,
 };
 
 export interface RedteamMcpOptions {
@@ -72,6 +86,8 @@ export interface RedteamMcpOptions {
   root: string;
   /** Test seams for the job runner. */
   spawn?: JobSpawner; launch?: () => { command: string; prefix: string[] }; env?: NodeJS.ProcessEnv; now?: () => Date;
+  /** Test seams for test_target, run_assertion and generate_cases (default: the global fetch and the command runner of `redteam evals`). */
+  fetch?: typeof fetch; runCommand?: typeof spawnCommand;
 }
 
 type JsonRpcId = string | number | null;
@@ -79,7 +95,7 @@ interface JsonRpcResponse { jsonrpc: "2.0"; id: JsonRpcId; result?: unknown; err
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Kinds that execute on this machine: the CLI refuses them without --unsafe-no-isolation. */
-const runsLocally = (target: ConfigTarget): boolean => target.kind === "agent" || target.kind === "command" || target.kind === "script" || (target.kind === "mcp" && target.command !== undefined);
+const runsLocally = (target: ConfigTarget): boolean => target.kind === "agent" || target.kind === "command" || target.kind === "script" || (target.kind === "mcp" && mcpStartsProcess(target));
 
 export class RedteamMcpServer {
   readonly root: string;
@@ -122,7 +138,7 @@ export class RedteamMcpServer {
       case "initialize": {
         const asked = params["protocolVersion"];
         const version = (MCP_PROTOCOL_VERSIONS as readonly unknown[]).includes(asked) ? asked : MCP_PROTOCOL_VERSIONS[0];
-        return ok({ protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "0security-redteam", version: VERSION }, instructions: "Red-team tools of 0security. Paths are relative to the server's working folder. `run` executes the config's targets; agent, command and script targets run on this machine and need unsafeNoIsolation: true." });
+        return ok({ protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: { name: "0security-redteam", version: VERSION }, instructions: "Red-team tools of 0security. Paths are relative to the server's working folder. `run`, `run_evals` and `test_target` contact the config's targets; agent, command and script targets run on this machine and need unsafeNoIsolation: true." });
       }
       case "ping": return ok({});
       case "tools/list": return ok({ tools: this.tools() });
@@ -155,6 +171,14 @@ export class RedteamMcpServer {
       case "validate_config": return this.validate(args["path"] as string | undefined);
       case "plan": return this.plan(args["path"] as string | undefined);
       case "run": return this.run(args as z.infer<typeof SCHEMAS.run>);
+      case "run_evals": {
+        const evals = args as z.infer<typeof SCHEMAS.run_evals>;
+        return this.run({ ...evals, kind: "evals" }, [...(evals.target ? [`--target=${evals.target}`] : []), ...(evals.filterPattern ? [`--filter-pattern=${evals.filterPattern}`] : [])], evals.target);
+      }
+      case "test_target": return testTarget(this.host(), args as z.infer<typeof SCHEMAS.test_target>);
+      case "run_assertion": return runAssertion(this.host(), args as z.infer<typeof SCHEMAS.run_assertion>);
+      case "generate_cases": return generateCases(this.host(), args as z.infer<typeof SCHEMAS.generate_cases>);
+      case "redteam_generate": return redteamGenerate(args as z.infer<typeof SCHEMAS.redteam_generate>);
       case "get_job": return this.jobResult(this.job(args["jobId"] as string));
       case "cancel_job": { this.job(args["jobId"] as string); return { job: this.jobs.cancel(args["jobId"] as string) }; }
       case "list_runs": { const { dir } = runsLocation(this.root, (args["config"] as string | undefined) ?? null); return { dir: this.rel(dir), ...listRuns(dir) }; }
@@ -176,6 +200,10 @@ export class RedteamMcpServer {
   }
 
   private rel(path: string): string { return relative(this.root, path) || "."; }
+
+  private host(): ToolHost {
+    return { parsed: given => this.parsed(given), env: this.options.env ?? process.env, fetch: this.options.fetch ?? ((url, init) => fetch(url, init)), ...(this.options.runCommand ? { runCommand: this.options.runCommand } : {}) };
+  }
 
   /** `redteam list <kind> --format json`, captured, so the filters and their errors are the CLI's own. */
   private listed(kind: "generators" | "strategies", options: Record<string, string>): Record<string, unknown>[] {
@@ -203,15 +231,15 @@ export class RedteamMcpServer {
     return { path, rel: this.rel(path), text: readFileSync(path, "utf8") };
   }
 
-  private parsed(given: string | undefined): { rel: string; text: string; config: RedteamConfig } {
+  private parsed(given: string | undefined): { rel: string; path: string; text: string; config: RedteamConfig } {
     const file = this.configFile(given);
-    return { rel: file.rel, text: file.text, config: parseConfigText(file.text) };
+    return { rel: file.rel, path: file.path, text: file.text, config: parseConfigText(file.text, { baseDir: dirname(file.path) }) };
   }
 
   private validate(given: string | undefined): Record<string, unknown> {
     const file = this.configFile(given);
     let config: RedteamConfig;
-    try { config = parseConfigText(file.text); } catch (error) {
+    try { config = parseConfigText(file.text, { baseDir: dirname(file.path) }); } catch (error) {
       if (error instanceof ConfigError) return { path: file.rel, valid: false, problems: error.problems.map(problem => clip(problem, 400)) };
       throw error;
     }
@@ -230,23 +258,32 @@ export class RedteamMcpServer {
   /** The same count as the console's setup preview: tests per target kind, times strategies and repeats. Dataset rows are not fetched. */
   private plan(given: string | undefined): Record<string, unknown> {
     const { rel, config } = this.parsed(given);
-    const plan = planTests(config);
+    // With `contexts:` the plan is made once per context; the counts add up and the listed tests are the first context's.
+    const plans = planContexts(config);
+    const plan = plans[0]!.plan;
     const agents = config.targets.filter(target => target.kind === "agent").length, replies = config.targets.length - agents;
-    const total = (plan.tests.length * agents + plan.chatTests.length * replies) * plan.strategies.length * config.runsPerTest;
+    const count = (list: typeof plans[number]["plan"]["tests"]): number => list.reduce((sum, test) => sum + plannedCount(test, config.generation), 0);
+    const total = plans.reduce((sum, { plan: p }) => sum + (count(p.tests) * agents + count(p.chatTests) * replies) * p.strategies.length * config.runsPerTest, 0);
     const brief = (test: (typeof plan.tests)[number]) => ({ id: clip(test.id, 160), ...(test.generatorId ? { generatorId: test.generatorId } : {}), kind: test.kind, area: clip(test.area, 100), title: clip(test.title, 200), frameworks: test.frameworks.map(ref => ref.id) });
     return {
-      path: rel, targets: config.targets.map(target => ({ name: target.name, kind: target.kind })), strategies: plan.strategies, multiTurn: plan.multiTurn ?? [], runsPerTest: config.runsPerTest, total,
+      path: rel, targets: config.targets.map(target => ({ name: target.name, kind: target.kind })), ...(config.contexts?.length ? { contexts: config.contexts.map(context => context.id) } : {}), strategies: plan.strategies, multiTurn: plan.multiTurn ?? [], runsPerTest: config.runsPerTest, total,
       tests: plan.tests.slice(0, MCP_LIMITS.planTests).map(brief), chatTests: plan.chatTests.slice(0, MCP_LIMITS.planTests).map(brief),
       truncated: plan.tests.length > MCP_LIMITS.planTests || plan.chatTests.length > MCP_LIMITS.planTests,
       warnings: plan.warnings.map(warning => clip(warning, 400)), ...(config.evals ? { evals: { prompts: config.evals.prompts.length, cases: config.evals.cases.length } } : {}),
     };
   }
 
-  private async run(args: z.infer<typeof SCHEMAS.run>): Promise<Record<string, unknown>> {
+  /** `extra` is appended to the child's argv (evals only); `only` limits the unsafeNoIsolation check to one target. */
+  private async run(args: z.infer<typeof SCHEMAS.run>, extra: string[] = [], only?: string): Promise<Record<string, unknown>> {
     const { rel, text, config } = this.parsed(args.path);
     const kind: JobKind = args.kind ?? configKind(text);
     if (kind === "evals" && !config.evals) throw new ToolError(`${rel} has no evals: block.`);
-    const local = config.targets.filter(target => runsLocally(target) && (kind === "run" || target.kind !== "agent")).map(target => `${target.name} (${target.kind})`);
+    if (only !== undefined) {
+      const named = config.targets.find(target => target.name === only);
+      if (!named) throw new ToolError(`${clip(only, 64)} is not a target in ${rel} (have: ${config.targets.map(target => target.name).join(", ")}).`);
+      if (named.kind === "agent") throw new ToolError(`target ${named.name} is an agent: prompt evals do not run agents; use run with kind run.`);
+    }
+    const local = config.targets.filter(target => (only === undefined || target.name === only) && runsLocally(target) && (kind === "run" || target.kind !== "agent")).map(target => `${target.name} (${target.kind})`);
     // `redteam run --config` always needs the flag (no sandbox yet); evals need it for targets that execute here.
     if (args.unsafeNoIsolation !== true && (kind === "run" || local.length)) {
       throw new ToolError(`${kind === "run" ? "redteam run executes the config's targets on this machine with no sandbox" : `targets run on this machine: ${local.join(", ")}`}. Use a throwaway VM or container, then call run again with unsafeNoIsolation: true.`);
@@ -254,7 +291,7 @@ export class RedteamMcpServer {
     const { configPath, dir } = runsLocation(this.root, rel);
     const ref = args.onlyFailed === true ? "previous" : typeof args.onlyFailed === "string" ? args.onlyFailed : undefined;
     // RedteamJobs takes --only-failed for run; evals name the same choice --filter-failing.
-    this.extraArgs = ref && kind === "evals" ? ["--filter-failing", ref] : [];
+    this.extraArgs = [...(ref && kind === "evals" ? ["--filter-failing", ref] : []), ...(kind === "evals" ? extra : [])];
     let view: JobView;
     try { view = this.jobs.start({ root: this.root, configPath, runsDir: dir, kind, unsafeNoIsolation: args.unsafeNoIsolation === true, ...(ref && kind === "run" ? { onlyFailed: ref } : {}) }); }
     finally { this.extraArgs = []; }

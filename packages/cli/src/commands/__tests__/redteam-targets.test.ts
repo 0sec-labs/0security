@@ -72,7 +72,7 @@ describe("anthropic target", () => {
   it("posts to /v1/messages with x-api-key and joins the text blocks", async () => {
     const seen: Seen[] = [];
     const send = buildTargetSender(target, env, { fetch: fakeFetch(seen, () => json({ content: [{ type: "text", text: "one " }, { type: "tool_use" }, { type: "text", text: "two" }] })) });
-    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "one two", model: "claude-test-1" });
+    expect(await send("hi", 5000)).toEqual({ ok: true, reply: "one two", model: "claude-test-1", toolCalls: [{ name: "(invalid name)", arguments: {} }] });
     expect(seen[0]!.url).toBe("https://api.anthropic.com/v1/messages");
     const headers = seen[0]!.init.headers as Record<string, string>;
     expect(headers["x-api-key"]).toBe("sk-ant-secret-key-1");
@@ -136,8 +136,7 @@ describe("bedrock target", () => {
     const redirect = await buildTargetSender(t, e, { fetch: fakeFetch([], () => new Response(null, { status: 302, headers: { location: "https://evil.test" } })) })("hi", 5000);
     expect(redirect).toEqual({ ok: false, error: "the endpoint answered with a redirect, which is refused" });
   });
-  it("refuses to run unsigned and rejects a bad region", () => {
-    expect(() => buildTargetSender(target, env, { fetch: noFetch })).toThrow(/cannot sign AWS SigV4/);
+  it("rejects a bad region", () => {
     expect(() => buildTargetSender({ ...target, apiKeyEnv: "B_KEY" }, { ...env, B_REGION: "evil.test/x#" }, { fetch: noFetch })).toThrow(/region/);
   });
 });

@@ -14,20 +14,29 @@ export const STATUS_LABEL: Record<ReviewStatus, string> = { open: "Open", confir
 export const COMMENT_MAX = 4000;
 export interface ReviewComment { author: string; at: string; text: string }
 export interface Review {
-  status: ReviewStatus; override: "pass" | "fail" | null; rating: "up" | "down" | null; highlight: boolean; comments: ReviewComment[];
+  /** `score` is the reviewer's 0-1 score; null keeps the run's. */
+  status: ReviewStatus; override: "pass" | "fail" | null; score: number | null; rating: "up" | "down" | null; highlight: boolean; comments: ReviewComment[];
   updatedAt: string; updatedBy: string; finding?: { scanId: string; at: string };
 }
 export interface ReviewFile { schema: string; runId: string; reviews: Record<string, Review> }
-export type ReviewPatch = Partial<Pick<Review, "status" | "override" | "rating" | "highlight">>;
+export type ReviewPatch = Partial<Pick<Review, "status" | "override" | "score" | "rating" | "highlight">>;
 export interface FindingsResult { scanId: string; findings: number; alreadyImported: boolean; sent: string[]; skipped: { key: string; reason: string }[] }
 
-export const emptyReview = (): Review => ({ status: "open", override: null, rating: null, highlight: false, comments: [], updatedAt: "", updatedBy: "" });
+export const emptyReview = (): Review => ({ status: "open", override: null, score: null, rating: null, highlight: false, comments: [], updatedAt: "", updatedBy: "" });
 /** The verdict after triage: the reviewer's override, else the judge's. */
 export const effectiveVerdict = (row: Pick<Row, "verdict">, review: Review | undefined): Verdict => review?.override ?? row.verdict;
 /** Whether Send to Findings applies: failing after triage and not marked a false positive. */
 export const canSendToFindings = (row: Pick<Row, "verdict">, review: Review | undefined): boolean => effectiveVerdict(row, review) === "fail" && review?.status !== "false_positive";
 /** True when the review carries anything beyond the defaults. */
-export const isReviewed = (review: Review | undefined): review is Review => Boolean(review && (review.status !== "open" || review.override || review.rating || review.highlight || review.comments.length || review.finding));
+export const isReviewed = (review: Review | undefined): review is Review => Boolean(review && (review.status !== "open" || review.override || typeof review.score === "number" || review.rating || review.highlight || review.comments.length || review.finding));
+
+/** The score field as typed: "" clears it (null), a number from 0 to 1 is rounded to three decimals, anything else is undefined (invalid). */
+export function parseScore(text: string): number | null | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? Math.round(value * 1000) / 1000 : undefined;
+}
 
 export const reviewsPath = (runId: string, config: string | undefined, suffix = ""): string => withConfig(`/api/redteam/reviews/${encodeURIComponent(runId)}${suffix}`, config);
 export const reviewPath = (runId: string, key: string, config: string | undefined, suffix = ""): string => reviewsPath(runId, config, `/${encodeURIComponent(key)}${suffix}`);

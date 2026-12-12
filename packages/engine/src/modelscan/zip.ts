@@ -12,6 +12,8 @@ export interface ZipEntry {
   compressedSize: number;
   uncompressedSize: number;
   localOffset: number;
+  /** Unix file mode from the external attributes, when the archive was made on a Unix host. */
+  unixMode?: number;
 }
 export interface ZipListing { entries: ZipEntry[]; warnings: string[] }
 export interface ZipLimits { maxEntries: number; maxDirectoryBytes: number; maxNameBytes: number }
@@ -58,6 +60,7 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
   let at = 0;
   while (at + 46 <= directory.length && entries.length < Math.min(total, limits.maxEntries)) {
     if (directory.readUInt32LE(at) !== 0x02014b50) throw new ScanError("malformed", "bad zip central directory entry", directoryOffset + at);
+    const madeBy = directory.readUInt16LE(at + 4) >> 8;
     const flags = directory.readUInt16LE(at + 8);
     const method = directory.readUInt16LE(at + 10);
     let compressedSize = directory.readUInt32LE(at + 20);
@@ -65,6 +68,7 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
     const nameLength = directory.readUInt16LE(at + 28);
     const extraLength = directory.readUInt16LE(at + 30);
     const commentLength = directory.readUInt16LE(at + 32);
+    const external = directory.readUInt32LE(at + 38);
     let localOffset = directory.readUInt32LE(at + 42);
     const next = at + 46 + nameLength + extraLength + commentLength;
     if (next > directory.length) throw new ScanError("malformed", "zip entry runs past the directory", directoryOffset + at);
@@ -88,7 +92,7 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
         e += 4 + size;
       }
     }
-    entries.push({ name, method, encrypted: (flags & 1) !== 0, compressedSize, uncompressedSize, localOffset });
+    entries.push({ name, method, encrypted: (flags & 1) !== 0, compressedSize, uncompressedSize, localOffset, ...(madeBy === 3 ? { unixMode: external >>> 16 } : {}) });
     at = next;
   }
   return { entries, warnings };
@@ -101,6 +105,11 @@ export function entryDataStart(backing: Backing, entry: ZipEntry): number {
   const start = entry.localOffset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
   if (start + entry.compressedSize > backing.size) throw new ScanError("malformed", `data of ${entry.name} lies outside the file`, start);
   return start;
+}
+
+/** True for a member stored as a symbolic link (Unix mode S_IFLNK); its data is the link target. */
+export function isZipSymlink(entry: ZipEntry): boolean {
+  return entry.unixMode !== undefined && (entry.unixMode & 0o170000) === 0o120000;
 }
 
 /** A member name that would escape its folder if someone extracted the archive naively. */

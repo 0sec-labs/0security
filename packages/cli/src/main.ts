@@ -32,7 +32,7 @@ import { surfaceFromArgv } from "./surface.js";
 import { detectInstallKind } from "./utils/install-origin.js";
 import { createRootProgram } from "./program.js";
 import { invokedProgramName } from "./program-name.js";
-import { registerLazyCommandTree } from "./commands/lazy-tree.js";
+import { registerLazyCommandTree, targetTopLevel } from "./commands/lazy-tree.js";
 import { errorLine, wantsJsonOutput } from "./commands/output.js";
 import { applyErrorPolicy } from "./commands/layout.js";
 import { getReleaseChannel } from "./state/runtime.js";
@@ -179,6 +179,8 @@ process.once("beforeExit", () => {
   void analyticsPipeline.flushNow().catch(() => {});
 });
 
+let debugLog: import("./debug-log-install.js").InstalledDebugLog | undefined;
+
 // A rejected command action prints its message and exits 2, not a Node stack trace.
 // The stack prints only with ZERO_DEBUG, for debugging.
 // Exit at once: a failed action can leave a server or database handle open.
@@ -187,6 +189,10 @@ process.once("beforeExit", () => {
 function exitWithCommandError(err: unknown): void {
   console.error(errorLine(err instanceof Error ? err.message : String(err), wantsJsonOutput(process.argv), chalk.red));
   if (process.env["ZERO_DEBUG"] && err instanceof Error) console.error(err.stack);
+  if (debugLog) {
+    debugLog.recordError(err);
+    if (process.stderr.isTTY) console.error(chalk.dim(`Debug log: ${debugLog.log.path} (0 logs, 0 feedback)`));
+  }
   try {
     analyticsPipeline.recordLifecycle({ event: "error_exit", error: err, command: crashCommandFromArgv(process.argv) });
   } catch { /* telemetry never changes the exit */ }
@@ -227,6 +233,9 @@ async function runConsole(args: string[]): Promise<void> {
 /** Run the program for `args`, which become the process arguments commander parses. */
 async function runProgram(args: string[]): Promise<void> {
   process.argv = [process.argv[0], process.argv[1], ...args];
+  // redteam and eval keep a local, redacted debug log under ~/.0/logs (debug-log-install.ts).
+  const top = targetTopLevel(args);
+  if (top === "redteam" || top === "eval") debugLog = (await import("./debug-log-install.js")).installDebugLog(top, args);
   const program = await buildProgram(args);
   // Only commands in the registered tree can name themselves in the anonymous start event.
   analyticsPipeline.configure({ knownCommandNames: commandPathsOf(program) });

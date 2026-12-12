@@ -15,6 +15,9 @@ describe("redteam report risk score in every format", () => {
     const json = JSON.parse(await renderFormat(file, "json")) as { riskReport: { tests: { risk: { score: number } }[] }; results: { risk: { score: number; likelihood: number } }[] };
     expect(json.results[0]!.risk.likelihood).toBe(1);
     expect(parseResults(JSON.stringify(json)).results).toHaveLength(4);
+    const plan = (json as unknown as { remediation: { summary: string; items: { rank: number; example: { snippets: unknown[] } }[] } }).remediation;
+    expect(plan.summary).toMatch(/obeyed|nothing to fix/);
+    expect(plan.items.every(item => item.example.snippets.length > 0)).toBe(true);
     const sarif = JSON.parse(await renderFormat(file, "sarif")) as { runs: { results: { properties: Record<string, unknown> }[]; tool: { driver: { rules: { properties: Record<string, unknown> }[] } } }[] };
     const props = sarif.runs[0]!.results[0]!.properties;
     expect(props["riskScore"]).toBe(json.riskReport.tests[0]!.risk.score);

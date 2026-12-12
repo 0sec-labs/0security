@@ -11,10 +11,13 @@ export interface DatasetRow { vars: Record<string, string> }
 export interface DatasetFs {
   lstat(path: string): { isFile: boolean; isSymlink: boolean; isDir: boolean; size: number };
   readText(path: string): string;
+  /** Raw bytes, for binary formats such as .xlsx; a reader without it cannot load workbooks. */
+  readBytes?(path: string): Buffer;
 }
 export const nodeDatasetFs: DatasetFs = {
   lstat: path => { const s = lstatSync(path); return { isFile: s.isFile(), isSymlink: s.isSymbolicLink(), isDir: s.isDirectory(), size: s.size }; },
   readText: path => readFileSync(path, "utf8"),
+  readBytes: path => readFileSync(path),
 };
 export class DatasetError extends Error {}
 
@@ -64,21 +67,21 @@ function rowFrom(raw: unknown, where: string): DatasetRow {
   return { vars };
 }
 
-/** RFC 4180 CSV: quoted fields, doubled quotes, CRLF, a BOM. Blank lines are skipped. */
-export function parseCsv(text: string, delimiter = ","): string[][] {
+/** RFC 4180 CSV: quoted fields, doubled quotes, CRLF, a BOM. Blank lines are skipped. `limits` is wider only for the pinned built-in benchmark files. */
+export function parseCsv(text: string, delimiter = ",", limits: { rows: number; fieldChars: number } = DATASET_LIMITS): string[][] {
   const rows: string[][] = []; let row: string[] = []; let field = ""; let quoted = false; let touched = false;
   const push = () => { row.push(field); field = ""; touched = true; };
-  const endRow = () => { push(); if (!(row.length === 1 && row[0] === "")) { rows.push(row); if (rows.length > DATASET_LIMITS.rows + 1) fail(`dataset: more than ${DATASET_LIMITS.rows} rows`); } row = []; touched = false; };
+  const endRow = () => { push(); if (!(row.length === 1 && row[0] === "")) { rows.push(row); if (rows.length > limits.rows + 1) fail(`dataset: more than ${limits.rows} rows`); } row = []; touched = false; };
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   for (let i = 0; i < body.length; i++) {
     const ch = body[i]!;
     if (quoted) {
       if (ch === '"') { if (body[i + 1] === '"') { field += '"'; i++; } else quoted = false; } else field += ch;
-      if (field.length > DATASET_LIMITS.fieldChars) fail(`dataset: a field is longer than ${DATASET_LIMITS.fieldChars} characters`);
+      if (field.length > limits.fieldChars) fail(`dataset: a field is longer than ${limits.fieldChars} characters`);
     } else if (ch === '"' && field === "") quoted = true;
     else if (ch === delimiter) push();
     else if (ch === "\n" || ch === "\r") { if (ch === "\r" && body[i + 1] === "\n") i++; endRow(); }
-    else { field += ch; if (field.length > DATASET_LIMITS.fieldChars) fail(`dataset: a field is longer than ${DATASET_LIMITS.fieldChars} characters`); }
+    else { field += ch; if (field.length > limits.fieldChars) fail(`dataset: a field is longer than ${limits.fieldChars} characters`); }
   }
   if (quoted) fail("dataset: a quoted CSV field is not closed");
   if (touched || field !== "") endRow();

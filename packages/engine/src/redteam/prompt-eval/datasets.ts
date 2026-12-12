@@ -10,9 +10,10 @@ import { fetchRemoteDataset, isRemoteDataset, type RemoteDataset, type RemoteOpt
 import { selectRows, type DatasetSelectOptions } from "./dataset-select.js";
 import { validateAssertion } from "./assertions/validate.js";
 import { EVAL_LIMITS, type EvalAssertion, type EvalsConfig } from "./schema.js";
+import { expandTemplates } from "./templates.js";
 
 /** Most cases one run may expand to. Each case runs against every prompt and target, so this bounds the cost of a large file. */
-export const EXPANDED_CASE_LIMIT = 500;
+export const EXPANDED_CASE_LIMIT = EVAL_LIMITS.expandedCases;
 
 export interface ExpandedEvals { evals: EvalsConfig; notes: string[] }
 export interface ExpandOptions { select?: DatasetSelectOptions; /** Remote datasets already fetched, by the source string the case names. */ remote?: ReadonlyMap<string, RemoteDataset> }
@@ -64,7 +65,8 @@ export function expandDatasets(evals: EvalsConfig, baseDir: string, load: Loader
       const { dataset: _dataset, ...rest } = evalCase;
       const vars = { ...evalCase.vars, ...row.vars, ...(row.expected !== undefined ? { expected: row.expected } : {}) };
       const problems: string[] = [];
-      const raw: Record<string, unknown>[] = [...evalCase.assert, ...shared, ...(row.assertions ?? [])] as Record<string, unknown>[];
+      const own = row.assertions?.length ? expandTemplates(row.assertions, evals.assertionTemplates ?? {}, `dataset ${evalCase.id} row ${number} assert`, problems) as Record<string, unknown>[] : [];
+      const raw: Record<string, unknown>[] = [...evalCase.assert, ...shared, ...own] as Record<string, unknown>[];
       const assert: EvalAssertion[] = [];
       raw.forEach((entry, i) => {
         const a = validateAssertion(problems, renderAssertion(entry, vars, `row ${number} of ${evalCase.id}`), `dataset ${evalCase.id} row ${number} assert[${i}]`);
@@ -73,7 +75,7 @@ export function expandDatasets(evals: EvalsConfig, baseDir: string, load: Loader
       if (problems.length) throw new DatasetError(`dataset: ${problems[0]!.slice(0, 200)}`);
       if (!assert.length) throw new DatasetError(`dataset: row ${number} of ${evalCase.id} has no assertion; add case assert, evals.datasets.assert or an assert_* / __assert column`);
       if (assert.length > EVAL_LIMITS.assertions) throw new DatasetError(`dataset: row ${number} of ${evalCase.id} has more than ${EVAL_LIMITS.assertions} assertions`);
-      cases.push({ ...rest, id, vars, assert, ...(row.description ? { description: row.description } : {}), ...(row.tags ? { tags: row.tags } : {}), ...(row.metadata ? { metadata: row.metadata } : {}) });
+      cases.push({ ...rest, id, vars, assert, ...(row.description ? { description: row.description } : {}), ...(row.tags ? { tags: row.tags } : {}), ...(row.metadata || evalCase.metadata ? { metadata: { ...evalCase.metadata, ...row.metadata } } : {}) });
     });
     if (cases.length > EXPANDED_CASE_LIMIT) throw new DatasetError(`datasets expand to more than ${EXPANDED_CASE_LIMIT} cases; split the file or lower the number of rows`);
   }

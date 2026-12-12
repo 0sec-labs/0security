@@ -144,7 +144,7 @@ ZERO_AUDIT_SINK_TOKEN=...
 
 Failed batches are retried five times, then dropped. The sink starts after the newest event: load history with `config audit-export --since`. The log keeps the newest 50,000 events.
 
-Splunk HEC is not supported.
+The audit sink does not speak Splunk HEC; send the NDJSON sink to a Splunk endpoint that accepts it, or use `config audit-export` and a forwarder. Red-team findings can go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
 
 ### Check the audit log for tampering
 
@@ -274,9 +274,9 @@ The role is `viewer` or `editor`. Everyone your provider lets through this clien
 
 ### Roles
 
-Without a license: owner (settings, adds teammates), editor (runs threads, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and two more exist: **triager** (read and triage, cannot run threads) and **auditor** (read findings and the audit log).
+Without a license: owner (settings, adds teammates), editor (runs threads, triages findings), viewer (reads). With `rbac`, a role is a set of permissions and three more exist: **triager** (read and triage, cannot run threads), **auditor** (read findings and the audit log) and **scanner** (start red-team jobs and model scans, upload runs and read results; meant for [service accounts](#service-accounts-for-ci)).
 
-Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `audit.read`, `users.manage`, `prompts.read`, `prompts.write` (the table per role is on [Single sign-on](/sso/#roles-and-permissions)). In custom roles, `workspace.read` includes `prompts.read` and `threads.run` includes `prompts.write`. Every API route needs exactly one; a route with no rule is refused for everyone, including the owner.
+Permissions: `workspace.read`, `findings.read`, `findings.triage`, `threads.run`, `settings.write`, `redteam.run`, `runs.upload`, `audit.read`, `users.manage`, `prompts.read`, `prompts.write` (the table per role is on [Single sign-on](/sso/#roles-and-permissions)). Every API route needs exactly one; a route with no rule is refused for everyone, including the owner. `redteam.run` starts and cancels red-team jobs and starts model scans; `runs.upload` stores a run made elsewhere. A custom role with `settings.write` gets both, as before they existed. In custom roles, `workspace.read` includes `prompts.read` and `threads.run` includes `prompts.write`. A custom role can no longer be called `scanner`.
 
 Owners change a role on the Members page, or:
 
@@ -300,6 +300,58 @@ Add `roles` and `businessUnits` to the team file:
 ```
 
 Set a per-account scope with the same PATCH request and `{"scope":{"repos":["acme/web"]}}`, or `{"scope":null}` to clear it. A scope limits findings views for scans whose target is a GitHub URL or `owner/name`; unfiltered routes (reports, exports, work history) are refused to a scoped account. It does not limit threads (give a scoped role no `workspace.read`) or findings API keys.
+
+#### Teams for red-team work
+
+Teams own red-team configs, the targets in them and their runs. Add `teams` to the team file, or use the CLI:
+
+```json
+"teams": {
+  "payments": { "members": ["alex"], "groups": ["sec-payments"] },
+  "search": { "groups": ["sec-search"] }
+}
+```
+
+```bash
+0security config set team set-team --config ./team.json --team payments --member alex --group sec-payments
+0security config set team remove-team --config ./team.json --team payments
+```
+
+A team name uses lowercase letters, digits, `-` and `_`. `members` are account IDs; `groups` are identity-provider groups, read from the OIDC groups claim and the SAML group attribute at sign-in, and from SCIM groups. Give a config to a team with `team: payments` in `redteam.yaml` (or **Team** in the console setup form); each run keeps the team its config had when it ran.
+
+Without `teams`, nothing changes. With `teams`, an account is limited to its teams unless it can manage users (owners see everything). A limited account:
+
+- sees runs, reviews, jobs and configs of its teams and untagged ones (shared with the whole workspace);
+- gets 404 for another team's run, export, comparison, review or job, as if it did not exist;
+- cannot start a job on, load, overwrite or save a config for another team;
+- in no team at all, sees only untagged runs.
+
+A run or config whose `team` cannot be read is hidden from limited accounts rather than shared. The run list in the console has a **Team** filter when runs have teams. Like scope, team limits apply with or without a license, so a lapsed license never widens access. Team limits cover red-team pages only; model scans are not tagged.
+
+#### Service accounts for CI
+
+A service account is an identity for a pipeline, not a person. It has a role (default `scanner`), optionally a list of teams that limits its red-team work like a team member's, and API keys that expire (90 days by default) and can be rotated or revoked. It needs a team workspace and an enterprise license with `rbac`; without the license the server refuses its keys.
+
+```bash
+0security config team service-account create --config ./team.json --name github-ci --team payments --expires-in 30
+0security config team service-account list --config ./team.json
+0security config team service-account rotate --config ./team.json --id <id> --grace-hours 24
+0security config team service-account revoke --config ./team.json --id <id> --yes
+```
+
+`create` and `rotate` print the key (`0_sa_...`) once; only a hash is stored. `rotate` stops the old keys at once, or after `--grace-hours` (at most a week) so the pipeline can switch. The server reads the key file on every request, so a revocation applies to the next request. Accounts with `users.manage` can do the same over HTTP: `GET` and `POST /api/team/service-accounts`, `POST /api/team/service-accounts/<id>/rotate`, `DELETE /api/team/service-accounts/<id>` and `DELETE /api/team/service-accounts/<id>/keys/<key-id>`.
+
+A key goes in the `Authorization` header and reaches only these routes, and only when its role has the route's permission:
+
+- `POST /api/redteam/jobs` (`{"kind":"run"}` or `"evals"`, optional `config`), `GET /api/redteam/jobs/<id>`, its `/events` stream and `POST .../cancel`;
+- `POST /api/redteam/model-scans` and `GET` of a scan;
+- `POST /api/redteam/runs` with `{"kind":"attack","results":{...}}` (the `redteam-results.json` of a run) or `"eval"`, optional `config` and `team`, and `GET` of runs and exports.
+
+```bash
+curl -X POST "$URL/api/redteam/jobs" -H "authorization: Bearer $SERVICE_ACCOUNT_KEY" -H "content-type: application/json" -d '{"kind":"run"}'
+```
+
+Every other route answers 403, whatever the role grants, and a role with `settings.write` or `users.manage` cannot be given to a service account. An uploaded run belongs to its config's team; results are masked for credentials and must be a run file the console can read (otherwise 422). Each use, allowed or refused, is an audit log entry (`service-account.use` or `access.*` with the account, route and method); creating, rotating and revoking are entries too. Findings API keys (`findings keys`) stay the way to read or send findings.
 
 #### Roles from your identity provider
 

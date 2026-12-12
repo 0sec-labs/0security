@@ -3,12 +3,14 @@
 // workflow runs `npm publish` on the directories this script writes, and only when the
 // repository variable NPM_PUBLISH_ENABLED is "true".
 //
-//   node scripts/npm-pack.mjs --dist dist-bin --out npm-out [--version 0.47.0] [--latest <registry latest|none>] [--pack] [--smoke]
+//   node scripts/npm-pack.mjs --dist dist-bin --out npm-out [--version 0.47.0] [--latest <registry latest|none>] [--api dist-api] [--pack] [--smoke]
 //
 // Packages, in publish order (platform packages first, so the main package never points at a
 // version that does not exist yet):
 //   @0security/cli-linux-x64, -linux-arm64, -darwin-arm64, -win32-x64   the binary, `os`/`cpu` limited
-//   0security                                                           launcher, optionalDependencies
+//   0security                                                           launcher, optionalDependencies, and with --api
+//                                                                       the programmatic API (`0security/api`, from scripts/bundle-api.mjs)
+//                                                                       and the test matchers (`0security/matchers`)
 //   0sec-cli                                                            forwards to 0security (old package name)
 //
 // There are no install scripts anywhere. Every binary is checked against checksums.txt first.
@@ -125,11 +127,21 @@ function platformReadme(platform) {
   return `# ${platformPackageName(platform)}\n\nThe ${platform.os} ${platform.cpu} binaries (0 and foxguard) for [0security](https://www.npmjs.com/package/${MAIN_PACKAGE}). Install \`${MAIN_PACKAGE}\` instead of this package; npm picks this one for you.\n`;
 }
 
+/** The files scripts/bundle-api.mjs writes, shipped under api/ in the main package. */
+export const API_FILES = ["index.js", "index.d.ts", "types.d.ts", "matchers.js", "matchers.d.ts"];
+/** What the main package exports with --api: the programmatic API and the test matchers built on it. */
+export const API_EXPORTS = {
+  "./api": { types: "./api/index.d.ts", import: "./api/index.js" },
+  "./matchers": { types: "./api/matchers.d.ts", import: "./api/matchers.js" },
+  "./package.json": "./package.json",
+};
+
 /**
  * Writes every package under outDir and returns them in publish order. Reads binaries from
- * distDir and checks them against distDir/checksums.txt. Writes outDir/packages.json.
+ * distDir and checks them against distDir/checksums.txt. Writes outDir/packages.json. With
+ * apiDir, the main package also exports the programmatic API as `0security/api` and the test matchers as `0security/matchers`.
  */
-export function buildPackages({ distDir, outDir, version, currentLatest = null }) {
+export function buildPackages({ distDir, outDir, version, currentLatest = null, apiDir = null }) {
   stableVersion(version);
   const tag = distTag(version, currentLatest);
   const checksumsPath = join(distDir, "checksums.txt");
@@ -168,14 +180,27 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null }
   copyFileSync(join(ROOT, "deploy/npm/launcher.cjs"), join(mainDir, "bin/0.js"));
   chmodSync(join(mainDir, "bin/0.js"), 0o755);
   copyFileSync(join(ROOT, "deploy/npm/README.md"), join(mainDir, "README.md"));
+  // The JSON Schema of redteam.yaml, so an editor can point at node_modules/0security/schema/redteam.schema.json offline.
+  mkdirSync(join(mainDir, "schema"), { recursive: true });
+  copyFileSync(join(ROOT, "schema/redteam.schema.json"), join(mainDir, "schema/redteam.schema.json"));
   copyLicenses(mainDir);
+  if (apiDir) {
+    mkdirSync(join(mainDir, "api"), { recursive: true });
+    for (const name of API_FILES) {
+      if (!existsSync(join(apiDir, name))) throw new Error(`npm-pack: missing ${name} in ${apiDir}; run scripts/bundle-api.mjs first`);
+      copyFileSync(join(apiDir, name), join(mainDir, "api", name));
+    }
+    // The launcher in bin/ is CommonJS; this marks only api/ as ES modules, for Node and for TypeScript.
+    writeJson(join(mainDir, "api", "package.json"), { type: "module" });
+  }
   writeJson(join(mainDir, "package.json"), {
     name: MAIN_PACKAGE,
     description: DESCRIPTION,
     keywords: KEYWORDS,
     ...common(version),
     bin: { 0: "bin/0.js", [MAIN_PACKAGE]: "bin/0.js" },
-    files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+    ...(apiDir ? { exports: API_EXPORTS } : {}),
+    files: ["bin", ...(apiDir ? ["api"] : []), "schema", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
     optionalDependencies: Object.fromEntries(PLATFORMS.map((platform) => [platformPackageName(platform), version])),
     engines: { node: ">=18" },
     publishConfig,
@@ -222,6 +247,14 @@ export function assertWellFormed(pkg) {
     }
     if (JSON.stringify(manifest.os) !== JSON.stringify([platform.os]) || JSON.stringify(manifest.cpu) !== JSON.stringify([platform.cpu])) {
       throw new Error(`npm-pack: ${pkg.name} must be limited to ${platform.os}/${platform.cpu}`);
+    }
+  }
+  if (pkg.kind === "main" && manifest.exports) {
+    if (JSON.stringify(manifest.exports) !== JSON.stringify(API_EXPORTS)) throw new Error(`npm-pack: ${pkg.name} may export only ${Object.keys(API_EXPORTS).join(", ")}`);
+    for (const entry of [API_EXPORTS["./api"], API_EXPORTS["./matchers"]]) {
+      for (const file of [entry.types, entry.import]) {
+        if (!existsSync(join(pkg.dir, file))) throw new Error(`npm-pack: ${pkg.name} export ${file} is missing`);
+      }
     }
   }
   if (pkg.kind === "main") {
@@ -284,18 +317,19 @@ export function smoke(packages, { expectVersion }) {
 }
 
 function parseArgs(argv) {
-  const options = { dist: null, out: null, version: null, latest: null, pack: false, smoke: false };
+  const options = { dist: null, out: null, version: null, latest: null, api: null, pack: false, smoke: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--dist") options.dist = argv[++i];
     else if (arg === "--out") options.out = argv[++i];
     else if (arg === "--version") options.version = argv[++i];
     else if (arg === "--latest") options.latest = argv[++i];
+    else if (arg === "--api") options.api = argv[++i];
     else if (arg === "--pack") options.pack = true;
     else if (arg === "--smoke") options.smoke = true;
     else throw new Error(`npm-pack: unknown argument ${arg}`);
   }
-  if (!options.dist || !options.out) throw new Error("usage: npm-pack.mjs --dist <dir with release binaries and checksums.txt> --out <dir> [--version x.y.z] [--latest x.y.z|none] [--pack] [--smoke]");
+  if (!options.dist || !options.out) throw new Error("usage: npm-pack.mjs --dist <dir with release binaries and checksums.txt> --out <dir> [--version x.y.z] [--latest x.y.z|none] [--api <dir from bundle-api.mjs>] [--pack] [--smoke]");
   return options;
 }
 
@@ -304,7 +338,7 @@ function main() {
   const rootVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
   const version = options.version ?? rootVersion;
   if (version !== rootVersion) throw new Error(`npm-pack: version ${version} does not match package.json (${rootVersion}); build from the tagged commit`);
-  const packages = buildPackages({ distDir: resolve(options.dist), outDir: resolve(options.out), version, currentLatest: options.latest === "none" ? null : options.latest });
+  const packages = buildPackages({ distDir: resolve(options.dist), outDir: resolve(options.out), version, currentLatest: options.latest === "none" ? null : options.latest, apiDir: options.api ? resolve(options.api) : null });
   for (const pkg of packages) console.log(`npm-pack: ${pkg.name}@${pkg.version} -> ${pkg.dir}`);
   if (options.pack) {
     for (const pkg of packages) console.log(`npm-pack: ${pkg.name} would publish ${dryPack(pkg).length} files`);

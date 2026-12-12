@@ -60,10 +60,13 @@ import { registerSbomCommand } from "./sbom.js";
 import { registerEvidenceCommand } from "./evidence.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
+import { registerLoginCommand, registerLogoutCommand, registerWhoamiCommand } from "./cloud-auth.js";
 import { registerEvalCommand } from "./eval.js";
 import { registerPromptsCommand } from "./prompts.js";
 import { registerPolicyCommand } from "./policy.js";
 import { registerAgentBridgeCommand, registerFindingBridgeCommand } from "./agent-bridge.js";
+import { registerLogsCommand } from "./logs.js";
+import { registerFeedbackCommand } from "./feedback.js";
 
 export function registerCommandTree(program: Command): void {
   registerScanCommand(program);
@@ -103,9 +106,16 @@ export function registerCommandTree(program: Command): void {
   registerUsageCommand(program);
   registerAuditLogCommand(program);
   registerWorkbenchCommand(program);
+  registerLogsCommand(program);
+  registerFeedbackCommand(program);
 
   // Skills are a first-class page in the web UI, so they are a first-class group here.
   registerSkillsCommand(program);
+
+  // The 0security Cloud account (hosted attack generation).
+  registerLoginCommand(program);
+  registerLogoutCommand(program);
+  registerWhoamiCommand(program);
 
   adoptCommands(program);
   for (const command of program.commands) applyNewSurface(command);

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
-  ALIAS_PACKAGE, MAIN_PACKAGE, PLATFORMS, assertWellFormed, buildPackages, copyLicenses, distTag, dryPack,
+  ALIAS_PACKAGE, API_FILES, MAIN_PACKAGE, PLATFORMS, assertWellFormed, buildPackages, copyLicenses, distTag, dryPack,
   platformPackageName, readChecksums, smoke, stableVersion, verifyBinaries,
 } from "./npm-pack.mjs";
 
@@ -145,6 +145,36 @@ test("0sec-cli forwards to 0security at the same exact version and keeps the old
   assert.match(readFileSync(join(pkg.dir, "bin/0.js"), "utf8"), /require\("0security\/bin\/0\.js"\)/);
 });
 
+test("without --api the main package exports nothing; with it, only ./api and ./matchers, marked as ES modules", () => {
+  const { packages } = build();
+  const plain = manifestOf(packages.find((p) => p.kind === "main"));
+  assert.equal(plain.exports, undefined);
+  assert.ok(!plain.files.includes("api"));
+
+  const apiDir = mkdtempSync(join(tmpdir(), "npm-api-"));
+  for (const name of API_FILES) writeFileSync(join(apiDir, name), name.endsWith(".js") ? "export const API_VERSION = 1;\n" : "export declare const API_VERSION = 1;\n");
+  const out = mkdtempSync(join(tmpdir(), "npm-out-"));
+  const main = buildPackages({ distDir: fakeDist(), outDir: out, version: VERSION, apiDir }).find((p) => p.kind === "main");
+  const manifest = manifestOf(main);
+  assert.deepEqual(manifest.exports, {
+    "./api": { types: "./api/index.d.ts", import: "./api/index.js" },
+    "./matchers": { types: "./api/matchers.d.ts", import: "./api/matchers.js" },
+    "./package.json": "./package.json",
+  });
+  assert.ok(manifest.files.includes("api"));
+  assert.equal(manifest.type, undefined, "the CommonJS launcher must stay CommonJS");
+  assert.deepEqual(JSON.parse(readFileSync(join(main.dir, "api", "package.json"), "utf8")), { type: "module" });
+  for (const name of API_FILES) assert.ok(existsSync(join(main.dir, "api", name)));
+
+  rmSync(join(apiDir, "types.d.ts"));
+  assert.throws(() => buildPackages({ distDir: fakeDist(), outDir: mkdtempSync(join(tmpdir(), "o-")), version: VERSION, apiDir }), /missing types\.d\.ts/);
+  rmSync(join(main.dir, "api", "index.d.ts"));
+  assert.throws(() => assertWellFormed(main), /export \.\/api\/index\.d\.ts is missing/);
+  writeFileSync(join(main.dir, "api", "index.d.ts"), "");
+  rmSync(join(main.dir, "api", "matchers.js"));
+  assert.throws(() => assertWellFormed(main), /export \.\/api\/matchers\.js is missing/);
+});
+
 test("a binary that does not match checksums.txt is refused", () => {
   const dist = fakeDist();
   writeFileSync(join(dist, "0-linux-x64"), "tampered");
@@ -189,6 +219,13 @@ test("npm pack --dry-run lists the binary and the launcher, and no node_modules"
   const { packages } = build();
   assert.ok(dryPack(packages[0]).includes("bin/0"));
   assert.ok(dryPack(packages.find((p) => p.kind === "main")).includes("bin/0.js"));
+});
+
+test("0security ships the redteam.yaml JSON Schema for offline editor checks", () => {
+  const { packages } = build();
+  const main = packages.find((p) => p.kind === "main");
+  assert.ok(dryPack(main).includes("schema/redteam.schema.json"));
+  assert.equal(JSON.parse(readFileSync(join(main.dir, "schema/redteam.schema.json"), "utf8")).title, "0security redteam.yaml");
 });
 
 test("packages.json lists every package in publish order for the workflow", () => {

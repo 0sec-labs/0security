@@ -19,6 +19,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/team(?:\/|$)/, "Team"],
   [/^\/computers(?:\/|$)/, "Computers"],
   [/^\/redteam\/setup(?:\/|$)/, "Red team setup"],
+  [/^\/redteam\/models(?:\/|$)/, "Model scans"],
   [/^\/redteam(?:\/|$)/, "Red team"],
 ];
 

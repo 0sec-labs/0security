@@ -29,7 +29,7 @@ evals:
 const ENV = { PATH: "/bin", A_URL: "https://a.test/v1", A_MODEL: "a-1" };
 
 /** One real evals run against a real temp directory, so history, compare and serve read exactly what the command wrote. */
-async function evalsRun(config: string, reply: string, minute: number): Promise<number> {
+async function evalsRun(config: string, reply: string, minute: number, labels: { description?: string; tag?: string[] } = {}): Promise<number> {
   const out: string[] = []; const written = new Map<string, string>();
   const deps: RunDeps = {
     out: t => out.push(t), err: () => {}, env: ENV, cli: { command: "x", args: [] },
@@ -38,10 +38,21 @@ async function evalsRun(config: string, reply: string, minute: number): Promise<
     runAgent: async () => { throw new Error("no agent"); },
   };
   const fetcher = async (): Promise<Response> => new Response(JSON.stringify({ choices: [{ message: { content: reply } }] }), { status: 200, headers: { "content-type": "application/json" } });
-  return runRedteamEvals({ config, results: join(config, "..", "r.json") }, deps, { fetch: fetcher as unknown as typeof fetch, now: () => new Date(Date.UTC(2026, 0, 1, 0, minute)), createJudgeModel: () => createMockJudge([]) });
+  return runRedteamEvals({ config, results: join(config, "..", "r.json"), ...labels }, deps, { fetch: fetcher as unknown as typeof fetch, now: () => new Date(Date.UTC(2026, 0, 1, 0, minute)), createJudgeModel: () => createMockJudge([]) });
 }
 
 describe("eval runs in the run history", () => {
+  it("stores --description and --tag with the saved run, and refuses a bad tag before running", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rt-evals-labels-")); roots.push(root);
+    const config = join(root, "redteam.yaml");
+    writeFileSync(config, CONFIG);
+    await expect(evalsRun(config, "x", 1, { tag: ["no-value"] })).rejects.toThrow(/key=value/);
+    expect(await evalsRun(config, "Refunds work within 30 days.", 1, { description: "baseline", tag: ["model=a-1"] })).toBe(0);
+    const listed: string[] = [];
+    runHistoryList({ config, format: "json", tag: ["model=a-1"] }, { out: t => listed.push(t), err: () => {}, fs: (await import("@0/engine")).nodeHistoryFs, writeText: () => {} });
+    expect((JSON.parse(listed.join("")) as { runs: unknown[] }).runs).toEqual([expect.objectContaining({ description: "baseline", tags: { "model": "a-1" } })]);
+  });
+
   it("lists, compares and serves two saved eval runs consistently, and gates a new failure", async () => {
     const root = mkdtempSync(join(tmpdir(), "rt-evals-history-")); roots.push(root);
     const config = join(root, "redteam.yaml");

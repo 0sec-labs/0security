@@ -1,5 +1,5 @@
 /**
- * The execution settings of an eval run (`evals.concurrency`, `evals.rateLimit`, `evals.retry`, `evals.cache`): validation of the
+ * The execution settings of an eval run (`evals.concurrency`, `evals.rateLimit`, `evals.retry`, `evals.cache`, `evals.repeat`): validation of the
  * config block and the shape the runner takes. Everything is off by default, so an eval without these keys behaves as before.
  */
 import { CACHE_DEFAULTS, CACHE_LIMITS } from "./cache.js";
@@ -10,9 +10,13 @@ export interface EvalExecutionConfig {
   rateLimit?: { requestsPerSecond?: number; maxInFlight?: number };
   retry?: { maxRetries: number; baseDelayMs?: number; maxTotalWaitSeconds?: number };
   cache?: { enabled: boolean; dir?: string; ttlHours?: number; maxMegabytes?: number };
+  /** Attempts per cell (default 1). Above 1 the cache is bypassed and each cell reports its pass rate and whether it is flaky. */
+  repeat?: number;
 }
-export const EXECUTION_KEYS = ["concurrency", "rateLimit", "retry", "cache"] as const;
+export const EXECUTION_KEYS = ["concurrency", "rateLimit", "retry", "cache", "repeat"] as const;
 export const CONCURRENCY_MAX = 32;
+/** The most attempts per cell: enough to see flakiness, small enough that a typo does not multiply the bill. */
+export const REPEAT_MAX = 50;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const num = (problems: string[], value: unknown, path: string, min: number, max: number, whole: boolean): number | undefined => {
@@ -31,6 +35,8 @@ export function validateExecution(root: Record<string, unknown>, problems: strin
   const out: EvalExecutionConfig = {};
   const concurrency = num(problems, root["concurrency"], "evals.concurrency", 1, CONCURRENCY_MAX, true);
   if (concurrency !== undefined) out.concurrency = concurrency;
+  const repeat = num(problems, root["repeat"], "evals.repeat", 1, REPEAT_MAX, true);
+  if (repeat !== undefined) out.repeat = repeat;
   if (root["rateLimit"] !== undefined) {
     const r = section(problems, root["rateLimit"], "evals.rateLimit", ["requestsPerSecond", "maxInFlight"]);
     if (r) {

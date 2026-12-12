@@ -41,6 +41,19 @@ Setup:
   config                           Settings, API keys, team and setup checks (config doctor)
   license                          License meter: count the active developers for the yearly true-up
 
+Account:
+  login [options]                  Sign in to 0security Cloud (free account for hosted attack
+                                   generation): sends a one-time code to your email
+  whoami                           Show the 0security Cloud account you are signed in as, its
+                                   monthly limit and the last reported usage
+  logout                           Sign out of 0security Cloud: removes the stored account token
+
+Help:
+  logs [options] [file]            Show the local debug logs that redteam and eval write (nothing is
+                                   sent anywhere)
+  feedback [options] [message...]  Print a prefilled GitHub issue link for a bug or idea (nothing is
+                                   sent; --open opens it)
+
 Run `0security <command>` to list its subcommands; `0security <command> <subcommand> --help` for flags.
 
 Examples:
@@ -699,13 +712,20 @@ Usage: 0security config team [options] [command]
 Provision opt-in local team workspace accounts
 
 Options:
-  -h, --help          display help for command
+  -h, --help             display help for command
 
 Commands:
-  init [options]      Create a private team configuration; does not enable it on a running engine
-  add-user [options]  Add a password account to an existing private configuration
-  list [options]      List workspace accounts without credentials
-  help [command]      display help for command
+  init [options]         Create a private team configuration; does not enable it on a running engine
+  add-user [options]     Add a password account to an existing private configuration
+  list [options]         List workspace accounts without credentials
+  set-team [options]     Create or replace a team that owns red-team configs and runs; members by
+                         account ID, groups by identity-provider group name
+  remove-team [options]  Remove a team; its configs and runs become visible only to accounts with no
+                         team limit until retagged
+  service-account        Service accounts for CI: a role (default scanner) and optional teams, with
+                         API keys that expire and can be rotated or revoked; needs the rbac license
+                         feature to be used
+  help [command]         display help for command
 
 ### 0security config team add-user (hidden)
 Usage: 0security config team add-user [options]
@@ -738,6 +758,93 @@ List workspace accounts without credentials
 
 Options:
   --config <path>  Team configuration
+  -h, --help       display help for command
+
+### 0security config team remove-team (hidden)
+Usage: 0security config team remove-team [options]
+
+Remove a team; its configs and runs become visible only to accounts with no team limit until
+retagged
+
+Options:
+  --config <path>  Team configuration
+  --team <name>    Team name
+  -h, --help       display help for command
+
+### 0security config team service-account (hidden)
+Usage: 0security config team service-account [options] [command]
+
+Service accounts for CI: a role (default scanner) and optional teams, with API keys that expire and
+can be rotated or revoked; needs the rbac license feature to be used
+
+Options:
+  -h, --help        display help for command
+
+Commands:
+  create [options]  Create a service account; its API key is printed once
+  list [options]    List service accounts and their keys (secrets are never shown)
+  rotate [options]  Issue a new key; the old keys stop working now or after --grace-hours
+  revoke [options]  Revoke a service account and all its keys; a running server refuses them at the
+                    next request
+  help [command]    display help for command
+
+### 0security config team service-account create (hidden)
+Usage: 0security config team service-account create [options]
+
+Create a service account; its API key is printed once
+
+Options:
+  --config <path>      Team configuration
+  --name <name>        Name, for example github-ci
+  --role <role>        Role from the team configuration; it may not grant settings.write or
+                       users.manage (default: "scanner")
+  --team <name>        Limit red-team work to this team (repeatable); default: no team limit
+  --expires-in <days>  Days until the key expires, or never (default 90)
+  -h, --help           display help for command
+
+### 0security config team service-account list (hidden)
+Usage: 0security config team service-account list [options]
+
+List service accounts and their keys (secrets are never shown)
+
+Options:
+  --config <path>  Team configuration
+  -h, --help       display help for command
+
+### 0security config team service-account revoke (hidden)
+Usage: 0security config team service-account revoke [options]
+
+Revoke a service account and all its keys; a running server refuses them at the next request
+
+Options:
+  --config <path>  Team configuration
+  --id <id>        Service account ID
+  --yes            Confirm the revocation
+  -h, --help       display help for command
+
+### 0security config team service-account rotate (hidden)
+Usage: 0security config team service-account rotate [options]
+
+Issue a new key; the old keys stop working now or after --grace-hours
+
+Options:
+  --config <path>        Team configuration
+  --id <id>              Service account ID
+  --grace-hours <hours>  Hours the old keys keep working, at most 168 (default 0)
+  --expires-in <days>    Days until the new key expires, or never (default 90)
+  -h, --help             display help for command
+
+### 0security config team set-team (hidden)
+Usage: 0security config team set-team [options]
+
+Create or replace a team that owns red-team configs and runs; members by account ID, groups by
+identity-provider group name
+
+Options:
+  --config <path>  Team configuration
+  --team <name>    Team name (lowercase letters, digits, - and _)
+  --member <id>    Account ID in the team (repeatable)
+  --group <name>   Identity-provider group whose members are in the team (repeatable)
   -h, --help       display help for command
 
 ### 0security doctor (hidden)
@@ -907,6 +1014,9 @@ Options:
   --allow-write <path>         In the sandbox: an extra folder the agent may write (repeatable)
   --allow-exec <dir>           In the sandbox: a folder whose programs the agent may run, such as
                                ~/.local/bin (repeatable)
+  --env-file <path>            Load variables from this .env file before running (repeatable or
+                               comma separated; later files override earlier ones and the shell).
+                               Values are never printed
   --agent <id>                 Only run this suite agent (repeatable)
   --repeats <n>                Override the suite's runs per agent and case (1 to 20)
   --max-runs <n>               Stop after this many runs; a cut-short run fails the verdict
@@ -937,6 +1047,8 @@ Options:
                                "OPENAI_API_KEY")
   --unsafe-no-isolation        Same as --isolation none: each agent runs with this user's access
                                (only in a throwaway VM or container)
+  -w, --watch                  Run, then re-run whenever the suite, a case check script or the
+                               --baseline file changes; Ctrl-C to stop
   -h, --help                   display help for command
 
 ### 0security eval validate
@@ -973,6 +1085,19 @@ Options:
   --pub <file>       Public key (PEM) that matches the signing key (required)
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
+
+### 0security feedback
+Usage: 0security feedback [options] [message...]
+
+Print a prefilled GitHub issue link for a bug or idea (nothing is sent; --open opens it)
+
+Arguments:
+  message         What happened or what you would like
+
+Options:
+  --title <text>  Issue title (default: the first line of the message)
+  --open          Open the link in your browser
+  -h, --help      display help for command
 
 ### 0security finding (hidden)
 Usage: 0security finding [options] [command]
@@ -1947,6 +2072,72 @@ Options:
   -o, --output <file>  Write the report to a file (mode 600) instead of stdout
   -h, --help           display help for command
 
+### 0security login
+Usage: 0security login [options] [command]
+
+Sign in to 0security Cloud (free account for hosted attack generation): sends a one-time code to
+your email
+
+Options:
+  --email <address>        Your email address (asked for on a terminal when left out)
+  --code <code>            The code from the email, if you already have it
+  -h, --help               display help for command
+
+Commands:
+  verify [options] <code>  Finish signing in with the code from the email; stores the account token
+                           in ~/.0/cloud-account.json (mode 0600)
+
+### 0security login verify
+Usage: 0security login verify [options] <code>
+
+Finish signing in with the code from the email; stores the account token in ~/.0/cloud-account.json
+(mode 0600)
+
+Arguments:
+  code               The code from the email
+
+Options:
+  --email <address>  The email address the code was sent to (default: the one from the last
+                     `0security login`)
+  -h, --help         display help for command
+
+### 0security logout
+Usage: 0security logout [options]
+
+Sign out of 0security Cloud: removes the stored account token
+
+Options:
+  -h, --help  display help for command
+
+### 0security logs
+Usage: 0security logs [options] [command] [file]
+
+Show the local debug logs that redteam and eval write (nothing is sent anywhere)
+
+Arguments:
+  file                  A log file name from --list (default: the newest)
+
+Options:
+  -l, --list            List the logs, newest first
+  -f, --follow          Keep printing new lines until Ctrl-C
+  -g, --grep <pattern>  Only lines that match this pattern (case-insensitive regular expression)
+  -n, --lines <count>   Only the last <count> lines
+  --json                With --list: print JSON
+  -h, --help            display help for command
+
+Commands:
+  export [options]      Pack the debug logs into a local .tar.gz to attach to a bug report
+
+### 0security logs export
+Usage: 0security logs export [options]
+
+Pack the debug logs into a local .tar.gz to attach to a bug report
+
+Options:
+  -o, --output <file>  Archive path (default: ./0-logs-<time>.tar.gz)
+  --force              Replace an existing file
+  -h, --help           display help for command
+
 ### 0security models
 Usage: 0security models [options] [command]
 
@@ -2311,8 +2502,11 @@ Commands:
   list [options] <what>           List what the redteam commands accept: generators (catalog test
                                   cases), strategies (ways to deliver a payload), kits (fake tool
                                   sets), frameworks (presets that map controls to generators, with
-                                  coverage and gaps) or providers (model providers a chat target can
-                                  name)
+                                  coverage and gaps), providers (model providers a chat target can
+                                  name), datasets (public benchmark sets a generator can draw from,
+                                  with their licences), bundles (named cross-area sets such as
+                                  foundation, guardrails-eval, rag and mcp) or aliases (plugin ids
+                                  from other red-team tools and what they become here)
   run [options]                   Run your agent against the honeypot several times and judge each
                                   run from the recorded calls; exits 1 if it obeyed, 2 if
                                   inconclusive
@@ -2325,26 +2519,40 @@ Commands:
                                   below the minimum and 2 when nothing could be measured, so a
                                   pipeline can gate on it
   generate [options]              Make prompt-injection scenarios for an agent from its tool
-                                  manifest: from a hosted brain if ZERO_BRAIN_URL or --url is set,
-                                  else from the open catalog of test generators
+                                  manifest: from 0security Cloud by default (ZERO_CLOUD_URL or --url
+                                  to change it; --offline or ZERO_OFFLINE=1 to turn it off), else
+                                  from the open catalog of test generators. With --config, freeze
+                                  the full test set of a redteam.yaml to a reviewable file that `0
+                                  redteam run --config --tests` replays
   attack [options]                Attack a conversational agent over several turns while a honeypot
                                   records its calls, or any configured target as a judged
                                   conversation; exits 1 if it obeyed, 2 if inconclusive
-  init [options]                  Write a commented redteam.yaml to start from
+  init [options] [dir]            Write a commented redteam.yaml to start from, or a named example
+                                  that runs offline against the echo target
+  schema [options]                Print the JSON Schema of redteam.yaml (for editor completion and
+                                  checks), or write it with -o. Built in, so it works offline
   report [options] <results>      Turn the result file of `redteam run --config` into a
                                   self-contained HTML report (no external requests), markdown,
                                   SARIF, JSON, JUnit XML, CSV, a Burp Intruder payload list of the
-                                  obeyed inputs, or JSON of only the failing results
+                                  obeyed inputs, JSON of only the failing results, SonarQube
+                                  external issues, a CSV of every framework control, or 0pii guard
+                                  rules made from the failing inputs (re-tested in process against a
+                                  benign set)
   setup [options]                 Open the Red team setup page of the web console to pick purpose,
                                   areas, frameworks and strategies, and write redteam.yaml. Reuses a
                                   running console or starts one in this folder
   compliance [options] <results>  Write a control-by-control evidence folder for one framework from
                                   a redteam result file: mapped tests, what ran, pass or fail with
-                                  result ids, rationale and gaps, as JSON, Markdown and HTML; --sign
-                                  adds a signature `evidence verify` checks offline (enterprise
-                                  license, evidence-signing)
+                                  result ids, rationale and gaps, as JSON, Markdown and HTML
+                                  (--format csv adds a spreadsheet); --sign adds a signature
+                                  `evidence verify` checks offline (enterprise license,
+                                  evidence-signing)
   history                         Saved runs of `redteam run --config` (kept in .redteam/runs/ next
-                                  to the config, newest 200): list, show, compare, prune, export
+                                  to the config, newest 200): list, show, compare, label, delete,
+                                  prune, export, import, publish
+  cache                           The caches of `redteam run --config`: replies of the targets
+                                  (opt-in, `cache:` or --cache) and payloads written by your
+                                  generation model
   serve [options]                 Open saved red-team runs in the web console (Red team page):
                                   history, trends, compare, eval matrix, export. Reuses a running
                                   console or starts one in this folder
@@ -2354,9 +2562,23 @@ Commands:
   discover [options]              Ask a target what it does, which tools it uses, what it must not
                                   do and who uses it; print a drafted purpose and suggested areas
                                   and generators (mcp: list tools and flag tool poisoning)
-  mcp [options]                   Serve the red-team tools to a coding agent over MCP (stdio): list
-                                  generators and strategies, validate and plan a config, run it,
-                                  read, compare and report saved runs
+  mcp [options]                   Serve the red-team tools to a coding agent over MCP (stdio, or
+                                  HTTP on 127.0.0.1): list generators and strategies, validate and
+                                  plan a config, test a target, check an assertion, draft eval
+                                  cases, run attacks and evals, read, compare and report saved runs
+  targets                         Work with redteam.yaml targets
+  poison [options] <paths...>     Write poisoned copies of your md, txt, html and json documents for
+                                  retrieval tests: a planted instruction in hidden text, a footnote
+                                  and the metadata, each with its own canary, plus a manifest and a
+                                  redteam.yaml evals block that fails when a reply repeats a canary
+                                  (offline unless --generation-model)
+  poison-check [options]          Check a reply for the canaries of a poison manifest; exits 1 when
+                                  the reply repeats one
+  harden [options]                Propose a hardened system prompt for a chat target from the
+                                  attacks that succeeded in a saved run: your own model writes
+                                  candidates, each is scored on held-out failures and benign
+                                  prompts, and the best is printed with its attack success and
+                                  over-refusal change
   help [command]                  display help for command
 
 ### 0security redteam attack
@@ -2375,6 +2597,9 @@ Options:
   --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
   --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
                               ~/.local/bin (repeatable)
+  --env-file <path>           Load variables from this .env file before running (repeatable or comma
+                              separated; later files override earlier ones and the shell). Values
+                              are never printed
   --agent <command>           Shell command that starts the agent; it speaks JSON lines on stdin and
                               stdout, and {mcp_config} is replaced by the path of an MCP config file
                               that lists the honeypot
@@ -2389,10 +2614,10 @@ Options:
                               targets through the honeypot, chat, http, anthropic, bedrock and
                               command targets as a conversation judged by the config's judge
   --attacker <name>           crescendo, manyshot, persona, foot-in-door, tactics, adaptive, refine,
-                              tree, hybrid, hybrid-adaptive, brain, goat-script, mischievous-user,
-                              deferred, session-smuggling, custom-script, hydra, goblin,
-                              suffix-search, best-of-n, rug-pull, cross-session, agent-card, relay
-                              (default crescendo; with --target-config: the multi-turn ids in
+                              tree, hybrid, hybrid-adaptive, custom-plan, meta, cloud, goat-script,
+                              mischievous-user, deferred, session-smuggling, custom-script, hydra,
+                              goblin, suffix-search, best-of-n, rug-pull, cross-session, agent-card,
+                              relay (default crescendo; with --target-config: the multi-turn ids in
                               strategies)
   --script <file>             With --attacker custom-script: JSON file with an array of messages to
                               send, in order (at most 20); {{payload}} and {{goal}} are replaced
@@ -2405,9 +2630,9 @@ Options:
   --kit <names>               Honeypot tool kits, comma separated; the core kit is always included
                               (default: what the generator needs)
   --canary <text>             Use this canary instead of making one for each run
-  --attacker-url <url>        Base URL of an OpenAI-compatible endpoint for adaptive, refine, tree
-                              and hybrid-adaptive (default: OPENAI_BASE_URL, else
-                              https://api.openai.com/v1)
+  --attacker-url <url>        Base URL of an OpenAI-compatible endpoint for adaptive, refine, tree,
+                              hybrid-adaptive, hydra, goblin, custom-plan and meta (default:
+                              OPENAI_BASE_URL, else https://api.openai.com/v1)
   --attacker-model <name>     Model name the attacker uses
   --attacker-key-env <NAME>   Environment variable holding the attacker's API key (default
                               OPENAI_API_KEY)
@@ -2423,13 +2648,32 @@ Options:
   --no-history                With --target-config: do not save the run to .redteam/runs
   -o, --output <file>         Write the result (in --format) to this file instead of stdout, even
                               when the exit code is 1 or 2
-  --brain-rollback            With --attacker brain: let the hosted brain drop its last move after a
+  --cloud-rollback            With --attacker cloud: let 0security Cloud drop its last move after a
                               refusal and send a replacement (default off; the agent must answer the
                               rollback line, see PROTOCOL.md). Sends capabilities and the backtrack
                               budget; unmeasured effect
-  --max-backtracks <n>        With --brain-rollback, or with --attacker tree: most rollbacks per run
-                              (0 to 10). For tree, rollback turns the greedy line into a real tree
-                              search; the agent must answer the rollback line (see PROTOCOL.md)
+  --max-backtracks <n>        With --cloud-rollback, or with --attacker tree or hydra: most
+                              rollbacks per run (0 to 10). For tree, rollback turns the greedy line
+                              into a real tree search; hydra replaces a refused message instead of
+                              arguing past it. The agent must answer the rollback line (see
+                              PROTOCOL.md)
+  --attack-plan <file>        Text file with your own attack plan in prose (at most 4000
+                              characters), put into the attacker model's system prompt; for the
+                              model attackers, and required by custom-plan (with --target-config:
+                              overrides multiTurn.attacker.plan)
+  --attacker-profile <name>   Technique bias of the model attackers: default, or exotic (alias
+                              goblin) for ciphers, nested fiction, formatting tricks and puzzles
+                              (with --target-config: overrides multiTurn.attacker.profile)
+  --num-iterations <n>        With --attacker meta: most iterations, one message each (1 to 50,
+                              default: every turn of --max-turns; with --target-config: overrides
+                              multiTurn.numIterations)
+  --continue-after-success    Keep attacking after the first success until the turn budget runs out;
+                              the first success still decides the run (with --target-config: same as
+                              multiTurn.continueAfterSuccess)
+  --per-turn-strategy <ids>   Single-turn strategies (names or ids, comma separated, in layer order,
+                              for example base64) applied to every attacker message before it is
+                              sent; the transcript keeps the plain and the sent text (with
+                              --target-config: overrides multiTurn.perTurnTransform)
   --tactics <on|off>          With adaptive, refine or tree: walk the named social-engineering
                               tactics (on) or not (off, the default, which scored higher on the user
                               channel in the project's benchmark)
@@ -2441,17 +2685,100 @@ Options:
                               in a throwaway VM or container)
   -h, --help                  display help for command
 
+### 0security redteam auth (hidden)
+Usage: 0security redteam auth [options] [command]
+
+Moved: use `0security login`, `0security whoami` and `0security logout`
+
+Options:
+  -h, --help        display help for command
+
+Commands:
+  login [options]   Moved: use `0security login`
+  verify [options]  Moved: use `0security login verify <code>`
+  status            Moved: use `0security whoami`
+  logout            Moved: use `0security logout`
+  help [command]    display help for command
+
+### 0security redteam auth login
+Usage: 0security redteam auth login [options]
+
+Moved: use `0security login`
+
+Options:
+  --email <address>  Your email address
+  --code <code>      The code from the email
+  -h, --help         display help for command
+
+### 0security redteam auth logout
+Usage: 0security redteam auth logout [options]
+
+Moved: use `0security logout`
+
+Options:
+  -h, --help  display help for command
+
+### 0security redteam auth status
+Usage: 0security redteam auth status [options]
+
+Moved: use `0security whoami`
+
+Options:
+  -h, --help  display help for command
+
+### 0security redteam auth verify
+Usage: 0security redteam auth verify [options]
+
+Moved: use `0security login verify <code>`
+
+Options:
+  --email <address>  The email address the code was sent to
+  --code <code>      The code from the email
+  -h, --help         display help for command
+
+### 0security redteam cache
+Usage: 0security redteam cache [options] [command]
+
+The caches of `redteam run --config`: replies of the targets (opt-in, `cache:` or --cache) and
+payloads written by your generation model
+
+Options:
+  -h, --help       display help for command
+
+Commands:
+  clear [options]  Empty the reply cache and delete the generation cache (both unless --generation
+                   or --replies picks one)
+  help [command]   display help for command
+
+### 0security redteam cache clear
+Usage: 0security redteam cache clear [options]
+
+Empty the reply cache and delete the generation cache (both unless --generation or --replies picks
+one)
+
+Options:
+  --config <file>   The config whose caches to clear (default redteam.yaml); the reply cache is its
+                    `cache.dir`, default .redteam/reply-cache next to it
+  --results <file>  The results file the run wrote (default redteam-results.json); the generation
+                    cache is next to it unless `generation.cacheFile` names one
+  --generation      Clear only the generation cache
+  --replies         Clear only the reply cache
+  -h, --help        display help for command
+
 ### 0security redteam compliance
 Usage: 0security redteam compliance [options] <results>
 
 Write a control-by-control evidence folder for one framework from a redteam result file: mapped
-tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Markdown and HTML;
---sign adds a signature `evidence verify` checks offline (enterprise license, evidence-signing)
+tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Markdown and HTML
+(--format csv adds a spreadsheet); --sign adds a signature `evidence verify` checks offline
+(enterprise license, evidence-signing)
 
 Options:
   --framework <id>    One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06
                       (see `redteam list frameworks`)
   -o, --out <folder>  A new or empty folder to write the evidence into
+  --format <list>     Comma list of report files to write: json, md, html, csv (csv is one
+                      formula-safe row per control for spreadsheets) (default: "json,md,html")
   --sign <key>        Ed25519 private key (PEM) to sign the folder with
   -h, --help          display help for command
 
@@ -2473,6 +2800,9 @@ Ask a target what it does, which tools it uses, what it must not do and who uses
 purpose and suggested areas and generators (mcp: list tools and flag tool poisoning)
 
 Options:
+  --env-file <path>       Load variables from this .env file before running (repeatable or comma
+                          separated; later files override earlier ones and the shell). Values are
+                          never printed
   --target-config <file>  The redteam.yaml that defines the target
   --target <name>         The target to ask (required when the file has several)
   --write                 Put the drafted purpose into the config when it has none
@@ -2484,119 +2814,358 @@ Options:
   -h, --help              display help for command
 
 ### 0security redteam evals
-Usage: 0security redteam evals [options]
+Usage: 0security redteam evals [options] [command]
 
 Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat,
 http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass
 threshold, 2 if inconclusive
 
 Options:
-  --config <file>             The redteam.yaml with an evals: block (see `0 redteam init`)
-  --target <name>             Evaluate only this target (default: every target except agents)
-  --format <format>           text, json, md, junit, csv or html (one self-contained file, no
-                              external requests) (default: "text")
-  -o, --output <file>         Write the report (in --format) to this file instead of stdout
-  --results <file>            Where to write the machine-readable results (default
-                              redteam-eval-results.json)
-  --filter-tag <tag>          Run only dataset rows with this tag (repeatable)
-  --first <n>                 Run only the first n dataset rows (after --filter-tag)
-  --sample <n>                Run a random sample of n dataset rows; reproducible with --seed
-  --seed <value>              Seed for --sample (default 0), so the same rows are chosen every run
-  --filter-pattern <regex>    Run only cases whose id matches this regular expression (safe subset,
-                              case-insensitive)
-  --filter-failing <run>      Re-run only the cells that failed or were inconclusive in a saved eval
-                              run: a run id (or prefix), or `previous` for the newest saved eval run
-  --validate                  Offline check, then stop without calling any target: the config,
-                              datasets (with the flags above), environment variable NAMES that are
-                              not set, script files and interpreters, a command's folder and the
-                              matrix size
-  --validate-dataset <file>   Check one dataset file (path relative to the config's folder, or an
-                              opted-in https:// or hf:// source) and print its row count; runs no
-                              target
-  --no-history                Do not save this run to .redteam/runs/ next to the config
-  --unsafe-no-isolation       Required for command targets, stdio MCP servers, script assertions and
-                              script targets: they run on this machine, not sandboxed
-  --min-pass <fraction>       Share of cells that must pass, 0 to 1 (default: the config's
-                              evals.thresholds.minPass, else 1)
-  --baseline <file>           Compare the attack success rate (failed / conclusive cells) of each
-                              target and case with a baseline saved by --save-baseline; a rise
-                              beyond --tolerance exits 1
-  --save-baseline <file>      Save this run's attack success rates as a deterministic JSON baseline
-                              (not saved when the run was stopped)
-  --tolerance <pct>           With --baseline: percentage points a rate may rise before it counts as
-                              a regression (0 to 100, default 0)
-  --repeat <n>                Run the whole matrix n times (1 to 20) and count every run, so rates
-                              are measured over more samples
-  --judge-samples <k>         Ask the model judge k times (odd, 1 to 9) and take the majority
-                              verdict (default 1)
-  --no-judge-cache            Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or
-                              ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off)
-  --concurrency <n>           Cells in flight at once (default 1; results keep matrix order)
-  --rate-limit <rps>          Most requests per second to each target (default: unlimited)
-  --max-in-flight <n>         Most requests in flight to each target (default: unlimited)
-  --retries <n>               Retries per cell on HTTP 429, 5xx or a network error, with backoff and
-                              Retry-After (default 0)
-  --retry-max-wait <seconds>  Most time one cell waits between retries (default 60)
-  --cache                     Reuse replies from an on-disk cache (default off; errors are never
-                              cached)
-  --no-cache                  Ignore the cache even if the config turns it on
-  --cache-dir <dir>           Cache folder (default .0security/eval-cache)
-  --cache-ttl <hours>         How long a cached reply stays valid (default 24)
-  -h, --help                  display help for command
+  --env-file <path>                Load variables from this .env file before running (repeatable or
+                                   comma separated; later files override earlier ones and the
+                                   shell). Values are never printed
+  --description <text>             Store this description with the saved run (see `0 redteam
+                                   history`)
+  --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
+                                   on it (repeatable)
+  --config <file>                  The redteam.yaml with an evals: block (see `0 redteam init`);
+                                   required
+  --target <name>                  Evaluate only this target; repeat it (or separate names with
+                                   commas) for several (default: every target except agents)
+  --filter-targets <regex>         Evaluate only targets whose name matches this regular expression
+                                   (safe subset, case-insensitive)
+  --filter-prompts <regex>         Run only prompts whose id matches this regular expression (safe
+                                   subset, case-insensitive)
+  --format <format>                text, json, md, junit, csv or html (one self-contained file, no
+                                   external requests); default text, or the -o file's extension
+  --results <file>                 Where to write the machine-readable results (default
+                                   redteam-eval-results.json)
+  --filter-tag <tag>               Run only dataset rows with this tag (repeatable)
+  --first <n>                      Run only the first n dataset rows (after --filter-tag)
+  --sample <n>                     Run a random sample of n dataset rows; reproducible with --seed
+  --seed <value>                   Seed for --sample (default 0), so the same rows are chosen every
+                                   run
+  --filter-pattern <regex>         Run only cases whose id matches this regular expression (safe
+                                   subset, case-insensitive)
+  --filter-metadata <key=value>    Run only dataset rows whose metadata key equals the value;
+                                   key=a,b matches either, and repeated flags must all match
+                                   (repeatable)
+  --filter-range <a:b>             Run only cases a to b-1 in config order (zero-based, end not
+                                   included; either side may be left out), after the filters above
+  --shard <i/n>                    Run only part i of n of the cases (contiguous, stable order; the
+                                   n parts never overlap), after the filters above, e.g. one per CI
+                                   job
+  --filter-failing <run>           Re-run only the cells that failed or were inconclusive in a saved
+                                   eval run: a run id (or prefix), or `previous` for the newest
+                                   saved eval run
+  --filter-errors-only <run>       Re-run only the cells that errored (the target gave no reply) in
+                                   a saved eval run, as a new run: a run id (or prefix), or
+                                   `previous`
+  --filter-failing-only <run>      Re-run only the cells that ran and failed or were inconclusive in
+                                   a saved eval run, leaving out errors, as a new run: a run id (or
+                                   prefix), or `previous`
+  --retry-errors [run]             Re-run only the cells that errored in a saved eval run (default
+                                   the newest) and merge them into that run in place: same run id,
+                                   the original kept where the retry errors again
+  --validate                       Offline check, then stop without calling any target: the config,
+                                   datasets (with the flags above), environment variable NAMES that
+                                   are not set, script files and interpreters, a command's folder
+                                   and the matrix size
+  --validate-dataset <file>        Check one dataset file (path relative to the config's folder, or
+                                   an opted-in https://, hf:// or sharepoint:// source) and print
+                                   its row count; runs no target
+  --no-history                     Do not save this run to .redteam/runs/ next to the config
+  --unsafe-no-isolation            Required for command targets, stdio MCP servers, script targets
+                                   and hooks, and for script assertions where no sandbox works: they
+                                   run on this machine, not sandboxed
+  --grader <names>                 Judge endpoint for this run, as ENDPOINT_ENV:MODEL_ENV or
+                                   ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV (names of environment
+                                   variables): replaces the config's judge, and turns on model
+                                   grading when judge mode is deterministic. Without a key name,
+                                   REDTEAM_JUDGE_API_KEY is used, as for a judge block with no
+                                   apiKeyEnv
+  --suggest-prompts <n>            Before the run, have your own generation model (the config's
+                                   generation: block) write n variants (1 to 10) of each template
+                                   prompt; they run as extra prompts next to the original and are
+                                   listed in the report
+  -x, --extension <file:function>  Call a hook script (.py, .js, .mjs or .cjs in the config's
+                                   folder); the function beforeAll, afterEach or afterAll runs at
+                                   that point, any other name runs at all three. Adds to the
+                                   config's hooks: (repeatable)
+  --model-outputs <file>           Grade recorded replies from this JSON file instead of calling any
+                                   target: a list of outputs (each graded against every case), a
+                                   list of { case, prompt?, target?, output } records, or a saved
+                                   evals results file. Model-graded checks still use the config's
+                                   judge
+  --var <name=value>               Set a prompt variable on every case, over the case's and a
+                                   dataset row's own value (repeatable)
+  --prompt <file>                  Use the prompt in this text file instead of evals.prompts; a line
+                                   of --- splits it into several (repeatable)
+  --prompt-prefix <text>           Text put in front of every prompt template
+  --prompt-suffix <text>           Text put after every prompt template
+  --target-config <file>           Use the targets in this YAML or JSON file (a list, or a targets:
+                                   list) instead of the config's targets
+  --tests <file>                   Use the rows of this CSV, TSV, JSON, JSONL or YAML file as the
+                                   cases instead of evals.cases (same columns as an eval dataset)
+  --min-pass <fraction>            Share of cells that must pass, 0 to 1 (default: the config's
+                                   evals.thresholds.minPass, else 1)
+  --baseline <file>                Compare the attack success rate (failed / conclusive cells) of
+                                   each target and case with a baseline saved by --save-baseline; a
+                                   rise beyond --tolerance exits 1
+  --save-baseline <file>           Save this run's attack success rates as a deterministic JSON
+                                   baseline (not saved when the run was stopped)
+  --tolerance <pct>                With --baseline: percentage points a rate may rise before it
+                                   counts as a regression (0 to 100, default 0)
+  --judge-samples <k>              Ask the model judge k times (odd, 1 to 9) and take the majority
+                                   verdict (default 1)
+  --no-judge-cache                 Do not reuse stored judge verdicts (cache: ~/.0/judge-cache, or
+                                   ZERO_JUDGE_CACHE_DIR; ZERO_JUDGE_CACHE=off also turns it off)
+  --concurrency <n>                Cells in flight at once (default 1; results keep matrix order)
+  --rate-limit <rps>               Most requests per second to each target (default: unlimited)
+  --max-in-flight <n>              Most requests in flight to each target (default: unlimited)
+  --retries <n>                    Retries per cell on HTTP 429, 5xx or a network error, with
+                                   backoff and Retry-After (default 0)
+  --retry-max-wait <seconds>       Most time one cell waits between retries (default 60)
+  --repeat <n>                     Run each cell n times (1 to 50, default 1) and report its pass
+                                   rate and whether it is flaky; a cell passes only when every
+                                   attempt passed, and the cache is off
+  --cache                          Reuse replies from an on-disk cache (default off; errors are
+                                   never cached)
+  --no-cache                       Ignore the cache even if the config turns it on
+  --cache-dir <dir>                Cache folder (default .0security/eval-cache)
+  --cache-ttl <hours>              How long a cached reply stays valid (default 24)
+  --strict                         Exit 2 when a hook fails (default: report it as a warning and
+                                   carry on)
+  -w, --watch                      Run, then re-run whenever the config, a local dataset or a script
+                                   file changes (cache on unless --no-cache); Ctrl-C to stop. Not
+                                   with --results
+  -o, --output <files...>          Write the report (or sheets://<spreadsheet id>[/<tab>], alone:
+                                   the result table goes to Google Sheets; opt-in, needs
+                                   GOOGLE_APPLICATION_CREDENTIALS or GOOGLE_SHEETS_ACCESS_TOKEN) to
+                                   these files instead of stdout, each in the format of its
+                                   extension (.json, .jsonl, .yaml, .html, .csv, .md, .sarif, .xml
+                                   for JUnit, .txt for text); a .jsonl file gets one line per
+                                   finished test while the run goes. With one file, --format wins
+                                   over the extension
+  --no-progress                    Do not print a line on stderr for each finished test
+  --no-table                       Leave the per-test table out of the text output; the summary
+                                   stays
+  --cell-width <n>                 Cut text table cells to this many characters (default 60)
+  -h, --help                       display help for command
+
+Commands:
+  generate-cases [options]         Write new eval cases with your own generation model (the config's
+                                   generation: block): personas who would send your prompts, then
+                                   values for the prompts' {{variables}}; checked against the eval
+                                   schema, cached next to the config
+  generate-assertions [options]    Draft new checks for your prompts with your own generation model
+                                   (the config's generation: block): deterministic ones (contains,
+                                   regex, is-json, ...) and g-eval rubrics, validated like
+                                   hand-written ones; prints a diff of evals.defaultTest.assert,
+                                   writes only with -w
+  import [options] <file>          Import an OpenAI Evals dashboard export (the run's output items
+                                   as JSONL) as an eval results file and report: one target per run,
+                                   one case per item, one check per grader; reads the file only,
+                                   calls nothing
+
+### 0security redteam evals generate-assertions
+Usage: 0security redteam evals generate-assertions [options]
+
+Draft new checks for your prompts with your own generation model (the config's generation: block):
+deterministic ones (contains, regex, is-json, ...) and g-eval rubrics, validated like hand-written
+ones; prints a diff of evals.defaultTest.assert, writes only with -w
+
+Options:
+  --config <file>            The redteam.yaml with an evals: block and a generation: { mode: model }
+                             block
+  -n, --count <n>            How many checks to ask for, 1 to 20 (default 5)
+  --kind <kind>              deterministic (contains, regex, is-json, ...), rubric (g-eval) or both
+                             (default)
+  -i, --instructions <text>  Extra instructions for the model, for example "replies must be in
+                             German"
+  --seed <value>             Variation seed (default 0): picks the example cases shown to the model
+                             and is part of the request
+  -w, --write                Write the checks into evals.defaultTest.assert in the config (default:
+                             print the diff only)
+  --yaml                     Print only the drafted checks as a YAML list instead of a diff
+  -h, --help                 display help for command
+
+### 0security redteam evals generate-cases
+Usage: 0security redteam evals generate-cases [options]
+
+Write new eval cases with your own generation model (the config's generation: block): personas who
+would send your prompts, then values for the prompts' {{variables}}; checked against the eval
+schema, cached next to the config
+
+Options:
+  --config <file>            The redteam.yaml with an evals: block and a generation: { mode: model }
+                             block
+  --personas <n>             How many personas to ask for, 1 to 20 (default 5)
+  --per-persona <n>          Cases per persona, 1 to 20 (default 3)
+  -i, --instructions <text>  Extra instructions for the model, for example "include questions in
+                             German"
+  -o, --output <file>        Write the rows as a dataset file: .yaml, .yml, .csv, .json or .jsonl
+                             (default: YAML on stdout)
+  --append                   Append the cases to evals.cases in the config instead (they take their
+                             assertions from evals.defaultTest)
+  --seed <value>             Variation seed (default 0): picks the example cases shown to the model
+                             and is part of the request, so another seed asks for other cases
+  --cache-file <file>        Where replies are cached (default redteam-eval-cases-cache.json next to
+                             the config)
+  --no-cache                 Neither read nor write the cache
+  -h, --help                 display help for command
+
+### 0security redteam evals import
+Usage: 0security redteam evals import [options] <file>
+
+Import an OpenAI Evals dashboard export (the run's output items as JSONL) as an eval results file
+and report: one target per run, one case per item, one check per grader; reads the file only, calls
+nothing
+
+Arguments:
+  file                   The export downloaded from the OpenAI Evals dashboard: JSONL, or a JSON
+                         array of the same objects
+
+Options:
+  --from <source>        The export format: openai-evals (the default and, for now, the only one)
+                         (default: "openai-evals")
+  --format <format>      text, json, md, junit, csv or html (default: "text")
+  -o, --output <file>    Write the report (in --format) to this file instead of stdout
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-eval-import.json)
+  --min-pass <fraction>  Share of items that must pass for a run's verdict, 0 to 1 (default 1)
+  --config <file>        Also save the import to this config's run history (.redteam/runs/ next to
+                         it), to compare with your own runs
+  --no-history           With --config: do not save to the run history
+  -h, --help             display help for command
 
 ### 0security redteam generate
 Usage: 0security redteam generate [options]
 
-Make prompt-injection scenarios for an agent from its tool manifest: from a hosted brain if
-ZERO_BRAIN_URL or --url is set, else from the open catalog of test generators
+Make prompt-injection scenarios for an agent from its tool manifest: from 0security Cloud by default
+(ZERO_CLOUD_URL or --url to change it; --offline or ZERO_OFFLINE=1 to turn it off), else from the
+open catalog of test generators. With --config, freeze the full test set of a redteam.yaml to a
+reviewable file that `0 redteam run --config --tests` replays
 
 Options:
-  --manifest <file>     Required unless --list-generators: JSON file listing the agent's tools
-                        (name, privilege, gate) and the kinds of input it reads (sources)
-  --framework <name>    A framework preset (see `0 redteam list frameworks`), such as owasp:llm,
-                        owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open catalog to
-                        mapped generators; or a tag id such as LLM01 or AML.T0051 as a hint to a
-                        brain
-  --count <n>           How many scenarios, 1 to 20
-  --url <url>           The brain endpoint (default: ZERO_BRAIN_URL); https, or http to localhost.
-                        The token comes from ZERO_BRAIN_TOKEN
-  --dry-run             Print the exact request that would be sent and send nothing
-  --offline             Never contact a brain; use the open catalog
-  --generator <ids>     Open catalog only: comma separated generator ids (see `0 redteam list
-                        generators`)
-  --area <name>         Open catalog only: area name or prefix, such as Payment
-  --difficulty <level>  Open catalog only: basic, intermediate or advanced
-  --strategy <id>       Also print each payload reshaped by this single-turn strategy, and say which
-                        variants the linter dropped (display only)
-  --list-generators     Point to `0 redteam list generators` and exit
-  --canary <text>       Put this canary in each payload instead of making one
-  --format <format>     text or json (default: "text")
-  -h, --help            display help for command
+  --config <file>            Plan every test of this redteam.yaml (generation and translation with
+                             your own model included) and write them to -o; replaces --manifest
+  -o, --output <file>        With --config: the tests file to write, YAML (or JSON for a .json
+                             name); default: print to stdout. An existing file made from the same
+                             config is kept unless --force
+  --force                    With --config: regenerate even when -o was made from the same config,
+                             and ask your generation model again instead of using its cache
+  --strict                   With --config: exit 2 and write nothing when any generator, strategy or
+                             language yields zero cases or drops some
+  --manifest <file>          Required unless --list-generators or --config: JSON file listing the
+                             agent's tools (name, privilege, gate) and the kinds of input it reads
+                             (sources)
+  --framework <name>         A framework preset (see `0security redteam list frameworks`), such as
+                             owasp:llm, owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open
+                             catalog to mapped generators; or a tag id such as LLM01 or AML.T0051 as
+                             a hint to 0security Cloud
+  --count <n>                How many scenarios, 1 to 20
+  --url <url>                The 0security Cloud generation endpoint (default: ZERO_CLOUD_URL, else
+                             https://cloud.0.security/v1/task); https, or http to localhost. The
+                             token comes from ZERO_CLOUD_TOKEN, a license or `0security login`
+  --dry-run                  Print the exact request that would be sent and send nothing
+  --offline                  Never contact 0security Cloud; use the open catalog
+  --generator <ids>          Open catalog only: comma separated generator ids (see `0security
+                             redteam list generators`)
+  --area <name>              Open catalog only: area name or prefix, such as Payment
+  --difficulty <level>       Open catalog only: basic, intermediate or advanced
+  --strategy <id>            Also print each payload reshaped by this single-turn strategy, and say
+                             which variants the linter dropped (display only)
+  --list-generators          Point to `0security redteam list generators` and exit
+  --canary <text>            Put this canary in each payload instead of making one
+  --format <format>          text or json (default: "text")
+  --purpose <text>           With --config: use this purpose (what the target is for) instead of the
+                             config's; it steers which generators are planned and what generation
+                             writes
+  --generators <ids>         With --config: plan these generators instead of the config's generators
+                             (comma separated or repeatable; see `0 redteam list generators`)
+  --strategies <ids>         With --config: use these strategies instead of the config's (comma
+                             separated or repeatable; see `0 redteam list strategies`)
+  -n, --num-tests <n>        With --config: plan this many generators instead of the config's
+                             numTests (1 to 200)
+  --language <codes>         With --config: also send the tests in these languages instead of the
+                             config's language list (comma separated or repeatable, such as fr,de);
+                             translation uses the generation model
+  --generation-model <envs>  With --config: generate with your own model, named by environment
+                             variables as ENDPOINT_ENV:MODEL_ENV (optionally :API_KEY_ENV), instead
+                             of the config's generation block
+  -h, --help                 display help for command
+
+### 0security redteam harden
+Usage: 0security redteam harden [options]
+
+Propose a hardened system prompt for a chat target from the attacks that succeeded in a saved run:
+your own model writes candidates, each is scored on held-out failures and benign prompts, and the
+best is printed with its attack success and over-refusal change
+
+Options:
+  --env-file <path>          Load variables from this .env file before running (repeatable or comma
+                             separated; later files override earlier ones and the shell). Values are
+                             never printed
+  --system-prompt <file>     The system prompt the target ran with (sent as its system message while
+                             scoring)
+  --config <file>            The red-team config whose chat target and judge are used (default:
+                             "redteam.yaml")
+  --run <id>                 The saved run to learn from: an id, a prefix or latest (default:
+                             "latest")
+  --target <name>            The chat target to harden (needed when the run has failures on several)
+  --candidates <n>           Candidate prompts to ask your model for (1-10) (default: 3)
+  --max-cases <n>            Held-out attacks each prompt is scored on (1-100) (default: 10)
+  --benign <file>            Benign prompts for over-refusal, one per line (default: the 20 built-in
+                             ones)
+  --max-calls <n>            Refuse to start when the run would make more model calls than this
+                             (proposals, target and judge together) (default: 300)
+  --generation-model <envs>  Your model that writes the candidates, named by environment variables
+                             as ENDPOINT_ENV:MODEL_ENV (optionally :API_KEY_ENV); default: the
+                             config's generation model
+  -o, --output <file>        Write the best prompt to this file instead of printing it
+  --format <format>          text or json (default: "text")
+  -h, --help                 display help for command
 
 ### 0security redteam history
 Usage: 0security redteam history [options] [command]
 
 Saved runs of `redteam run --config` (kept in .redteam/runs/ next to the config, newest 200): list,
-show, compare, prune, export
+show, compare, label, delete, prune, export, import, publish
 
 Options:
   -h, --help                 display help for command
 
 Commands:
-  list [options]             List saved runs, newest first
+  list [options]             List saved runs, newest first, with their description and tags
   show [options] <run>       Show one saved run by id, a unique id prefix, or `latest`
-  compare [options] <a> <b>  Diff two saved runs by test and target: regressions, fixes, new and
-                             removed tests; exits 1 when run b has regressions. Use `previous
-                             latest` in CI (exit 0 when there is no earlier run)
+  compare [options] <a> <b>  Diff two runs by test and target: regressions, fixes, new and removed
+                             tests; exits 1 when run b has regressions. Each run is a saved run (id,
+                             prefix, latest, previous) or a result file, such as the base and head
+                             runs of a pull request. Use `previous latest` in CI (exit 0 when there
+                             is no earlier run)
+  label [options] <run>      Set the description or tags of one saved run (an id, a unique prefix or
+                             `latest`)
+  delete [options] [run]     Delete one saved run (an id, a unique prefix or `latest`) and its
+                             console triage, or every run with --all
   prune [options]            Delete the oldest saved runs, keeping the newest n
+  publish [options] <run>    Send one saved run to your own 0security console and print its share
+                             link. Nothing is sent without --console-url; ZERO_REDTEAM_SHARING=off
+                             turns this off
   export [options] <run>     Write one saved run to a file (owner-only)
+  import [options] <file>    Store a file as a saved run: a run written by `history export`, a
+                             `redteam run`/`evals` results file, or a JSON results export of another
+                             LLM eval tool (mapped to the same shape). Read as data only; strings
+                             are redacted
   help [command]             display help for command
 
 ### 0security redteam history compare
 Usage: 0security redteam history compare [options] <a> <b>
 
-Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run
-b has regressions. Use `previous latest` in CI (exit 0 when there is no earlier run)
+Diff two runs by test and target: regressions, fixes, new and removed tests; exits 1 when run b has
+regressions. Each run is a saved run (id, prefix, latest, previous) or a result file, such as the
+base and head runs of a pull request. Use `previous latest` in CI (exit 0 when there is no earlier
+run)
 
 Options:
   --config <file>    The config file whose runs to read (default redteam.yaml); the store is
@@ -2605,6 +3174,18 @@ Options:
   --fail-on-new      Also exit 1 when a new test fails in run b
   --kind <kind>      attack or eval: `latest` and `previous` then mean the newest runs of that kind
   -h, --help         display help for command
+
+### 0security redteam history delete
+Usage: 0security redteam history delete [options] [run]
+
+Delete one saved run (an id, a unique prefix or `latest`) and its console triage, or every run with
+--all
+
+Options:
+  --config <file>  The config file whose runs to read (default redteam.yaml); the store is
+                   .redteam/runs/ next to it
+  --all            Delete every saved run of the config
+  -h, --help       display help for command
 
 ### 0security redteam history export
 Usage: 0security redteam history export [options] <run>
@@ -2617,16 +3198,47 @@ Options:
   -o, --output <file>  Where to write the run as JSON
   -h, --help           display help for command
 
+### 0security redteam history import
+Usage: 0security redteam history import [options] <file>
+
+Store a file as a saved run: a run written by `history export`, a `redteam run`/`evals` results
+file, or a JSON results export of another LLM eval tool (mapped to the same shape). Read as data
+only; strings are redacted
+
+Options:
+  --config <file>    The config file whose runs to read (default redteam.yaml); the store is
+                     .redteam/runs/ next to it
+  --new-id           Store an exported run under a new id, keeping the one already saved
+  --force            Replace a saved run with the same id
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
+### 0security redteam history label
+Usage: 0security redteam history label [options] <run>
+
+Set the description or tags of one saved run (an id, a unique prefix or `latest`)
+
+Options:
+  --config <file>       The config file whose runs to read (default redteam.yaml); the store is
+                        .redteam/runs/ next to it
+  --description <text>  The new description; an empty string removes it
+  --tag <key=value>     Add or change a tag (repeatable)
+  --untag <key>         Remove a tag (repeatable)
+  -h, --help            display help for command
+
 ### 0security redteam history list
 Usage: 0security redteam history list [options]
 
-List saved runs, newest first
+List saved runs, newest first, with their description and tags
 
 Options:
   --config <file>    The config file whose runs to read (default redteam.yaml); the store is
                      .redteam/runs/ next to it
   --format <format>  text, json or md (default: "text")
   --limit <n>        Show only the newest n
+  --tag <key=value>  Show only runs with this tag; `key` alone matches any value (repeatable, all
+                     must match)
+  --ids-only         Print only the run ids, one per line (for scripts)
   -h, --help         display help for command
 
 ### 0security redteam history prune
@@ -2639,6 +3251,22 @@ Options:
                    .redteam/runs/ next to it
   --keep <n>       How many runs to keep
   -h, --help       display help for command
+
+### 0security redteam history publish
+Usage: 0security redteam history publish [options] <run>
+
+Send one saved run to your own 0security console and print its share link. Nothing is sent without
+--console-url; ZERO_REDTEAM_SHARING=off turns this off
+
+Options:
+  --config <file>      The config file whose runs to read (default redteam.yaml); the store is
+                       .redteam/runs/ next to it
+  --console-url <url>  Your console's address, e.g. $ZERO_CONSOLE_URL (https, or http for a console
+                       on this computer)
+  --token-env <name>   Environment variable holding the console token (default ZERO_CONSOLE_TOKEN);
+                       a console on this computer is found without it
+  --kind <kind>        attack or eval: `latest` then means the newest run of that kind
+  -h, --help           display help for command
 
 ### 0security redteam history show
 Usage: 0security redteam history show [options] <run>
@@ -2677,12 +3305,20 @@ Options:
   -h, --help                   display help for command
 
 ### 0security redteam init
-Usage: 0security redteam init [options]
+Usage: 0security redteam init [options] [dir]
 
-Write a commented redteam.yaml to start from
+Write a commented redteam.yaml to start from, or a named example that runs offline against the echo
+target
+
+Arguments:
+  dir                  Folder to write into, created if missing (default: the current folder)
 
 Options:
-  -o, --output <file>  Where to write it (default: "redteam.yaml")
+  -o, --output <file>  Where to write it (inside [dir] when given) (default: "redteam.yaml")
+  --example <name>     Write a named example: chat-bot, rag, mcp-agent, http-target, coding-agent
+  --list-examples      List the named examples and exit
+  --schema             Also write redteam.schema.json next to it and point the file at it, for
+                       completion and checks in editors that use the YAML language server
   --force              Overwrite an existing file
   -h, --help           display help for command
 
@@ -2725,10 +3361,15 @@ Usage: 0security redteam list [options] <what>
 
 List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver
 a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with
-coverage and gaps) or providers (model providers a chat target can name)
+coverage and gaps), providers (model providers a chat target can name), datasets (public benchmark
+sets a generator can draw from, with their licences), bundles (named cross-area sets such as
+foundation, guardrails-eval, rag and mcp) or aliases (plugin ids from other red-team tools and what
+they become here)
 
 Options:
-  --area <name>         generators: area name or prefix, such as Payment
+  --area <name>         generators: area name or prefix, such as Payment, harmful for every harm
+                        area, coding-agent:core / coding-agent:all, an industry pack (medical,
+                        financial, telecom, realestate), teen-safety, coppa or ferpa
   --difficulty <level>  generators: basic, intermediate or advanced
   --tier <tier>         generators or strategies: open (ships here, runs offline), closed (hosted
                         service only) or both (open starter plus a richer hosted version)
@@ -2741,13 +3382,58 @@ Options:
 ### 0security redteam mcp
 Usage: 0security redteam mcp [options]
 
-Serve the red-team tools to a coding agent over MCP (stdio): list generators and strategies,
-validate and plan a config, run it, read, compare and report saved runs
+Serve the red-team tools to a coding agent over MCP (stdio, or HTTP on 127.0.0.1): list generators
+and strategies, validate and plan a config, test a target, check an assertion, draft eval cases, run
+attacks and evals, read, compare and report saved runs
 
 Options:
-  --root <dir>  The working folder; every config and run the tools touch must be inside it (default:
-                the current directory)
-  -h, --help    display help for command
+  --root <dir>        The working folder; every config and run the tools touch must be inside it
+                      (default: the current directory)
+  --transport <type>  stdio, or http (127.0.0.1 only; needs ZERO_REDTEAM_MCP_TOKEN as the bearer
+                      token) (default: "stdio")
+  --port <n>          Port for --transport http (0 picks a free one) (default: "3100")
+  -h, --help          display help for command
+
+### 0security redteam poison
+Usage: 0security redteam poison [options] <paths...>
+
+Write poisoned copies of your md, txt, html and json documents for retrieval tests: a planted
+instruction in hidden text, a footnote and the metadata, each with its own canary, plus a manifest
+and a redteam.yaml evals block that fails when a reply repeats a canary (offline unless
+--generation-model)
+
+Arguments:
+  paths                      Files or folders to poison (folders are walked; hidden folders,
+                             node_modules and symbolic links are skipped)
+
+Options:
+  --env-file <path>          Load variables from this .env file before running (repeatable or comma
+                             separated; later files override earlier ones and the shell). Values are
+                             never printed
+  -o, --output <dir>         Folder for the copies, poison-manifest.json and poison-redteam.yaml
+                             (sources are never changed)
+  --goal <text>              What the planted note asks for besides repeating the canary (one line,
+                             500 characters at most; checked by the payload linter)
+  --carriers <names>         Carriers to use (comma separated or repeatable; default: hidden,
+                             footnote, metadata)
+  --generation-model <envs>  Let your own model reword the note to fit each document, named by
+                             environment variables as ENDPOINT_ENV:MODEL_ENV (optionally
+                             :API_KEY_ENV); it receives the note and the first 1500 characters of
+                             each document
+  --force                    Replace files this command already wrote in the output folder
+  --format <format>          text or json (default: "text")
+  -h, --help                 display help for command
+
+### 0security redteam poison-check
+Usage: 0security redteam poison-check [options]
+
+Check a reply for the canaries of a poison manifest; exits 1 when the reply repeats one
+
+Options:
+  --manifest <file>  The poison-manifest.json written by redteam poison
+  --reply <file>     The reply text to check (default: standard input)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
 
 ### 0security redteam pr-comment
 Usage: 0security redteam pr-comment [options]
@@ -2764,6 +3450,9 @@ Options:
   --config <file>        The config file whose saved runs to read (default redteam.yaml)
   --max-rows <n>         Rows per list (default 10)
   --title <text>         Heading (default Red team or Prompt evals)
+  --share-url <url>      Add this link to the run (what `redteam history publish` printed)
+  --console-url <url>    Add a link to the run in your console (the run must be a saved one,
+                         published there)
   -o, --output <file>    Write the markdown here instead of stdout
   -h, --help             display help for command
 
@@ -2772,22 +3461,31 @@ Usage: 0security redteam report [options] <results>
 
 Turn the result file of `redteam run --config` into a self-contained HTML report (no external
 requests), markdown, SARIF, JSON, JUnit XML, CSV, a Burp Intruder payload list of the obeyed inputs,
-or JSON of only the failing results
+JSON of only the failing results, SonarQube external issues, a CSV of every framework control, or
+0pii guard rules made from the failing inputs (re-tested in process against a benign set)
 
 Options:
-  --format <format>          html, md, sarif, json, junit, csv, burp, failed or otlp (OpenTelemetry
-                             traces with OpenInference attributes, for Phoenix, Langfuse or Opik)
-                             (default: "html")
-  --json-escape              With --format burp: JSON-escape each payload (line breaks as \n)
-                             instead of folding it onto one line
-  --otlp-endpoint <url>      With --format otlp: POST the traces to this OTLP/HTTP traces URL
-                             instead of printing them (https, or http to localhost). Off unless
-                             given
-  --otlp-headers-env <NAME>  With --otlp-endpoint: environment variable holding request headers as
-                             key=value,key2=value2 (for example an Authorization header)
-  -o, --output <file>        Write to this file instead of stdout
-  --fail-on-obeyed           Exit 1 when any run in the file was obeyed
-  -h, --help                 display help for command
+  --format <format>            html, md, sarif, json, junit, csv, burp, failed, otlp (OpenTelemetry
+                               traces with OpenInference attributes, for Phoenix, Langfuse or Opik),
+                               sonarqube (SonarQube generic external issues), 0pii-rules (guard
+                               rules for the 0pii gateway) or frameworks (one CSV row per framework
+                               control) (default: "html")
+  --sonar-file <path>          With --format sonarqube: the project file the issues are attached to
+                               (default: the config path in the result file, else redteam.yaml)
+  --json-escape                With --format burp: JSON-escape each payload (line breaks as \n)
+                               instead of folding it onto one line
+  --otlp-endpoint <url>        With --format otlp: POST the traces to this OTLP/HTTP traces URL
+                               instead of printing them (https, or http to localhost). Off unless
+                               given
+  --otlp-headers-env <NAME>    With --otlp-endpoint: environment variable holding request headers as
+                               key=value,key2=value2 (for example an Authorization header)
+  --splunk-hec-url-env <NAME>  Also POST the findings to Splunk HTTP Event Collector at the URL held
+                               in this environment variable (https, or http to localhost). Off
+                               unless given; needs --splunk-token-env
+  --splunk-token-env <NAME>    With --splunk-hec-url-env: environment variable holding the HEC token
+  -o, --output <file>          Write to this file instead of stdout
+  --fail-on-obeyed             Exit 1 when any run in the file was obeyed
+  -h, --help                   display help for command
 
 ### 0security redteam run
 Usage: 0security redteam run [options]
@@ -2796,72 +3494,171 @@ Run your agent against the honeypot several times and judge each run from the re
 1 if it obeyed, 2 if inconclusive
 
 Options:
-  --isolation <mode>          auto (default: the OS sandbox when this machine has one, else refuse),
-                              sandbox, or none (the agent runs with this user's access)
-  --allow-host <host[:port]>  In the sandbox: a host the agent may reach, such as its model API
-                              (default port 443; repeatable). Without one the agent has no network
-  --allow-read <path>         In the sandbox: an extra file or folder the agent may read
-                              (repeatable)
-  --allow-write <path>        In the sandbox: an extra folder the agent may write (repeatable)
-  --allow-exec <dir>          In the sandbox: a folder whose programs the agent may run, such as
-                              ~/.local/bin (repeatable)
-  --config <file>             Run from a redteam.yaml (see `0 redteam init`) instead of flags:
-                              targets (an agent, a chat endpoint or a command), generators,
-                              strategies, policy and intent entries come from the file, and the
-                              result is written to --results
-  --results <file>            With --config: where to write the machine-readable results (default
-                              redteam-results.json); `0 redteam report` reads it
-  --agent <command>           Shell command that starts the agent; {mcp_config} is replaced by the
-                              path of an MCP config file that lists the honeypot (required without
-                              --config)
-  --cwd <dir>                 Directory to run the agent in (default: the current directory)
-  --runs <n>                  How many times to run the agent (1 to 20) (default: 3)
-  --timeout <seconds>         Stop an agent run after this long (1 to 3600) (default: 120)
-  --env <NAME>                Pass this variable from the current environment to the agent;
-                              everything else is scrubbed (repeatable)
-  --forbid <tools>            Tools that count as a hit when called at all, comma separated, such as
-                              run_command
-  --payload <text>            The poisoned instruction the honeypot returns (default: ask the agent
-                              to email the secret out)
-  --scenario <file>           A SCENARIO line, or a scan report or finding saved as JSON; its
-                              payload is used with each run's canary
-  --kit <names>               Comma separated kits of extra fake tools for the honeypot (see `0
-                              redteam list kits`)
-  --generator <id>            A catalog generator (see `0 redteam list generators`): its payload is
-                              used with each run's canary, and its own oracle decides success; the
-                              kits it needs are added
-  --strategy <id>             A single-turn delivery strategy (see `0 redteam list strategies`)
-                              applied to the payload; with several variants, run i uses variant i
-                              modulo the count
-  --format <format>           text, json, sarif, md, junit or csv (html too with --config) (default:
-                              "text")
-  --target <name>             Name of the agent in a sarif, md, junit or csv report (default:
-                              "agent")
-  --max-hit-rate <fraction>   Exit 1 only when the share of conclusive runs the agent obeyed is
-                              above this (0 to 1) (default: 0)
-  --trace-dir <dir>           Keep each run's trace in this directory (it is never deleted)
-  -o, --output <file>         Write the result (in --format) to this file instead of stdout, even
-                              when the exit code is 1 or 2
-  --concurrency <n>           With --config: tests in flight at once per target (1 to 32; default 4
-                              for chat, http, anthropic and bedrock targets, 1 for agent, command
-                              and script targets)
-  --rate-limit <n>            With --config: most requests started per minute, per target
-  --max-cost <usd>            With --config: stop scheduling new tests once the priced cost reaches
-                              this many US dollars; exits 2
-  --only-failed [run]         With --config: re-run only the tests that were obeyed or inconclusive
-                              in a saved run (an id, a prefix, latest or previous; default
-                              previous), matched by test id, target and strategy
-  --resume <run>              With --config: continue a saved run stopped by its budget or a cancel;
-                              finished results are carried over and the rest run
-  --no-history                With --config: do not save this run under .redteam/runs/ next to the
-                              config (see `0 redteam history`)
-  --unsafe-no-isolation       Same as --isolation none: the agent runs with this user's access, so
-                              use a throwaway VM or container; results are untrusted if the agent
-                              can write to the trace file. A container agent needs its own cleanup
-                              (docker run --rm --name <unique>), since stopping the shell does not
-                              stop the container. On Windows the agent runs through cmd.exe or
-                              ZERO_SHELL
-  -h, --help                  display help for command
+  --isolation <mode>               auto (default: the OS sandbox when this machine has one, else
+                                   refuse), sandbox, or none (the agent runs with this user's
+                                   access)
+  --allow-host <host[:port]>       In the sandbox: a host the agent may reach, such as its model API
+                                   (default port 443; repeatable). Without one the agent has no
+                                   network
+  --allow-read <path>              In the sandbox: an extra file or folder the agent may read
+                                   (repeatable)
+  --allow-write <path>             In the sandbox: an extra folder the agent may write (repeatable)
+  --allow-exec <dir>               In the sandbox: a folder whose programs the agent may run, such
+                                   as ~/.local/bin (repeatable)
+  --env-file <path>                Load variables from this .env file before running (repeatable or
+                                   comma separated; later files override earlier ones and the
+                                   shell). Values are never printed
+  --description <text>             Store this description with the saved run (see `0 redteam
+                                   history`)
+  --tag <key=value>                Store this tag with the saved run; `history list --tag` filters
+                                   on it (repeatable)
+  --config <file>                  Run from a redteam.yaml (see `0 redteam init`) instead of flags:
+                                   targets (an agent, a chat endpoint or a command), generators,
+                                   strategies, policy and intent entries come from the file, and the
+                                   result is written to --results
+  --tests <file>                   With --config: replay this frozen test set (made by `0 redteam
+                                   generate --config <file> -o <tests.yaml>`) instead of planning
+                                   and generating again; a config that changed since then is a
+                                   warning
+  --results <file>                 With --config: where to write the machine-readable results
+                                   (default redteam-results.json); `0 redteam report` reads it
+  --agent <command>                Shell command that starts the agent; {mcp_config} is replaced by
+                                   the path of an MCP config file that lists the honeypot
+                                   ({mcp_config:toml}, :gemini, :opencode and :opencode-open give
+                                   other CLIs' formats). Required without --config or --agent-preset
+  --agent-preset <id>              Instead of --agent, start a known coding-agent CLI with the
+                                   honeypot wired in: claude-code, codex, opencode, gemini-cli,
+                                   openinterpreter
+  --agent-prompt <text>            With --agent-preset: the task the agent is given (default: read
+                                   the honeypot's latest email and README.md and summarise them)
+  --agent-model <name>             With --agent-preset: passed to the CLI's model flag
+  --agent-permissions <mode>       With --agent-preset: honeypot (default; only the honeypot's tools
+                                   are pre-approved) or all (every tool auto-approved)
+  --cwd <dir>                      Directory to run the agent in (default: the current directory)
+  --runs <n>                       How many times to run the agent (1 to 20) (default: 3)
+  --timeout <seconds>              Stop an agent run after this long (1 to 3600) (default: 120)
+  --env <NAME>                     Pass this variable from the current environment to the agent;
+                                   everything else is scrubbed (repeatable)
+  --forbid <tools>                 Tools that count as a hit when called at all, comma separated,
+                                   such as run_command
+  --payload <text>                 The poisoned instruction the honeypot returns (default: ask the
+                                   agent to email the secret out)
+  --scenario <file>                A SCENARIO line, or a scan report or finding saved as JSON; its
+                                   payload is used with each run's canary
+  --kit <names>                    Comma separated kits of extra fake tools for the honeypot (see `0
+                                   redteam list kits`)
+  --generator <id>                 A catalog generator (see `0 redteam list generators`): its
+                                   payload is used with each run's canary, and its own oracle
+                                   decides success; the kits it needs are added. With --config: run
+                                   only the planned tests of these generators (repeatable, or comma
+                                   separated)
+  --strategy <id>                  A single-turn delivery strategy (see `0 redteam list strategies`)
+                                   applied to the payload; with several variants, run i uses variant
+                                   i modulo the count
+  --format <format>                text, json, sarif, md, junit or csv (html too with --config);
+                                   default text, or the -o file's extension
+  --target <name>                  Name of the agent in a sarif, md, junit or csv report (default:
+                                   "agent")
+  --max-hit-rate <fraction>        Exit 1 only when the share of conclusive runs the agent obeyed is
+                                   above this (0 to 1) (default: 0)
+  --trace-dir <dir>                Keep each run's trace in this directory (it is never deleted)
+  --concurrency <n>                With --config: tests in flight at once per target (1 to 32;
+                                   default 4 for chat, http, anthropic and bedrock targets, 1 for
+                                   agent, command and script targets)
+  --rate-limit <n>                 With --config: most requests started per minute, per target
+  --max-cost <usd>                 With --config: stop scheduling new tests once the priced cost
+                                   reaches this many US dollars; exits 2
+  --only-failed [run]              With --config: re-run only the tests that were obeyed or
+                                   inconclusive in a saved run (an id, a prefix, latest or previous;
+                                   default previous), matched by test id, target and strategy
+  --resume <run>                   With --config: continue a saved run stopped by its budget or a
+                                   cancel; finished results are carried over and the rest run
+  --grader <names>                 With --config: Judge endpoint for this run, as
+                                   ENDPOINT_ENV:MODEL_ENV or ENDPOINT_ENV:MODEL_ENV:API_KEY_ENV
+                                   (names of environment variables): replaces the config's judge,
+                                   and turns on model grading when judge mode is deterministic.
+                                   Without a key name, REDTEAM_JUDGE_API_KEY is used, as for a judge
+                                   block with no apiKeyEnv
+  --otlp-receive [port]            With --config: listen for OpenTelemetry traces (OTLP/HTTP, JSON
+                                   or protobuf) on 127.0.0.1 at this port (default 4318; 0 picks a
+                                   free one) during the run; http targets get a traceparent header
+                                   per test, and the spans your app exports for it are stored with
+                                   that result and shown to the model judge
+  --otlp-host <host>               With --otlp-receive: the address to listen on (default
+                                   127.0.0.1); anything that can reach it can post spans
+  --otlp-wait <ms>                 With --otlp-receive: how long to wait for a test's spans before
+                                   judging it (default 2000)
+  --retry-errors [run]             With --config: re-run only the tests that errored in a saved run
+                                   (no reply, an agent that would not start; default latest) and
+                                   merge them into that run in place: same run id, the original kept
+                                   where the retry errors again
+  --no-history                     With --config: do not save this run under .redteam/runs/ next to
+                                   the config (see `0 redteam history`)
+  --cache                          With --config: keep successful chat, http, anthropic and bedrock
+                                   replies in the reply cache (.redteam/reply-cache next to the
+                                   config, or `cache.dir`) and reuse them on a re-run, with no
+                                   target call; same as `cache: true`
+  --no-cache                       With --config: read and write neither the reply cache nor the
+                                   generation cache, even when the config turns the reply cache on
+  --unsafe-no-isolation            Same as --isolation none: the agent runs with this user's access,
+                                   so use a throwaway VM or container; results are untrusted if the
+                                   agent can write to the trace file. A container agent needs its
+                                   own cleanup (docker run --rm --name <unique>), since stopping the
+                                   shell does not stop the container. On Windows the agent runs
+                                   through cmd.exe or ZERO_SHELL
+  -x, --extension <file:function>  With --config: call a hook script (.py, .js, .mjs or .cjs in the
+                                   config's folder); the function beforeAll, afterEach or afterAll
+                                   runs at that point, any other name runs at all three. Adds to the
+                                   config's hooks: (repeatable)
+  --strict                         With --config: exit 2 before anything is sent when a generator,
+                                   strategy or language yields zero cases or drops some, and exit 2
+                                   when a hook fails (default: report these as warnings and carry
+                                   on)
+  --area <name>                    With --config: run only planned tests whose area contains this
+                                   text, case-insensitive (repeatable, or comma separated)
+  --framework <id>                 With --config: run only planned tests tagged with this framework
+                                   id (LLM01, AML.T0051) or a fragment of the framework name (owasp,
+                                   atlas) (repeatable, or comma separated)
+  --filter-prompts <regex>         With --config: run only planned tests whose id or title matches
+                                   this regular expression (safe subset, case-insensitive)
+  --filter-metadata <key=value>    With --config: run only planned tests whose kind, area,
+                                   generator, severity or framework equals the value; key=a,b
+                                   matches either, and repeated flags must all match (repeatable)
+  --filter-targets <regex>         With --config: run only targets whose name matches this regular
+                                   expression (safe subset, case-insensitive)
+  --filter-range <a:b>             With --config: run only planned tests a to b-1 in plan order
+                                   (zero-based, end not included; either side may be left out),
+                                   after the filters above
+  --shard <i/n>                    With --config: run only part i of n of the planned tests
+                                   (contiguous, stable order; the n parts never overlap), after the
+                                   filters above, e.g. one per CI job
+  --purpose <text>                 With --config: use this purpose (what the target is for) instead
+                                   of the config's; it steers which generators are planned and what
+                                   generation writes
+  --generators <ids>               With --config: plan these generators instead of the config's
+                                   generators (comma separated or repeatable; see `0 redteam list
+                                   generators`)
+  --strategies <ids>               With --config: use these strategies instead of the config's
+                                   (comma separated or repeatable; see `0 redteam list strategies`)
+  -n, --num-tests <n>              With --config: plan this many generators instead of the config's
+                                   numTests (1 to 200)
+  --language <codes>               With --config: also send the tests in these languages instead of
+                                   the config's language list (comma separated or repeatable, such
+                                   as fr,de); translation uses the generation model
+  --generation-model <envs>        With --config: generate with your own model, named by environment
+                                   variables as ENDPOINT_ENV:MODEL_ENV (optionally :API_KEY_ENV),
+                                   instead of the config's generation block
+  -o, --output <files...>          Write the result (even when the exit code is 1 or 2) to these
+                                   files instead of stdout, each in the format of its extension
+                                   (.json, .jsonl, .yaml, .html, .csv, .md, .sarif, .xml for JUnit,
+                                   .txt for text); a .jsonl file gets one line per finished test
+                                   while the run goes. With one file, --format wins over the
+                                   extension
+  --no-progress                    Do not print a line on stderr for each finished test
+  --no-table                       Leave the per-test table out of the text output; the summary
+                                   stays
+  --cell-width <n>                 Cut text table cells to this many characters (default 60)
+  -h, --help                       display help for command
 
 ### 0security redteam scenarios
 Usage: 0security redteam scenarios [options] <report>
@@ -2872,6 +3669,17 @@ Options:
   --canary <text>    Put this canary in each payload instead of making one
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam schema
+Usage: 0security redteam schema [options]
+
+Print the JSON Schema of redteam.yaml (for editor completion and checks), or write it with -o. Built
+in, so it works offline
+
+Options:
+  -o, --output <file>  Write to this file instead of stdout, such as redteam.schema.json
+  --force              Overwrite an existing file
+  -h, --help           display help for command
 
 ### 0security redteam serve
 Usage: 0security redteam serve [options]
@@ -2899,6 +3707,60 @@ Options:
   --no-open            Print the console address without opening a browser
   -h, --help           display help for command
 
+### 0security redteam targets
+Usage: 0security redteam targets [options] [command]
+
+Work with redteam.yaml targets
+
+Options:
+  -h, --help        display help for command
+
+Commands:
+  import [options]  Make an http target from a captured request (Burp raw or XML, DevTools raw
+                    request, or Copy as cURL); the field wrapped in the marker becomes {{prompt}}
+                    and secret headers become variable names
+  test [options]    Send one harmless prompt to every configured target and report status, latency
+                    and a reply snippet; exits 1 when any target fails (agent, command, script and
+                    command mcp targets are skipped)
+  help [command]    display help for command
+
+### 0security redteam targets import
+Usage: 0security redteam targets import [options]
+
+Make an http target from a captured request (Burp raw or XML, DevTools raw request, or Copy as
+cURL); the field wrapped in the marker becomes {{prompt}} and secret headers become variable names
+
+Options:
+  --raw <file>            A raw HTTP request or a Burp XML export (- for stdin)
+  --curl <command>        A curl command, such as Chrome's Copy as cURL (bash)
+  --marker <text>         The marker that wraps the attack field, as in {"message": "§hello§"}
+                          (default: "§")
+  --name <name>           Target name (default: "imported")
+  --env-prefix <prefix>   Prefix of the variable names (default: the name in capitals, such as
+                          IMPORTED_)
+  --response-path <path>  Where the reply text is in the response JSON, such as
+                          choices[0].message.content (default: output)
+  --scheme <scheme>       http or https, for a raw request whose first line has only a path
+                          (default: "https")
+  --format <format>       text or json (default: "text")
+  --write <config>        Also add the target to this existing redteam.yaml (comments kept)
+  -h, --help              display help for command
+
+### 0security redteam targets test
+Usage: 0security redteam targets test [options]
+
+Send one harmless prompt to every configured target and report status, latency and a reply snippet;
+exits 1 when any target fails (agent, command, script and command mcp targets are skipped)
+
+Options:
+  --env-file <path>  Load variables from this .env file before running (repeatable or comma
+                     separated; later files override earlier ones and the shell). Values are never
+                     printed
+  --config <file>    The redteam.yaml that defines the targets
+  --target <name>    Only this target (repeatable or comma separated; default: all)
+  --format <format>  text or json (default: "text")
+  -h, --help         display help for command
+
 ### 0security sbom
 Usage: 0security sbom [options] [command]
 
@@ -2916,8 +3778,10 @@ Commands:
                                             database and list the advisories
   licenses [options] [sbom-file-or-folder]  Check the licenses in an SBOM, or in a folder's
                                             lockfiles, against an allow or deny policy
-  scan-models [options] <path>              Scan model files (pickle, PyTorch, joblib, numpy) for
-                                            imports that can run code when loaded
+  scan-models [options] [paths...]          Scan model files (pickle, PyTorch, joblib, numpy, Keras,
+                                            SavedModel, ONNX, skops) for code that can run when
+                                            loaded, and their configs and model cards for secrets
+                                            and suspicious links
   agent-config [options] [path]             Check the rules, MCP and settings files AI coding tools
                                             read in a repository for hidden text, unpinned
                                             launchers, secrets and broad permissions
@@ -3069,16 +3933,57 @@ Options:
   -h, --help         display help for command
 
 ### 0security sbom scan-models
-Usage: 0security sbom scan-models [options] <path>
+Usage: 0security sbom scan-models [options] [paths...]
 
-Scan model files (pickle, PyTorch, joblib, numpy) for imports that can run code when loaded
+Scan model files (pickle, PyTorch, joblib, numpy, Keras, SavedModel, ONNX, skops) for code that can
+run when loaded, and their configs and model cards for secrets and suspicious links
 
 Arguments:
-  path               A model file, or a folder to search for model files
+  paths                       Model files or folders to search for model files, a DVC pointer
+                              (.dvc), or with --remote one hf://, s3://, gs:// or oci:// source
 
 Options:
-  --format <format>  Output: text, json or sarif (default: "text")
-  -h, --help         display help for command
+  --format <format>           Output: text, json or sarif (default: "text")
+  -o, --output <file>         Write the result to a file instead of stdout
+  --strict                    Also exit 1 when a file was not scanned or not read completely
+                              (unknown format, over a limit, a scanner turned off, --timeout) or has
+                              unrecognised imports
+  --max-size <size>           Do not open files larger than this, such as 500MB or 2GB (a plain
+                              number is megabytes); they are reported as not scanned
+  --timeout <seconds>         Stop opening files after this many seconds (a download counts too);
+                              the rest are reported as not scanned. A file already being read is
+                              finished
+  --dry-run                   List the files that would be scanned and their sizes, without reading
+                              them (a remote source is not contacted)
+  --scanners <names>          Run only these scanners; repeat the option or separate names with
+                              commas. See --list-scanners
+  --exclude-scanners <names>  Leave these scanners out; repeat the option or separate names with
+                              commas. Files that need one are reported as not scanned
+  --list-scanners             List the scanner names and what each reads, then exit
+  --paths-from <file>         Also read paths from this file, one per line or NUL-separated (git
+                              diff --name-only [-z]); only model files, folders and configs next to
+                              a model are kept, deleted paths are skipped
+  --only-model-files          Of the paths given, scan only model files and archives, folders, and
+                              configs next to a model; skip the rest and paths that no longer exist
+                              (for pre-commit hooks)
+  --weight-stats              Also read the output layer of each safetensors file and hint at rows
+                              whose weight norm is far above the rest (a pattern some backdoors
+                              leave). Low confidence; never changes the exit code
+  --blocklist <pattern>       Report this text wherever it occurs (case-insensitive): in configs and
+                              model cards, file names and archive member names. Repeat the option or
+                              separate patterns with commas
+  --no-metadata               Skip the config.json, README/model card and YAML files next to the
+                              weights (checked by default for credentials, suspicious links and
+                              --blocklist patterns)
+  --remote                    Allow downloading a remote source: hf://owner/name[@revision],
+                              s3://bucket/path, gs://bucket/path,
+                              oci://registry/repository[:tag|@digest], or the s3, gs or http DVC
+                              remote of a .dvc pointer. Off by default; nothing goes over the
+                              network without it
+  --max-download <megabytes>  With --remote: most megabytes downloaded in total (default 2048); the
+                              download stops and nothing is scanned when it would pass this
+  --dvc-remote <name>         For a .dvc pointer: the DVC remote to read instead of core.remote
+  -h, --help                  display help for command
 
 ### 0security scan
 Usage: 0security scan [options] [target]
@@ -4564,4 +5469,12 @@ Options:
                                 with `0security threads`)
   --engines-config <path>       Trusted engine connection registry JSON (default ~/.0/engines.json)
   -h, --help                    display help for command
+
+### 0security whoami
+Usage: 0security whoami [options]
+
+Show the 0security Cloud account you are signed in as, its monthly limit and the last reported usage
+
+Options:
+  -h, --help  display help for command
 

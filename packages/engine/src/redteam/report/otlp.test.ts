@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { secretFor } from "../honeypot.js";
 import type { EvalResults } from "../prompt-eval/report.js";
-import { encodeOtlpProtobuf, evalResultsToOtlp, redactMarkers, renderOtlp, resultsToOtlp, type OtlpSpan } from "./otlp.js";
+import { attackTraceId, encodeOtlpProtobuf, evalResultsToOtlp, evalTraceId, pickTrace, redactMarkers, renderOtlp, resultsToOtlp, type OtlpSpan } from "./otlp.js";
 import { RESULTS_SCHEMA, type RedteamResults, type ResultEntry } from "./results.js";
 
 const CANARY = "AGENT-CANARY-7f3a";
@@ -96,5 +96,25 @@ describe("OTLP export", () => {
     // trace_id (field 1 of Span, 16 raw bytes) is present as bytes, not as hex text.
     const traceId = Buffer.from(traces.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.traceId, "hex");
     expect(Buffer.from(bytes).includes(Buffer.concat([Buffer.from([0x0a, 0x10]), traceId]))).toBe(true);
+  });
+
+  it("names each trace by the exported helpers, so the console can show the same id", () => {
+    const file = results([entry(), entry({ id: "G02", run: 2 })]);
+    const traces = resultsToOtlp(file);
+    const ids = [...new Set(traces.resourceSpans[0]!.scopeSpans[0]!.spans.map(span => span.traceId))];
+    expect(ids).toEqual([attackTraceId(file.configHash, "G01-email", 1), attackTraceId(file.configHash, "G02", 2)]);
+    const eval1 = { configHash: "b".repeat(64), startedAt: "2026-12-09T10:00:00.000Z", toolVersion: "1", cells: [{ prompt: "p", case: "c", target: "t", status: "pass", input: "", assertions: [] }] } as unknown as EvalResults;
+    expect(evalResultsToOtlp(eval1).resourceSpans[0]!.scopeSpans[0]!.spans[0]!.traceId).toBe(evalTraceId("b".repeat(64), "p", "c", "t", 0));
+  });
+
+  it("cuts the traces to one trace id and keeps the resource", () => {
+    const file = results([entry(), entry({ id: "G02", run: 2 })]);
+    const id = attackTraceId(file.configHash, "G02", 2);
+    const one = pickTrace(resultsToOtlp(file), id)!;
+    const spans = one.resourceSpans[0]!.scopeSpans[0]!.spans;
+    expect(spans.length).toBeGreaterThan(1);
+    expect(spans.every(span => span.traceId === id)).toBe(true);
+    expect(one.resourceSpans[0]!.resource.attributes.find(a => a.key === "service.name")).toBeDefined();
+    expect(pickTrace(resultsToOtlp(file), "0".repeat(32))).toBeUndefined();
   });
 });

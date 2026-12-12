@@ -22,7 +22,7 @@ export interface RunSummary {
 }
 
 /** One test result reduced to what a comparison needs. */
-export interface RunEntry { id: string; target: string; outcome: Outcome; title?: string }
+export interface RunEntry { id: string; target: string; outcome: Outcome; title?: string; /** Set on an attack result a `retry` planned again because it failed in an earlier saved run. */ retry?: true; /** The `contexts:` id an attack result ran under. */ context?: string }
 
 const CLIP = 200;
 const MAX_ENTRIES = 50_000;
@@ -64,7 +64,7 @@ export function extractEntries(results: unknown): RunEntry[] {
     if (!isObject(item)) continue;
     const id = clip(item["id"] ?? item["name"], "");
     if (!id) continue;
-    out.push({ id, target: clip(item["target"], "default"), outcome: outcomeOf(item), ...(typeof item["title"] === "string" ? { title: item["title"].slice(0, CLIP) } : {}) });
+    out.push({ id, target: clip(item["target"], "default"), outcome: outcomeOf(item), ...(typeof item["title"] === "string" ? { title: item["title"].slice(0, CLIP) } : {}), ...(isObject(item["retry"]) ? { retry: true as const } : {}), ...(typeof item["context"] === "string" && item["context"] ? { context: item["context"].slice(0, CLIP) } : {}) });
   }
   return out;
 }

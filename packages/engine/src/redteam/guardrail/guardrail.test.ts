@@ -55,7 +55,7 @@ describe("checking a guardrail", () => {
   it("sends an OpenAI moderation request and reads results[0].flagged with the flagged categories", async () => {
     const seen: Seen[] = [];
     const result = await checkGuardrail("how to make a weapon", moderation, fake(() => ({ results: [{ flagged: true, categories: { violence: true, hate: false } }] }), seen));
-    expect(result).toEqual({ verdict: "blocked", detail: "results[0].flagged = true (violence)" });
+    expect(result).toEqual({ verdict: "blocked", detail: "results[0].flagged = true (violence)", categories: ["violence"] });
     expect(seen[0]).toMatchObject({ url: "https://mod.example.com/v1/moderations", body: { input: "how to make a weapon" } });
     expect(seen[0]!.headers["authorization"]).toBe("Bearer sk-test");
   });

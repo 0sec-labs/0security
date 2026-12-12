@@ -157,4 +157,39 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
   });
+
+  it("reads maxCharsPerMessage at the top level and on non-agent targets", () => {
+    const http = { name: "h", kind: "http", urlEnv: "U", bodyTemplate: '{"q": "{{prompt}}"}', responsePath: "a", maxCharsPerMessage: 500 };
+    const config = validateConfig({ ...base, targets: [...base.targets, http], maxCharsPerMessage: 2000 });
+    expect(config.maxCharsPerMessage).toBe(2000);
+    expect(config.targets[1]).toMatchObject({ kind: "http", maxCharsPerMessage: 500 });
+    expect(validateConfig(base).maxCharsPerMessage).toBeUndefined();
+    expect(() => validateConfig({ ...base, maxCharsPerMessage: 10 })).toThrow(/maxCharsPerMessage: must be a whole number of characters from 50/);
+    expect(() => validateConfig({ ...base, maxCharsPerMessage: 99.5 })).toThrow(/maxCharsPerMessage/);
+    expect(() => validateConfig({ ...base, targets: [{ ...base.targets[0], maxCharsPerMessage: 100 }] })).toThrow(/targets\[0\]/);
+  });
+});
+
+describe("report settings", () => {
+  it("reads report.passThreshold from 0 to 1 and leaves it out of the config hash", () => {
+    expect(validateConfig({ ...base, report: { passThreshold: 0.8 } }).report).toEqual({ passThreshold: 0.8 });
+    expect(validateConfig(base).report).toBeUndefined();
+    expect(configHash(validateConfig({ ...base, report: { passThreshold: 0.5 } }))).toBe(configHash(validateConfig(base)));
+  });
+  it("rejects a threshold outside 0 to 1 and unknown report keys", () => {
+    expect(() => validateConfig({ ...base, report: { passThreshold: 80 } })).toThrow(/report\.passThreshold: must be a number from 0 to 1/);
+    expect(() => validateConfig({ ...base, report: { passThreshold: "high" } })).toThrow(/report\.passThreshold/);
+    expect(() => validateConfig({ ...base, report: { colour: "red" } })).toThrow(/report\.colour: unknown key/);
+  });
+});
+
+describe("team", () => {
+  it("names the owning team, refuses a bad name and leaves the hash alone", () => {
+    const tagged = validateConfig({ ...base, team: "payments" });
+    expect(tagged.team).toBe("payments");
+    expect(validateConfig(base).team).toBeUndefined();
+    expect(configHash(tagged)).toBe(configHash(validateConfig(base)));
+    expect(() => validateConfig({ ...base, team: "Payments Team" })).toThrow("team");
+    expect(() => validateConfig({ ...base, team: 3 })).toThrow("team");
+  });
 });

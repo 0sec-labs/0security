@@ -2,7 +2,7 @@
 // They run the real shell with a stand-in `0` binary that records its argv. No network, no model.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,7 +64,7 @@ test("every input reaches the shell only through env", () => {
 });
 
 test("third-party actions are pinned by commit", () => {
-  for (const step of action.runs.steps) if (step.uses) assert.match(step.uses, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}( |$)/, step.uses);
+  for (const step of action.runs.steps) if (step.uses) assert.match(step.uses, /^[\w.-]+\/[\w.-]+(\/[\w.-]+)?@[0-9a-f]{40}( |$)/, step.uses);
 });
 
 // ---- shell behaviour ----
@@ -87,8 +87,18 @@ function fixture() {
   writeFileSync(sarif, JSON.stringify({ runs: [{ results: [] }] }));
   writeFileSync(join(bin, "0security"), `#!/bin/sh
 { echo "--"; printf '%s\\n' "$@"; } >> "$FAKE_LOG"
+[ -z "\${FAKE_PWD_LOG:-}" ] || pwd -P > "$FAKE_PWD_LOG"
 out=""; prev=""
 for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
+res=""; prev=""
+for a in "$@"; do [ "$prev" = --results ] && res="$a"; prev="$a"; done
+if [ "$1" = redteam ] && [ "$2" = history ]; then exit "\${FAKE_CMP_EXIT:-0}"; fi
+if [ "$1" = redteam ] && [ "$2" = pr-comment ]; then echo "### summary" > "$out"; exit 0; fi
+case "$res" in
+  "") ;;
+  *0-config-base*) [ -n "\${FAKE_BASE_NORESULT:-}" ] || echo '{"cells":[]}' > "$res"; exit "\${FAKE_BASE_EXIT:-0}" ;;
+  *) [ -n "\${FAKE_HEAD_NORESULT:-}" ] || echo '{"cells":[]}' > "$res"; exit "\${FAKE_EXIT:-0}" ;;
+esac
 if [ "$1" = sbom ] && [ "$2" = generate ] && [ -n "$out" ]; then echo '{"components":[{},{}]}' > "$out"; exit "\${FAKE_GEN_EXIT:-0}"; fi
 if [ "$1" = sbom ] && [ "$2" = licenses ]; then exit "\${FAKE_LIC_EXIT:-0}"; fi
 if [ -n "$out" ]; then cp "$FAKE_SARIF" "$out"; fi
@@ -610,6 +620,308 @@ test("scan emits no sarif output when the report is missing or empty", () => {
   assert.equal(r.outputs.sarif, undefined);
   r = fixture().run("scan");
   assert.ok(r.outputs.sarif);
+});
+
+// ---- config mode ----
+
+// A repository with a base commit (the eval config) and a head commit that changes prompts/a.txt.
+function configRepo({ baseHasConfig = true } = {}) {
+  const f = fixture();
+  git(f.ws, "init", "-q", "-b", "main");
+  mkdirSync(join(f.ws, "ci"), { recursive: true });
+  if (baseHasConfig) writeFileSync(join(f.ws, "ci/redteam.yaml"), "evals: {}\n");
+  writeFileSync(join(f.ws, "README.md"), "x\n");
+  git(f.ws, "add", "-A");
+  git(f.ws, "commit", "-qm", "base");
+  const base = git(f.ws, "rev-parse", "HEAD");
+  mkdirSync(join(f.ws, "prompts"), { recursive: true });
+  writeFileSync(join(f.ws, "prompts/a.txt"), "be nice\n");
+  writeFileSync(join(f.ws, "ci/redteam.yaml"), "evals: {cases: []}\n");
+  git(f.ws, "add", "-A");
+  git(f.ws, "commit", "-qm", "head");
+  return { ...f, base };
+}
+const pr = (base) => ({ GITHUB_EVENT_NAME: "pull_request", GITHUB_REPOSITORY: "o/r", HEAD_REPO: "o/r", BASE_SHA: base, EVALS_CONFIG: "ci/redteam.yaml" });
+
+test("config inputs exist with safe defaults", () => {
+  const defaults = { "evals-config": "", "redteam-config": "", paths: "", "compare-ref": "", "base-cache": "true", "pr-comment": "true" };
+  for (const [name, def] of Object.entries(defaults)) assert.equal(action.inputs[name]?.default, def, `default of ${name}`);
+  const names = action.runs.steps.map(s => s.name);
+  for (const step of ["Plan the config run", "Restore the base run", "Save the base run", "Comment on the pull request"]) assert.ok(names.includes(step), step);
+  assert.ok(names.indexOf("Restore the base run") < names.indexOf("Scan") && names.indexOf("Scan") < names.indexOf("Save the base run"));
+  const comment = action.runs.steps.find(s => s.name === "Comment on the pull request");
+  assert.match(comment.if, /github\.event_name == 'pull_request'/);
+  assert.match(comment.if, /inputs\.pr-comment == 'true'/);
+});
+
+test("config plan: the paths filter skips a change that touches no matching file", () => {
+  const f = configRepo();
+  let r = f.run("config-plan", { ...pr(f.base), PATHS: "src/**,docs/*.md" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.outputs.run, "false");
+  assert.equal(r.outputs.status, "skipped");
+  assert.match(r.summary, /Skipped/);
+  r = f.run("config", { ...pr(f.base), PLAN_RUN: "false" });
+  assert.equal(r.status, 0);
+  assert.equal(r.outputs.status, "skipped");
+  assert.equal(r.argv, "");
+  const res = f.run("result", { MODE: "config", CODE: "0", STATUS: "skipped" });
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /Skipped/);
+  for (const paths of ["prompts/**", "**/*.txt", "ci/redteam.yaml,nothing/*"]) {
+    r = f.run("config-plan", { ...pr(f.base), PATHS: paths });
+    assert.equal(r.outputs.run, "true", paths);
+  }
+});
+
+test("config plan: an unknown change set is never skipped", () => {
+  const f = configRepo();
+  const r = f.run("config-plan", { ...pr("f".repeat(40)), COMPARE_REF: "", PATHS: "src/**" });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.outputs.run, "true");
+  assert.match(r.stdout, /not skipped/);
+  // A push compares with the commit before it.
+  const push = f.run("config-plan", { GITHUB_EVENT_NAME: "push", EVALS_CONFIG: "ci/redteam.yaml", BEFORE_SHA: f.base, PATHS: "src/**" });
+  assert.equal(push.outputs.run, "false");
+});
+
+test("config plan: compare-ref base names a cache key for the base run", () => {
+  const f = configRepo();
+  let r = f.run("config-plan", { ...pr(f.base), COMPARE_REF: "base", VERSION: "0.50.0" });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(r.outputs["base-sha"], f.base);
+  assert.match(r.outputs["cache-key"], new RegExp(`^0-redteam-base-v1-${f.base}-[0-9a-f]{16}$`));
+  assert.ok(r.outputs["base-dir"].endsWith("0-config-base"));
+  r = f.run("config-plan", { ...pr(f.base), COMPARE_REF: "base", BASE_CACHE: "false" });
+  assert.equal(r.outputs["cache-key"], undefined);
+  assert.equal(r.outputs["base-sha"], f.base);
+  r = f.run("config-plan", { ...pr(f.base) });
+  assert.equal(r.outputs["cache-key"], undefined);
+  r = f.run("config-plan", { GITHUB_EVENT_NAME: "push", EVALS_CONFIG: "ci/redteam.yaml", COMPARE_REF: "base" });
+  assert.equal(r.outputs["base-sha"], undefined);
+});
+
+test("config with compare-ref base runs base and head, compares them and writes one comment", () => {
+  const f = configRepo();
+  const r = f.run("config", { ...pr(f.base), COMPARE_REF: "base" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const all = calls(r.argv);
+  const evals = all.filter(a => a[0] === "redteam" && a[1] === "evals");
+  assert.equal(evals.length, 2);
+  const cfg = (a) => a[a.indexOf("--config") + 1];
+  assert.match(cfg(evals[0]), /0-config-base-src\/ci\/redteam\.yaml$/);
+  assert.equal(cfg(evals[1]), join(realpathOf(f.ws), "ci/redteam.yaml"));
+  for (const a of evals) assert.ok(a.includes("--no-history") && !a.includes("--unsafe-no-isolation"));
+  const cmp = all.find(a => a[1] === "history");
+  assert.deepEqual(cmp.slice(0, 3), ["redteam", "history", "compare"]);
+  assert.match(cmp[3], /0-config-base\/base-eval\.json$/);
+  assert.match(cmp[4], /0-config\/head-eval\.json$/);
+  assert.ok(cmp.includes("--fail-on-new"));
+  const comment = all.find(a => a[1] === "pr-comment");
+  assert.ok(comment.includes("--baseline"));
+  assert.equal(r.outputs.code, "0");
+  assert.equal(r.outputs.status, "complete");
+  assert.equal(r.outputs["base-saved"], "true");
+  const body = readFileSync(r.outputs.comment, "utf8");
+  assert.ok(body.startsWith("<!-- 0security-redteam -->\n"));
+  assert.match(body, /### summary/);
+  assert.match(r.summary, /Compared with the base commit/);
+  // The base checkout is removed afterwards.
+  assert.ok(!existsSync(join(f.temp, "0-config-base-src")));
+});
+
+test("config: regressions against the base fail the job; the result step maps the codes", () => {
+  const f = configRepo();
+  const r = f.run("config", { ...pr(f.base), COMPARE_REF: "base", FAKE_CMP_EXIT: "1" });
+  assert.equal(r.outputs.code, "1");
+  assert.match(r.stdout, /regressions or new failing tests/);
+  assert.equal(f.run("result", { MODE: "config", CODE: "1", STATUS: "failed" }).status, 1);
+  assert.equal(f.run("result", { MODE: "config", CODE: "0", STATUS: "complete" }).status, 0);
+  assert.equal(f.run("result", { MODE: "config", CODE: "2", STATUS: "inconclusive" }).status, 1);
+  assert.equal(f.run("result", { MODE: "config", CODE: "2", STATUS: "inconclusive", REDTEAM_INCONCLUSIVE: "warn" }).status, 0);
+  assert.equal(f.run("result", { MODE: "config", CODE: "1", STATUS: "failed", REDTEAM_INCONCLUSIVE: "warn" }).status, 1);
+});
+
+test("config: a head run below the threshold fails even without a regression; no results is inconclusive", () => {
+  const f = configRepo();
+  assert.equal(f.run("config", { ...pr(f.base), FAKE_EXIT: "1" }).outputs.code, "1");
+  assert.equal(f.run("config", { ...pr(f.base), FAKE_HEAD_NORESULT: "1" }).outputs.code, "2");
+  const crash = f.run("config", { ...pr(f.base), FAKE_EXIT: "139" });
+  assert.equal(crash.status, 2);
+  assert.match(crash.stdout, /exit code 139/);
+});
+
+test("config: a cached base run is reused, and a config that is new in the pull request has no baseline", () => {
+  const f = configRepo();
+  mkdirSync(join(f.temp, "0-config-base"), { recursive: true });
+  writeFileSync(join(f.temp, "0-config-base/base.txt"), `${f.base}\n`);
+  writeFileSync(join(f.temp, "0-config-base/base-eval.json"), "{\"cells\":[]}\n");
+  let r = f.run("config", { ...pr(f.base), COMPARE_REF: "base", BASE_CACHE_HIT: "true" });
+  assert.equal(r.status, 0, r.stdout);
+  let all = calls(r.argv);
+  assert.equal(all.filter(a => a[1] === "evals").length, 1);
+  assert.ok(all.some(a => a[1] === "history"));
+  assert.equal(r.outputs["base-saved"], undefined);
+  assert.match(r.stdout, /Reusing the cached base run/);
+
+  const g = configRepo({ baseHasConfig: false });
+  r = g.run("config", { ...pr(g.base), COMPARE_REF: "base" });
+  assert.equal(r.status, 0, r.stdout);
+  all = calls(r.argv);
+  assert.equal(all.filter(a => a[1] === "evals").length, 1);
+  assert.ok(!all.some(a => a[1] === "history"));
+  assert.ok(!all.find(a => a[1] === "pr-comment").includes("--baseline"));
+  assert.match(r.stdout, /not on the base commit/);
+  assert.equal(r.outputs["base-saved"], "true");
+});
+
+test("config: redteam-config needs the no-isolation acknowledgement and runs redteam run --config", () => {
+  const f = configRepo();
+  let r = f.run("config", { ...pr(f.base), EVALS_CONFIG: "", REDTEAM_CONFIG: "ci/redteam.yaml" });
+  assert.equal(r.status, 2);
+  assert.match(r.stdout, /no isolation/);
+  assert.equal(r.argv, "");
+  r = f.run("config", { ...pr(f.base), REDTEAM_CONFIG: "ci/redteam.yaml", REDTEAM_UNSAFE: "true" });
+  assert.equal(r.status, 0, r.stdout);
+  const all = calls(r.argv);
+  const run = all.find(a => a[1] === "run");
+  assert.ok(run.includes("--config") && run.includes("--unsafe-no-isolation") && run.includes("--no-history"));
+  assert.ok(all.find(a => a[1] === "evals").includes("--unsafe-no-isolation"));
+  assert.equal(all.filter(a => a[1] === "pr-comment").length, 2);
+});
+
+test("config refuses forks, untrusted events and bad inputs before running anything", () => {
+  const f = configRepo();
+  for (const env of [
+    { ...pr(f.base), HEAD_REPO: "evil/r" },
+    { ...pr(f.base), GITHUB_EVENT_NAME: "pull_request_target" },
+    { ...pr(f.base), GITHUB_EVENT_NAME: "issue_comment" },
+    { ...pr(f.base), EVALS_CONFIG: "" },
+    { ...pr(f.base), EVALS_CONFIG: "nope.yaml" },
+    { ...pr(f.base), EVALS_CONFIG: "../outside.yaml" },
+    { ...pr(f.base), EVALS_CONFIG: "ci" },
+    { ...pr(f.base), COMPARE_REF: "main" },
+    { ...pr(f.base), COMPARE_REF: "base", BASE_SHA: "" },
+    { ...pr(f.base), PATHS: "a b" },
+    { ...pr(f.base), PATHS: "a,,b" },
+    { ...pr(f.base), PATHS: "$(id)" },
+    { ...pr(f.base), BASE_CACHE: "yes" },
+    { ...pr(f.base), PR_COMMENT: "1" },
+  ]) {
+    for (const step of ["config-plan", "config"]) {
+      const r = f.run(step, env);
+      assert.equal(r.status, 2, `${step} ${JSON.stringify(env)}: ${r.stdout}`);
+      assert.equal(r.argv, "");
+    }
+  }
+});
+
+test("config-comment never fails the job and only reads the summary from the runner temp folder", () => {
+  const f = configRepo();
+  writeFileSync(join(f.temp, "c.md"), "<!-- 0security-redteam -->\nhi\n");
+  for (const env of [{ PR: "x", COMMENT: join(f.temp, "c.md") }, { PR: "3", GITHUB_REPOSITORY: "o/r", COMMENT: join(f.ws, "README.md") }]) {
+    const r = f.run("config-comment", env);
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /::warning::/);
+  }
+});
+
+function realpathOf(p) { return spawnSync("sh", ["-c", 'cd "$1" && pwd -P', "sh", p], { encoding: "utf8" }).stdout.trim(); }
+
+test("the config-mode example workflow uses both configs, paths and compare-ref, with real inputs and files", () => {
+  const wf = parse(readFileSync(join(repo, "examples/redteam-ci/github-action.yml"), "utf8"));
+  const job = wf.jobs.redteam;
+  assert.match(job.if, /head\.repo\.full_name == github\.repository/);
+  assert.equal(wf.permissions["pull-requests"], "write");
+  const step = job.steps.find(s => String(s.uses ?? "").startsWith("0sec-labs/0security@"));
+  for (const name of Object.keys(step.with)) assert.ok(name in action.inputs, `input ${name} is not in action.yml`);
+  assert.equal(step.with.mode, "config");
+  assert.equal(step.with["compare-ref"], "base");
+  assert.equal(step.with["redteam-unsafe-no-isolation"], "true");
+  assert.ok(step.with.paths);
+  for (const key of ["evals-config", "redteam-config"]) assert.ok(existsSync(join(repo, step.with[key])), `${key} names a file that exists`);
+  const checkout = job.steps.find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+  assert.equal(checkout.with["persist-credentials"], false);
+});
+
+// ---- models mode ----
+
+test("models inputs exist with safe defaults", () => {
+  const defaults = { "models-changed-only": "true", "models-strict": "false", "models-max-size": "" };
+  for (const [name, def] of Object.entries(defaults)) assert.equal(action.inputs[name]?.default, def, `default of ${name}`);
+  assert.match(action.runs.steps.find(s => s.name === "Scan").run, /\|models[|)]/);
+});
+
+test("models mode scans the whole target outside a pull request and maps exit codes", () => {
+  const f = fixture();
+  let r = f.run("models", { MODELS_STRICT: "true", MODELS_MAX_SIZE: "2GB", FAKE_CHECK_EXIT: "1" });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const [argv] = calls(r.argv);
+  assert.deepEqual(argv.slice(0, 2), ["sbom", "scan-models"]);
+  assert.ok(argv.includes("--strict") && argv[argv.indexOf("--max-size") + 1] === "2GB" && argv.includes("sarif"));
+  assert.ok(!argv.includes("--paths-from"));
+  assert.equal(argv.at(-1), realpathSync(f.ws));
+  assert.equal(r.outputs.code, "1");
+  assert.ok(r.outputs.sarif.endsWith("0-models.sarif"));
+  assert.match(r.summary, /model file scan/);
+  r = f.run("models", {});
+  assert.ok(!calls(r.argv).at(-1).includes("--strict") && !calls(r.argv).at(-1).includes("--max-size"));
+  assert.equal(f.run("models", { FAKE_CHECK_EXIT: "2" }).outputs.code, "2");
+  assert.equal(f.run("result", { MODE: "models", CODE: "1" }).status, 1);
+  assert.equal(f.run("result", { MODE: "models", CODE: "0" }).status, 0);
+  assert.equal(f.run("result", { MODE: "models", CODE: "2" }).status, 1);
+});
+
+test("models mode rejects bad inputs without echoing them", () => {
+  const f = fixture();
+  for (const env of [{ MODELS_STRICT: "yes" }, { MODELS_CHANGED_ONLY: "maybe" }, { MODELS_MAX_SIZE: "2GB;rm" }, { MODELS_MAX_SIZE: "--help" }, { DIFF_BASE: "--output=x" }]) {
+    const r = f.run("models", env);
+    assert.equal(r.status, 2, JSON.stringify(env));
+    assert.ok(!r.stdout.includes("2GB;rm") && !r.stdout.includes("--output=x"));
+  }
+});
+
+test("models mode on a pull request scans only the changed files, from the repository root", () => {
+  const f = fixture();
+  mkdirSync(join(f.ws, "models"), { recursive: true });
+  writeFileSync(join(f.ws, "models/old.pkl"), "N.");
+  git(f.ws, "init", "-q", "-b", "main");
+  git(f.ws, "add", "-A");
+  git(f.ws, "commit", "-qm", "init");
+  git(f.ws, "update-ref", "refs/remotes/origin/main", "HEAD");
+  writeFileSync(join(f.ws, "models/new.pt"), "N.");
+  writeFileSync(join(f.ws, "app.js"), "console.log(2)\n");
+  git(f.ws, "add", "-A");
+  git(f.ws, "commit", "-qm", "change");
+  const pwdLog = join(f.root, "pwd.log");
+  let r = f.run("models", { GITHUB_BASE_REF: "main", GITHUB_EVENT_NAME: "pull_request", FAKE_PWD_LOG: pwdLog });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  let [argv] = calls(r.argv);
+  const list = argv[argv.indexOf("--paths-from") + 1];
+  assert.deepEqual(readFileSync(list, "utf8").split("\0").filter(Boolean).sort(), ["app.js", "models/new.pt"]);
+  assert.equal(readFileSync(pwdLog, "utf8").trim(), realpathSync(f.ws));
+  assert.match(r.outputs.coverage, /changed since origin\/main/);
+  // A target folder limits the list to that folder.
+  r = f.run("models", { GITHUB_BASE_REF: "main", TARGET: "models" });
+  [argv] = calls(r.argv).slice(-1);
+  assert.deepEqual(readFileSync(argv[argv.indexOf("--paths-from") + 1], "utf8").split("\0").filter(Boolean), ["models/new.pt"]);
+  // models-changed-only false scans everything.
+  r = f.run("models", { GITHUB_BASE_REF: "main", MODELS_CHANGED_ONLY: "false" });
+  assert.ok(!calls(r.argv).at(-1).includes("--paths-from"));
+});
+
+test("the example model-scan workflow uses models mode with only known inputs and scans changed files", () => {
+  const workflow = parse(readFileSync(join(repo, "examples/model-scan/model-scan.yml"), "utf8"));
+  assert.ok(workflow.on.pull_request !== undefined);
+  const steps = workflow.jobs.models.steps;
+  const step = steps.find(s => String(s.uses).startsWith("0sec-labs/0security@"));
+  assert.equal(step.with.mode, "models");
+  for (const name of Object.keys(step.with)) assert.ok(name in action.inputs, `unknown input ${name}`);
+  assert.notEqual(step.with["models-changed-only"], "false");
+  assert.equal(steps.find(s => String(s.uses).startsWith("actions/checkout@")).with["fetch-depth"], 0);
+  const hooks = parse(readFileSync(join(repo, "examples/model-scan/pre-commit-config.yaml"), "utf8"));
+  const ids = parse(readFileSync(join(repo, ".pre-commit-hooks.yaml"), "utf8")).map(h => h.id);
+  for (const hook of hooks.repos[0].hooks) assert.ok(ids.includes(hook.id), hook.id);
 });
 
 test("redteam-isolation sandbox runs without the unsafe flag, passes the allowlist, and refuses contradictions", () => {

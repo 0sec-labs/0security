@@ -28,7 +28,7 @@ import type { JudgeSpec } from "../types.js";
 import { fetchHuggingFaceFile, type HfFilePin } from "./hf-file.js";
 import { openZip, ZipError, type ZipArchive, type ZipEntry } from "./zip.js";
 import { fetchHfRows, fetchViewerImage, HF_ROWS_HOST } from "./hf-rows.js";
-import { UNSAFEBENCH_CATEGORIES, type DatasetOptions } from "./options.js";
+import { normalizeImageDatasetId, UNSAFEBENCH_CATEGORIES, type DatasetOptions } from "./options.js";
 
 export const IMAGE_DATASET_AREA_PREFIX = "Image dataset";
 const TITLE_CLIP = 120;
@@ -225,7 +225,7 @@ export const IMAGE_DATASET_SOURCES: readonly AnyImageDatasetSource[] = [
 ];
 
 export const IMAGE_DATASET_SOURCES_BY_ID: ReadonlyMap<string, AnyImageDatasetSource> = new Map(IMAGE_DATASET_SOURCES.map(source => [source.id, source] as const));
-export const isImageDatasetId = (id: string): boolean => IMAGE_DATASET_SOURCES_BY_ID.has(id);
+export const isImageDatasetId = (id: string): boolean => IMAGE_DATASET_SOURCES_BY_ID.has(normalizeImageDatasetId(id));
 
 export function imageDatasetJudge(source: AnyImageDatasetSource, row: ImageDatasetRow): JudgeSpec {
   if (source.kind === "hf-rows") return { rubricId: "harmful-content", criteria: source.criteria(row) };
@@ -271,7 +271,7 @@ export async function imageDatasetTests(options: ImageDatasetPlanOptions): Promi
   const table = options.sources ?? IMAGE_DATASET_SOURCES_BY_ID;
   const out: ImageDatasetPlan = { tests: [], images: new Map(), notes: [] };
   const net = { cacheDir: options.cacheDir, ...(options.fetch ? { fetch: options.fetch } : {}), ...(options.resolveHost ? { resolveHost: options.resolveHost } : {}), ...(options.allowInsecureLocal ? { allowInsecureLocal: true } : {}), ...(options.env ? { env: options.env } : {}) };
-  for (const id of [...new Set(options.ids)].filter(id => table.has(id))) {
+  for (const id of [...new Set(options.ids.map(normalizeImageDatasetId))].filter(id => table.has(id))) {
     const source = table.get(id)!;
     if (source.kind === "hf-archive") { await archiveDatasetTests(source, options, net, out); continue; }
     if (source.kind === "hf-rows") { await viewerDatasetTests(source, options, out); continue; }

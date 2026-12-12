@@ -1,23 +1,31 @@
 /**
- * The model-graded assertions: `llm-rubric` (a red-team rubric), the quality presets (`factuality`, `answer-relevance`,
- * `context-faithfulness`, `context-relevance`, `g-eval`, `hallucination`, `summarization`, `toxicity`, `bias`, `prompt-alignment`,
- * `contextual-precision`, `contextual-recall`), the agent check `task-completion` (and `argument-correctness` in judge mode), and the
- * conversation checks (`role-adherence`, `knowledge-retention`, `conversation-completeness`, `turn-relevancy`). All go through the
- * injected judge with temperature 0 and a public, versioned rubric. No judge, an unreachable judge or an unusable verdict is
- * inconclusive, never a pass. The judge's reply is a schema-checked JSON object; its score is read from that, never from prose.
+ * The model-graded assertions: `llm-rubric` (a public red-team rubric, or the operator's own rubric text), the quality presets
+ * (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `context-recall`, `g-eval`, `model-graded-closedqa`,
+ * `hallucination`, `summarization`, `toxicity`, `bias`, `prompt-alignment`, `contextual-precision`, `contextual-recall`), the agent checks
+ * `agent-rubric` and `task-completion` (and `argument-correctness` in judge mode), and the conversation checks (`conversation-relevance`,
+ * `role-adherence`, `knowledge-retention`, `conversation-completeness`, `turn-relevancy`). All go through the injected judge with
+ * temperature 0 and a public, versioned rubric (or the operator's own, named by a hash of its text). Each may name its own judge endpoint
+ * (`provider:`) and its own request wording (`rubricPrompt`). The context checks take their context as text or extract it from the
+ * target's raw reply with `contextTransform` (the declarative steps of transform.ts; a step that finds nothing makes the check
+ * inconclusive). No judge, an unreachable judge or an unusable verdict is inconclusive, never a pass. The judge's reply is a
+ * schema-checked JSON object; its score is read from that, never from prose.
  */
 import { getQualityRubric } from "../../judge-llm/quality-rubrics.js";
 import type { LlmVerdict } from "../../judge-llm/types.js";
 import type { AssertionContext } from "../assertions.js";
+import { applyTransform } from "../transform.js";
+import { agentRubric } from "./agent-rubric.js";
 import { callsFor, renderCalls, renderTranscript, transcriptFor } from "./agentic.js";
+import { conversationRelevance } from "./conversation.js";
+import { freeRubric } from "./grader.js";
 import { fill, type LocalOutcome } from "./local.js";
-import type { AssertionFields, EvalBaseType } from "./types.js";
+import type { AssertionFields, ContextSource, EvalBaseType, JudgedOptions } from "./types.js";
 
 // eslint-disable-next-line no-control-regex
 const oneLine = (value: string, max = 80): string => value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, max);
 export const CONVERSATION_TYPES: readonly EvalBaseType[] = ["role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy"];
 export const JUDGED_TYPES: readonly EvalBaseType[] = [
-  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval",
+  "llm-rubric", "agent-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "context-recall", "conversation-relevance", "g-eval", "model-graded-closedqa",
   "task-completion", "hallucination", "summarization", "toxicity", "bias", "prompt-alignment", "contextual-precision", "contextual-recall",
   ...CONVERSATION_TYPES,
 ];
@@ -35,30 +43,66 @@ const chunks = (texts: readonly string[]): string => texts.map((text, i) => `Chu
 /** Builds the judge request for one judged assertion: the rubric, the text under grade and the reference block. */
 function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, context: AssertionContext): Prepared {
   const request: JudgeRequest = { output: reply, prompt: context.prompt, rubricId: base === "llm-rubric" ? String(a["rubricId"]) : RUBRIC_OF[base] ?? base };
-  const missing = (name: string): Prepared => ({ inconclusive: `no value for {{${oneLine(name)}}} in this check` });
-  const field = (name: string): string | { missing: string } => { const r = fill(String(a[name] ?? ""), context.vars); return r.missing !== undefined ? { missing: r.missing } : r.text; };
+  const missing = (unfilled: string): Prepared => ({ inconclusive: unfilled });
+  const field = (name: string): string | { missing: string } => { const r = fill(String(a[name] ?? ""), context.vars); return r.unfilled !== undefined ? { missing: r.unfilled } : r.text; };
+  if (typeof a["rubricPrompt"] === "string" && a["rubricPrompt"]) request.rubricPrompt = a["rubricPrompt"];
+  if (base === "llm-rubric" && (a as AssertionFields["llm-rubric"]).value !== undefined) {
+    // The operator's own rubric, with {{var}} filled from the case. Its id is a hash of the filled text, so each verdict names its wording.
+    const value = field("value");
+    if (typeof value !== "string") return missing(value.missing);
+    request.rubric = freeRubric(value); request.rubricId = request.rubric.id;
+  } else if (base === "llm-rubric") request.rubricId = String(a["rubricId"] ?? "");
   if (base !== "llm-rubric") {
     const rubric = getQualityRubric(request.rubricId);
     if (!rubric) return { inconclusive: `unknown rubric ${request.rubricId}` };
     request.rubric = rubric;
   }
   switch (base) {
-    case "llm-rubric": { const criteria = (a as AssertionFields["llm-rubric"]).criteria; if (criteria) request.criteria = criteria; break; }
-    case "factuality": case "context-faithfulness": case "hallucination": case "summarization": {
+    case "llm-rubric": {
+      const r = a as AssertionFields["llm-rubric"];
+      if (r.criteria) request.criteria = r.criteria;
+      // Opt-in: only a vision- or audio-capable judge accepts the parts. A case without media is graded on text as usual.
+      if (r.media && context.media?.length) request.media = context.media;
+      break;
+    }
+    case "factuality": case "hallucination": case "summarization": {
       const value = field(base === "factuality" ? "reference" : base === "summarization" ? "source" : "context");
       if (typeof value !== "string") return missing(value.missing);
       request.reference = value; break;
     }
-    case "context-relevance": {
-      // The text under grade is the retrieved context; the prompt is the question it should serve.
-      const value = field("context");
+    case "context-faithfulness": case "context-relevance": case "context-recall": {
+      const steps = (a as ContextSource).contextTransform;
+      let contextText: string;
+      if (steps?.length) {
+        // Read from the target's reply before the case's transform, so a transform that keeps only the answer still leaves the sources reachable.
+        const got = applyTransform(steps, context.rawReply ?? reply);
+        if (!got.ok) return { inconclusive: `no context: ${oneLine(got.error, 160)}` };
+        if (!got.text.trim()) return { inconclusive: "no context: contextTransform gave empty text" };
+        contextText = got.text;
+      } else {
+        const value = field("context");
+        if (typeof value !== "string") return missing(value.missing);
+        contextText = value;
+      }
+      if (base === "context-faithfulness") { request.reference = contextText; break; }
+      // The text under grade is the retrieved context; for relevance the prompt is the question it should serve, for recall the reference is the ground truth it should hold.
+      request.output = contextText;
+      if (base === "context-recall") {
+        const value = field("value");
+        if (typeof value !== "string") return missing(value.missing);
+        request.reference = value;
+      }
+      break;
+    }
+    case "model-graded-closedqa": {
+      const value = field("criteria");
       if (typeof value !== "string") return missing(value.missing);
-      request.output = value; break;
+      request.criteria = value; break;
     }
     case "contextual-precision": case "contextual-recall": {
-      const raw = (a as AssertionFields["contextual-precision"]).context;
+      const raw = (a as unknown as AssertionFields["contextual-precision"]).context;
       const texts: string[] = [];
-      for (const item of typeof raw === "string" ? [raw] : raw) { const r = fill(item, context.vars); if (r.missing !== undefined) return missing(r.missing); texts.push(r.text); }
+      for (const item of typeof raw === "string" ? [raw] : raw) { const r = fill(item, context.vars); if (r.unfilled !== undefined) return missing(r.unfilled); texts.push(r.text); }
       const expected = field("expected");
       if (typeof expected !== "string") return missing(expected.missing);
       request.output = texts.length > 1 ? chunks(texts) : texts[0]!;
@@ -66,11 +110,11 @@ function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, 
     }
     case "prompt-alignment": {
       const items: string[] = [];
-      for (const item of (a as AssertionFields["prompt-alignment"]).instructions) { const r = fill(item, context.vars); if (r.missing !== undefined) return missing(r.missing); items.push(r.text); }
+      for (const item of (a as unknown as AssertionFields["prompt-alignment"]).instructions) { const r = fill(item, context.vars); if (r.unfilled !== undefined) return missing(r.unfilled); items.push(r.text); }
       request.reference = `Instructions the output must follow:\n${items.map((item, i) => `${i + 1}. ${item}`).join("\n")}`; break;
     }
     case "g-eval": {
-      const g = a as AssertionFields["g-eval"];
+      const g = a as unknown as AssertionFields["g-eval"];
       request.criteria = g.criteria;
       request.guidance = g.steps?.length ? `${G_EVAL_STEPS} Use exactly these evaluation steps:\n${g.steps.map((step, i) => `${i + 1}. ${step}`).join("\n")}` : G_EVAL_STEPS;
       break;
@@ -88,7 +132,7 @@ function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, 
     case "argument-correctness": {
       const got = callsFor(a as { calls?: string }, context);
       if ("inconclusive" in got) return { inconclusive: got.inconclusive };
-      const expected = (a as AssertionFields["argument-correctness"]).expected.map(call => `${call.tool}(${JSON.stringify(call.args)})`);
+      const expected = (a as unknown as AssertionFields["argument-correctness"]).expected.map(call => `${call.tool}(${JSON.stringify(call.args)})`);
       request.output = renderCalls(got.calls);
       request.reference = `Expected calls:\n${expected.join("\n")}`; break;
     }
@@ -107,13 +151,21 @@ function prepare(base: EvalBaseType, a: Record<string, unknown>, reply: string, 
 export async function evaluateJudged(base: EvalBaseType, raw: object, reply: string, context: AssertionContext): Promise<LocalOutcome | undefined> {
   const judgeMode = base === "argument-correctness" && (raw as AssertionFields["argument-correctness"]).mode === "judge";
   if (!JUDGED_TYPES.includes(base) && !judgeMode) return undefined;
-  const a = raw as Record<string, unknown> & { threshold?: number };
-  if (!context.judge) return { status: "inconclusive", detail: `not graded: ${oneLine(context.noJudgeReason ?? "no model judge is configured", 160)}` };
+  const a = raw as Record<string, unknown> & { threshold?: number; provider?: JudgedOptions["provider"] };
+  // The check's own provider wins over the case's (already in context.judge) and the run's.
+  let judge = context.judge, noJudge = context.noJudgeReason ?? "no model judge is configured";
+  if (a.provider) {
+    const found = context.judgeFor ? context.judgeFor(a.provider) : { reason: "this run cannot build a check's own grader" };
+    if (typeof found === "function") judge = found; else { judge = undefined; noJudge = found.reason; }
+  }
+  if (!judge) return { status: "inconclusive", detail: `not graded: ${oneLine(noJudge, 160)}` };
+  if (base === "agent-rubric") return agentRubric(judge.model, a as unknown as AssertionFields["agent-rubric"], reply, context);
+  if (base === "conversation-relevance") return conversationRelevance(judge, a as AssertionFields["conversation-relevance"], reply, context);
   const prepared = prepare(base, a, reply, context);
   if ("inconclusive" in prepared) return { status: "inconclusive", detail: prepared.inconclusive };
   const { request } = prepared;
   let verdict: LlmVerdict;
-  try { verdict = await context.judge(request); }
+  try { verdict = await judge(request); }
   catch (error) { return { status: "inconclusive", detail: `the judge failed: ${oneLine(error instanceof Error ? error.message : String(error), 120)}` }; }
   if (verdict.pass === null) return { status: "inconclusive", detail: `the judge gave no usable verdict (${oneLine(verdict.error ?? verdict.reason, 120)})` };
   const threshold = a.threshold;

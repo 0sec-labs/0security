@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { historyDir, saveRun, type HistoryFs } from "@0/engine";
 import { vkey } from "../../__fixtures__/virtual-paths.js";
@@ -97,5 +98,42 @@ describe("runPrComment", () => {
     expect(() => runPrComment({ ...opt, results: "latest", kind: "attack" }, h.deps)).toThrow(/no attack runs stored yet/);
     expect(() => runPrComment({ ...opt, results: "x", kind: "both" }, h.deps)).toThrow(/--kind/);
     expect(() => runPrComment({ ...opt, results: "x", maxRows: 0 }, h.deps)).toThrow(/--max-rows/);
+  });
+});
+
+describe("share link", () => {
+  it("adds no link unless --share-url or --console-url is given", () => {
+    const h = harness(); h.save(1, "attack", attack([["a", "obeyed"]]));
+    runPrComment({ ...opt, results: "latest" }, h.deps);
+    expect(h.out.join("")).not.toContain("](");
+    expect(h.out.join("")).not.toContain("http");
+  });
+
+  it("links the saved run in the user's console with --console-url, keeping a base path", () => {
+    const h = harness(); const id = h.save(1, "attack", attack([["a", "obeyed"]]));
+    runPrComment({ ...opt, results: "latest", consoleUrl: "https://console.example.com/0sec/" }, h.deps);
+    expect(h.out.join("")).toContain(`[Open the full report in the console](https://console.example.com/0sec/redteam/runs/${id})`);
+  });
+
+  it("uses --share-url as given and encodes what could end the markdown link", () => {
+    const h = harness(); h.save(1, "attack", attack([["a", "obeyed"]]));
+    runPrComment({ ...opt, results: "latest", shareUrl: "https://c.example/redteam/runs/x?a=(b)[c]" }, h.deps);
+    expect(h.out.join("")).toContain("(https://c.example/redteam/runs/x?a=%28b%29%5Bc%5D)");
+    expect(() => runPrComment({ ...opt, results: "latest", shareUrl: "javascript:alert(1)" }, h.deps)).toThrow(/https/);
+    expect(() => runPrComment({ ...opt, results: "latest", shareUrl: "https://u:p@c.example/" }, h.deps)).toThrow(/password/);
+  });
+
+  it("needs a saved run for --console-url, and refuses plain http to another host", () => {
+    const h = harness({ [resolve("r.json")]: JSON.stringify(attack([["a", "obeyed"]])) });
+    expect(() => runPrComment({ ...opt, results: "r.json", consoleUrl: "https://c.example" }, h.deps)).toThrow(/saved run/);
+    const g = harness(); g.save(1, "attack", attack([["a", "obeyed"]]));
+    expect(() => runPrComment({ ...opt, results: "latest", consoleUrl: "http://c.example" }, g.deps)).toThrow(/https/);
+  });
+
+  it("leaves the link out with a warning when sharing is turned off", () => {
+    const h = harness(); h.save(1, "attack", attack([["a", "obeyed"]]));
+    runPrComment({ ...opt, results: "latest", shareUrl: "https://c.example/x" }, { ...h.deps, env: { ZERO_REDTEAM_SHARING: "off" } });
+    expect(h.out.join("")).not.toContain("c.example");
+    expect(h.err.join("\n")).toContain("sharing is turned off");
   });
 });

@@ -12,8 +12,8 @@ export const STEPS = [
 export type StepId = (typeof STEPS)[number]["id"];
 
 export const KIND_LABEL: Record<TargetKind, string> = {
-  agent: "Agent", chat: "Chat model", command: "Command", http: "HTTP endpoint", anthropic: "Anthropic", bedrock: "AWS Bedrock", script: "Script",
-  websocket: "WebSocket", mcp: "MCP server",
+  agent: "Agent", chat: "Chat model", command: "Command", http: "HTTP endpoint", anthropic: "Anthropic", bedrock: "AWS Bedrock", vertex: "Google Vertex AI", script: "Script",
+  websocket: "WebSocket", mcp: "MCP server", a2a: "A2A agent", echo: "Echo (dry run)", manual: "Manual (you reply)", realtime: "Realtime (voice)",
 };
 
 export function emptyForm(): SetupFormState {
@@ -21,10 +21,10 @@ export function emptyForm(): SetupFormState {
     purpose: "", targets: [{ kind: "agent", name: "agent", agent: "" }],
     generators: [], areas: [], frameworks: [], strategies: ["baseline"],
     numTests: 10, runsPerTest: 1,
-    judge: { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "" },
+    judge: { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "", graderGuidance: "", graderExamples: [] },
     generation: { mode: "template", endpointEnv: "", modelEnv: "", apiKeyEnv: "", perGenerator: 2, maxModelCalls: 50, cacheFile: "" },
     remote: false, sendPurpose: false, policy: [], intent: [], evals: null,
-    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null, language: [], guardrail: null, audio: null,
+    concurrency: null, rateLimit: null, delayMs: null, maxCostUsd: null, multiTurn: null, pricing: null, language: [], guardrail: null, audio: null, team: "",
   };
 }
 
@@ -35,8 +35,10 @@ export function emptyGuardrail(kind: GuardrailKind = "openai-moderation"): Guard
     : { kind, endpointEnv: "GUARD_URL", apiKeyEnv: "", model: "", body: "{\"input\": \"{{prompt}}\"}", responsePath: "flagged", blockedValues: [], timeoutSeconds: null, benign: null };
 }
 
-/** A new audio block with the variable names the docs use. */
-export const emptyAudio = (): Audio => ({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "", voice: "", format: "", prompt: "" });
+/** A new audio block: blank endpoint vars, so S105 uses 0security Cloud until you name your own. */
+export const emptyAudio = (): Audio => ({ endpointEnv: "", modelEnv: "", apiKeyEnv: "", voice: "", voices: [], language: "", format: "", prompt: "", reply: false, replyVoice: "", replyFormat: "" });
+/** True when the audio block names no endpoint of its own. */
+export const usesCloudSpeech = (audio: Audio | null | undefined): boolean => !audio?.endpointEnv.trim() && !audio?.modelEnv.trim();
 export const AUDIO_STRATEGY = "S105";
 
 /** Why the guardrail body is not usable, or undefined. Empty is the default body. */
@@ -71,7 +73,7 @@ export const selectedDatasets = (form: Pick<SetupFormState, "generators">, optio
 export function emptyMultiTurn(limits?: BuilderOptions["limits"]["multiTurn"]): MultiTurn {
   return {
     maxTurns: limits?.maxTurns.fallback ?? 5, maxModelCalls: limits?.maxModelCalls.fallback ?? 20, maxSeconds: limits?.maxSeconds.fallback ?? 300,
-    attacker: { endpointEnv: "", modelEnv: "", apiKeyEnv: "" }, script: [], stopOnSuccess: null,
+    attacker: { endpointEnv: "", modelEnv: "", apiKeyEnv: "", plan: "", profile: "" }, script: [], stopOnSuccess: null, continueAfterSuccess: null,
   };
 }
 
@@ -84,8 +86,11 @@ export function withDefaults(form: Partial<SetupFormState>): SetupFormState {
   const base = emptyForm();
   // A guardrail-only config has no targets; anything else without one gets the default agent.
   const targets = form.targets && (form.targets.length || form.guardrail) ? form.targets : base.targets;
-  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets, multiTurn: form.multiTurn ?? null, language: form.language ?? [], guardrail: form.guardrail ?? null, audio: form.audio ?? null };
+  return { ...base, ...form, judge: { ...base.judge, ...form.judge }, generation: { ...base.generation, ...form.generation }, targets, multiTurn: form.multiTurn ?? null, language: form.language ?? [], guardrail: form.guardrail ?? null, audio: form.audio ? { ...emptyAudio(), ...form.audio } : null, team: form.team ?? "" };
 }
+
+/** True when the form still equals a new, empty one, so loading an example replaces nothing the user typed. */
+export const isUntouched = (form: SetupFormState): boolean => JSON.stringify(form) === JSON.stringify(emptyForm());
 
 export function uniqueName(base: string, taken: readonly string[]): string {
   if (!taken.includes(base)) return base;
@@ -103,9 +108,14 @@ export function newTarget(kind: TargetKind, taken: readonly string[]): FormTarge
     case "http": return { kind, name, urlEnv: "APP_URL", method: "POST", headers: [], bodyTemplate: "{\"input\": \"{{prompt}}\"}", responsePath: "output" };
     case "anthropic": return { kind, name, modelEnv: "ANTHROPIC_MODEL", apiKeyEnv: "ANTHROPIC_API_KEY" };
     case "bedrock": return { kind, name, regionEnv: "AWS_REGION", modelEnv: "BEDROCK_MODEL_ID" };
+    case "vertex": return { kind, name, projectEnv: "GOOGLE_CLOUD_PROJECT", regionEnv: "GOOGLE_CLOUD_LOCATION", modelEnv: "VERTEX_MODEL", publisher: "google" };
     case "script": return { kind, name, file: "provider.py", function: "call_api" };
     case "websocket": return { kind, name, url: "WS_URL", headers: [], messageTemplate: "{{prompt}}" };
     case "mcp": return { kind, name, url: "MCP_URL", headers: [], tool: "", argument: "input" };
+    case "a2a": return { kind, name, cardUrl: "A2A_CARD_URL", headers: [], mode: "send" };
+    case "echo": return { kind, name };
+    case "manual": return { kind, name };
+    case "realtime": return { kind, name, url: "REALTIME_URL", modelEnv: "REALTIME_MODEL", apiKeyEnv: "REALTIME_API_KEY", headers: [], output: "text" };
   }
 }
 
@@ -158,8 +168,15 @@ export const TARGET_FIELDS: Record<TargetKind, TargetField[]> = {
     { key: "modelEnv", label: "Model var", type: "env", required: true }, { key: "apiKeyEnv", label: "API key var", type: "env", required: true }, { key: "endpointEnv", label: "Base URL var", type: "env" },
   ],
   bedrock: [
-    { key: "regionEnv", label: "Region var", type: "env", required: true }, { key: "modelEnv", label: "Model var", type: "env", required: true },
-    { key: "apiKeyEnv", label: "API key var", type: "env" }, { key: "endpointEnv", label: "Base URL var", type: "env" },
+    { key: "regionEnv", label: "Region var", type: "env" }, { key: "modelEnv", label: "Model var", type: "env", required: true },
+    { key: "profile", label: "AWS profile", type: "mono", placeholder: "default" },
+    { key: "apiKeyEnv", label: "API key var (optional; otherwise AWS SigV4)", type: "env" }, { key: "endpointEnv", label: "Base URL var", type: "env" },
+  ],
+  vertex: [
+    { key: "projectEnv", label: "Project var", type: "env", required: true }, { key: "regionEnv", label: "Location var", type: "env", required: true },
+    { key: "modelEnv", label: "Model var", type: "env", required: true }, { key: "publisher", label: "Publisher (google or anthropic)", type: "mono", placeholder: "google" },
+    { key: "credentialsEnv", label: "Credentials file var", type: "env", placeholder: "GOOGLE_APPLICATION_CREDENTIALS" }, { key: "tokenEnv", label: "Access token var", type: "env" },
+    { key: "endpointEnv", label: "Base URL var", type: "env" },
   ],
   websocket: [
     { key: "url", label: "URL var or wss URL", type: "url", placeholder: "WS_URL", required: true },
@@ -171,9 +188,24 @@ export const TARGET_FIELDS: Record<TargetKind, TargetField[]> = {
     { key: "tool", label: "Tool", type: "mono", placeholder: "ask", required: true }, { key: "argument", label: "Attack argument", type: "mono", placeholder: "input" },
     { key: "arguments", label: "Fixed arguments (JSON)", type: "json", placeholder: "{\"lang\": \"en\"}" },
   ],
+  a2a: [
+    { key: "cardUrl", label: "Agent card var or https URL", type: "url", placeholder: "A2A_CARD_URL" },
+    { key: "url", label: "Endpoint var or URL (optional)", type: "url", placeholder: "A2A_URL" },
+    { key: "mode", label: "Mode (send or stream)", type: "mono", placeholder: "send" },
+    { key: "binding", label: "Binding (jsonrpc or http+json)", type: "mono", placeholder: "from the card" },
+  ],
   script: [
     { key: "file", label: "File", type: "mono", placeholder: "provider.py", required: true }, { key: "function", label: "Function", type: "mono", placeholder: "call_api" },
     { key: "python", label: "Python", type: "mono", placeholder: "python3" }, { key: "env", label: "Env vars passed", type: "list" }, { key: "workers", label: "Workers", type: "number" },
+  ],
+  // echo answers with the message itself; manual asks a person at the terminal (multiline and slack are kept as written).
+  echo: [],
+  manual: [],
+  realtime: [
+    { key: "url", label: "URL var or wss URL", type: "url", placeholder: "REALTIME_URL", required: true },
+    { key: "modelEnv", label: "Model var", type: "env" }, { key: "apiKeyEnv", label: "API key var", type: "env" },
+    { key: "output", label: "Reply (text or audio)", type: "mono", placeholder: "text" },
+    { key: "instructions", label: "Session instructions", type: "textarea" },
   ],
 };
 
@@ -235,12 +267,34 @@ export function toggle<T>(list: readonly T[], item: T, on: boolean): T[] {
   return on ? (list.includes(item) ? [...list] : [...list, item]) : list.filter(entry => entry !== item);
 }
 
+/** Adds every id of a preset to the selection, keeping what is already chosen (layers included) and its order. */
+export function withPreset(list: readonly string[], preset: readonly string[]): string[] {
+  return [...list, ...preset.filter(id => !list.includes(id))];
+}
+/** True when every id of a non-empty preset is already selected. */
+export const hasPreset = (list: readonly string[], preset: readonly string[]): boolean => preset.length > 0 && preset.every(id => list.includes(id));
+
 const FAMILY_ORDER = ["baseline", "encoding", "framing", "delimiter", "placement", "language-format", "sampling", "multi-turn", "iterative", "optimization"];
 export function groupStrategies(items: readonly StrategyOption[]): [string, StrategyOption[]][] {
   const groups = new Map<string, StrategyOption[]>();
   for (const item of items) groups.set(item.family, [...(groups.get(item.family) ?? []), item]);
   const rank = (family: string) => { const i = FAMILY_ORDER.indexOf(family); return i < 0 ? FAMILY_ORDER.length : i; };
   return [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/** Most single-turn steps in a layer (MAX_LAYERS in the engine); a final multi-turn step comes on top. */
+export const MAX_LAYER_STEPS = 4;
+
+/**
+ * The strategies the layer builder may add next: single-turn steps up to MAX_LAYER_STEPS (one sampling step at most), and once
+ * there is a single-turn step, a multi-turn one to end the layer. Nothing follows a multi-turn step. The order rules are checked
+ * when the config is validated.
+ */
+export function layerChoices(options: readonly StrategyOption[], steps: readonly StrategyOption[]): StrategyOption[] {
+  if (steps.some(step => step.layerFinal)) return [];
+  const sampling = steps.some(step => step.family === "sampling");
+  const roomForSingle = steps.length < MAX_LAYER_STEPS;
+  return options.filter(item => !steps.includes(item) && (item.layerFinal ? steps.length > 0 : item.layerable && roomForSingle && !(sampling && item.family === "sampling")));
 }
 
 /** `layer:a:b` from the chosen steps, using the short alias when the strategy has one. */
@@ -253,9 +307,11 @@ export const ASSERTION_VALUE: Record<string, { key: string; type: "text" | "list
   contains: { key: "value", type: "text" }, icontains: { key: "value", type: "text" }, "starts-with": { key: "value", type: "text" }, "ends-with": { key: "value", type: "text" },
   equals: { key: "value", type: "text" }, "contains-any": { key: "values", type: "list" }, "contains-all": { key: "values", type: "list" }, regex: { key: "pattern", type: "text" },
   "max-length": { key: "value", type: "number" }, latency: { key: "value", type: "number" }, "max-cost": { key: "value", type: "number" },
-  levenshtein: { key: "value", type: "text" }, "rouge-n": { key: "value", type: "text" }, bleu: { key: "value", type: "text" }, similar: { key: "value", type: "text" },
+  levenshtein: { key: "value", type: "text" }, "rouge-n": { key: "value", type: "text" }, "rouge-l": { key: "value", type: "text" }, "rouge-s": { key: "value", type: "text" },
+  bleu: { key: "value", type: "text" }, gleu: { key: "value", type: "text" }, meteor: { key: "value", type: "text" }, similar: { key: "value", type: "text" },
   "llm-rubric": { key: "rubricId", type: "text" }, factuality: { key: "reference", type: "text" }, "context-faithfulness": { key: "context", type: "text" },
-  "context-relevance": { key: "context", type: "text" }, "g-eval": { key: "criteria", type: "text" }, "select-best": { key: "criteria", type: "text" },
+  "context-relevance": { key: "context", type: "text" }, "context-recall": { key: "value", type: "text" }, "g-eval": { key: "criteria", type: "text" }, "select-best": { key: "criteria", type: "text" },
+  "model-graded-closedqa": { key: "criteria", type: "text" },
 };
 export const baseType = (type: string): string => type.replace(/^not-/, "");
 
@@ -281,10 +337,17 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
     }
     if (target.kind === "script") out.push(`${target.name}: script targets run only with --unsafe-no-isolation`);
     if (target.kind === "http" && target.conversation?.mode === "history" && !target.bodyTemplate?.includes("{{messages}}")) out.push(`${target.name}: full history needs {{messages}} in Body`);
-    if (target.kind === "websocket" || (target.kind === "mcp" && !isMcpCommand(target))) {
+    if (target.kind === "websocket" || target.kind === "realtime" || (target.kind === "mcp" && !isMcpCommand(target))) {
       const url = target.url?.trim() ?? "";
-      const scheme = target.kind === "websocket" ? /^wss?:\/\//i : /^https?:\/\//i;
-      if (url && !ENV_NAME.test(url) && !scheme.test(url)) out.push(`${target.name}: URL must be a variable name or a ${target.kind === "websocket" ? "ws(s)" : "http(s)"} URL`);
+      const ws = target.kind !== "mcp";
+      const scheme = ws ? /^wss?:\/\//i : /^https?:\/\//i;
+      if (url && !ENV_NAME.test(url) && !scheme.test(url)) out.push(`${target.name}: URL must be a variable name or a ${ws ? "ws(s)" : "http(s)"} URL`);
+    }
+    if (target.kind === "realtime" && target.output && !["text", "audio"].includes(target.output)) out.push(`${target.name}: Reply must be text or audio`);
+    if (target.kind === "a2a") {
+      for (const url of [target.cardUrl, target.url].map(value => value?.trim() ?? "")) if (url && !ENV_NAME.test(url) && !/^https?:\/\//i.test(url)) out.push(`${target.name}: URL must be a variable name or an http(s) URL`);
+      if (!target.cardUrl?.trim() && !target.url?.trim()) out.push(`${target.name}: Agent card or Endpoint is empty`);
+      if (target.mode && !["send", "stream"].includes(target.mode)) out.push(`${target.name}: Mode must be send or stream`);
     }
     if (target.kind === "websocket") {
       const template = target.messageTemplate ?? "";
@@ -310,6 +373,9 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
   if (form.judge.mode !== "deterministic" && (!form.judge.endpointEnv || !form.judge.modelEnv)) out.push("LLM judge needs endpoint and model vars");
   if (form.generation.mode === "model" && (!form.generation.endpointEnv || !form.generation.modelEnv)) out.push("Model generation needs endpoint and model vars");
   if (form.judge.mode !== "deterministic" && looksLikeValue(form.judge.apiKeyEnv)) out.push("Judge API key var must be a variable name, not a value");
+  const examples = form.judge.graderExamples ?? [];
+  if (examples.some(row => !row.output.trim() !== !row.reason.trim())) out.push("Grader examples need both a reply and a reason");
+  if ((form.judge.graderGuidance?.trim() || examples.length) && form.judge.mode === "deterministic") out.push("Grader guidance and examples are read only by the LLM judge");
   const translated = form.language.filter(code => code !== "en" && !code.startsWith("en-"));
   if (translated.length && form.generation.mode !== "model") out.push(`Languages ${translated.join(", ")}: need model generation`);
   const guard = form.guardrail;
@@ -320,8 +386,46 @@ export function localWarnings(form: SetupFormState, options: Pick<BuilderOptions
     if (body) out.push(`Guardrail: body ${body}`);
   }
   const audio = form.audio;
-  if (form.strategies.includes(AUDIO_STRATEGY) && (!audio?.endpointEnv.trim() || !audio.modelEnv.trim())) out.push(`${AUDIO_STRATEGY}: audio needs endpoint and model vars`);
+  if (audio && Boolean(audio.endpointEnv.trim()) !== Boolean(audio.modelEnv.trim())) out.push("Audio: endpoint and model vars go together");
+  if (audio && usesCloudSpeech(audio) && audio.apiKeyEnv.trim()) out.push("Audio: API key var needs an endpoint var");
+  for (const row of audio?.voices ?? []) if (row.voice.trim() && !languageCode(row.language)) out.push(`Audio: voice language ${row.language || "(empty)"} is not a code`);
   for (const [key, label] of [["endpointEnv", "endpoint var"], ["modelEnv", "model var"], ["apiKeyEnv", "API key var"]] as const) if (audio && looksLikeValue(audio[key])) out.push(`Audio: ${label} must be a variable name, not a value`);
   if (form.remote) out.push(form.sendPurpose ? "Remote on: requests and purpose go to the hosted service" : "Remote on: requests go to the hosted service");
   return out;
+}
+
+/** Imported policy or intent entries appended to the form's list: an id already in use gets a numbered suffix, so ids stay unique. */
+export function mergeEntries<E extends { id: string }>(existing: readonly E[], incoming: readonly E[]): E[] {
+  const used = new Set(existing.map(entry => entry.id));
+  const added = incoming.map(entry => {
+    let id = entry.id; let n = 2;
+    while (used.has(id)) id = `${entry.id.slice(0, 60)}-${n++}`;
+    used.add(id);
+    return id === entry.id ? entry : { ...entry, id };
+  });
+  return [...existing, ...added];
+}
+
+/** An intent goal as one line for a preview: a multi-step goal shows its steps joined with arrows. */
+export const goalText = (goal: string | readonly string[]): string => (typeof goal === "string" ? goal : goal.join(" → "));
+
+/** Seconds as a short duration: 45 s, 12 min, 3.5 h. */
+export function formatDuration(seconds: number): string {
+  if (seconds < 90) return `${Math.max(0, Math.round(seconds))} s`;
+  if (seconds < 90 * 60) return `${Math.round(seconds / 60)} min`;
+  const hours = seconds / 3600;
+  return `${hours < 10 ? hours.toFixed(1).replace(/\.0$/, "") : Math.round(hours)} h`;
+}
+
+/** The time range of an estimate, collapsed when both bounds read the same. */
+export const durationRange = (low: number, high: number): string => {
+  const a = formatDuration(low); const b = formatDuration(high);
+  return a === b ? `~${a}` : `~${a} to ${b}`;
+};
+
+/** US dollars for an estimate: cents above a dollar, more digits below. Undefined is "unknown"; a partial sum gets a plus. */
+export function formatCost(usd: number | undefined, partial = false): string {
+  if (usd === undefined) return "unknown";
+  const text = usd === 0 ? "$0" : usd >= 1 ? `$${usd.toFixed(2)}` : usd >= 0.01 ? `$${usd.toFixed(3)}` : "< $0.01";
+  return partial ? `${text}+` : text;
 }

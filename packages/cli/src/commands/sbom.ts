@@ -1,6 +1,6 @@
 /**
  * `0 sbom agent-config [path]` checks the files AI coding tools read (rules, MCP and settings) for hidden text, unpinned launchers, secrets and broad permissions.
- * `0 sbom scan-models <path>` lists the code-running imports in pickle-based model files.
+ * `0 sbom scan-models [paths...]` (sbom-scan-models.ts) scans model files for code that runs when they are loaded.
  * `0 sbom generate [folder]` writes a CycloneDX (or SPDX) SBOM from the lockfiles in a folder, or runs syft, cdxgen or trivy; `0 sbom check <file>` looks every
  * component up in the public OSV advisory database. Nothing is installed or run: lockfiles, pom.xml and Gradle files are read as text.
  * The one exception is --resolve, which runs the operator's own mvn or gradle after explicit consent.
@@ -9,10 +9,12 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { Command } from "commander";
-import { assessJavaDependencyReachability, dependencyReachabilityToText, mavenComponents, agentConfigToSarif, agentConfigToText, AGENT_CONFIG_SEVERITIES, EXTERNAL_GENERATORS, scanAgentConfig, generateSbom, ResolveFailedError, resolveJvmDependencies, parseDependencyReport, mergeComponents, scanJavaUsage, javaUsageToText, GeneratorNotInstalledError, IMAGE_GENERATORS, parseImageSource, LOCKFILES, modelScanToSarif, runExternalGenerator, scanModelPath, toSpdx, type Component, type ExternalGenerator, type ImageSource, type ModelFileResult } from "@0/engine";
+import { assessJavaDependencyReachability, dependencyReachabilityToText, mavenComponents, agentConfigToSarif, agentConfigToText, AGENT_CONFIG_SEVERITIES, EXTERNAL_GENERATORS, scanAgentConfig, generateSbom, ResolveFailedError, DEFAULT_REMOTE_LIMITS, downloadRemoteModel, isDvcPointerPath, parseRemoteSource, RemoteSourceError, resolveDvcPointer, type RemoteDownload, resolveJvmDependencies, parseDependencyReport, mergeComponents, scanJavaUsage, javaUsageToText, GeneratorNotInstalledError, IMAGE_GENERATORS, parseImageSource, LOCKFILES, modelScanToSarif, runExternalGenerator, scanModelPath, toSpdx, type Component, type ExternalGenerator, type ImageSource, type ModelFileResult } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { finishWithError, UsageError } from "./output.js";
 import { registerSbomLicenses } from "./sbom-licenses.js";
+import { registerScanModels } from "./sbom-scan-models.js";
+export { listModelScanners, parseSize, readPathList, runScanModels, runScanModelsCommand, runScanModelsSource, SCAN_MODELS_DOWNLOAD_FAILED, type ScanModelsOptions } from "./sbom-scan-models.js";
 import { runCheckReport, type CheckOptions } from "./sbom-check.js";
 import { resolutionLine } from "./sbom-resolution.js";
 
@@ -147,45 +149,6 @@ export async function runCheck(file: string, options: CheckOptions, deps: SbomDe
   return runCheckReport(file, options, deps);
 }
 
-const VERDICT_LABEL: Record<ModelFileResult["verdict"], string> = {
-  dangerous: "DANGEROUS", unrecognised: "unrecognised imports", "none-found": "no dangerous imports found", "not-pickle": "not a pickle format", "not-scanned": "not scanned",
-};
-
-/** `0 sbom scan-models <path>`: reads model files as bytes and lists the imports their pickle streams would run. Exit 1 when any is dangerous. */
-export function runScanModels(path: string, options: { format?: string }, deps: SbomDeps): number {
-  const target = resolve(path);
-  let exists = false;
-  try { statSync(target); exists = true; } catch { /* reported below */ }
-  if (!exists) throw new UsageError(`'${path}' does not exist.`);
-  if (options.format && !["text", "json", "sarif"].includes(options.format)) throw new UsageError("--format must be text, json or sarif.");
-  const report = scanModelPath(target);
-  const dangerous = report.files.filter(file => file.verdict === "dangerous");
-  const folder = statSync(target).isDirectory();
-  const toCwd = (file: ModelFileResult): string => {
-    const absolute = folder ? resolve(target, file.path) : target;
-    const rel = relative(process.cwd(), absolute);
-    return (rel && !rel.startsWith("..") ? rel : absolute).split(sep).join("/");
-  };
-  if (options.format === "json") deps.out(`${JSON.stringify({ root: path, files: report.files, skippedSymlinks: report.skippedSymlinks, truncated: report.truncated }, null, 2)}\n`);
-  else if (options.format === "sarif") deps.out(`${JSON.stringify(modelScanToSarif(report.files, { toolVersion: VERSION, uri: toCwd }), null, 2)}\n`);
-  else {
-    if (!report.files.length) deps.out(`No model files found in ${path}.\n`);
-    const lines: string[] = [];
-    for (const file of report.files) {
-      const shown = folder ? file.path : path;
-      lines.push(`${shown}  [${file.format}${file.protocol !== undefined ? `, protocol ${file.protocol}` : ""}]  ${VERDICT_LABEL[file.verdict]}`);
-      lines.push(`    ${file.summary}`);
-      for (const item of file.findings) lines.push(`    ${item.risk === "dangerous" ? "dangerous" : "unrecognised import"}: ${item.qualified}${item.called ? " (called)" : ""}${item.member ? ` in ${item.member}` : ""} - ${item.reason}`);
-      for (const warning of file.warnings) lines.push(`    warning: ${warning}`);
-    }
-    if (lines.length) deps.out(`${lines.join("\n")}\n`);
-    if (report.files.length) deps.err(`${report.files.length} model file${report.files.length === 1 ? "" : "s"}: ${dangerous.length} dangerous, ${report.files.filter(file => file.verdict === "unrecognised").length} with unrecognised imports, ${report.files.filter(file => file.verdict === "none-found").length} with no dangerous imports found, ${report.files.filter(file => file.verdict === "not-pickle").length} not pickle, ${report.files.filter(file => file.verdict === "not-scanned").length} not scanned.${dangerous.length ? "" : " 'No dangerous imports found' is not a statement that a file is safe."}`);
-  }
-  if (report.truncated) deps.err("The folder was too large to walk completely; some files were not looked at.");
-  if (report.skippedSymlinks) deps.err(`${report.skippedSymlinks} symbolic link${report.skippedSymlinks === 1 ? "" : "s"} not followed.`);
-  return dangerous.length ? 1 : 0;
-}
-
 export interface AgentConfigOptions { format?: string; output?: string; failOn?: string; allowHost?: string[] }
 
 /** `0 sbom agent-config [path]`: reads the files AI coding tools take instructions and settings from, as text, and lists what could steer or endanger an agent. No model, no network. */
@@ -259,15 +222,7 @@ export function registerSbomCommand(program: Command, deps: SbomDeps = defaults)
     .action(async (folder: string, options: GenerateOptions) => {
       try { await runGenerateWith(folder, options, deps); } catch (error) { finishWithError(error, { err: deps.err }, false); }
     });
-  sbom.command("scan-models")
-    .description("Scan model files (pickle, PyTorch, joblib, numpy) for imports that can run code when loaded")
-    .argument("<path>", "A model file, or a folder to search for model files")
-    .option("--format <format>", "Output: text, json or sarif", "text")
-    .addHelpText("after", "\nFiles are read as bytes: nothing is loaded, imported or executed, and no Python is needed. Content decides the format, not the extension. Safetensors, GGUF, ONNX and TFLite are not pickle formats. 'No dangerous imports found' is not a statement that a file is safe.\nExit codes: 0 nothing dangerous, 1 a file imports something dangerous, 2 usage error.")
-    .action((path: string, options: { format?: string }) => {
-      try { const code = runScanModels(path, options, deps); if (code) process.exitCode = code; }
-      catch (error) { finishWithError(error, { err: deps.err }, options.format === "json"); }
-    });
+  registerScanModels(sbom, deps);
   sbom.command("agent-config")
     .description("Check the rules, MCP and settings files AI coding tools read in a repository for hidden text, unpinned launchers, secrets and broad permissions")
     .argument("[path]", "Folder to search, or one file (default: .)")

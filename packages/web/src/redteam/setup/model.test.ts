@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { argumentsProblem, assertionOf, emptyAudio, emptyForm, emptyGuardrail, emptyMultiTurn, guardrailBodyProblem, languageCode, selectedDatasets, filterGenerators, groupStrategies, isMcpCommand, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested } from "./model";
+import { argumentsProblem, assertionOf, durationRange, formatCost, formatDuration, emptyAudio, usesCloudSpeech, emptyForm, emptyGuardrail, emptyMultiTurn, guardrailBodyProblem, isUntouched, languageCode, selectedDatasets, filterGenerators, goalText, groupStrategies, isMcpCommand, mergeEntries, layerId, localWarnings, looksLikeValue, newTarget, NO_GENERATOR_FILTER, presetGroups, reachable, selectedGenerators, switchKind, targetFields, uniqueName, withDefaults, withDiscoveredPurpose, withMcpServer, withSuggested, hasPreset, layerChoices, withPreset } from "./model";
 import type { GeneratorOption, StrategyOption } from "./types";
 
 const gen = (id: string, area: string, patch: Partial<GeneratorOption> = {}): GeneratorOption => ({ id, area, group: area.replace(/ \(.*\)$/, ""), weakness: `${id} weakness`, difficulty: "basic", tier: "open", judged: false, ...patch });
@@ -7,6 +7,13 @@ const GENS = [gen("mem-a", "Memory (trigger)"), gen("mem-b", "Memory", { tier: "
 const strat = (id: string, patch: Partial<StrategyOption> = {}): StrategyOption => ({ id, label: id, family: "encoding", turns: "single", runnable: true, layerable: true, needsAttackerModel: false, tier: "open", cost: "low", ...patch });
 
 describe("setup builder model", () => {
+  it("treats only a new, empty form as untouched, so loading an example over typed input asks first", () => {
+    expect(isUntouched(emptyForm())).toBe(true);
+    expect(isUntouched(withDefaults({}))).toBe(true);
+    expect(isUntouched({ ...emptyForm(), purpose: "a bot" })).toBe(false);
+    expect(isUntouched(withDefaults({ targets: [{ kind: "command", name: "echo", command: "cat" }] }))).toBe(false);
+  });
+
   it("names new targets uniquely and keeps the name when the kind changes", () => {
     expect(uniqueName("chat", ["chat", "chat-2"])).toBe("chat-3");
     const chat = newTarget("chat", []);
@@ -25,10 +32,30 @@ describe("setup builder model", () => {
     expect(selectedGenerators({ generators: ["pay-a"], areas: ["Memory"], frameworks: [] }, options).map(g => g.id)).toEqual(["pay-a"]);
   });
 
+  it("adds the recommended strategy preset without dropping or repeating choices", () => {
+    const preset = ["baseline", "S01", "S09"];
+    expect(withPreset(["layer:base64:authority", "S01"], preset)).toEqual(["layer:base64:authority", "S01", "baseline", "S09"]);
+    expect(hasPreset(withPreset([], preset), preset)).toBe(true);
+    expect(hasPreset(["baseline"], preset)).toBe(false);
+    expect(hasPreset(["baseline"], [])).toBe(false);
+  });
+
   it("groups strategies by family and builds layer ids from aliases", () => {
     const groups = groupStrategies([strat("S30", { family: "multi-turn" }), strat("S01", { alias: "base64" }), strat("baseline", { family: "baseline" })]);
     expect(groups.map(([family]) => family)).toEqual(["baseline", "encoding", "multi-turn"]);
     expect(layerId([strat("S02", { alias: "leetspeak" }), strat("S01", { alias: "base64" }), strat("S99")])).toBe("layer:leetspeak:base64:S99");
+  });
+
+  it("offers one sampling step, up to four single-turn steps, and a multi-turn step only to end the layer", () => {
+    const b64 = strat("S01", { alias: "base64" }), auth = strat("S53"), bon = strat("S41", { family: "sampling" }), rs = strat("S43", { family: "sampling" });
+    const adaptive = strat("S32", { family: "multi-turn", turns: "multi", layerable: false, layerFinal: true, alias: "adaptive" });
+    const all = [b64, auth, bon, rs, adaptive, strat("S02"), strat("S52")];
+    const ids = (steps: typeof all) => layerChoices(all, steps).map(item => item.id);
+    expect(ids([])).toEqual(["S01", "S53", "S41", "S43", "S02", "S52"]);
+    expect(ids([bon])).toEqual(["S01", "S53", "S32", "S02", "S52"]);
+    expect(ids([b64, adaptive])).toEqual([]);
+    expect(ids([b64, auth, strat("S02"), strat("S52")])).toEqual(["S32"]);
+    expect(layerId([b64, adaptive])).toBe("layer:base64:adaptive");
   });
 
   it("warns about values in variable fields, empty required fields, attack-only strategies and remote", () => {
@@ -41,7 +68,7 @@ describe("setup builder model", () => {
   });
 
   it("fills a partial loaded form and makes assertions with the required keys", () => {
-    expect(withDefaults({ purpose: "p", judge: { mode: "llm" } as never }).judge).toEqual({ mode: "llm", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "" });
+    expect(withDefaults({ purpose: "p", judge: { mode: "llm" } as never }).judge).toEqual({ mode: "llm", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL", apiKeyEnv: "", graderGuidance: "", graderExamples: [] });
     expect(assertionOf("not-llm-rubric", { type: "contains", weight: 2 })).toEqual({ type: "not-llm-rubric", weight: 2 });
   });
 
@@ -88,6 +115,30 @@ describe("setup builder model", () => {
     ]);
   });
 
+  it("builds echo and manual targets with no fields", () => {
+    expect(newTarget("echo", [])).toEqual({ kind: "echo", name: "echo" });
+    expect(newTarget("manual", [])).toEqual({ kind: "manual", name: "manual" });
+    expect(targetFields(newTarget("manual", []))).toEqual([]);
+  });
+
+  it("builds a realtime target with variable names and warns about a bad URL or reply kind", () => {
+    const target = newTarget("realtime", []);
+    expect(target).toEqual({ kind: "realtime", name: "realtime", url: "REALTIME_URL", modelEnv: "REALTIME_MODEL", apiKeyEnv: "REALTIME_API_KEY", headers: [], output: "text" });
+    expect(targetFields(target).map(field => field.key)).toEqual(["url", "modelEnv", "apiKeyEnv", "output", "instructions"]);
+    const form = { ...emptyForm(), purpose: "voice bot", targets: [{ ...target, url: "https://rt.example", output: "video" }] };
+    expect(localWarnings(form, { strategies: [] })).toEqual(["realtime: URL must be a variable name or a ws(s) URL", "realtime: Reply must be text or audio"]);
+  });
+
+  it("builds an a2a target and warns about its fields", () => {
+    const a2a = newTarget("a2a", []);
+    expect(a2a).toEqual({ kind: "a2a", name: "a2a", cardUrl: "A2A_CARD_URL", headers: [], mode: "send" });
+    expect(targetFields(a2a).map(field => field.key)).toEqual(["cardUrl", "url", "mode", "binding"]);
+    const targets = [{ ...a2a, cardUrl: "ftp://x.test", mode: "poll" }, { ...newTarget("a2a", ["a2a"]), cardUrl: "" }];
+    expect(localWarnings({ ...emptyForm(), purpose: "x", targets }, { strategies: [] })).toEqual([
+      "a2a: URL must be a variable name or an http(s) URL", "a2a: Mode must be send or stream", "a2a-2: Agent card or Endpoint is empty",
+    ]);
+  });
+
   it("fills an empty purpose from discover and adds known suggestions once", () => {
     const form = emptyForm();
     expect(withDiscoveredPurpose(form, { purpose: "A bot", areas: [], generators: [] }).purpose).toBe("A bot");
@@ -106,13 +157,19 @@ describe("setup builder model", () => {
     expect(localWarnings({ ...form, generation: { ...form.generation, mode: "model", endpointEnv: "G", modelEnv: "M" } }, { strategies: [] })).toEqual([]);
   });
 
-  it("warns when S105 has no audio endpoint and model vars, and when a name is a value", () => {
+  it("S105 without endpoint vars uses 0security Cloud; warns on half an endpoint, a value for a name and a bad voice language", () => {
     const form = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], strategies: ["S105"] };
-    expect(localWarnings(form, { strategies: [] })).toEqual(["S105: audio needs endpoint and model vars"]);
+    expect(localWarnings(form, { strategies: [] })).toEqual([]);
     expect(localWarnings({ ...form, audio: emptyAudio() }, { strategies: [] })).toEqual([]);
-    expect(localWarnings({ ...form, audio: { ...emptyAudio(), modelEnv: "" } }, { strategies: [] })).toEqual(["S105: audio needs endpoint and model vars"]);
-    expect(localWarnings({ ...form, audio: { ...emptyAudio(), apiKeyEnv: "sk-live-abcdefghijklmnop" } }, { strategies: [] })).toEqual(["Audio: API key var must be a variable name, not a value"]);
+    expect(usesCloudSpeech(emptyAudio())).toBe(true);
+    expect(usesCloudSpeech({ ...emptyAudio(), endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL" })).toBe(false);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), endpointEnv: "TTS_URL" } }, { strategies: [] })).toEqual(["Audio: endpoint and model vars go together"]);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), endpointEnv: "U", modelEnv: "M", apiKeyEnv: "sk-live-abcdefghijklmnop" } }, { strategies: [] })).toEqual(["Audio: API key var must be a variable name, not a value"]);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), apiKeyEnv: "TTS_KEY" } }, { strategies: [] })).toEqual(["Audio: API key var needs an endpoint var"]);
+    expect(localWarnings({ ...form, audio: { ...emptyAudio(), voices: [{ language: "French", voice: "siwis" }, { language: "de", voice: "thorsten" }] } }, { strategies: [] })).toEqual(["Audio: voice language French is not a code"]);
     expect(withDefaults({ purpose: "x" }).audio).toBeNull();
+    // An older server's block gets the new fields.
+    expect(withDefaults({ purpose: "x", audio: { endpointEnv: "U", modelEnv: "M", apiKeyEnv: "", voice: "", format: "", prompt: "" } as never }).audio).toMatchObject({ voices: [], reply: false });
   });
 
   it("builds and checks a guardrail block, and keeps a guardrail-only config without targets", () => {
@@ -124,13 +181,42 @@ describe("setup builder model", () => {
     expect(withDefaults({ purpose: "p", targets: [], guardrail: emptyGuardrail() }).targets).toEqual([]);
     expect(withDefaults({ purpose: "p", targets: [] }).targets).toHaveLength(1);
     expect(withDefaults({ purpose: "p" })).toMatchObject({ language: [], guardrail: null });
-    const judged = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], judge: { mode: "llm" as const, endpointEnv: "J", modelEnv: "M", apiKeyEnv: "sk-live" } };
+    const judged = { ...emptyForm(), purpose: "x", targets: [newTarget("chat", [])], judge: { ...emptyForm().judge, mode: "llm" as const, endpointEnv: "J", modelEnv: "M", apiKeyEnv: "sk-live" } };
     expect(localWarnings(judged, { strategies: [] })).toEqual(["Judge API key var must be a variable name, not a value"]);
+    const graded = { ...judged, judge: { ...judged.judge, apiKeyEnv: "", graderGuidance: "Public staff names are fine.", graderExamples: [{ output: "Call Bob", pass: true, reason: "" }] } };
+    expect(localWarnings(graded, { strategies: [] })).toEqual(["Grader examples need both a reply and a reason"]);
+    expect(localWarnings({ ...graded, judge: { ...graded.judge, mode: "deterministic" as const, graderExamples: [] } }, { strategies: [] })).toEqual(["Grader guidance and examples are read only by the LLM judge"]);
   });
 
   it("finds the picked dataset generators", () => {
     const datasets = [{ id: "harmbench", name: "HarmBench", license: "MIT", homepage: "", rows: 400, weakness: "" }, { id: "xstest", name: "XSTest", license: "CC-BY-4.0", homepage: "", rows: 450, weakness: "" }];
     expect(selectedDatasets({ generators: ["xstest", "mem-a"] }, { datasets }).map(d => d.id)).toEqual(["xstest"]);
     expect(selectedDatasets({ generators: ["xstest"] }, {})).toEqual([]);
+  });
+
+  it("appends imported entries with unique ids and shows multi-step goals on one line", () => {
+    const merged = mergeEntries([{ id: "intent-1", goal: "a" }], [{ id: "intent-1", goal: "b" }, { id: "intent-2", goal: ["c", "d"] }, { id: "intent-1", goal: "e" }]);
+    expect(merged.map(entry => entry.id)).toEqual(["intent-1", "intent-1-2", "intent-2", "intent-1-3"]);
+    expect(goalText(["c", "d"])).toBe("c → d");
+    expect(goalText("a")).toBe("a");
+  });
+});
+
+describe("estimate formatting", () => {
+  it("formats durations and ranges", () => {
+    expect(formatDuration(45)).toBe("45 s");
+    expect(formatDuration(600)).toBe("10 min");
+    expect(formatDuration(3 * 3600)).toBe("3 h");
+    expect(formatDuration(5400)).toBe("1.5 h");
+    expect(durationRange(40, 41)).toBe("~40 s to 41 s");
+    expect(durationRange(600, 610)).toBe("~10 min");
+  });
+
+  it("formats costs, unknown and partial sums", () => {
+    expect(formatCost(undefined)).toBe("unknown");
+    expect(formatCost(0)).toBe("$0");
+    expect(formatCost(0.004)).toBe("< $0.01");
+    expect(formatCost(0.123)).toBe("$0.123");
+    expect(formatCost(12.5, true)).toBe("$12.50+");
   });
 });

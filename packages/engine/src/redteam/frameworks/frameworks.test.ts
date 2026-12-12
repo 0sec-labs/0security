@@ -10,7 +10,7 @@ const FAIL_ON_UNKNOWN_IDS = true;
 describe("framework data", () => {
   it("has the sixteen presets with unique ids", () => {
     const ids = listFrameworks().map(f => f.id);
-    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act", "owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894", "colorado:sb26-189"]);
+    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act", "owasp:agentic-threats", "csa:maestro", "csa:aicm", "google:saif", "databricks:dasf", "iso:23894", "colorado:sb26-189", "finma:ai", "eu:dora", "ch:fadp", "coppa", "ferpa", "dod:ai-ethics", "aiuc:1", "eu:ai-act:art5", "eu:ai-act:annex3"]);
     expect(new Set(ids).size).toBe(ids.length);
   });
   it("gives every framework a source URL, a retrieval date, controls and unique control ids", () => {
@@ -191,27 +191,27 @@ describe("report frameworks: NIST AI RMF, EU AI Act, ISO/IEC 42001", () => {
 });
 
 describe("registered frameworks (signed packs)", () => {
-  const pack = { id: "Finma:AI", name: "FINMA Guidance 08/2024", version: "2024-12-18", source: { url: "https://www.finma.ch/", retrieved: "2026-12-09" }, verification: "verified-primary" as const,
+  const pack = { id: "Acme:Policy", name: "Acme internal AI policy", version: "2026-12", source: { url: "https://policy.example.test/", retrieved: "2026-12-09" }, verification: "verified-primary" as const,
     controls: [{ id: "2.4", title: "Tests and ongoing monitoring", areas: ["Direct injection"] }, { id: "2.2", title: "Inventory", note: "Gap: governance." }] };
   it("adds a framework to every lookup after the built-ins and resets cleanly", () => {
     try {
       registerFrameworks([pack]);
-      expect(listFrameworks().map(f => f.id).slice(-1)).toEqual(["finma:ai"]);
-      expect(FRAMEWORKS.some(f => f.id === "finma:ai")).toBe(false);
-      expect(frameworkById("FINMA:ai")?.name).toBe("FINMA Guidance 08/2024");
-      expect(parseFrameworkSpec("finma:ai:2.4").controls?.map(c => c.id)).toEqual(["2.4"]);
-      const summary = coverageSummary(frameworkById("finma:ai")!);
+      expect(listFrameworks().map(f => f.id).slice(-1)).toEqual(["acme:policy"]);
+      expect(FRAMEWORKS.some(f => f.id === "acme:policy")).toBe(false);
+      expect(frameworkById("ACME:policy")?.name).toBe("Acme internal AI policy");
+      expect(parseFrameworkSpec("acme:policy:2.4").controls?.map(c => c.id)).toEqual(["2.4"]);
+      const summary = coverageSummary(frameworkById("acme:policy")!);
       expect(summary.gaps.map(g => g.id)).toEqual(["2.2"]);
-      expect(frameworkGeneratorIds(["finma:ai"]).length).toBeGreaterThan(0);
+      expect(frameworkGeneratorIds(["acme:policy"]).length).toBeGreaterThan(0);
     } finally {
       resetRegisteredFrameworks();
     }
-    expect(frameworkById("finma:ai")).toBeUndefined();
+    expect(frameworkById("acme:policy")).toBeUndefined();
   });
   it("refuses an id that a built-in or an earlier registration holds, adding nothing", () => {
     try {
-      expect(() => registerFrameworks([{ ...pack, id: "eu:dora" }, { ...pack, id: "GDPR" }])).toThrow(/already defined/);
-      expect(frameworkById("eu:dora")).toBeUndefined();
+      expect(() => registerFrameworks([{ ...pack, id: "nope:custom" }, { ...pack, id: "GDPR" }])).toThrow(/already defined/);
+      expect(frameworkById("nope:custom")).toBeUndefined();
       registerFrameworks([pack]);
       expect(() => registerFrameworks([pack])).toThrow(/already defined/);
     } finally {

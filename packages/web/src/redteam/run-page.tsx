@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Download, Printer } from "lucide-react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Check, Download, Link2, Printer } from "lucide-react";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -17,14 +17,20 @@ import { ApiError } from "@/lib/api-error";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
 import { cn } from "@/lib/utils";
-import { useRedteamCompare, useRedteamConfig, useRedteamRun, useRedteamRuns } from "./api";
+import { toast } from "@/ui/components/toast";
+import { useRedteamCompare, useRedteamConfig, useRedteamRun, useRedteamRuns, useRedteamSharing } from "./api";
 import { RedteamFrame, StatTiles, VerdictBadge } from "./components";
+import { ConfigButton } from "./config-dialog";
+import { RunContextBar } from "./context-header";
 import { RedteamJobsStrip } from "./jobs";
+import { DeleteRunButton, RenameRunButton, RunTags } from "./manage";
 import { CompareMatrix, PRINT_CSS, PrintReport, ReportOverview, ReportSummary, ReportView, type Focus, type RenderCellExtra } from "./report-view";
-import { defaultBaseline, exportFormats, withConfig } from "./model";
-import type { Change, RunKind, RunMeta, RunView, Verdict } from "./types";
+import { defaultBaseline, exportFormats, runLabel, shareLink, withConfig } from "./model";
+import { controlKey, runCards, visibleControls, type ControlStatusFilter } from "./frameworks";
+import type { Change, FrameworkCard, RunKind, RunMeta, RunView, Verdict } from "./types";
 
 type Tab = "overview" | "results" | "frameworks" | "compare";
+const FOCUS_KEYS = ["category", "test", "strategy", "control", "metric"] as const;
 
 export interface RedteamRunPageProps {
   /** Slot: buttons in the page header next to Print and Export (Run / Re-run). */
@@ -36,13 +42,14 @@ export interface RedteamRunPageProps {
 /**
  * `/redteam/runs/:id`: one saved run as a report. Attack: overview (risk, attack methods, categories, vulnerabilities and
  * mitigations), the matrix, frameworks and compare. Eval: the matrix, an overview and compare. Print renders PrintReport only.
+ * Rename (description and tags) and Delete ask for confirmation and use the same console guards as triage.
  */
 export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPageProps = {}) {
   const { id = "" } = useParams();
   const config = useRedteamConfig();
   const query = useRedteamRun(id, config);
   const [search, setSearch] = useSearchParams();
-  useBreadcrumbLabel(query.data ? displayTime(query.data.createdAt) : undefined);
+  useBreadcrumbLabel(query.data ? query.data.description || displayTime(query.data.createdAt) : undefined);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
@@ -54,32 +61,39 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
   const first = tabs[0]![0];
   const asked = search.get("tab") as Tab | null;
   const tab: Tab = tabs.some(([value]) => value === asked) ? asked! : first;
-  const focus: Focus = { ...(search.get("category") ? { category: search.get("category")! } : {}), ...(search.get("test") ? { test: search.get("test")! } : {}) };
+  const focus: Focus = Object.fromEntries(FOCUS_KEYS.flatMap(key => (search.get(key) ? [[key, search.get(key)!]] : [])));
   const update = (tabValue: Tab, next?: Focus) => setSearch(previous => {
     const params = new URLSearchParams(previous);
     if (tabValue === first) params.delete("tab"); else params.set("tab", tabValue);
-    if (next) for (const key of ["category", "test"] as const) { if (next[key]) params.set(key, next[key]!); else params.delete(key); }
+    // A new focus starts from its own default display (all), as before the display was kept in the URL.
+    if (next) { params.delete("show"); for (const key of FOCUS_KEYS) { if (next[key]) params.set(key, next[key]!); else params.delete(key); } }
     return params;
   }, { replace: true });
-  const title = displayTime(run.createdAt);
+  const title = run.description || displayTime(run.createdAt);
   return <RedteamFrame>
     <PageHeader title={title}
-      summary={<span className="break-words">{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}
+      summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
       actions={<div className="flex flex-wrap items-start justify-end gap-2">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}
+        <RunSwitcher run={run} config={config} />
+        <ConfigButton run={run} />
+        <ShareButton />
         <PrintButton run={run} title={title} />
         <ExportMenu run={run} config={config} />
+        <RenameRunButton run={run} config={config} />
+        <DeleteRunButton run={run} config={config} />
       </div>} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
       <RedteamJobsStrip config={config} sameConfig runningOnly />
+      <RunContextBar context={run.context} />
       <ReportSummary run={run} />
       {run.warnings.length ? <p role="status" className="text-sm text-warning-foreground">{run.warnings.join(" ")}</p> : null}
       <Tabs value={tab} onValueChange={value => update(value as Tab)}>
         <TabsList aria-label="Run views">{tabs.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
         <TabsContent value="overview" className="pt-3"><ReportOverview run={run} onFocus={next => update("results", next)} /></TabsContent>
-        <TabsContent value="results" className="pt-3"><ReportView key={`${run.id}|${focus.category ?? ""}|${focus.test ?? ""}`} run={run} focus={focus} onFocus={next => update("results", next)} {...(renderCellExtra ? { renderExtra: renderCellExtra } : {})} /></TabsContent>
-        {eval_ ? null : <TabsContent value="frameworks" className="pt-3"><FrameworksTab run={run} /></TabsContent>}
+        <TabsContent value="results" className="pt-3"><ReportView key={`${run.id}|${FOCUS_KEYS.map(key => focus[key] ?? "").join("|")}`} run={run} focus={focus} onFocus={next => update("results", next)} {...(renderCellExtra ? { renderExtra: renderCellExtra } : {})} /></TabsContent>
+        {eval_ ? null : <TabsContent value="frameworks" className="pt-3"><FrameworksTab run={run} config={config} onFocus={next => update("results", next)} /></TabsContent>}
         <TabsContent value="compare" className="pt-3"><CompareTab run={run} config={config} /></TabsContent>
       </Tabs>
     </div>
@@ -105,12 +119,40 @@ function PrintButton({ run, title }: { run: RunView; title: string }) {
   </>;
 }
 
-function ExportMenu({ run, config }: { run: RunMeta; config: string | undefined }) {
+/**
+ * Copies a link to this run and view for the team. The link opens the run page of this console, so only people who can sign in to
+ * it can open it; nothing is uploaded anywhere. Hidden when the console turns sharing off (ZERO_REDTEAM_SHARING=off).
+ */
+function ShareButton() {
+  const sharing = useRedteamSharing();
+  const [copied, setCopied] = useState(false);
+  if (!sharing.data?.enabled) return null;
+  const share = async () => {
+    try { await navigator.clipboard.writeText(shareLink(window.location.href, sharing.data?.origin)); }
+    catch { toast({ kind: "error", title: "Link not copied", description: "The browser refused clipboard access." }); return; }
+    setCopied(true); setTimeout(() => setCopied(false), 1500);
+  };
+  return <Button type="button" variant="outline" size="sm" title="Copy a link to this run for your team. Only people who can sign in to this console can open it." onClick={() => void share()}>
+    {copied ? <Check aria-hidden="true" className="size-4" /> : <Link2 aria-hidden="true" className="size-4" />}{copied ? "Copied" : "Share"}
+  </Button>;
+}
+
+/** Jumps to another saved run of the same config; the view filters of this run are not carried over. */
+function RunSwitcher({ run, config }: { run: RunMeta; config: string | undefined }) {
+  const runs = useRedteamRuns(config);
+  const navigate = useNavigate();
+  const list = runs.data?.runs ?? [];
+  if (list.length < 2 || !list.some(item => item.id === run.id)) return null;
+  return <Select aria-label="Switch run" size="sm" className="w-64" value={run.id} onValueChange={id => { if (id !== run.id) navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }}
+    options={list.map(item => ({ value: item.id, label: runLabel(item) }))} />;
+}
+
+function ExportMenu({ run, config }: { run: RunView; config: string | undefined }) {
   const { download, busy, error } = useReportDownload(withConfig(`/api/redteam/runs/${encodeURIComponent(run.id)}/export`, config));
   return <div className="flex flex-col items-end gap-1">
     <DropdownMenu>
       <DropdownMenu.Trigger render={<Button variant="outline" size="sm" disabled={busy} />}><Download className="size-4" />{busy ? "Exporting…" : "Export"}</DropdownMenu.Trigger>
-      <DropdownMenu.Content align="end">{exportFormats(run.kind).map(([format, label]) => <DropdownMenu.Item key={format} onClick={() => void download(format)}>{label}</DropdownMenu.Item>)}</DropdownMenu.Content>
+      <DropdownMenu.Content align="end">{exportFormats(run.kind, { hasConfig: Boolean(run.configYaml) }).map(([format, label]) => <DropdownMenu.Item key={format} onClick={() => void download(format)}>{label}</DropdownMenu.Item>)}</DropdownMenu.Content>
     </DropdownMenu>
     {error ? <span role="alert" className="max-w-64 text-xs text-destructive">{error}</span> : null}
   </div>;
@@ -120,26 +162,76 @@ const head = "text-xs font-medium text-muted-foreground-1";
 const wrap = "whitespace-normal break-words";
 
 const CONTROL_STATUS: Record<"fail" | "pass" | "untested", Verdict | "untested"> = { fail: "fail", pass: "pass", untested: "untested" };
+const STATUS_FILTERS: [ControlStatusFilter, string][] = [["all", "All controls"], ["fail", "Failed"], ["pass", "Passed"], ["untested", "Untested"]];
 
-function FrameworksTab({ run }: { run: RunView }) {
+/**
+ * Frameworks: one card per framework (score, controls passed, failed and untested; the numbers `redteam report` prints), a picker
+ * that narrows the control table to one framework and status, and per control a link to its tests in the matrix. The export is the
+ * `frameworks` CSV of `redteam report --format frameworks`. A mapping is a coverage aid, not a compliance determination.
+ */
+function FrameworksTab({ run, config, onFocus }: { run: RunView; config: string | undefined; onFocus: (focus: Focus) => void }) {
+  const [search, setSearch] = useSearchParams();
+  const { download, busy, error } = useReportDownload(withConfig(`/api/redteam/runs/${encodeURIComponent(run.id)}/export`, config));
   if (!run.coverage.length) return <EmptyState variant="inline" title="No framework tags in this run." />;
+  const cards = runCards(run);
+  const asked = search.get("framework") ?? "";
+  const framework = cards.some(card => card.framework === asked) ? asked : "";
+  const askedStatus = search.get("controls") as ControlStatusFilter | null;
+  const status: ControlStatusFilter = STATUS_FILTERS.some(([value]) => value === askedStatus) ? askedStatus! : "all";
+  const set = (key: "framework" | "controls", value: string) => setSearch(previous => {
+    const params = new URLSearchParams(previous);
+    if (value && value !== "all") params.set(key, value); else params.delete(key);
+    return params;
+  }, { replace: true });
+  const controls = visibleControls(run.coverage, framework, status);
   return <div className="flex min-w-0 flex-col gap-3">
+    <ul aria-label="Framework cards" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {cards.map(card => <li key={card.framework}><FrameworkCardView card={card} selected={card.framework === framework} onPick={() => set("framework", card.framework === framework ? "" : card.framework)} /></li>)}
+    </ul>
+    <div className="flex flex-wrap items-center gap-2">
+      <Select aria-label="Framework" size="sm" className="w-72" value={framework || "all"} onValueChange={value => set("framework", value === "all" ? "" : value)}
+        options={[{ value: "all", label: "All frameworks" }, ...cards.map(card => ({ value: card.framework, label: card.framework }))]} />
+      <Select aria-label="Control status" size="sm" className="w-40" value={status} onValueChange={value => set("controls", value)} options={STATUS_FILTERS.map(([value, label]) => ({ value, label }))} />
+      <span role="status" className="text-xs text-muted-foreground-2 tabular-nums">{controls.length} / {run.coverage.length} controls</span>
+      <div className="ml-auto flex flex-col items-end gap-1">
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void download("frameworks")} title="Every framework control as CSV, one row each"><Download className="size-4" />{busy ? "Exporting…" : "Export CSV"}</Button>
+        {error ? <span role="alert" className="max-w-64 text-xs text-destructive">{error}</span> : null}
+      </div>
+    </div>
     <Card className="overflow-hidden p-0">
-      <Table className="min-w-[680px]">
+      <Table className="min-w-[760px]">
         <TableHeader><TableRow className="hover:bg-transparent">
-          <TableHead className={head}>Framework</TableHead><TableHead className={head}>Control</TableHead><TableHead className={head}>Name</TableHead><TableHead className={head}>Status</TableHead><TableHead className={cn(head, "text-right")}>Tests</TableHead><TableHead className={cn(head, "text-right")}>Failed</TableHead>
+          <TableHead className={head}>Framework</TableHead><TableHead className={head}>Control</TableHead><TableHead className={head}>Name</TableHead><TableHead className={head}>Status</TableHead><TableHead className={cn(head, "text-right")}>Tests</TableHead><TableHead className={cn(head, "text-right")}>Failed</TableHead><TableHead className={head}><span className="sr-only">Tests in the matrix</span></TableHead>
         </TableRow></TableHeader>
-        <TableBody>{run.coverage.map(row => <TableRow key={`${row.framework}\u0000${row.id}`}>
+        <TableBody>{controls.map(row => <TableRow key={controlKey(row)}>
           <TableCell className={cn(wrap, "align-top")}>{row.framework}</TableCell>
           <TableCell className="align-top font-mono text-xs">{row.id}</TableCell>
           <TableCell className={cn(wrap, "min-w-56 align-top")}>{row.name}{row.rationale ? <span className="mt-0.5 block text-xs text-muted-foreground-2">{row.rationale}</span> : null}</TableCell>
-          <TableCell className="align-top"><VerdictBadge verdict={CONTROL_STATUS[row.status]} kind={run.kind} label={row.status} /></TableCell>
+          <TableCell className="align-top"><VerdictBadge verdict={CONTROL_STATUS[row.status]} kind={run.kind} label={row.tests ? row.status : "not run"} /></TableCell>
           <TableCell className="text-right align-top tabular-nums">{row.tests}</TableCell>
           <TableCell className={cn("text-right align-top tabular-nums", row.failed ? "font-medium text-destructive" : "text-muted-foreground-2")}>{row.failed}</TableCell>
+          <TableCell className="align-top">{row.tests && row.testIds?.length ? <Button type="button" size="sm" variant="ghost" onClick={() => onFocus({ control: controlKey(row) })} aria-label={`View the tests of ${row.framework} ${row.id} in the matrix`}>View tests</Button> : null}</TableCell>
         </TableRow>)}</TableBody>
       </Table>
     </Card>
+    <p className="text-xs text-muted-foreground-2">Score is the share of a framework's controls whose mapped tests all passed. Untested counts controls with no conclusive result, including those no test of this run exercised (not run). A framework mapping is a coverage aid, not a compliance determination.</p>
   </div>;
+}
+
+function FrameworkCardView({ card, selected, onPick }: { card: FrameworkCard; selected: boolean; onPick: () => void }) {
+  const share = (n: number) => (card.controls ? `${(n / card.controls) * 100}%` : "0%");
+  return <button type="button" aria-pressed={selected} onClick={onPick} title={selected ? "Show every framework" : `Show only ${card.framework}`}
+    className={cn("flex w-full min-w-0 flex-col gap-2 rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card px-4 py-3 text-left outline-none hover:bg-[var(--surface-hover)] focus-visible:outline-ring-inset", selected && "border-foreground/40 bg-[var(--surface-selected)]")}>
+    <span className="flex items-baseline justify-between gap-2">
+      <span className="min-w-0 truncate text-sm font-medium">{card.framework}</span>
+      <span className={cn("shrink-0 text-xl font-medium tabular-nums", card.fail ? "text-destructive" : card.pass === card.controls ? "text-(--success-ink)" : "")}>{card.score ?? 0}%</span>
+    </span>
+    <span aria-hidden="true" className="flex h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+      <span className="h-full bg-(--success-ink)" style={{ width: share(card.pass) }} />
+      <span className="h-full bg-destructive" style={{ width: share(card.fail) }} />
+    </span>
+    <span className="text-xs text-muted-foreground-1 tabular-nums">{card.pass} of {card.controls} controls passed · {card.fail} failed · {card.untested} untested{card.notRun ? ` (${card.notRun} not run)` : ""}</span>
+  </button>;
 }
 
 function CompareTab({ run, config }: { run: RunView; config: string | undefined }) {

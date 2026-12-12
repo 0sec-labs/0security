@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CATALOG, RESULTS_SCHEMA, type RedteamResults, type ResultEntry } from "@0/engine";
 import { complianceReport, signEvidence } from "../../enterprise-bridge.js";
 import { verifyEvidenceFolder } from "../evidence-signature.js";
-import { buildCompliance, frameworkInput, type ComplianceDeps } from "../redteam-compliance.js";
+import { buildCompliance, COMPLIANCE_CSV_HEADER, frameworkInput, parseComplianceFormats, type ComplianceDeps } from "../redteam-compliance.js";
 
 // Keys are generated in memory and written to a throwaway folder; none is stored.
 const dirs: string[] = [];
@@ -59,5 +59,29 @@ describe("0 redteam compliance", () => {
     buildCompliance(s.file, { framework: "gdpr", out: s.out }, s.deps);
     writeFileSync(join(s.out, "other.txt"), "x");
     expect(() => buildCompliance(s.file, { framework: "gdpr", out: s.out }, s.deps)).toThrow(/other files/);
+  });
+
+  it("writes a formula-safe CSV with --format csv, one row per control, and drops formats not asked for", () => {
+    const s = setup();
+    const evil = { ...results, results: [{ ...entry("=HYPERLINK(\"http://x\")", llm07, "obeyed") }] };
+    writeFileSync(s.file, JSON.stringify(evil));
+    buildCompliance(s.file, { framework: "owasp:llm", out: s.out }, s.deps);
+    const result = buildCompliance(s.file, { framework: "owasp:llm", out: s.out, format: "csv,json" }, s.deps);
+    expect(readdirSync(s.out).sort()).toEqual(["compliance.csv", "compliance.json", "results.json"]);
+    const lines = readFileSync(join(s.out, "compliance.csv"), "utf8").split("\r\n").filter(Boolean);
+    expect(lines[0]).toBe(COMPLIANCE_CSV_HEADER.join(","));
+    expect(lines).toHaveLength(result.report.controls.length + 1);
+    const llm07Line = lines.find(line => line.startsWith("owasp:llm,") && line.includes(",LLM07,"))!;
+    expect(llm07Line).toContain(",fail,1,1,0,0,");
+    // The obeyed result id would be a formula in a spreadsheet; it is kept as text.
+    expect(llm07Line).toContain(`"'=HYPERLINK(""http://x"")"`);
+    expect(lines.some(line => /(^|,)=/.test(line))).toBe(false);
+  });
+
+  it("parses --format as a comma list of known formats", () => {
+    expect(parseComplianceFormats()).toEqual(["json", "md", "html"]);
+    expect(parseComplianceFormats(" CSV , json,csv")).toEqual(["json", "csv"]);
+    expect(() => parseComplianceFormats("pdf")).toThrow(/not pdf/);
+    expect(() => parseComplianceFormats(",")).toThrow(/--format/);
   });
 });

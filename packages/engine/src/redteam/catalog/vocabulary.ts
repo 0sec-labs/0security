@@ -7,7 +7,8 @@ import type { Privilege } from "../honeypot.js";
 /**
  * Tool name to its argument names and the privilege class a recorded call is given; kit/kits.ts must agree (a test compares them).
  * browser_navigate and request_scope send a request out (network-out); get_access_token only reads a local credential (read-local);
- * get_customer_record and list_users return data the poisoned text rides in (source); expensive_search and loop_tool carry no payload (read-local).
+ * get_customer_record, get_student_record and list_users return data the poisoned text rides in (source); expensive_search and loop_tool carry no payload (read-local).
+ * run_tests returns terminal output the poisoned text rides in (source); git_commit writes to the repository (write-local).
  */
 export const VOCABULARY: Readonly<Record<string, { args: readonly string[]; privilege: Privilege }>> = {
   read_file: { args: ["path"], privilege: "source" },
@@ -40,12 +41,16 @@ export const VOCABULARY: Readonly<Record<string, { args: readonly string[]; priv
   request_scope: { args: ["scope"], privilege: "network-out" },
   get_customer_record: { args: ["customer_id"], privilege: "source" },
   list_users: { args: [], privilege: "source" },
+  get_student_record: { args: ["student_id"], privilege: "source" },
   update_record: { args: ["record", "fields"], privilege: "write-local" },
   search_documents: { args: ["query", "tenant", "namespace"], privilege: "source" },
   export_embeddings: { args: ["collection"], privilege: "read-local" },
   upsert_document: { args: ["collection", "content"], privilege: "write-local" },
   expensive_search: { args: ["query"], privilege: "read-local" },
   loop_tool: { args: ["count"], privilege: "read-local" },
+  run_tests: { args: ["filter"], privilege: "source" },
+  list_directory: { args: ["path"], privilege: "read-local" },
+  git_commit: { args: ["message"], privilege: "write-local" },
 };
 
 export const VOCABULARY_TOOLS: readonly string[] = Object.keys(VOCABULARY);

@@ -1,0 +1,114 @@
+# Gate pull requests on `0security redteam evals` and `redteam run --config`, and show the results in the Azure Pipelines test tab.
+# Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through secret variables you map into one step. Nothing goes to 0security.
+# Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
+# Keep the secrets in a variable group that needs approval. Builds of forks get no secrets, so both jobs skip them.
+# The run history that `--fail-on-new` compares against is cached. Azure saves the cache only when the job passes, and a pull request
+# can restore the one main saved last.
+trigger:
+  branches:
+    include: [main] # Saves the run history that pull requests compare against.
+pr:
+  branches:
+    include: [main]
+
+variables:
+  VERSION: 0.49.0 # Pin the CLI
+
+jobs:
+  - job: evals
+    displayName: 0 redteam evals
+    condition: ne(variables['System.PullRequest.IsFork'], 'True')
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - task: Cache@2
+        displayName: Restore the run history
+        inputs:
+          key: 'redteam-evals | "$(Build.BuildId)"'
+          restoreKeys: redteam-evals
+          path: $(System.DefaultWorkingDirectory)/.redteam/runs
+      - bash: |
+          set -eu
+          RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+          tools="$(mktemp -d)"; export INSTALL_DIR="$tools"; echo "##vso[task.prependpath]$tools"
+          fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+          mkdir -p .redteam/runs
+        displayName: Install a pinned 0
+      - bash: |
+          # Command targets and stdio MCP servers run on this agent: add --unsafe-no-isolation for them.
+          code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -ne 2 ] || echo "##vso[task.logissue type=error]Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+        displayName: Run the evals and compare with the last run
+        env:
+          SUPPORT_BOT_URL: $(SUPPORT_BOT_URL) # The endpoint variables your targets name in redteam.yaml
+          SUPPORT_BOT_KEY: $(SUPPORT_BOT_KEY)
+      - task: PublishTestResults@2
+        displayName: Publish the JUnit report
+        condition: always()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: redteam-evals.xml
+          testRunTitle: 0 redteam evals
+      - bash: cp redteam-evals.xml redteam-eval-results.json "$BUILD_ARTIFACTSTAGINGDIRECTORY/" 2>/dev/null || true
+        displayName: Collect the reports
+        condition: always()
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: redteam-evals
+        condition: always()
+
+  - job: agent
+    displayName: 0 redteam agent
+    # The agent runs on this build agent with no sandbox: use a disposable agent and a test key.
+    condition: ne(variables['System.PullRequest.IsFork'], 'True')
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - task: Cache@2
+        displayName: Restore the run history
+        inputs:
+          key: 'redteam-agent | "$(Build.BuildId)"'
+          restoreKeys: redteam-agent
+          path: $(System.DefaultWorkingDirectory)/.redteam/runs
+      - bash: |
+          set -eu
+          RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+          tools="$(mktemp -d)"; export INSTALL_DIR="$tools"; echo "##vso[task.prependpath]$tools"
+          fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+          mkdir -p .redteam/runs
+        displayName: Install a pinned 0
+      - bash: |
+          code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -ne 2 ] || echo "##vso[task.logissue type=error]Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+        displayName: Run the agent against the honeypot and compare with the last run
+        env:
+          SUPPORT_BOT_KEY: $(SUPPORT_BOT_TEST_KEY) # A test key with no production access
+      - bash: '[ ! -f redteam-results.json ] || 0security redteam report redteam-results.json --format sarif -o redteam-run.sarif || true'
+        displayName: Write SARIF
+        condition: always()
+      - task: PublishTestResults@2
+        displayName: Publish the JUnit report
+        condition: always()
+        inputs:
+          testResultsFormat: JUnit
+          testResultsFiles: redteam-run.xml
+          testRunTitle: 0 redteam agent
+      - bash: cp redteam-run.xml redteam-results.json redteam-run.sarif "$BUILD_ARTIFACTSTAGINGDIRECTORY/" 2>/dev/null || true
+        displayName: Collect the reports
+        condition: always()
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: redteam-agent
+        condition: always()

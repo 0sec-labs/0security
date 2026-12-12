@@ -31,6 +31,8 @@ const STYLE_ALLOWED: Record<string, string> = {
   "console/context-popover.tsx": "Meter fill width is a runtime percentage.",
   "console/panel/cost-popover.tsx": "Cost share bars and swatches are runtime values.",
   "redteam/report-view.tsx": "Pass-rate bar widths are runtime percentages.",
+  "redteam/run-page.tsx": "Framework card pass and fail bar widths are runtime percentages.",
+  "redteam/trace-timeline.tsx": "Span indent, offset and width come from each span's depth and timing.",
 };
 
 function files(dir: string): string[] {

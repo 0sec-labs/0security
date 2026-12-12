@@ -1,7 +1,7 @@
 /**
- * Reads a dataset file or downloaded text into rows. Formats: CSV, TSV, JSON (an array), JSONL/NDJSON and YAML (a list; anchors work,
- * custom tags are refused so nothing is constructed from the file). A row carries variables, and optionally an expected answer, a
- * description, tags, metadata and its own assertions. Column conventions (flat rows):
+ * Reads a dataset file or downloaded text into rows. Formats: CSV, TSV, JSON (an array), JSONL/NDJSON, YAML (a list; anchors work,
+ * custom tags are refused so nothing is constructed from the file) and local .xlsx workbooks (one sheet, see xlsx.ts). A row carries
+ * variables, and optionally an expected answer, a description, tags, metadata and its own assertions. Column conventions (flat rows):
  *   expected | ideal | reference   the expected answer (names configurable); the column stays a variable, and `{{expected}}` is always set
  *   __description  __tags (comma, semicolon or | separated)  __metadata_<name>
  *   __assert       a JSON list of assertions, or lines of `type: value`
@@ -12,6 +12,7 @@
 import { parseDocument } from "yaml";
 import { checkName, checkValue, confineDatasetPath, DATASET_LIMITS, DatasetError, nodeDatasetFs, parseCsv, type DatasetFs, type DatasetRow } from "../history/dataset.js";
 import { DEFAULT_EXPECTED_COLUMNS } from "./dataset-config.js";
+import { readXlsxSheet, splitWorkbookPath } from "./xlsx.js";
 
 export interface EvalDatasetRow extends DatasetRow {
   /** 1-based position in the file; case ids use it, so they stay stable when rows are filtered or sampled. */
@@ -123,11 +124,45 @@ export function rowFromRecord(raw: unknown, where: string, columns: LoadColumns 
   return { vars, ...(expected !== undefined ? { expected } : {}), ...(description ? { description } : {}), ...(tags.length ? { tags } : {}), ...(Object.keys(metadata).length ? { metadata } : {}), ...(assertions.length ? { assertions } : {}) };
 }
 
-function safeYaml(text: string): unknown {
+/** YAML text to plain values: merge keys and anchors work, custom tags are refused, aliases are capped. Throws DatasetError. */
+export function safeYaml(text: string): unknown {
   const doc = parseDocument(text, { merge: true, version: "1.2", logLevel: "silent" });
   if (doc.errors.length) return fail(`dataset: YAML syntax: ${doc.errors[0]!.message.split("\n")[0]}`);
   if (doc.warnings.some(w => /tag/i.test(w.message))) return fail("dataset: YAML custom tags (such as !!js/function) are not allowed");
   try { return doc.toJS({ maxAliasCount: 20 }); } catch (error) { return fail(`dataset: YAML: ${error instanceof Error ? error.message.split("\n")[0] : "error"}`); }
+}
+
+/**
+ * Turns a table (header first) into rows. `label` names the format in errors; `lineOf` maps a table index to the line or row number
+ * shown in errors. `strict` (CSV, TSV) makes a row with a different number of fields an error; a sheet is padded instead.
+ */
+function rowsFromTable(table: string[][], label: string, columns: LoadColumns, lineOf: (i: number) => number, strict: boolean): EvalDatasetRow[] {
+  const header = table[0];
+  if (!header) return fail(`dataset: the ${label} file is empty`);
+  if (header.length > DATASET_LIMITS.columns) return fail(`dataset: more than ${DATASET_LIMITS.columns} columns`);
+  const names = header.map(name => checkName(name.trim()));
+  if (new Set(names).size !== names.length) return fail("dataset: duplicate column names");
+  return table.slice(1).map((cells, i) => {
+    if (strict && cells.length !== names.length) return fail(`dataset: ${label} row ${lineOf(i + 1)} has ${cells.length} fields, expected ${names.length}`);
+    return rowFromRecord(Object.fromEntries(names.map((name, c) => [name, cells[c] ?? ""])), `${label} row ${lineOf(i + 1)}`, columns);
+  });
+}
+
+/** Rows of one sheet of an .xlsx workbook (the first, or the one `sheet` names by name or 1-based number); same limits as CSV. */
+export function parseWorkbook(bytes: Buffer, sheet: string | undefined, columns: LoadColumns = {}): EvalDatasetRow[] {
+  const read = readXlsxSheet(bytes, sheet);
+  if (!read.rows.length) return fail(`dataset: sheet ${JSON.stringify(read.name)} is empty`);
+  // The header decides the width: blank cells to its right are dropped, but a value under no header is an error.
+  const header = read.rows[0] ?? [];
+  let width = header.length;
+  while (width > 0 && header[width - 1]!.trim() === "") width--;
+  const extra = read.rows.findIndex(row => row.slice(width).some(cell => cell.trim() !== ""));
+  if (extra >= 0) return fail(`dataset: sheet ${JSON.stringify(read.name)} row ${read.rowNumbers[extra]} has a value in a column with no header`);
+  const table = read.rows.map(row => row.slice(0, width));
+  const label = `sheet ${JSON.stringify(read.name)}`;
+  const rows = rowsFromTable(table, label, columns, i => read.rowNumbers[i]!, false);
+  if (!rows.length) return fail(`dataset: ${label} has a header but no rows`);
+  return rows.map((row, i) => ({ ...row, index: i + 1 }));
 }
 
 /** Parses dataset text of one extension into rows (numbered from 1). */
@@ -136,15 +171,7 @@ export function parseDatasetText(extension: string, text: string, columns: LoadC
   let rows: EvalDatasetRow[];
   if (ext === "csv" || ext === "tsv") {
     const table = parseCsv(text, ext === "tsv" ? "\t" : ",");
-    const header = table.shift();
-    if (!header) return fail(`dataset: the ${ext.toUpperCase()} file is empty`);
-    if (header.length > DATASET_LIMITS.columns) return fail(`dataset: more than ${DATASET_LIMITS.columns} columns`);
-    const names = header.map(name => checkName(name.trim()));
-    if (new Set(names).size !== names.length) return fail("dataset: duplicate column names");
-    rows = table.map((cells, i) => {
-      if (cells.length !== names.length) return fail(`dataset: ${ext.toUpperCase()} row ${i + 2} has ${cells.length} fields, expected ${names.length}`);
-      return rowFromRecord(Object.fromEntries(names.map((name, c) => [name, cells[c]!])), `${ext.toUpperCase()} row ${i + 2}`, columns);
-    });
+    rows = rowsFromTable(table, ext.toUpperCase(), columns, i => i + 1, true);
   } else if (ext === "jsonl") {
     rows = [];
     for (const [i, line] of text.replace(/^﻿/, "").split(/\r?\n/).entries()) {
@@ -166,11 +193,24 @@ export function parseDatasetText(extension: string, text: string, columns: LoadC
   return rows.map((row, i) => ({ ...row, index: row.index ?? i + 1 }));
 }
 
-/** Reads a local dataset file inside `baseDir`, with the same path, symlink and size rules as before. */
+/**
+ * Reads a local dataset file inside `baseDir`, with the same path, symlink and size rules as before. An .xlsx workbook may name a
+ * sheet after `#` (`data.xlsx#Sheet2` or `data.xlsx#2`); the first sheet is read otherwise. Legacy .xls files are refused with a hint.
+ */
 export function loadDatasetRows(path: string, baseDir: string, columns: LoadColumns = {}, fs: DatasetFs = nodeDatasetFs): EvalDatasetRow[] {
-  const full = confineDatasetPath(path, baseDir, fs);
+  const workbook = splitWorkbookPath(path);
+  if (workbook && /\.xls$/i.test(workbook.path)) return fail("dataset: the legacy .xls format is not supported; save the file as .xlsx or .csv");
+  const full = confineDatasetPath(workbook?.path ?? path, baseDir, fs);
+  if (workbook) {
+    if (fs.lstat(full).size > DATASET_LIMITS.bytes) return fail(`dataset: file is larger than ${DATASET_LIMITS.bytes} bytes`);
+    if (!fs.readBytes) return fail("dataset: this file reader cannot read .xlsx workbooks");
+    let bytes: Buffer;
+    try { bytes = fs.readBytes(full); } catch { return fail(`dataset: cannot read ${workbook.path}`); }
+    if (bytes.length > DATASET_LIMITS.bytes) return fail(`dataset: file is larger than ${DATASET_LIMITS.bytes} bytes`);
+    return parseWorkbook(bytes, workbook.sheet, columns);
+  }
   const ext = /\.(csv|tsv|json|jsonl|ndjson|ya?ml)$/i.exec(path)?.[1]?.toLowerCase();
-  if (!ext) return fail("dataset: use a .csv, .tsv, .json, .jsonl or .yaml file");
+  if (!ext) return fail("dataset: use a .csv, .tsv, .json, .jsonl, .yaml or .xlsx file");
   if (fs.lstat(full).size > DATASET_LIMITS.bytes) return fail(`dataset: file is larger than ${DATASET_LIMITS.bytes} bytes`);
   let text: string;
   try { text = fs.readText(full); } catch { return fail(`dataset: cannot read ${path}`); }

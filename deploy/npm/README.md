@@ -12,6 +12,24 @@ It is a thin wrapper. The program is the same signed binary published on
 (Linux x64 or arm64, macOS arm64, Windows x64) through an optional dependency. There is no install script
 and no network call when it runs. It also carries `foxguard`, the static analysis engine that `0 scan` runs first.
 
+It also carries a small programmatic API for Node.js 24 or newer, with types:
+
+```js
+import { runEvals, runRedteam, judge, loadConfig } from "0security/api";
+```
+
+See [Programmatic API](https://docs.0.security/programmatic-api/). It makes no network call of its own either: requests go only to the
+targets, judge and endpoints your config or code names.
+
+Test matchers for Vitest, Jest and Chai come with it, graded by the judge and embeddings model you choose:
+
+```js
+import { matchers } from "0security/matchers";
+expect.extend(matchers); // await expect(reply).toPassRubric("pii"), toMatchFactuality, toBeSimilarTo, toRefuse
+```
+
+See [Test matchers](https://docs.0.security/test-matchers/).
+
 Without Node, use the install script instead:
 
 ```sh

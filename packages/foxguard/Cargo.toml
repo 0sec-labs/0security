@@ -91,6 +91,10 @@ name = "foxguard-adapter"
 path = "src/bin/foxguard_adapter.rs"
 
 [[bin]]
+name = "foxguard-lsp"
+path = "src/bin/foxguard_lsp.rs"
+
+[[bin]]
 name = "foxguard_process_test_helper"
 path = "tests/bin/process_test_helper.rs"
 

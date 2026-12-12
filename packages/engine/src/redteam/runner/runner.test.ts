@@ -234,6 +234,11 @@ describe("cache", () => {
     now += 1001;
     expect(cache.get(key)).toBeUndefined();
   });
+  it("keeps a normalised finish reason next to the reply", () => {
+    const cache = new DiskEvalCache({ dir: join(tmp(), "c"), ttlMs: 1e9, maxBytes: 1e6 });
+    cache.set(key, { reply: "hi", finishReason: "length" });
+    expect(cache.get(key)).toEqual({ reply: "hi", finishReason: "length" });
+  });
   it("ignores bad keys and corrupt files, and trims to the size cap, oldest first", () => {
     const dir = join(tmp(), "c");
     const cache = new DiskEvalCache({ dir, ttlMs: 1e9, maxBytes: 400 });

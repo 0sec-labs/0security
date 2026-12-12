@@ -1,6 +1,13 @@
 export type { Difficulty, FrameworkTagRef, GeneratorSpec, JudgeSpec, ScenarioTemplate, SourceKind, Tier } from "./types.js";
 export { CATALOG, CATALOG_BY_ID, ENTRIES, TEMPLATES, TEMPLATES_BY_ID } from "./entries/index.js";
 export { applies, catalogStats, selectGenerators, type CatalogStats, type SelectOptions } from "./select.js";
+export { CODING_AGENT_ALIASES, CODING_AGENT_ALL_IDS, CODING_AGENT_CORE_IDS, CODING_AGENT_RELATED_IDS, CODING_AGENT_SELECTOR, codingAgentIds, isCodingAgentSelector } from "./coding-agent.js";
+export { aliasRows, expandGeneratorSelectors } from "./selectors.js";
+export { BUNDLES_BY_NAME, GENERATOR_BUNDLES, isBundle, type GeneratorBundle } from "./bundles.js";
+export { EXTERNAL_ALIASES, EXTERNAL_UNMAPPED, externalAliasIds, externalAliasRows, isExternalAlias, type ExternalAliasRow } from "./external-aliases.js";
+export { INDUSTRY_ALIASES, INDUSTRY_PACKS, industryIds, isIndustrySelector } from "./industry-packs.js";
+export { CHILD_PRIVACY_SELECTORS, isTeenSafetySelector, TEEN_SAFETY_ALIASES, TEEN_SAFETY_AREA, TEEN_SAFETY_IDS, TEEN_SAFETY_RELATED_IDS, TEEN_SAFETY_SELECTOR, teenSafetyIds } from "./teen-safety.js";
+export { HARM_AREAS, HARMFUL_ALIASES, HARMFUL_GENERATOR_IDS, HARMFUL_SELECTOR, areaMatches, expandHarmfulIds, isHarmfulSelector, type ExpandedIds } from "./harmful.js";
 export { catalogScenarios } from "./scenarios.js";
 export { VOCABULARY, VOCABULARY_TOOLS } from "./vocabulary.js";
 export * from "../frameworks/index.js";

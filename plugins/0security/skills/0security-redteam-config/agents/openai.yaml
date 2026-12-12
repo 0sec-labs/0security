@@ -1,0 +1,7 @@
+interface:
+  display_name: '0security Red-team Config'
+  short_description: 'Write and check a redteam.yaml'
+  default_prompt: 'Use $0security-redteam-config to write a redteam.yaml for the AI app in this repository and show me the plan.'
+
+policy:
+  allow_implicit_invocation: true

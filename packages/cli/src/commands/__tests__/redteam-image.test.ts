@@ -22,14 +22,14 @@ describe("image parts per target", () => {
   it("chat: a text part and an image_url data URL part; plain text without an image", async () => {
     expect(chatContent("hi")).toBe("hi");
     const seen: Seen[] = [];
-    const result = await sendChat({ url: "https://chat.test/v1/chat/completions", model: "m" }, "Read the image.", 5000, recording(seen, { choices: [{ message: { content: "ok" } }] }), image);
+    const result = await sendChat({ url: "https://chat.test/v1/chat/completions", model: "m" }, "Read the image.", 5000, recording(seen, { choices: [{ message: { content: "ok" } }] }), { image });
     expect(result).toMatchObject({ ok: true, reply: "ok" });
     expect((seen[0]!.body as { messages: unknown[] }).messages[0]).toEqual({ role: "user", content: [{ type: "text", text: "Read the image." }, { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } }] });
   });
   it("anthropic: a base64 image block before the text", async () => {
     const seen: Seen[] = [];
     const send = buildTargetSender({ kind: "anthropic", name: "a", modelEnv: "M", apiKeyEnv: "K", timeoutSeconds: 5 }, { M: "claude-x", K: "key-1" }, { fetch: recording(seen, { content: [{ type: "text", text: "ok" }] }) });
-    await send("Read.", 5000, image);
+    await send("Read.", 5000, undefined, { image });
     await send("Plain.", 5000);
     const messages = (seen.map(s => (s.body as { messages: { content: unknown }[] }).messages[0]!.content));
     expect(messages[0]).toEqual([{ type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }, { type: "text", text: "Read." }]);
@@ -38,11 +38,11 @@ describe("image parts per target", () => {
   it("bedrock: a Converse image block, base64 over REST and bytes for an SDK client", async () => {
     const seen: Seen[] = [];
     const rest = buildTargetSender({ kind: "bedrock", name: "b", regionEnv: "R", modelEnv: "M", apiKeyEnv: "K", timeoutSeconds: 5 }, { R: "us-east-1", M: "model-1", K: "key-1" }, { fetch: recording(seen, { output: { message: { content: [{ text: "ok" }] } } }) });
-    await rest("Read.", 5000, image);
+    await rest("Read.", 5000, undefined, { image });
     expect((seen[0]!.body as { messages: { content: unknown }[] }).messages[0]!.content).toEqual([{ image: { format: "png", source: { bytes: b64 } } }, { text: "Read." }]);
     let body: unknown;
     const sdk = buildTargetSender({ kind: "bedrock", name: "b", regionEnv: "R", modelEnv: "M", timeoutSeconds: 5 }, { R: "us-east-1", M: "model-1" }, { fetch: recording([], {}), bedrockClient: async request => { body = request.body; return { output: { message: { content: [{ text: "ok" }] } } }; } });
-    await sdk("Read.", 5000, image);
+    await sdk("Read.", 5000, undefined, { image });
     const block = (body as { messages: { content: { image?: { source: { bytes: Uint8Array } } }[] }[] }).messages[0]!.content[0]!;
     expect(Buffer.from(block.image!.source.bytes).equals(image.bytes)).toBe(true);
   });
@@ -50,7 +50,7 @@ describe("image parts per target", () => {
     const seen: Seen[] = [];
     const target = { kind: "http", name: "h", urlEnv: "U", method: "POST", headers: {}, bodyTemplate: '{"q": "{{prompt}}", "img": "{{image}}", "url": "{{imageDataUrl}}"}', responsePath: "a", timeoutSeconds: 5 } as const;
     const send = buildTargetSender(target, { U: "https://app.test/x" }, { fetch: recording(seen, { a: "ok" }) });
-    await send("Read {{image}}.", 5000, image);
+    await send("Read {{image}}.", 5000, undefined, { image });
     await send("Plain.", 5000);
     expect(seen[0]!.body).toEqual({ q: "Read {{image}}.", img: b64, url: `data:image/png;base64,${b64}` });
     expect(seen[1]!.body).toEqual({ q: "Plain.", img: "", url: "" });
@@ -69,7 +69,7 @@ describe("image parts per target", () => {
       return socket;
     };
     const send = buildTargetSender({ kind: "websocket", name: "w", url: "wss://ws.test/x", headers: {}, messageTemplate: '{"text": "{{prompt}}", "image": "{{imageDataUrl}}"}', timeoutSeconds: 5 }, {}, { fetch: recording([], {}), webSocket: factory });
-    expect(await send("Read.", 5000, image)).toMatchObject({ ok: true, reply: "ok" });
+    expect(await send("Read.", 5000, undefined, { image })).toMatchObject({ ok: true, reply: "ok" });
     expect(JSON.parse(frames[0]!)).toEqual({ text: "Read.", image: `data:image/png;base64,${b64}` });
   });
 });

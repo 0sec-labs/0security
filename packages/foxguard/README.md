@@ -30,7 +30,9 @@ cargo build --release --bin foxguard   # target/release/foxguard
 ```
 
 Set `ZERO_FOXGUARD_PATH` to make `0 scan` use a specific binary. The MCP server is
-`foxguard-mcp` ([docs](docs/mcp-server.md)).
+`foxguard-mcp` ([docs](docs/mcp-server.md)). `foxguard lsp` runs a language server
+for editor diagnostics, hover explanations and suppression quick fixes
+([docs](docs/agent-editor-integration.md#language-server)).
 
 ## Quick Start
 

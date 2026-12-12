@@ -10,6 +10,8 @@ export const PERMISSIONS = [
   "findings.triage", // change the triage status, assignee or impact notes of a finding
   "threads.run", // start and continue threads, run automations, add skills, create reports
   "settings.write", // change engine settings, connections, extensions, mounts and API keys
+  "redteam.run", // start and cancel red-team jobs and start model scans (a CI service account needs only this and runs.upload)
+  "runs.upload", // upload the results of a red-team run made elsewhere, for example in CI
   "audit.read", // read the audit log
   "users.manage", // add accounts, change roles and scope
   "prompts.read", // read managed prompts, their versions and labels
@@ -31,7 +33,8 @@ export interface RoleDefinition {
 
 /**
  * The three roles that exist without a license keep their exact meaning: owner can do everything,
- * editor can work, viewer can read. `triager` and `auditor` are new.
+ * editor can work, viewer can read. `triager`, `auditor` and `scanner` are new. `scanner` is meant for
+ * CI service accounts: it can start red-team jobs and model scans, upload runs and read results, and nothing else.
  */
 export const BUILT_IN_ROLES: Readonly<Record<string, RoleDefinition>> = Object.freeze({
   owner: { permissions: [...PERMISSIONS] },
@@ -39,7 +42,9 @@ export const BUILT_IN_ROLES: Readonly<Record<string, RoleDefinition>> = Object.f
   viewer: { permissions: ["workspace.read", "findings.read", "prompts.read"] },
   triager: { permissions: ["workspace.read", "findings.read", "findings.triage", "prompts.read"] },
   auditor: { permissions: ["findings.read", "audit.read"] },
+  scanner: { permissions: ["workspace.read", "findings.read", "redteam.run", "runs.upload"] },
 });
+
 
 export const ROLE_NAME = /^[a-z][a-z0-9_-]{0,63}$/;
 const PATTERN = /^[A-Za-z0-9._*-]+(?:\/[A-Za-z0-9._*-]+)?$/;
@@ -75,8 +80,10 @@ export function parseScope(value: unknown, where = "scope"): RoleScope | undefin
  * holding the older one gets the newer one too, so a configuration written before managed prompts keeps its meaning: reading the
  * workspace includes reading prompts, running work includes saving prompts. It also keeps the users.manage subset rule working for
  * those roles, since the built-in viewer and editor gained the prompt permissions.
+ * Likewise, starting red-team jobs needed settings.write before redteam.run existed: a role with settings.write is given
+ * redteam.run and runs.upload as well.
  */
-const IMPLIED: ReadonlyArray<readonly [Permission, Permission]> = [["workspace.read", "prompts.read"], ["threads.run", "prompts.write"]];
+const IMPLIED: ReadonlyArray<readonly [Permission, Permission]> = [["workspace.read", "prompts.read"], ["threads.run", "prompts.write"], ["settings.write", "redteam.run"], ["settings.write", "runs.upload"]];
 function withImplied(permissions: readonly Permission[]): Permission[] {
   const set = new Set(permissions);
   for (const [held, implied] of IMPLIED) if (set.has(held)) set.add(implied);

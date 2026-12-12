@@ -31,6 +31,8 @@ export const OUTBOUND_PATTERNS = {
   process: /(?:spawn|execFile|execFileSync|spawnSync|execute|run|exec)\w*\(\s*"(?:gh|curl|wget|ssh|scp|mvn|gradle|docker)"/,
   gitNetwork: /"(?:clone|ls-remote|fetch|push|pull)"/,
   scannerProcess: /\bnucleiArguments\(/,
+  // A browser driven through Playwright: it loads the page it is sent to and whatever that page loads.
+  browser: /\bchromium\.launch\(|\.connectOverCDP\(|\bpage\.goto\(/,
   // A connection to a database server the operator names (enterprise/src/ha).
   database: /import\s+(?!type)[^;]*from "pg"/,
   // An HTTP client built in the Foxguard crate (packages/foxguard/src).

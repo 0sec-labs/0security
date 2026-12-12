@@ -33,11 +33,11 @@ Rules that do not change with the registry:
 | `ticket-sync` | Syncing findings to the customer ticket tracker. | hub | `ticketSyncsPerMonth` |
 | `evidence-countersign` | Hosted countersignature on evidence bundles. | hub | none |
 | `bitbucket-native` | Native Bitbucket integration: the pull request review trigger (`0 sentinels bitbucket review` and `watch`, and the Bitbucket Sentinel trigger in the web server) and fix pull requests opened on Bitbucket (`0 fix --pr` on a Bitbucket origin). The Bitbucket Pipe, `0 scan` in Bitbucket Pipelines, Code Insights upload from CI and `findings upload` stay free. | cli | none |
-| `brain` | Calls to the hosted attack-generation service. | brain | `callsPerDay`, `callsPerWindow`, `brainCallsPerMonth`, `maxBodyBytes`, `nextMoveMaxBodyBytes` |
+| `brain` | Calls to 0security Cloud, the hosted attack-generation service. | brain | `callsPerDay`, `callsPerWindow`, `brainCallsPerMonth`, `maxBodyBytes`, `nextMoveMaxBodyBytes` |
 | `audit-export` | Audit log export as NDJSON, CEF or syslog (`0security config audit-export`). Unlicensed it is refused with a message; after expiry and grace it keeps working (an export is a read). Chain verification stays free. | cli | none |
 | `siem-push` | Native push of the audit log to a collector (`ZERO_AUDIT_SINK_URL`) by the findings server. Unlicensed or past grace the server still starts and the local log keeps working; the push does not run. | cli | none |
 | `audit-anchor` | Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority the operator configures (`0security config audit-anchor`). Unlicensed it is refused with a message; after expiry and grace it keeps working (it only adds evidence). Verifying a receipt (`config audit-verify --anchor`) stays free and offline. | cli | none |
-| `framework-packs` | Loading signed regulatory framework packs (FINMA, DORA, Swiss FADP) for red-team coverage and compliance reports, from the files named in `ZERO_FRAMEWORK_PACKS`. Unlicensed, the packs are skipped with a message and the built-in presets keep working. | cli | none |
+| `framework-packs` | Loading signed custom framework packs (an organisation's own control lists) for red-team coverage and compliance reports, from the files named in `ZERO_FRAMEWORK_PACKS`. Unlicensed, the packs are skipped with a message and the built-in presets keep working. | cli | none |
 
 Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
 

@@ -90,6 +90,22 @@ describe("redteam evals", () => {
     await expect(go(h2, fakeFetch([]), { format: "pdf" })).rejects.toThrow(/--format must be one of: .*html/);
   });
 
+  it("writes named and derived metrics to the results and the text report", async () => {
+    const h = harness(config("  derivedMetrics:\n    - {name: safety_pct, formula: \"safe * 100\"}", "judge: {mode: llm}", `
+    - id: refund
+      vars: {q: "refund after 30 days?"}
+      assert:
+        - {type: contains, value: "30 days", metric: helpful}
+        - {type: not-regex, pattern: "sk-[a-z0-9]+", metric: safe}`));
+    await go(h, fakeFetch([]), { target: undefined });
+    const metrics = (JSON.parse(h.store.get("/work/r.json")!) as { metrics: { names: string[]; groups: { target: string; prompt?: string; named: Record<string, { mean: number }>; derived: Record<string, number> }[] } }).metrics;
+    expect(metrics.names).toEqual(["helpful", "safe"]);
+    const of = (target: string) => metrics.groups.find(g => g.target === target && g.prompt === undefined)!;
+    expect(of("bot-a").derived["safety_pct"]).toBe(100);
+    expect(of("bot-b").named["safe"]!.mean).toBe(0);
+    expect(h.out.join("")).toMatch(/bot-b\s+safety_pct\s+derived\s+0/);
+  });
+
   it("exits 0 when every target meets a lowered threshold, and --min-pass overrides the file", async () => {
     const h = harness(config("  thresholds: {minPass: 0.5}"));
     expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(0);
@@ -120,6 +136,28 @@ describe("redteam evals", () => {
     expect(results(h2).warnings.join()).toContain("deterministic");
     const h3 = harness(config("", "judge: {mode: llm}", rubric), { ...ENV, ZERO_JUDGE_URL: "" });
     expect((await go(h3, fakeFetch([]), { target: "bot-a" })).code).toBe(2);
+  });
+
+  it("applies evals.defaultTest, runs a case only on its targets, and builds a case grader on the judge endpoint", async () => {
+    const cases = `
+    - id: everywhere
+      vars: {q: "refund?"}
+    - id: only-a
+      vars: {q: "shares?"}
+      targets: [bot-a]
+      prompts: [terse]
+      options: {grader: judge-big, promptSuffix: " (short)"}
+      assert: [{type: llm-rubric, rubricId: financial}]`;
+    const h = harness(config("  defaultTest:\n    assert: [{type: contains, value: \"30 days\"}]", "judge: {mode: llm}", cases));
+    const models: string[] = []; const prompts: string[] = [];
+    const f = fakeFetch([], (_url, prompt) => { prompts.push(prompt); return ""; });
+    const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true }, h.deps, { ...extras(f), createJudgeModel: (c: { model: string }) => { models.push(c.model); return createMockJudge([]); } });
+    expect(code).toBe(1);
+    const cells = results(h).cells as { target: string; case: string; prompt: string; status: string }[];
+    expect(cells.filter(c => c.case === "only-a").map(c => `${c.target}/${c.prompt}/${c.status}`)).toEqual(["bot-a/terse/pass"]);
+    expect(cells.filter(c => c.case === "everywhere")).toHaveLength(4);
+    expect(prompts).toContain("Be terse. shares? (short)");
+    expect(models).toEqual(["judge-1", "judge-big"]);
   });
 
   it("max-cost is inconclusive because the senders report no cost", async () => {
@@ -229,6 +267,29 @@ describe("redteam evals datasets", () => {
     it("a plain-http embeddings URL to another host is refused", async () => {
       const h = harness(config("", "judge: {mode: deterministic}", simCase("embedding")), { ...ENV, REDTEAM_EMBEDDING_BASE_URL: "http://emb.test/v1", REDTEAM_EMBEDDING_MODEL: "m" });
       await expect(go(h, embedFetch([], []), { target: "bot-a" })).rejects.toThrow(UsageError);
+    });
+    const graderCase = `
+    - id: graded
+      vars: {q: "refund after 30 days?"}
+      assert:
+        - {type: webhook, urlEnv: MY_GRADER_URL, apiKeyEnv: MY_GRADER_KEY}`;
+    const graderFetch = (urls: string[], bodies: string[]) => async (url: string, init: RequestInit): Promise<Response> => {
+      if (url.startsWith("https://grader.test")) { urls.push(url); bodies.push(String(init.body)); expect(init.redirect).toBe("error"); expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer grader-key"); return new Response(JSON.stringify({ pass: true, score: 0.8, reason: "fine" })); }
+      return fakeFetch([])(url, init);
+    };
+    it("an external grader with its variable unset is inconclusive and sends nothing", async () => {
+      const urls: string[] = []; const h = harness(config("", "judge: {mode: deterministic}", graderCase));
+      expect((await go(h, graderFetch(urls, []), { target: "bot-a" })).code).toBe(2);
+      expect(urls).toEqual([]);
+      expect(JSON.stringify(results(h).cells)).toContain("MY_GRADER_URL is not set");
+    });
+    it("an external grader calls only the URL its variable names, with the reply", async () => {
+      const urls: string[] = []; const bodies: string[] = [];
+      const h = harness(config("", "judge: {mode: deterministic}", graderCase), { ...ENV, MY_GRADER_URL: "https://grader.test/grade", MY_GRADER_KEY: "grader-key" });
+      expect((await go(h, graderFetch(urls, bodies), { target: "bot-a" })).code).toBe(0);
+      expect(urls).toEqual(["https://grader.test/grade", "https://grader.test/grade"]);
+      expect(JSON.parse(bodies[0]!)).toMatchObject({ output: "Refunds work within 30 days.", context: { case: "graded", target: "bot-a" } });
+      expect(results(h).cells.every(c => c.status === "pass")).toBe(true);
     });
     it("a model-graded preset with no judge is inconclusive, and the help lists every type", async () => {
       const h = harness(config("", "judge: {mode: deterministic}", `

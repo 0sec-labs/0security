@@ -15,9 +15,10 @@ import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
 import { RedteamFrame, TextBlock, TrendChart } from "@/redteam/components";
 import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
-import { filterRuns, NO_FILTERS, percent, runTargets, withConfig, type RunFilters } from "@/redteam/model";
+import { filterRuns, NO_FILTERS, percent, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
 import { RedteamRunPage as RunReport } from "@/redteam/run-page";
+import { ImportRunButton, RunTags } from "@/redteam/manage";
 import { ReviewPanel, SendToFindingsButton } from "@/redteam/review";
 
 /** `/redteam/runs/:id`: the run report, with re-run, Send to Findings and per-result triage. */
@@ -35,7 +36,13 @@ export function RedteamRunsPage() {
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
   const setupHref = withConfig("/redteam/setup", config);
-  const actions = <><Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompts</Button><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} /></>;
+  const actions = <>
+    <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompts</Button>
+    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
+    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
+    <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
+    <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} />
+  </>;
   return <RedteamFrame>
     <PageHeader title="Red team" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
@@ -75,6 +82,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
   const [filters, setFilters] = useState<RunFilters>(NO_FILTERS);
   const text = useDeferredValue(filters.text);
   const targets = useMemo(() => runTargets(data.runs), [data.runs]);
+  const teams = useMemo(() => runTeams(data.runs), [data.runs]);
   const shown = useMemo(() => filterRuns(data.runs, { ...filters, text }), [data.runs, filters, text]);
   const set = (patch: Partial<RunFilters>) => setFilters(previous => ({ ...previous, ...patch }));
   const filtered = shown.length !== data.runs.length;
@@ -91,11 +99,12 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
       <div role="search" className="flex flex-wrap items-center gap-2">
         <label className="relative min-w-48 flex-1">
           <CapySearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
-          <Input type="search" aria-label="Search runs" placeholder="Search id, config or target" autoComplete="off" className="pl-8" value={filters.text} onChange={event => set({ text: event.target.value })} />
+          <Input type="search" aria-label="Search runs" placeholder="Search id, config, target, description or tag" autoComplete="off" className="pl-8" value={filters.text} onChange={event => set({ text: event.target.value })} />
         </label>
         <Select aria-label="Kind" className="w-36" value={filters.kind} onValueChange={value => set({ kind: value as RunFilters["kind"] })} options={KIND_OPTIONS} />
         <Select aria-label="Status" className="w-44" value={filters.status} onValueChange={value => set({ status: value as RunFilters["status"] })} options={STATUS_OPTIONS} />
         {targets.length > 1 ? <Select aria-label="Target" className="w-44" value={filters.target} onValueChange={value => set({ target: value })} options={[{ value: "", label: "All targets" }, ...targets.map(target => ({ value: target, label: target }))]} /> : null}
+        {teams.length ? <Select aria-label="Team" className="w-44" value={filters.team} onValueChange={value => set({ team: value })} options={[{ value: "", label: "All teams" }, ...teams.map(team => ({ value: team, label: team })), { value: SHARED_TEAM, label: "Shared (no team)" }]} /> : null}
         <span role="status" className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{shown.length} of {data.runs.length} runs</span>
       </div>
       {shown.length === 0 ? <EmptyState variant="inline" title="No run matches these filters." /> : <Card className="overflow-hidden p-0">
@@ -107,9 +116,11 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
           <TableBody>{shown.map(run => <TableRow key={run.id} className="relative">
             <TableCell className="min-w-56 whitespace-normal">
               <Link to={withConfig(`/redteam/runs/${run.id}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{displayTime(run.createdAt)}</Link>
+              {run.description ? <div className="truncate text-xs text-foreground" title={run.description}>{run.description}</div> : null}
               <div className="truncate font-mono text-[11px] text-muted-foreground-2" title={run.configFile || undefined}>{run.configFile || run.id}</div>
+              {run.tags ? <RunTags tags={run.tags} className="relative z-10 mt-1 flex flex-wrap gap-1" /> : null}
             </TableCell>
-            <TableCell><StatusBadge appearance="outline">{run.kind}</StatusBadge></TableCell>
+            <TableCell><span className="flex flex-wrap gap-1"><StatusBadge appearance="outline">{run.kind}</StatusBadge>{run.team ? <StatusBadge appearance="outline" title="Owning team">{run.team}</StatusBadge> : null}</span></TableCell>
             <TableCell className="max-w-64 min-w-32 whitespace-normal break-words text-muted-foreground-1">{run.targets.join(", ") || "none"}</TableCell>
             <TableCell className="text-right tabular-nums">{run.total}</TableCell>
             <TableCell className={run.fail ? "text-right font-medium text-destructive tabular-nums" : "text-right tabular-nums text-muted-foreground-2"}>{run.fail}</TableCell>

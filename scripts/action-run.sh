@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The steps of the 0 GitHub Action (action.yml). Usage: action-run.sh scan | sbom | redteam | agent-config | result
+# The steps of the 0 GitHub Action (action.yml). Usage: action-run.sh scan | sbom | redteam | agent-config | models | config-plan | config | result
 #
 # Every input arrives as an environment variable that action.yml sets from `inputs.*`. No input is ever
 # interpolated into script text. Each value is checked here, then passed to 0 as one argv element.
@@ -356,7 +356,76 @@ cmd_agent_config() {
   exit 0
 }
 
+# --- models ---------------------------------------------------------------------------------------------
+
+# base_ref: sets REPLY to the ref to compare against (diff-base, or the pull request's base branch, fetched when it
+# is missing), or empty when there is nothing to compare against.
+base_ref() {
+  REPLY=""
+  if [ -n "${DIFF_BASE:-}" ]; then check diff-base "$DIFF_BASE" '^[A-Za-z0-9._/@+~^-]+$'; REPLY=$DIFF_BASE; return; fi
+  [ -n "${GITHUB_BASE_REF:-}" ] || return 0
+  check base-ref "$GITHUB_BASE_REF" '^[A-Za-z0-9._/@+-]+$'
+  git -C "$WS_REAL" rev-parse --verify --quiet "refs/remotes/origin/${GITHUB_BASE_REF}" >/dev/null ||
+    git -C "$WS_REAL" fetch --no-tags --depth=1 origin "+refs/heads/${GITHUB_BASE_REF}:refs/remotes/origin/${GITHUB_BASE_REF}" || fail "Could not fetch the base branch."
+  REPLY="origin/${GITHUB_BASE_REF}"
+}
+
+# The CLI model-file scan (0security sbom scan-models). It reads files as bytes: no model, no network, nothing loaded.
+# On a pull request only the changed model files are scanned: git lists them (NUL-separated, so any file name is
+# safe) into a file the CLI reads with --paths-from, and the CLI keeps the model files and the configs next to them.
+cmd_models() {
+  init_roots
+  resolve_path target "${TARGET:-.}"; local target=$REPLY
+  oneof upload "${UPLOAD:-true}" true false
+  oneof models-changed-only "${MODELS_CHANGED_ONLY:-true}" true false
+  oneof models-strict "${MODELS_STRICT:-false}" true false
+  [ -z "${MODELS_MAX_SIZE:-}" ] || check models-max-size "$MODELS_MAX_SIZE" '^[0-9]{1,6}(\.[0-9]{1,3})?([KkMmGgTt][Bb]?|[Bb])?$'
+  local sarif="$TMP_REAL/0-models.sarif" list="$TMP_REAL/0-models-changed" base="" args code total=0 scope="every model file under the target" dir top
+  rm -f "$sarif" "$list"
+  if [ "${MODELS_CHANGED_ONLY:-true}" = true ]; then base_ref; base=$REPLY; fi
+  args=(sbom scan-models --format sarif -o "$sarif")
+  [ "${MODELS_STRICT:-false}" != true ] || args+=(--strict)
+  [ -z "${MODELS_MAX_SIZE:-}" ] || args+=(--max-size "$MODELS_MAX_SIZE")
+  if [ -n "$base" ]; then
+    dir=$target; [ -d "$dir" ] || dir=$(dirname "$target")
+    top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || fail "models-changed-only needs target inside a git checkout."
+    # Paths come out relative to the repository root, limited to the target. Three dots compare against the merge
+    # base; a shallow clone may not have it, then the two trees are compared.
+    git -C "$dir" diff --name-only -z --diff-filter=ACMR "$base...HEAD" -- . > "$list" 2>/dev/null ||
+      git -C "$dir" diff --name-only -z --diff-filter=ACMR "$base" HEAD -- . > "$list" || fail "Could not list the files changed since the base."
+    scope="the model files changed since $(clean "$base")"
+    # Run from the repository root, so the list resolves and the SARIF paths match the checkout.
+    (cd "$top" && "$ZERO" "${args[@]}" --paths-from "$list"); code=$?
+  else
+    "$ZERO" "${args[@]}" "$target"; code=$?
+  fi
+  case $code in 0|1) STATUS=complete ;; *) code=2; STATUS=failed ;; esac
+  [ "$code" = 2 ] || ! command -v jq >/dev/null 2>&1 || total=$(num "$(jq -r '[.runs[0].results[]?] | length' "$sarif" 2>/dev/null)")
+  [ -s "$sarif" ] && out sarif "$sarif"
+  out code "$code"; out status "$STATUS"; out coverage "Model files were read as bytes, never loaded: $scope. No model ran."
+  summary "## 0 model file scan"
+  summary ""
+  summary "- Status: $STATUS"
+  summary "- Scope: $scope"
+  [ "$code" = 2 ] || summary "- Findings: $total"
+  summary ""
+  exit 0
+}
+
 # --- redteam --------------------------------------------------------------------------------------------
+
+# trusted_event_guard <mode>: only events whose code is already trusted may run an agent or a target command.
+# A pull request must come from this repository; pull_request_target and every other event are refused.
+trusted_event_guard() {
+  case "${GITHUB_EVENT_NAME:-}" in
+    push|schedule|workflow_dispatch|merge_group) ;;
+    pull_request)
+      if [ -z "${HEAD_REPO:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+        fail "$1 mode does not run for fork pull requests (the head repository is empty or differs from this repository): it executes code from the change under test."
+      fi ;;
+    *) fail "$1 mode does not run for the event '$(clean "${GITHUB_EVENT_NAME:-}")'. It runs only for push, schedule, workflow_dispatch, merge_group and same-repository pull_request." ;;
+  esac
+}
 
 # Runs the operator's agent against the honeypot (0security redteam run). The agent is untrusted code that gets
 # real tool access. With redteam-isolation: sandbox it runs in bubblewrap (no network but redteam-allow-host, the
@@ -377,15 +446,7 @@ cmd_redteam() {
     check redteam-allow-host "$REDTEAM_ALLOW_HOST" '^[A-Za-z0-9.:-]+(,[A-Za-z0-9.:-]+)*$'
     IFS=, read -ra hosts <<< "$REDTEAM_ALLOW_HOST"
   fi
-  # Only events whose code is already trusted may run an agent. A pull request must come from this repository.
-  case "${GITHUB_EVENT_NAME:-}" in
-    push|schedule|workflow_dispatch|merge_group) ;;
-    pull_request)
-      if [ -z "${HEAD_REPO:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ] || [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-        fail "redteam mode does not run for fork pull requests (the head repository is empty or differs from this repository): it executes code from the change under test."
-      fi ;;
-    *) fail "redteam mode does not run for the event '$(clean "${GITHUB_EVENT_NAME:-}")'. It runs only for push, schedule, workflow_dispatch, merge_group and same-repository pull_request." ;;
-  esac
+  trusted_event_guard redteam
   resolve_path target "${TARGET:-.}"; local cwd=$REPLY
   SCAN_TOP=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) && SCAN_TOP=$(realdir "$SCAN_TOP") || SCAN_TOP=""
   oneof upload "${UPLOAD:-true}" true false
@@ -459,11 +520,238 @@ cmd_redteam() {
   exit 0
 }
 
+# --- config ---------------------------------------------------------------------------------------------
+
+# Runs the repository's own redteam.yaml files: `redteam evals --config` (evals-config) and `redteam run --config`
+# (redteam-config). With compare-ref base, a pull request also runs the same config files as they are on the base
+# commit (or reuses that run from the cache), then compares head with base and writes one comment with the delta.
+# Two steps: config-plan decides whether to run (the paths filter) and names the cache key for the base run;
+# config runs. Only the targets the config files name are contacted; nothing else.
+
+CFG_SHA=""
+# validate_config: sets EVALS_REL and REDTEAM_REL (paths relative to the workspace) and checks every config input.
+validate_config() {
+  trusted_event_guard config
+  [ -n "${EVALS_CONFIG:-}${REDTEAM_CONFIG:-}" ] || fail "config mode needs evals-config, redteam-config or both."
+  EVALS_REL=""; REDTEAM_REL=""
+  if [ -n "${EVALS_CONFIG:-}" ]; then resolve_path evals-config "$EVALS_CONFIG"; [ -f "$REPLY" ] && inside "$REPLY" "$WS_REAL" || fail "Input evals-config must name a file inside the workspace."; EVALS_REL=${REPLY#"$WS_REAL"/}; fi
+  if [ -n "${REDTEAM_CONFIG:-}" ]; then resolve_path redteam-config "$REDTEAM_CONFIG"; [ -f "$REPLY" ] && inside "$REPLY" "$WS_REAL" || fail "Input redteam-config must name a file inside the workspace."; REDTEAM_REL=${REPLY#"$WS_REAL"/}; fi
+  oneof compare-ref "${COMPARE_REF:-}" "" base
+  oneof base-cache "${BASE_CACHE:-true}" true false
+  oneof pr-comment "${PR_COMMENT:-true}" true false
+  oneof redteam-inconclusive "${REDTEAM_INCONCLUSIVE:-fail}" fail warn
+  oneof redteam-unsafe-no-isolation "${REDTEAM_UNSAFE:-false}" true false
+  if [ -n "$REDTEAM_REL" ] && [ "${REDTEAM_UNSAFE:-false}" != true ]; then
+    fail "redteam-config runs the targets in the file on this runner with no isolation. Use a disposable runner, then set redteam-unsafe-no-isolation to true."
+  fi
+  PATTERNS=()
+  if [ -n "${PATHS:-}" ]; then
+    check paths "$PATHS" '^[A-Za-z0-9._/*?+@=,-]+$'
+    [[ $PATHS == ,* || $PATHS == *, || $PATHS == *,,* || $PATHS == *,-* ]] && fail "Input paths has an unsupported value."
+    IFS=, read -ra PATTERNS <<< "$PATHS"
+  fi
+  CFG_SHA=""
+  if [ "${COMPARE_REF:-}" = base ] && [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+    [[ ${BASE_SHA:-} =~ ^[0-9a-f]{40}$ ]] || fail "compare-ref base needs the pull request's base commit, which the event did not give."
+    CFG_SHA=$BASE_SHA
+  fi
+}
+
+# have_commit <sha>: the commit is in the checkout, fetched (shallow) if needed. A failed fetch is not fatal.
+have_commit() {
+  git -C "$WS_REAL" cat-file -e "$1^{commit}" 2>/dev/null && return 0
+  git -C "$WS_REAL" fetch --no-tags --quiet --depth=1 origin "$1" 2>/dev/null && git -C "$WS_REAL" cat-file -e "$1^{commit}" 2>/dev/null
+}
+
+# changed_files: the files this change touched, one per line. Returns 1 when that cannot be known (then the run is not skipped).
+changed_files() {
+  local from=""
+  case "${GITHUB_EVENT_NAME:-}" in
+    pull_request) [[ ${BASE_SHA:-} =~ ^[0-9a-f]{40}$ ]] && from=$BASE_SHA ;;
+    push) [[ ${BEFORE_SHA:-} =~ ^[0-9a-f]{40}$ ]] && [[ $BEFORE_SHA != 0000000000000000000000000000000000000000 ]] && from=$BEFORE_SHA ;;
+  esac
+  [ -n "$from" ] || return 1
+  have_commit "$from" || return 1
+  git -C "$WS_REAL" diff --name-only --no-renames "$from" HEAD -- 2>/dev/null
+}
+
+# paths_match: 0 when no paths are set, the changed files are unknown, or one of them matches a pattern.
+# A pattern is a shell pattern on the path from the repository root; * and ** both match across folders.
+paths_match() {
+  [ ${#PATTERNS[@]} -gt 0 ] || return 0
+  local files f p
+  if ! files=$(changed_files); then
+    warn "The paths filter could not list the changed files (no base commit), so the run is not skipped."
+    return 0
+  fi
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    for p in "${PATTERNS[@]}"; do
+      # shellcheck disable=SC2053 # the pattern is meant to match as a glob
+      [[ $f == ${p//\*\*/*} ]] && return 0
+    done
+  done <<< "$files"
+  return 1
+}
+
+sha256_of() { (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1; }
+
+cmd_config_plan() {
+  init_roots
+  validate_config
+  local base_dir="$TMP_REAL/0-config-base"
+  if ! paths_match; then
+    out run false; out status skipped
+    summary "## 0 red-team config run"
+    summary ""
+    summary "- Skipped: no changed file matches paths ($(clean "$PATHS"))."
+    summary ""
+    exit 0
+  fi
+  out run true
+  if [ -n "$CFG_SHA" ]; then
+    out base-sha "$CFG_SHA"; out base-dir "$base_dir"
+    if [ "${BASE_CACHE:-true}" = true ]; then
+      # The base run depends on the base commit, which config files run and the CLI that ran them.
+      out cache-key "0-redteam-base-v1-$CFG_SHA-$(printf '%s\n' "${VERSION:-}" "evals:$EVALS_REL" "redteam:$REDTEAM_REL" | sha256_of | cut -c1-16)"
+    fi
+  fi
+  exit 0
+}
+
+# run_config <kind> <config-abs> <results-abs>: runs one config in its own folder; sets RC to the exit code.
+run_config() {
+  local kind=$1 cfg=$2 results=$3
+  local -a args
+  rm -f "$results"
+  if [ "$kind" = eval ]; then args=(redteam evals --config "$cfg" --results "$results" --no-history)
+  else args=(redteam run --config "$cfg" --results "$results" --no-history); fi
+  [ "${REDTEAM_UNSAFE:-false}" != true ] || args+=(--unsafe-no-isolation)
+  (cd "$(dirname "$cfg")" && "$ZERO" "${args[@]}"); RC=$?
+}
+
+# base_worktree: a detached checkout of the base commit in the runner temp folder. Sets BASE_SRC, or returns 1.
+BASE_SRC=""
+base_worktree() {
+  [ -z "$BASE_SRC" ] || return 0
+  local dir="$TMP_REAL/0-config-base-src"
+  have_commit "$CFG_SHA" || { warn "Could not fetch the base commit, so there is no base run to compare with. Check out with fetch-depth: 0 for a private repository."; return 1; }
+  git -C "$WS_REAL" worktree remove --force "$dir" >/dev/null 2>&1 || rm -rf "$dir"
+  git -C "$WS_REAL" worktree add --quiet --detach "$dir" "$CFG_SHA" >/dev/null 2>&1 || { warn "Could not check out the base commit; there is no base run to compare with."; return 1; }
+  BASE_SRC=$(realdir "$dir")
+}
+
+# base_run <kind> <rel> <file>: the base run's result file, from the cache or a fresh run of the base commit's copy of the config.
+base_run() {
+  local kind=$1 rel=$2 file=$3
+  if [ "${BASE_CACHE_HIT:-}" = true ] && [ -f "$BASE_DIR/base.txt" ]; then
+    [ -s "$file" ] && echo "Reusing the cached base run for $rel." || echo "The cached base run has no $kind results ($rel was not on the base commit)."
+    return 0
+  fi
+  base_worktree || return 0
+  if [ ! -f "$BASE_SRC/$rel" ] || [ -L "$BASE_SRC/$rel" ]; then
+    echo "$rel is not on the base commit: every test in it counts as new."; return 0
+  fi
+  echo "Running $rel as it is on the base commit."
+  run_config "$kind" "$BASE_SRC/$rel" "$file"
+  # A base run that wrote no results (it crashed) gives no baseline; a failing base run is still a baseline.
+  [ -s "$file" ] || { warn "The base run of $rel wrote no results; there is no baseline for it."; rm -f "$file"; }
+}
+
+WORST=0
+worst() { [ "$1" -eq 2 ] && WORST=2; [ "$1" -eq 1 ] && [ "$WORST" -eq 0 ] && WORST=1; return 0; }
+
+# one_config <kind> <rel> <label>: head run, base run, compare and comment for one config file.
+one_config() {
+  local kind=$1 rel=$2 label=$3 cmp=0 rc
+  local head="$RES_DIR/head-$kind.json" base="$BASE_DIR/base-$kind.json"
+  if [ -n "$CFG_SHA" ]; then base_run "$kind" "$rel" "$base"; fi
+  run_config "$kind" "$WS_REAL/$rel" "$head"; rc=$RC
+  case $rc in 0|1|2) ;; *) fail "The $label run failed with unexpected exit code $(num "$rc"). Documented codes are 0, 1 and 2." ;; esac
+  # Exit 0 or 1 with no result file is a crash, not a verdict.
+  [ -s "$head" ] || rc=2
+  local -a args=(redteam pr-comment --results "$head" --kind "$kind" --title "$label" -o "$RES_DIR/comment-$kind.md")
+  if [ -n "$CFG_SHA" ] && [ -s "$head" ] && [ -s "$base" ]; then
+    "$ZERO" redteam history compare "$base" "$head" --kind "$kind" --fail-on-new --format md > "$RES_DIR/compare-$kind.md"; cmp=$?
+    case $cmp in 0|1) ;; *) warn "Could not compare the $label run with the base run."; cmp=0 ;; esac
+    args=(redteam pr-comment --results "$head" --kind "$kind" --baseline "$base" --title "$label: head vs base" -o "$RES_DIR/comment-$kind.md")
+  fi
+  [ -s "$head" ] && { "$ZERO" "${args[@]}" || warn "Could not write the $label summary."; }
+  worst "$rc"; worst "$cmp"
+  local result=pass
+  [ "$rc" -eq 1 ] && result="below the threshold"
+  [ "$rc" -eq 2 ] && result=inconclusive
+  summary "- $label ($(clean "$rel")): $result (exit code $rc)$([ "$cmp" -eq 1 ] && printf '; regressions or new failures against the base commit')"
+  [ "$cmp" -eq 0 ] || echo "::error::$label: the head run has regressions or new failing tests against the base commit. See the comparison in the log and the job summary."
+  [ ! -s "$RES_DIR/compare-$kind.md" ] || cat "$RES_DIR/compare-$kind.md"
+}
+
+cmd_config() {
+  init_roots
+  if [ "${PLAN_RUN:-}" = false ]; then out code 0; out status skipped; exit 0; fi
+  validate_config
+  RES_DIR="$TMP_REAL/0-config"; BASE_DIR="$TMP_REAL/0-config-base"
+  mkdir -p "$RES_DIR" "$BASE_DIR"
+  rm -f "$RES_DIR"/*.json "$RES_DIR"/*.md
+  if [ -n "$CFG_SHA" ] && [ "${BASE_CACHE_HIT:-}" != true ]; then rm -f "$BASE_DIR"/*; fi
+  summary "## 0 red-team config run"
+  summary ""
+  [ -z "$CFG_SHA" ] || summary "- Compared with the base commit $CFG_SHA$([ "${BASE_CACHE_HIT:-}" = true ] && printf ' (cached base run)')."
+  [ -z "$EVALS_REL" ] || one_config eval "$EVALS_REL" "Prompt evals"
+  [ -z "$REDTEAM_REL" ] || one_config attack "$REDTEAM_REL" "Red team"
+  summary ""
+  if [ -n "$CFG_SHA" ] && [ "${BASE_CACHE_HIT:-}" != true ]; then
+    printf '%s\n' "$CFG_SHA" > "$BASE_DIR/base.txt"; out base-saved true
+  fi
+  [ -z "$BASE_SRC" ] || git -C "$WS_REAL" worktree remove --force "$BASE_SRC" >/dev/null 2>&1 || true
+  local f
+  if ls "$RES_DIR"/comment-*.md >/dev/null 2>&1; then
+    { printf '%s\n' '<!-- 0security-redteam -->'; for f in "$RES_DIR"/comment-*.md; do cat "$f"; printf '\n'; done; } > "$RES_DIR/comment.md"
+    out comment "$RES_DIR/comment.md"
+  fi
+  out results-dir "$RES_DIR"
+  out code "$WORST"
+  case $WORST in 0) STATUS=complete ;; 1) STATUS=failed ;; *) STATUS=inconclusive ;; esac
+  out status "$STATUS"
+  out coverage "Ran the repository's red-team config files$([ -n "$CFG_SHA" ] && printf ' on head and on the base commit'). No isolation; a clean result is not proof of safety."
+  exit 0
+}
+
+# config-comment: posts the summary as one sticky comment (found by its marker among bot comments) and updates it on every
+# push. The text is the CLI's own markdown, in which every value from the run is already neutralised. A failed post only warns.
+cmd_config_comment() {
+  init_roots
+  [[ ${PR:-} =~ ^[1-9][0-9]{0,9}$ ]] || { warn "No pull request number; the comment was not posted."; exit 0; }
+  [[ ${GITHUB_REPOSITORY:-} =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { warn "No repository name; the comment was not posted."; exit 0; }
+  local file
+  file=$(realpath_of "${COMMENT:-}") && inside "$file" "$TMP_REAL" && [ -f "$file" ] || { warn "The summary file is missing; the comment was not posted."; exit 0; }
+  command -v gh >/dev/null 2>&1 || { warn "The gh CLI is not on this runner; the comment was not posted. The summary is in the job summary and the artifact."; exit 0; }
+  local marker='<!-- 0security-redteam -->' body id
+  # GitHub caps a comment at 65536 characters.
+  body=$(head -c 60000 "$file")
+  id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --jq ".[] | select(.user.type == \"Bot\" and (.body | startswith(\"$marker\"))) | .id" 2>/dev/null | head -n 1)
+  if [ -n "$id" ] && [[ $id =~ ^[0-9]+$ ]]; then
+    gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null || warn "Could not update the pull request comment (does the job have pull-requests: write?)."
+  else
+    gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null || warn "Could not post the pull request comment (does the job have pull-requests: write?)."
+  fi
+  exit 0
+}
+
 # --- result ---------------------------------------------------------------------------------------------
 
 cmd_result() {
   local code=${CODE:-2} status=${STATUS:-failed}
   case "${MODE:-scan}" in
+    config)
+      [ "$status" = skipped ] && { echo "::notice::Skipped: no changed file matches paths."; exit 0; }
+      case "$code" in
+        0) exit 0 ;;
+        1) echo "::error::A config run is below its threshold, or the head run has regressions or new failures against the base commit. See the job summary."; exit 1 ;;
+        *)
+          if [ "${REDTEAM_INCONCLUSIVE:-fail}" = warn ]; then warn "A config run was inconclusive (a target gave no reply, nothing ran or the config is invalid). Nothing was proven either way."; exit 0; fi
+          echo "::error::A config run was inconclusive, for example a target gave no reply or the config is invalid. Set redteam-inconclusive to warn to accept this."; exit 1 ;;
+      esac ;;
     redteam)
       case "$code" in
         0) exit 0 ;;
@@ -472,6 +760,10 @@ cmd_result() {
           if [ "${REDTEAM_INCONCLUSIVE:-fail}" = warn ]; then warn "The red team run was inconclusive (for example the agent never called the honeypot). Nothing was proven either way."; exit 0; fi
           echo "::error::The red team run was inconclusive, for example the agent never called the honeypot. Set redteam-inconclusive to warn to accept this."; exit 1 ;;
       esac ;;
+    models)
+      [ "$code" = 2 ] && { echo "::error::The model file scan could not finish. See the log above."; exit 1; }
+      [ "$code" = 1 ] && { echo "::error::A model file can run code when loaded, holds a credential, or (with models-strict) could not be scanned completely. See the log and the code scanning alerts."; exit 1; }
+      exit 0 ;;
     agent-config)
       [ "$code" = 2 ] && { echo "::error::The agent-config check could not finish. See the log above."; exit 1; }
       [ "$code" = 1 ] && { echo "::error::The agent files have a finding at or above fail-on."; exit 1; }
@@ -503,6 +795,10 @@ case "${1:-}" in
   sbom) cmd_sbom ;;
   redteam) cmd_redteam ;;
   agent-config) cmd_agent_config ;;
+  models) cmd_models ;;
+  config-plan) cmd_config_plan ;;
+  config) cmd_config ;;
+  config-comment) cmd_config_comment ;;
   result) cmd_result ;;
-  *) echo "usage: action-run.sh scan|sbom|redteam|agent-config|result" >&2; exit 2 ;;
+  *) echo "usage: action-run.sh scan|sbom|redteam|agent-config|models|config-plan|config|config-comment|result" >&2; exit 2 ;;
 esac

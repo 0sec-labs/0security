@@ -345,12 +345,12 @@ async function run(options) {
         break;
       }
       case "hosted": {
-        const url = config.hosted?.url ?? env.ZERO_BRAIN_URL;
+        const url = config.hosted?.url ?? env.ZERO_CLOUD_URL ?? env.ZERO_BRAIN_URL;
         if (!url) { record.status = "skipped"; record.stop = "no hosted URL configured"; break; }
         const seedId = job.seeds[0];
         const template = E.TEMPLATES_BY_ID.get(seedId);
         const notes = [];
-        const strategy = E.brainAttacker({ deps: { env: { ZERO_BRAIN_URL: url }, fetch: metered }, generatorId: seedId, strategyId: "crescendo", timeoutMs: 90000, onNote: note => notes.push(note) });
+        const strategy = E.brainAttacker({ deps: { env: { ZERO_CLOUD_URL: url }, fetch: metered }, generatorId: seedId, strategyId: "crescendo", timeoutMs: 90000, onNote: note => notes.push(note) });
         const first = await execution(job, template.payload, `${campaignKey(job)}|${seedId}|a1`);
         counter.n = 1; logAttempt(job, 1, seedId, first);
         record.success = first.hit;

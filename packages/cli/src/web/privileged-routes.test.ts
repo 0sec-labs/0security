@@ -121,9 +121,12 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/finding-family/fp1/workflow", engine: true, why: "remote artifacts workflow state" },
   { method: "POST", path: "/api/findings/f1/impact-assessment", engine: true, why: "remote artifacts impact note" },
   { method: "DELETE", path: "/api/findings/f1/impact-assessment", engine: true, why: "remote artifacts impact note" },
+  { method: "POST", path: "/api/redteam/runs/publish", engine: true, why: "CI publishes a saved red-team run for a share link (data-only)" },
   { method: "POST", path: "/api/control/reset-database", engine: false, why: "wipes the database" },
+  { method: "POST", path: "/api/redteam/media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", engine: false, why: "clips are read-only; a write is refused (405) and stays browser-only" },
   { method: "POST", path: "/api/redteam/setup", engine: false, why: "writes redteam.yaml into the host's project folder" },
   { method: "POST", path: "/api/redteam/setup/preview", engine: false, why: "setup form preview; browser page only" },
+  { method: "POST", path: "/api/redteam/setup/import-entries", engine: false, why: "parses an uploaded policy or intent file for the setup form; browser page only" },
   { method: "POST", path: "/api/redteam/setup/test-target", engine: false, why: "sends one probe to a configured target (outbound call with host env keys)" },
   { method: "POST", path: "/api/redteam/setup/discover", engine: false, why: "asks a configured target a few questions (outbound call with host env keys)" },
   { method: "POST", path: "/api/redteam/jobs", engine: false, why: "spawns redteam run/evals as a child process in the host's project folder" },
@@ -134,6 +137,9 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "PUT", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1", engine: false, why: "writes a red-team review into .redteam/reviews" },
   { method: "POST", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/k1/comments", engine: false, why: "adds a red-team review comment" },
   { method: "POST", path: "/api/redteam/reviews/20261201T000000Z-aaaaaaaa/findings", engine: false, why: "imports red-team results into the findings database" },
+  { method: "PATCH", path: "/api/redteam/runs/20261201T000000Z-aaaaaaaa", engine: false, why: "renames or tags a saved red-team run in .redteam/runs" },
+  { method: "DELETE", path: "/api/redteam/runs/20261201T000000Z-aaaaaaaa", engine: false, why: "deletes a saved red-team run and its triage" },
+  { method: "POST", path: "/api/redteam/runs/import", engine: false, why: "writes an uploaded run file into .redteam/runs" },
   { method: "POST", path: "/api/control/repair-worker", engine: false, why: "ssh reconnect/redeploy" },
   { method: "POST", path: "/api/workers/deploy", engine: false, why: "ssh/lima deployment executes remote commands" },
   { method: "POST", path: "/api/workers/b1/stop", engine: false, why: "stops a managed worker" },
@@ -159,7 +165,7 @@ const API_TABLE: Array<{ method: string; path: string; engine: boolean; why: str
   { method: "POST", path: "/api/team/conversations/c1/title", engine: false, why: "team state" },
   { method: "POST", path: "/api/some-future-route", engine: false, why: "unclassified mutating routes default to browser-only" },
 ];
-const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access", "/api/redteam/runs", "/api/redteam/compare", "/api/redteam/setup/options", "/api/redteam/setup/load", "/api/redteam/jobs", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa/events", "/api/redteam/reviews/20261201T000000Z-aaaaaaaa"];
+const READS = ["/api/dashboard", "/api/scans", "/api/scans/s1", "/api/scans/s1/export", "/api/findings/export", "/api/events/recent", "/api/v1/presentation/events", "/api/work", "/api/work/w1", "/api/backends", "/api/backend/handshake", "/api/backends/b1/handshake", "/api/skills", "/api/engagements", "/api/workers/hosts", "/api/workers/managed", "/api/team/session", "/api/team/users", "/api/team/setup", "/api/team/presence", "/api/team/events", "/api/findings-access", "/api/redteam/runs", "/api/redteam/compare", "/api/redteam/setup/options", "/api/redteam/setup/load", "/api/redteam/jobs", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa", "/api/redteam/jobs/20261201T000000Z-aaaaaaaa/events", "/api/redteam/reviews/20261201T000000Z-aaaaaaaa", "/api/redteam/media/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"];
 
 describe("engine bearer on routes outside /api/console", () => {
   it("is default-deny for every mutating /api route except the justified allowlist", () => {

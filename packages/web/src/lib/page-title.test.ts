@@ -9,6 +9,7 @@ describe("pageTitleFor", () => {
     expect(pageTitleFor("/extensions")).toBe("Extensions · 0security");
     expect(pageTitleFor("/redteam/runs/x")).toBe("Red team · 0security");
     expect(pageTitleFor("/redteam/setup")).toBe("Red team setup · 0security");
+    expect(pageTitleFor("/redteam/models/x")).toBe("Model scans · 0security");
     expect(pageTitleFor("/")).toBe("Command Center · 0security");
     expect(pageTitleFor("/workers/abc")).toBe("Command Center · 0security");
     expect(pageTitleFor("/automations")).toBe("Command Center · 0security");

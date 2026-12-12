@@ -50,7 +50,13 @@ export interface IngestFindingsInput {
   findings: Finding[];
 }
 
-export interface IngestFindingsResult { scanId: string; alreadyImported: boolean; total: number; created: number; known: number }
+export interface IngestFindingsResult {
+  scanId: string; alreadyImported: boolean; total: number; created: number; known: number;
+  /** Fingerprints stored for the first time by this upload (for outbound finding.created events). */
+  createdFingerprints?: string[];
+  /** Known findings whose severity this upload changed; the stored severity now follows the upload. */
+  severityChanges?: Array<{ fingerprint: string; from: string; to: string }>;
+}
 
 /** One finding family (latest row per fingerprint) that came from an ingest. */
 export interface OrgFindingRow {
@@ -124,11 +130,17 @@ export class FindingsServerRepository extends Repository {
       }).run();
       let created = 0;
       let known = 0;
+      const createdFingerprints: string[] = [];
+      const severityChanges: Array<{ fingerprint: string; from: string; to: string }> = [];
       for (const finding of input.findings) {
         const fingerprint = finding.fingerprint!;
-        const existing = this.sqlite.prepare("SELECT id FROM findings WHERE fingerprint = ? AND repo = ? LIMIT 1").get(fingerprint, input.repo) as { id: string } | undefined;
+        const existing = this.sqlite.prepare("SELECT id, severity FROM findings WHERE fingerprint = ? AND repo = ? ORDER BY timestamp DESC LIMIT 1").get(fingerprint, input.repo) as { id: string; severity: string } | undefined;
         if (existing) {
           this.sqlite.prepare("UPDATE findings SET timestamp = ?, source = ? WHERE fingerprint = ? AND repo = ? AND timestamp < ?").run(now.getTime(), input.source, fingerprint, input.repo, now.getTime());
+          if (finding.severity && existing.severity !== finding.severity) {
+            this.sqlite.prepare("UPDATE findings SET severity = ? WHERE fingerprint = ? AND repo = ?").run(finding.severity, fingerprint, input.repo);
+            severityChanges.push({ fingerprint, from: existing.severity, to: finding.severity });
+          }
           known++;
           continue;
         }
@@ -136,8 +148,9 @@ export class FindingsServerRepository extends Repository {
         this.sqlite.prepare("UPDATE findings SET repo = ?, source = ? WHERE id = ?").run(input.repo, input.source, finding.id);
         this.appendFindingHistory({ fingerprint, actor: input.actor, action: "open", newState: "new", repo: input.repo, source: input.source, ts: now.toISOString() });
         created++;
+        createdFingerprints.push(fingerprint);
       }
-      return { scanId: input.scanId, alreadyImported: false, total: input.findings.length, created, known };
+      return { scanId: input.scanId, alreadyImported: false, total: input.findings.length, created, known, createdFingerprints, severityChanges };
     });
   }
 

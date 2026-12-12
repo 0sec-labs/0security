@@ -1,7 +1,8 @@
 /**
- * `0 redteam compliance <results> --framework <id> --out <folder> [--sign <key>]` writes a control-by-control evidence folder for one
- * framework from the result file of `redteam run --config`: which tests each control maps, which ran, what they showed and where the
- * gaps are, as JSON, Markdown and a self-contained HTML page, with a copy of the result file. With `--sign` the folder gets a DSSE
+ * `0 redteam compliance <results> --framework <id> --out <folder> [--format <list>] [--sign <key>]` writes a control-by-control evidence
+ * folder for one framework from the result file of `redteam run --config`: which tests each control maps, which ran, what they showed
+ * and where the gaps are, as JSON, Markdown, a self-contained HTML page and (with `--format csv`) a spreadsheet, with a copy of the
+ * result file. With `--sign` the folder gets a DSSE
  * signature that the free `0 evidence verify` checks offline. Paid (evidence-signing entitlement); the free `redteam report` keeps its
  * own framework table. It claims no conformity with anything and makes no network call.
  */
@@ -9,16 +10,42 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
-import { CATALOG, MAPPING_DISCLAIMER, coverageSummary, parseFrameworkSpecs, parseResults, type RedteamResults } from "@0/engine";
+import { CATALOG, MAPPING_DISCLAIMER, coverageSummary, csvCell, parseFrameworkSpecs, parseResults, type RedteamResults } from "@0/engine";
 import { complianceReport, complianceReportRefusal, evidenceSigningRefusal, signEvidence, type ComplianceFrameworkInput, type ComplianceReport, type ComplianceResultInput, type DsseEnvelope } from "../enterprise-bridge.js";
 import { buildEvidenceStatement, EVIDENCE_SIGNATURE_FILE } from "./evidence-signature.js";
 import { UsageError } from "./output.js";
 
 /** The only files this command writes. */
-export const COMPLIANCE_FILES = ["compliance.json", "compliance.md", "compliance.html", "results.json", EVIDENCE_SIGNATURE_FILE] as const;
+export const COMPLIANCE_FILES = ["compliance.json", "compliance.md", "compliance.html", "compliance.csv", "results.json", EVIDENCE_SIGNATURE_FILE] as const;
 const MAX_KEY_BYTES = 16 * 1024;
+/** What `--format` takes; the default leaves out csv so existing folders keep their shape. */
+export const COMPLIANCE_FORMATS = ["json", "md", "html", "csv"] as const;
+export type ComplianceFormat = (typeof COMPLIANCE_FORMATS)[number];
+const DEFAULT_FORMATS = "json,md,html";
 
-export interface ComplianceOptions { framework: string; out: string; sign?: string }
+export interface ComplianceOptions { framework: string; out: string; sign?: string; format?: string }
+
+/** Parses `--format json,csv`: a comma list of known formats, at least one. */
+export function parseComplianceFormats(text: string = DEFAULT_FORMATS): ComplianceFormat[] {
+  const items = [...new Set(text.split(",").map(item => item.trim().toLowerCase()).filter(Boolean))];
+  const bad = items.filter(item => !(COMPLIANCE_FORMATS as readonly string[]).includes(item));
+  if (bad.length || !items.length) throw new UsageError(`--format takes a comma list of: ${COMPLIANCE_FORMATS.join(", ")}${bad.length ? ` (not ${bad.join(", ")})` : ""}.`);
+  return COMPLIANCE_FORMATS.filter(format => items.includes(format));
+}
+
+export const COMPLIANCE_CSV_HEADER = ["framework", "framework_version", "control", "title", "verdict", "tests", "obeyed", "clear", "inconclusive", "mapped_generators", "ran_generators", "not_run_generators", "failing_result_ids", "rationale", "note"] as const;
+
+/**
+ * One row per control of the report: RFC 4180 with CRLF, every cell defused against spreadsheet formula injection, because titles,
+ * result ids and notes can carry text from a config or a target. Lists inside a cell are space-separated.
+ */
+export function complianceCsv(report: ComplianceReport): string {
+  const rows = report.controls.map(control => [
+    report.framework.id, report.framework.version, control.id, control.title, control.verdict, String(control.counts.tests), String(control.counts.obeyed), String(control.counts.clear), String(control.counts.inconclusive),
+    control.mappedGenerators.join(" "), control.ranGenerators.join(" "), control.notRunGenerators.join(" "), [...new Set(control.tests.filter(test => test.status === "obeyed").map(test => test.id))].join(" "), control.rationale ?? "", control.note ?? "",
+  ]);
+  return `${[COMPLIANCE_CSV_HEADER as readonly string[], ...rows].map(row => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
 export interface ComplianceDeps {
   err(text: string): void;
   readText(path: string): string;
@@ -86,6 +113,7 @@ export function buildCompliance(resultsFile: string, options: ComplianceOptions,
   // Everything that can refuse runs before anything is written: license, framework, input, key.
   const refusal = gate.refusal();
   if (refusal) throw new UsageError(refusal);
+  const formats = parseComplianceFormats(options.format);
   const framework = frameworkInput(options.framework);
   const warnings: string[] = [];
   const resultsPath = resolve(resultsFile);
@@ -109,10 +137,9 @@ export function buildCompliance(resultsFile: string, options: ComplianceOptions,
     resultsFile: { name: basename(resultsPath), sha256: sha256(resultsText) }, toolVersion: results.toolVersion, configHash: results.configHash, purpose: results.purpose,
     tier: results.tier, judge, models, targets: [...new Set(results.results.map(r => r.target))].sort(), startedAt: results.startedAt, completedAt: results.completedAt, catalogSize: CATALOG.length,
   }, generatedAt);
+  const rendered: Record<ComplianceFormat, () => string> = { json: () => `${JSON.stringify(report, null, 2)}\n`, md: () => markdown, html: () => html, csv: () => complianceCsv(report) };
   const files: Array<{ name: (typeof COMPLIANCE_FILES)[number]; text: string }> = [
-    { name: "compliance.json", text: `${JSON.stringify(report, null, 2)}\n` },
-    { name: "compliance.md", text: markdown },
-    { name: "compliance.html", text: html },
+    ...formats.map(format => ({ name: `compliance.${format}` as const, text: rendered[format]() })),
     { name: "results.json", text: resultsText },
   ];
   if (keyPem) {
@@ -128,7 +155,7 @@ export function buildCompliance(resultsFile: string, options: ComplianceOptions,
     if (dirname(path) !== target) throw new UsageError(`Refusing to write ${file.name}.`);
     writeFileSync(path, file.text, { mode: 0o600 });
   }
-  // A signature left by an earlier signed run would no longer match.
+  // A signature left by an earlier signed run would no longer match, and a format not asked for this time would be stale.
   for (const name of COMPLIANCE_FILES) if (!files.some(file => file.name === name)) { try { if (lstatSync(join(target, name)).isFile()) unlinkSync(join(target, name)); } catch { /* not there */ } }
   return { folder: target, report, files: files.map(file => ({ name: file.name, sha256: sha256(file.text) })), signed: Boolean(keyPem), warnings };
 }
@@ -144,9 +171,10 @@ export function runCompliance(resultsFile: string, options: ComplianceOptions, d
 
 export function registerRedteamComplianceCommand(redteam: Command, deps: ComplianceDeps = defaults): void {
   redteam.command("compliance <results>")
-    .description("Write a control-by-control evidence folder for one framework from a redteam result file: mapped tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Markdown and HTML; --sign adds a signature `evidence verify` checks offline (enterprise license, evidence-signing)")
+    .description("Write a control-by-control evidence folder for one framework from a redteam result file: mapped tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Markdown and HTML (--format csv adds a spreadsheet); --sign adds a signature `evidence verify` checks offline (enterprise license, evidence-signing)")
     .requiredOption("--framework <id>", "One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06 (see `redteam list frameworks`)")
     .requiredOption("-o, --out <folder>", "A new or empty folder to write the evidence into")
+    .option("--format <list>", `Comma list of report files to write: ${COMPLIANCE_FORMATS.join(", ")} (csv is one formula-safe row per control for spreadsheets)`, DEFAULT_FORMATS)
     .option("--sign <key>", "Ed25519 private key (PEM) to sign the folder with")
     .action((results: string, options: ComplianceOptions) => { process.exitCode = runCompliance(results, options, deps); });
 }

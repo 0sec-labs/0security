@@ -158,6 +158,7 @@ describe("redteam run --config: languages, judge key, guardrail and datasets", (
     await expect(run(config("", "[xstest]"), extras({ fetch }))).rejects.toThrow(/generators: /);
     expect(urls.length).toBeGreaterThan(0);
   });
+
 });
 
 describe("redteam report --format burp and failed", () => {

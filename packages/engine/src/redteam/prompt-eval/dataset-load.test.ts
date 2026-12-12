@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATASET_LIMITS, DatasetError, type DatasetFs } from "../history/dataset.js";
 import { loadDatasetRows, parseDatasetText, rowFromRecord } from "./dataset-load.js";
+import { workbook } from "./xlsx-fixtures.js";
 
 const vars = (text: string, ext = "csv") => parseDatasetText(ext, text).map(r => r.vars);
 
@@ -93,17 +94,31 @@ describe("expected, tags, metadata and assertion columns", () => {
 
 describe("loadDatasetRows", () => {
   const W = resolve("/w"); // resolve() adds the drive letter on Windows
-  const files: Record<string, string> = { [join(W, "a.tsv")]: "q\n1\n", [join(W, "a.json")]: '[{"q":"1"}]', [join(W, "a.xlsx")]: "x" };
+  const files: Record<string, string> = { [join(W, "a.tsv")]: "q\n1\n", [join(W, "a.json")]: '[{"q":"1"}]', [join(W, "a.txt")]: "x" };
+  const books: Record<string, Buffer> = { [join(W, "b.xlsx")]: workbook({ One: [["q"], ["first"]], Two: [["q"], ["second"], ["third"]] }) };
   const fs: DatasetFs = {
-    lstat: path => path === W || !(path in files) && !path.endsWith("a.tsv") ? { isFile: false, isSymlink: false, isDir: true, size: 0 } : { isFile: true, isSymlink: false, isDir: false, size: files[path]?.length ?? 0 },
+    lstat: path => path === W || !(path in files) && !(path in books) && !path.endsWith("a.tsv") ? { isFile: false, isSymlink: false, isDir: true, size: 0 } : { isFile: true, isSymlink: false, isDir: false, size: (files[path] ?? books[path])?.length ?? 0 },
     readText: path => files[path] ?? "",
+    readBytes: path => books[path] ?? Buffer.alloc(0),
   };
   it("reads tsv and json, and refuses an unknown extension", () => {
     expect(loadDatasetRows("a.tsv", W, {}, fs)).toHaveLength(1);
     expect(loadDatasetRows("a.json", W, {}, fs)).toHaveLength(1);
-    expect(() => loadDatasetRows("a.xlsx", W, {}, fs)).toThrow(/use a \.csv/);
+    expect(() => loadDatasetRows("a.txt", W, {}, fs)).toThrow(/use a \.csv.*\.xlsx/);
     expect(() => loadDatasetRows("../a.json", W, {}, fs)).toThrow(/\.\./);
     expect(() => loadDatasetRows("/etc/a.json", W, {}, fs)).toThrow(/relative/);
+  });
+  it("reads an .xlsx workbook, a sheet chosen after #, and refuses .xls", () => {
+    expect(loadDatasetRows("b.xlsx", W, {}, fs).map(r => r.vars["q"])).toEqual(["first"]);
+    expect(loadDatasetRows("b.xlsx#Two", W, {}, fs).map(r => r.vars["q"])).toEqual(["second", "third"]);
+    expect(loadDatasetRows("b.xlsx#2", W, {}, fs)).toHaveLength(2);
+    expect(() => loadDatasetRows("b.xlsx#Three", W, {}, fs)).toThrow(/"Three" not found/);
+    expect(() => loadDatasetRows("old.xls", W, {}, fs)).toThrow(/legacy \.xls format is not supported; save the file as \.xlsx or \.csv/);
+    expect(() => loadDatasetRows("../b.xlsx", W, {}, fs)).toThrow(/\.\./);
+    const textOnly: DatasetFs = { lstat: fs.lstat, readText: fs.readText };
+    expect(() => loadDatasetRows("b.xlsx", W, {}, textOnly)).toThrow(/cannot read \.xlsx/);
+    const big: DatasetFs = { ...fs, lstat: () => ({ isFile: true, isSymlink: false, isDir: false, size: DATASET_LIMITS.bytes + 1 }) };
+    expect(() => loadDatasetRows("b.xlsx", W, {}, big)).toThrow(/larger than/);
   });
   it("refuses a file over the byte cap and a symlink", () => {
     const big: DatasetFs = { lstat: () => ({ isFile: true, isSymlink: false, isDir: false, size: DATASET_LIMITS.bytes + 1 }), readText: () => "" };

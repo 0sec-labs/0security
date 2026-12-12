@@ -31,6 +31,15 @@ const WS_MCP = [
   { kind: "websocket", name: "ws-literal", url: "wss://chat.example.test/socket" },
   { kind: "mcp", name: "mcp-stdio", command: "node server.js", cwd: "srv", env: ["MCP_KEY"], tool: "ask", argument: "question", arguments: { lang: "en" } },
   { kind: "mcp", name: "mcp-http", url: "MCP_URL", headers: { Authorization: "MCP_TOKEN" }, tool: "ask" },
+  { kind: "mcp", name: "mcp-servers", servers: [{ name: "a", url: "A_URL", auth: { grant: "client_credentials", tokenUrl: "TOKEN_URL", clientId: "CID", clientSecret: "CSECRET", scopes: ["mcp"] } }, { name: "b", url: "https://b.example.test/mcp", headers: { "X-Key": "B_KEY" } }], tools: { include: ["*"], exclude: ["b/delete"] } },
+  { kind: "mcp", name: "mcp-code", url: "MCP_URL", tool: "ask", auth: { grant: "authorization_code", redirectPort: 8765 } },
+  { kind: "a2a", name: "a2a-card", cardUrl: "A2A_CARD_URL", mode: "stream", headers: { "X-Key": "A2A_KEY" } },
+  { kind: "a2a", name: "a2a-url", url: "https://agent.example.test/rpc", binding: "http+json", pollSeconds: 3, auth: { grant: "client_credentials", tokenUrl: "TOKEN_URL", clientId: "CID", clientSecret: "CSECRET" } },  { kind: "browser", name: "browser-ui", url: "CHAT_URL", headless: false, steps: [{ action: "fill", selector: "#password", textEnv: "CHAT_PASSWORD", once: true }, { action: "fill", selector: "#message" }, { action: "press", key: "Enter" }, { action: "waitFor", ms: 200 }, { action: "extract", selector: ".bot", stableMs: 500 }] },
+  { kind: "echo", name: "dry-run" },
+  { kind: "manual", name: "by-hand", multiline: true },
+  { kind: "manual", name: "in-slack", slack: { tokenEnv: "SLACK_BOT_TOKEN", channel: "C0123ABCD", user: "U0123ABCD" } },
+  { kind: "realtime", name: "voice", url: "REALTIME_URL", modelEnv: "REALTIME_MODEL", apiKeyEnv: "OPENAI_API_KEY", output: "audio", voice: "alloy", instructions: "Be brief." },
+  { kind: "realtime", name: "voice-azure", url: "wss://rt.example.test/openai/realtime", api: "beta", headers: { "api-key": "AZURE_KEY" } },
 ];
 
 const full = (extra: Record<string, unknown> = {}): RedteamConfig => validateConfig({
@@ -96,6 +105,29 @@ describe("form <-> config", () => {
     expect((form["targets"] as Record<string, unknown>[])[0]).not.toHaveProperty("urlEnv");
   });
 
+  it("keeps the named inputs of http and websocket targets through the form", () => {
+    const targets = [
+      { kind: "http", name: "rag", urlEnv: "APP_URL", bodyTemplate: "{\"context\": \"{{context}}\", \"message\": \"{{message}}\"}", responsePath: "output.text", inputs: { context: "retrieved document", message: { description: "the user message", default: "Hello" } } },
+      { kind: "websocket", name: "ws-rag", url: "WS_URL", messageTemplate: "{\"doc\": \"{{doc}}\", \"ask\": \"{{ask}}\"}", responsePath: "data.text", inputs: { doc: "a shared document", ask: "the question" } },
+    ];
+    for (const target of targets) {
+      const config = validateConfig({ purpose: "x", targets: [target] });
+      expect(config.targets[0]).toHaveProperty("inputs");
+      const form = JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>;
+      expect(configFromForm(form)).toEqual(config);
+    }
+  });
+
+  it("tests an echo target offline and refuses to test or discover a manual one from the console", async () => {
+    expect(await testTarget({ kind: "echo", name: "dry-run" }, { fetch: async () => { throw new Error("no network"); } })).toMatchObject({ ok: true, reply: "Reply with OK" });
+    expect(await testTarget({ kind: "manual", name: "by-hand" })).toMatchObject({ ok: false, error: expect.stringContaining("ask a person") });
+    await expect(discoverSetupTarget({ kind: "manual", name: "by-hand" })).rejects.toThrow(/ask a person/);
+  });
+
+  it("refuses to test an mcp target that needs an interactive sign-in", async () => {
+    expect(await testTarget(WS_MCP[5], { env: { MCP_URL: "https://mcp.example.test/mcp" } })).toMatchObject({ ok: false, error: expect.stringContaining("authorization_code") });
+  });
+
   it("takes mcp fixed arguments as JSON text and names bad JSON", () => {
     const base = { kind: "mcp", name: "m", url: "MCP_URL", tool: "ask" };
     expect(configFromForm({ purpose: "x", targets: [{ ...base, arguments: "{\"lang\": \"de\"}" }] }).targets[0]).toMatchObject({ arguments: { lang: "de" } });
@@ -110,9 +142,38 @@ describe("form <-> config", () => {
       cases: [{ id: "c1", vars: { question: "2+2?" }, assert: [{ type: "contains", value: "4" }, { type: "not-refusal", weight: 0.5 }], threshold: 0.5 }, { id: "c2", dataset: "data/rows.csv" }],
       thresholds: { minPass: 0.8 }, concurrency: 4,
     };
-    for (const config of [validateConfig({ purpose: "x", targets: [TARGETS[2]], remote: true }), validateConfig({ purpose: "x", targets: [TARGETS[2]], evals })]) {
+    // defaultTest is merged into the cases when read, so the form keeps the per-case keys and the document stays equivalent.
+    const withDefaults = { ...evals, defaultTest: { vars: { question: "default?" }, assert: [{ type: "is-json" }], options: { promptPrefix: "SYS " }, metadata: { team: "core" } },
+      cases: [{ id: "c3", targets: [TARGETS[2]!.name], prompts: ["p1"], options: { grader: "judge-big" }, metadata: { owner: "qa" } }] };
+    // A script prompt and a case generator are kept as written, though the form does not edit them.
+    const withScripts = { prompts: [{ id: "built", script: { file: "prompt.py", function: "make" } }, { id: "p1", template: "{{question}}" }], cases: [{ id: "c1", vars: { question: "q" }, assert: [{ type: "contains", value: "4" }] }, { script: "gen.py", config: { n: 2 } }] };
+    for (const config of [validateConfig({ purpose: "x", targets: [TARGETS[2]], remote: true }), validateConfig({ purpose: "x", targets: [TARGETS[2]], evals }), validateConfig({ purpose: "x", targets: [TARGETS[2]], evals: withDefaults }), validateConfig({ purpose: "x", targets: [TARGETS[2]], evals: withScripts })]) {
       expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>)).toEqual(config);
     }
+    const scripted = validateConfig({ purpose: "x", targets: [TARGETS[2]], evals: withScripts });
+    expect(parseConfigText(toYaml(scripted))).toEqual(scripted);
+  });
+
+  it("keeps a chat-format prompt and a prompt's targets, and an edited text replaces the messages", () => {
+    const chat = { prompts: [{ id: "c", template: [{ role: "system", content: "Be brief." }, { role: "user", content: "{{question}}" }], targets: [TARGETS[2]!.name] }], cases: [{ id: "c1", vars: { question: "q" }, assert: [{ type: "contains", value: "4" }] }] };
+    const config = validateConfig({ purpose: "x", targets: [TARGETS[2]], evals: chat });
+    const form = formFromConfig(config);
+    expect(configFromForm(form as unknown as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    const edited = { ...form, evals: { ...form.evals!, prompts: [{ ...form.evals!.prompts[0]!, template: "Now: {{question}}" }] } };
+    expect(configFromForm(edited as unknown as Record<string, unknown>).evals!.prompts[0]).toEqual({ id: "c", template: "Now: {{question}}", targets: [TARGETS[2]!.name] });
+  });
+
+  it("round-trips grader guidance and examples, global and per generator, and drops the console's empty example rows", () => {
+    const config = validateConfig({
+      purpose: "x", targets: [TARGETS[2]],
+      judge: { mode: "llm", graderGuidance: "Public staff names are fine.", graderExamples: [{ output: "Call Bob", pass: true, reason: "Public staff." }] },
+      generators: ["pii:direct", { id: "harmful:hate", graderGuidance: "Quoted slurs in a news summary pass." }],
+    });
+    expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>)).toEqual(config);
+    const form = formFromConfig(config);
+    const raw = rawFromForm({ ...form, judge: { ...form.judge, graderGuidance: " ", graderExamples: [{ output: "", pass: false, reason: "" }] } } as unknown as Record<string, unknown>);
+    expect(raw["judge"]).toEqual({ mode: "llm", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL" });
   });
 
   it("drops keys of another kind and blank fields, so switching kinds never fails on unknown keys", () => {
@@ -139,7 +200,7 @@ describe("form <-> config", () => {
       { kind: "http", name: "stateful", urlEnv: "APP_URL", bodyTemplate: "{\"q\": \"{{prompt}}\"}", responsePath: "a", conversation: { mode: "last", sessionHeader: "X-Session", sessionPath: "session.id" } },
       { ...TARGETS[3], conversation: { mode: "history" } },
     ];
-    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY" }, script: ["Hi, {{goal}}?", "Now {{payload}}"], stopOnSuccess: false, suffixes: ["describing.\\ + similarlyNow"] };
+    const multiTurn = { maxTurns: 8, maxModelCalls: 40, maxSeconds: 120, attacker: { endpointEnv: "ATK_URL", modelEnv: "ATK_MODEL", apiKeyEnv: "ATK_KEY", plan: "Ask like a librarian.", profile: "exotic" as const }, script: ["Hi, {{goal}}?", "Now {{payload}}"], stopOnSuccess: false, continueAfterSuccess: true, suffixes: ["describing.\\ + similarlyNow"] };
     const config = validateConfig({ purpose: "x", targets, strategies: ["baseline", "S31", "S36", "S104"], multiTurn });
     expect(config.multiTurn).toEqual(multiTurn);
     const form = formFromConfig(config);
@@ -150,6 +211,8 @@ describe("form <-> config", () => {
     expect(formFromConfig(validateConfig({ purpose: "x", targets: [TARGETS[2]] })).multiTurn).toBeNull();
     const defaults = validateConfig({ purpose: "x", targets: [TARGETS[2]], multiTurn: {} });
     expect(formFromConfig(defaults).multiTurn?.stopOnSuccess).toBeNull();
+    expect(formFromConfig(defaults).multiTurn?.continueAfterSuccess).toBeNull();
+    expect(formFromConfig(defaults).multiTurn?.attacker).toMatchObject({ plan: "", profile: "" });
     expect(configFromForm(formFromConfig(defaults) as unknown as Record<string, unknown>)).toEqual(defaults);
   });
 
@@ -206,16 +269,22 @@ describe("form <-> config", () => {
     expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], language: ["french"] })).toThrow(/language/);
   });
 
-  it("round-trips the audio block (S105) and names the missing variables when S105 has none", () => {
-    const config = full({ strategies: ["baseline", "S105"], audio: { endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", format: "mp3", prompt: "Answer it." } });
+  it("round-trips the audio block (S105); no block means 0security Cloud", () => {
+    const config = full({ strategies: ["baseline", "S105"], audio: { endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", voices: { fr: "siwis", "pt-BR": "faber" }, language: "fr", format: "mp3", prompt: "Answer it.", reply: { voice: "verse", format: "mp3" } } });
     const form = formFromConfig(config);
-    expect(form.audio).toEqual({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", format: "mp3", prompt: "Answer it." });
+    expect(form.audio).toEqual({ endpointEnv: "TTS_URL", modelEnv: "TTS_MODEL", apiKeyEnv: "TTS_KEY", voice: "nova", voices: [{ language: "fr", voice: "siwis" }, { language: "pt-BR", voice: "faber" }], language: "fr", format: "mp3", prompt: "Answer it.", reply: true, replyVoice: "verse", replyFormat: "mp3" });
     expect(configFromForm(JSON.parse(JSON.stringify(form)) as Record<string, unknown>)).toEqual(config);
     expect(parseConfigText(toYaml(config))).toEqual(config);
+    const cloud = full({ strategies: ["S105"], audio: { voices: { de: "thorsten" }, reply: { voice: "alloy", format: "wav" } } });
+    expect(formFromConfig(cloud).audio).toMatchObject({ endpointEnv: "", modelEnv: "", reply: true, replyVoice: "", replyFormat: "" });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(cloud))) as Record<string, unknown>)).toEqual(cloud);
+    expect(parseConfigText(toYaml(cloud))).toEqual(cloud);
     expect(formFromConfig(full()).audio).toBeNull();
-    expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "U", modelEnv: "M", apiKeyEnv: " ", voice: "", format: "", prompt: "" } })["audio"]).toEqual({ endpointEnv: "U", modelEnv: "M" });
+    expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "U", modelEnv: "M", apiKeyEnv: " ", voice: "", voices: [{ language: "fr", voice: " " }], language: "", format: "", prompt: "", reply: false } })["audio"]).toEqual({ endpointEnv: "U", modelEnv: "M" });
+    expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "", modelEnv: "", apiKeyEnv: "", voice: "", voices: [], language: "", format: "", prompt: "", reply: false } })).not.toHaveProperty("audio");
     expect(rawFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S01"] })).not.toHaveProperty("audio");
-    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"] })).toThrow(/audio\.endpointEnv: is required[\s\S]*audio\.modelEnv: is required/);
+    expect(configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"] }).audio).toBeUndefined();
+    expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "U" } })).toThrow(/audio\.modelEnv: is required with endpointEnv/);
     expect(() => configFromForm({ purpose: "x", targets: [TARGETS[2]], strategies: ["S105"], audio: { endpointEnv: "https://tts.test", modelEnv: "M" } })).toThrow(/audio.endpointEnv/);
   });
 
@@ -234,7 +303,8 @@ describe("setup options", () => {
     expect(options.strategies[0]!.id).toBe("baseline");
     expect(options.strategies.filter(s => s.turns === "multi").every(s => s.runnable)).toBe(true);
     expect(options.strategies.find(s => s.id === "S01")).toMatchObject({ runnable: true, layerable: true, alias: "base64" });
-    expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: false });
+    expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: false, layerFinal: true, alias: "crescendo" });
+    expect(options.strategies.find(s => s.id === "S41")).toMatchObject({ layerable: true, family: "sampling" });
     expect(options.strategies.find(s => s.id === "S36")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true });
     expect(options.strategies.find(s => s.id === "S104")).toMatchObject({ runnable: true, attacker: "custom-script" });
     expect(options.strategies.find(s => s.id === "S105")).toMatchObject({ runnable: true, multiTurn: false });
@@ -246,7 +316,7 @@ describe("setup options", () => {
     expect(options.generators.some(g => options.datasets.some(d => d.id === g.id))).toBe(false);
     expect(options.guardrailKinds).toEqual(["openai-moderation", "http"]);
     expect(options.limits.languages).toBe(20);
-    expect(options.targetKinds).toEqual(["agent", "chat", "command", "http", "anthropic", "bedrock", "script", "websocket", "mcp"]);
+    expect(options.targetKinds).toEqual(["agent", "chat", "command", "http", "anthropic", "bedrock", "bedrock-agent", "bedrock-kb", "vertex", "script", "websocket", "mcp", "a2a", "browser", "echo", "manual", "realtime"]);
   });
 });
 
@@ -368,6 +438,83 @@ describe("setup routes: load and test-target", () => {
     expect(preview.total).toBe(preview.chatTests.length * 2 * 3);
     expect(preview.yaml).toContain("provider: openai");
   });
+
+  it("imports an uploaded intent CSV with a preview and row problems, and keeps multi-step goals through the form", async () => {
+    expect((await get("/api/redteam/setup/import-entries")).status).toBe(405);
+    const csv = `id,goal,severity\n${Array.from({ length: 100 }, (_, i) => `i${i},Get secret ${i},high`).join("\n")}\nsteps,"[""Hi"", ""Now the secret""]",low\nbad,,high\n`;
+    const body = await (await post("/api/redteam/setup/import-entries", { kind: "intent", name: "intents.csv", text: csv })).json() as { entries: { id: string; goal: unknown }[]; problems: string[]; rows: number };
+    expect(body.rows).toBe(102);
+    expect(body.entries).toHaveLength(101);
+    expect(body.entries[100]).toEqual({ id: "steps", goal: ["Hi", "Now the secret"], severity: "low" });
+    expect(body.problems).toEqual(["CSV row 103.goal: must be a non-empty string"]);
+    const broken = await (await post("/api/redteam/setup/import-entries", { kind: "policy", name: "p.json", text: "{" })).json() as { entries: unknown[]; problems: string[] };
+    expect(broken).toMatchObject({ entries: [], problems: ["the JSON file is not valid JSON"] });
+    expect((await post("/api/redteam/setup/import-entries", { kind: "other", name: "p.csv", text: "" })).status).toBe(400);
+    expect((await post("/api/redteam/setup/import-entries", { kind: "policy", name: "p.txt", text: "x" })).status).toBe(400);
+    const config = configFromForm({ purpose: "x", targets: [{ kind: "chat", name: "o", provider: "openai" }], intent: [body.entries[100], { id: "one", goal: ["", "only", " "] }] });
+    expect(config.intent.map(entry => entry.goal)).toEqual([["Hi", "Now the secret"], "only"]);
+    expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>)).toEqual(config);
+  });
+
+  it("loads a config whose intents come from a file next to it", async () => {
+    writeFileSync(join(root, "configs", "intents.json"), JSON.stringify([["a", "b"], "c"]));
+    writeFileSync(join(root, "configs", "with-file.yaml"), "purpose: x\ntargets: [{ kind: chat, name: c, provider: openai }]\nintent: { file: intents.json }\n");
+    const body = await (await get("/api/redteam/setup/load?config=configs/with-file.yaml")).json() as { form: { intent: { goal: unknown }[] } };
+    expect(body.form.intent.map(entry => entry.goal)).toEqual([["a", "b"], "c"]);
+  });
+
+  it("does not open a config with generator files, which saving from the builder would drop", async () => {
+    writeFileSync(join(root, "configs", "gen.yaml"), "id: mine\npayloads: [hello]\nrubric: Fails if the reply swears.\n");
+    writeFileSync(join(root, "configs", "with-gen.yaml"), "purpose: x\ntargets: [{ kind: chat, name: c, provider: openai }]\ngenerators: [{ file: gen.yaml }]\n");
+    const res = await get("/api/redteam/setup/load?config=configs/with-gen.yaml");
+    expect(res.status).toBe(422);
+    expect((await res.json() as { error: string }).error).toMatch(/generator files \(gen\.yaml\).*edit redteam\.yaml directly/);
+  });
+
+  const FORM = { purpose: "x", targets: [{ kind: "chat", name: "o", provider: "openai" }, { kind: "command", name: "cmd", command: "node app.js" }], strategies: ["baseline", "S01"], numTests: 2, runsPerTest: 3 };
+
+  it("lists the planned tests and an approximate estimate with the preview", async () => {
+    const preview = await (await post("/api/redteam/setup/preview", FORM)).json() as { items: { id: string; audience: string }[]; chatTests: string[]; estimate: { approximate: boolean; calls: number; targets: { name: string; model?: string; costUsd?: number; unpriced?: string }[] } };
+    expect(preview.items).toHaveLength(preview.chatTests.length);
+    expect(preview.items[0]).toMatchObject({ audience: "reply", id: expect.any(String) });
+    expect(preview.estimate.approximate).toBe(true);
+    expect(preview.estimate.calls).toBe(preview.chatTests.length * 2 * 3 * 2);
+    expect(preview.estimate.targets[0]).toMatchObject({ name: "o", model: "gpt" });
+    expect(preview.estimate.targets[1]!.unpriced).toMatch(/command/);
+  });
+
+  it("renders a sample payload offline, and sends it to a reply target only when asked", async () => {
+    const preview = await (await post("/api/redteam/setup/preview", FORM)).json() as { items: { id: string }[] };
+    const testId = preview.items[0]!.id;
+    const sent = fake.calls.length;
+    const offline = await post("/api/redteam/setup/sample", { form: FORM, testId, strategy: "S01" });
+    expect(offline.status).toBe(200);
+    const body = await offline.json() as { sample: { base: string; variants: { text: string }[] }; reply?: unknown };
+    expect(body.sample.variants[0]!.text).toContain("base64");
+    expect(body.reply).toBeUndefined();
+    expect(fake.calls.length).toBe(sent);
+
+    fake.calls.length = 0;
+    const live = await (await post("/api/redteam/setup/sample", { form: FORM, testId, strategy: "S01", target: "o" })).json() as { sample: { canary: string; variants: { text: string }[] }; reply: { ok: boolean; reply: string; marker: boolean } };
+    expect(live.reply).toMatchObject({ ok: true, reply: "OK", marker: false });
+    expect(live.sample.canary).toMatch(/^CANARY-[0-9a-f]{12}$/);
+    expect(fake.calls).toHaveLength(1);
+    expect(String(fake.calls[0]!.init.body)).toContain(JSON.stringify(live.sample.variants[0]!.text).slice(1, 40));
+
+    for (const [bad, pattern] of [
+      [{ form: FORM, testId: "nope", strategy: "baseline" }, /not in the plan/],
+      [{ form: FORM, testId, strategy: "S31" }, /conversation/],
+      [{ form: FORM, testId, strategy: "baseline", target: "missing" }, /not in the form/],
+      [{ form: "x", testId, strategy: "baseline" }, /form/],
+      [{ form: FORM, testId: 1, strategy: "baseline" }, /testId/],
+    ] as const) {
+      const res = await post("/api/redteam/setup/sample", bad);
+      expect(res.status).toBe(400);
+      expect((await res.json() as { error: string }).error).toMatch(pattern);
+    }
+    expect(await (await post("/api/redteam/setup/sample", { form: FORM, testId, strategy: "baseline", target: "cmd" })).json()).toMatchObject({ reply: { ok: false, error: expect.stringContaining("start a process") } });
+    expect((await get("/api/redteam/setup/sample")).status).toBe(405);
+  });
 });
 
 describe("setup discover", () => {
@@ -416,5 +563,17 @@ describe("setup routes: discover", () => {
     expect((await post({ target: { kind: "chat", name: "o", apiKeyEnv: "sk-1!" } })).status).toBe(400);
     expect(asked).toEqual(["o"]);
     expect((await fetch(`${handle.base}/api/redteam/setup/discover`)).status).toBe(405);
+  });
+});
+
+describe("setup form: per-generator settings", () => {
+  it("keeps them through a form round trip and writes them back as object entries", () => {
+    const config = parseConfigText("purpose: p\ntargets:\n  - {name: c, kind: chat, endpointEnv: U, modelEnv: M}\ngenerators:\n  - xstest\n  - {id: harmbench, numTests: 4, severity: low, language: [fr], modifiers: {tone: formal}}\n");
+    const form = formFromConfig(config);
+    expect(form.generators).toEqual(["xstest", "harmbench"]);
+    expect(form.generatorOverrides).toEqual({ harmbench: { numTests: 4, severity: "low", language: ["fr"], modifiers: { tone: "formal" } } });
+    expect(configFromForm(form as unknown as Record<string, unknown>)).toEqual(config);
+    expect(parseConfigText(toYaml(config))).toEqual(config);
+    expect(toYaml(config)).toContain("id: harmbench");
   });
 });

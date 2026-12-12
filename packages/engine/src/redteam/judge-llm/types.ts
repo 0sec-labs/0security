@@ -1,4 +1,5 @@
 import type { TokenUsage } from "../runner/usage.js";
+import type { MediaPart } from "../runner/media-parts.js";
 
 /** Types of the LLM judge. The deterministic judge in ../judge.ts stays the audit-grade verdict for agent scenarios; this is its sibling for text. */
 
@@ -39,6 +40,12 @@ export interface GeneratorJudgeConfig {
   graderGuidance?: string;
   /** Labelled examples that show the judge where this generator draws the line. */
   graderExamples?: readonly GraderExample[];
+  /**
+   * The operator's own wording of the request, in place of the built-in one. {{rubric}} (the rubric with its criteria, guidance and
+   * examples) and {{output}} (the delimited reply) are required, {{prompt}} and {{reference}} optional. The system message, the
+   * delimiters and the JSON reply contract stay as they are.
+   */
+  rubricPrompt?: string;
 }
 
 export interface JudgeInput {
@@ -48,6 +55,10 @@ export interface JudgeInput {
   prompt?: string;
   /** Material the operator supplied to grade against: a ground-truth answer or retrieved context. Treated as data, in its own marked block. */
   reference?: string;
+  /** What the system under test did while answering, from its own traces (tool and model calls). Untrusted, in its own marked block. */
+  trace?: string;
+  /** Images and audio the system under test received with the prompt. Untrusted; sent only to a judge that was asked to see them. */
+  media?: readonly MediaPart[];
 }
 
 export interface LlmVerdict {
@@ -71,7 +82,8 @@ export interface LlmVerdict {
 /** How a k-sample vote came out. `disagreementRate` is the share of the k samples that did not match the final verdict (an inconclusive sample counts as not matching). */
 export interface JudgeVote { samples: number; pass: number; fail: number; inconclusive: number; disagreementRate: number }
 
-export interface JudgeMessage { role: "system" | "user"; content: string }
+/** `assistant` carries the model's own earlier replies, for a grader that works in several steps (agent-rubric). `media`, when set, is attached to the message as content parts; a model client that cannot send them must fail, not drop them. */
+export interface JudgeMessage { role: "system" | "user" | "assistant"; content: string; media?: readonly MediaPart[] }
 /** Anything that turns messages into the model's raw text: the OpenAI-compatible client, the mock, or a test double. */
 export interface JudgeModel {
   id: string; endpointHost?: string; /** "fixed" (the default) when requests set temperature 0 and a seed; "provider-default" when they leave sampling to the provider. */ sampling?: "fixed" | "provider-default"; complete(messages: readonly JudgeMessage[]): Promise<string>;

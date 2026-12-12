@@ -41,6 +41,8 @@ export function adoptCommands(program: Command, only?: string): void {
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "prompts", "sbom", "findings", "evidence", "threads", "sentinels"]],
   ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
+  ["Account", ["login", "whoami", "logout"]],
+  ["Help", ["logs", "feedback"]],
 ];
 
 /** Root `--help`: the visible commands grouped by purpose instead of one flat list. */
@@ -90,13 +92,18 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   eval: ["0security eval example > suite.json", "0security eval validate suite.json", "0security eval run suite.json --repeats 3 --baseline baseline.json --unsafe-no-isolation"],
   redteam: ["0security redteam config --trace /tmp/redteam.jsonl", "0security redteam honeypot --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c", "0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c"],
   ci: ["0security ci init", "0security ci init --pr"],
+  logs: ["0security logs", "0security logs --list", "0security logs -n 100 --grep timeout", "0security logs --follow", "0security logs export -o 0-logs.tar.gz"],
+  feedback: ["0security feedback \"The judge marked a refusal as a pass\"", "0security feedback --title \"Bedrock target times out\" --open"],
   license: ["0security license usage ~/code/api ~/code/web", "0security license usage --repos-file repos.txt --json -o usage.json"],
+  login: ["0security login --email you@example.com", "0security login verify 123456"],
+  whoami: ["0security whoami"],
+  logout: ["0security logout"],
   "license usage": ["0security license usage .", "0security license usage ~/code/api ~/code/web --json", "0security license usage --repos-file repos.txt --json -o usage.json", "0security license usage . --show-emails"],
   "ci init": ["0security ci init", "0security ci init --write --fail-on high", "0security ci init --pr --key-env ANTHROPIC_API_KEY --model claude-sonnet-4-5", "0security ci init --format json"],
   "threat-model": ["0security threat-model", "0security threat-model ~/code/app --pr", "0security threat-model --interview", "0security threat-model --output THREAT_MODEL.md", "0security scan ~/code/app --context ~/code/app/.0/threat-model.md"],
   sbom: ["0security sbom generate . -o sbom.cdx.json", "0security sbom check sbom.cdx.json", "0security sbom check sbom.cdx.json --format json", "0security sbom scan-models ./models", "0security sbom agent-config ."],
   "sbom agent-config": ["0security sbom agent-config .", "0security sbom agent-config . --fail-on high", "0security sbom agent-config . --format sarif -o agent-config.sarif --allow-host mcp.example.com"],
-  "sbom scan-models": ["0security sbom scan-models ./models", "0security sbom scan-models model.pkl", "0security sbom scan-models . --format sarif > models.sarif"],
+  "sbom scan-models": ["0security sbom scan-models ./models", "0security sbom scan-models model.pkl", "0security sbom scan-models . --format sarif > models.sarif", "0security sbom scan-models hf://org/model --remote", "0security sbom scan-models ./models --strict --max-size 2GB --timeout 300", "0security sbom scan-models --list-scanners", "git diff --name-only -z origin/main > changed.txt && 0security sbom scan-models --paths-from changed.txt --format sarif -o models.sarif"],
   "sbom generate": ["0security sbom generate . -o sbom.cdx.json", "0security sbom generate ~/code/app --name app"],
   "sbom reachability": ["0security sbom reachability sbom.cdx.json .", "0security sbom check sbom.cdx.json --source . --format json"],
   "sbom java-usage": ["0security sbom java-usage sbom.cdx.json .", "0security sbom java-usage sbom.cdx.json ~/code/app --format json"],

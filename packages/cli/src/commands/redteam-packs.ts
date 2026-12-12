@@ -1,5 +1,5 @@
 /**
- * Signed framework packs (paid): extra framework presets, such as the FINMA, DORA and Swiss FADP control lists, that 0security
+ * Signed framework packs (paid): extra framework presets, such as an organisation's own control lists, that 0security
  * signs and the operator names in ZERO_FRAMEWORK_PACKS (file paths separated like PATH). They are loaded once per process, before
  * any red-team command runs, so `--framework <pack id>` works everywhere the built-in ids do. A pack is data only: control lists
  * that map onto the open catalog. Without the framework-packs entitlement, or when a file does not verify, the command still runs

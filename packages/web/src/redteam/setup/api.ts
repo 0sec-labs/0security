@@ -3,7 +3,7 @@ import { useBackendApi } from "@/api";
 import { ApiError } from "@/lib/api-error";
 import { queryKeys } from "@/queries";
 import { withConfig } from "../model";
-import type { BuilderOptions, BuilderPreview, DiscoverResult, FormTarget, LoadedConfig, SetupFormState, TestTargetResult } from "./types";
+import type { BuilderOptions, BuilderPreview, DiscoverResult, FormTarget, ImportedEntries, LoadedConfig, SampleResult, SetupFormState, TestTargetResult } from "./types";
 
 async function readJson<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => null) as unknown;
@@ -59,4 +59,16 @@ export function useTestTarget() {
 export function useDiscoverTarget() {
   const { client } = useBackendApi();
   return useMutation({ mutationFn: async (target: FormTarget) => readJson<DiscoverResult>(await client.request("/api/redteam/setup/discover", postJson({ target }))) });
+}
+
+/** Parses an uploaded policy or intent file (CSV, TSV, JSON, JSONL, YAML) on the server, with the rules of `policy: { file }`. */
+export function useImportEntries() {
+  const { client } = useBackendApi();
+  return useMutation({ mutationFn: async (body: { kind: "policy" | "intent"; name: string; text: string }) => readJson<ImportedEntries>(await client.request("/api/redteam/setup/import-entries", postJson(body))) });
+}
+
+/** One planned test's payload under one strategy, rendered offline; with `target` it is also sent once to that reply target. */
+export function useSamplePayload() {
+  const { client } = useBackendApi();
+  return useMutation({ mutationFn: async (body: { form: SetupFormState; testId: string; strategy: string; target?: string }) => readJson<SampleResult>(await client.request("/api/redteam/setup/sample", postJson(body))) });
 }

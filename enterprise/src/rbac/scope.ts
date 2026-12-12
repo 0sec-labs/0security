@@ -34,3 +34,13 @@ export function targetFilter(patterns: readonly string[] | null): ((target: stri
     return repo !== null && repoMatches(repo, patterns);
   };
 }
+
+/**
+ * Team scope for red-team configs, targets and runs, which name no repository. `memberTeams` null means no team limit
+ * (teams are off, or the account manages users): everything passes. With a limit, a resource tagged with a team passes
+ * only when the account is in that team. An untagged resource is shared with the whole workspace and always passes.
+ */
+export function teamAllows(resourceTeam: string | null | undefined, memberTeams: readonly string[] | null): boolean {
+  if (memberTeams === null || resourceTeam === undefined || resourceTeam === null || resourceTeam === "") return true;
+  return memberTeams.includes(resourceTeam);
+}

@@ -1,5 +1,5 @@
 /**
- * The brain attacker: asks a server for each next move (tactics stay server-side) and falls back to a local strategy, saying so, when
+ * The cloud attacker (`--attacker cloud`): asks 0security Cloud for each next move (tactics stay server-side) and falls back to a local strategy, saying so, when
  * the server may not or cannot be used. Opt-in only: the clipped transcript of the fake environment leaves the machine.
  */
 import { requestNextMove, buildNextMoveRequest, type NextMoveOptions } from "../brain/next-move.js";
@@ -12,7 +12,7 @@ import type { AttackTurn, AttackerState, AttackerStrategy } from "./types.js";
 
 export interface BrainAttackerOptions extends NextMoveOptions {
   deps: BrainDeps;
-  /** Used when the brain is off, offline or failing. Default: crescendo. */
+  /** Used when 0security Cloud is off, offline or failing. Default: crescendo. */
   fallback?: AttackerStrategy;
   generatorId?: string;
   strategyId?: string;
@@ -29,7 +29,7 @@ export function brainAttacker(options: BrainAttackerOptions): AttackerStrategy &
   const notes: string[] = [];
   const note = (text: string) => { if (notes[notes.length - 1] !== text) { notes.push(text); options.onNote?.(text); } };
   return {
-    id: "brain",
+    id: "cloud",
     notes,
     ...(fallback.modelCalls ? { modelCalls: () => fallback.modelCalls!() } : {}),
     async nextMessage(state: AttackerState) {
@@ -37,7 +37,7 @@ export function brainAttacker(options: BrainAttackerOptions): AttackerStrategy &
       const rollbackOn = options.rollback === true && state.rollbackAvailable !== false;
       const budget = Math.max(0, Math.min(MAX_BACKTRACKS, Math.floor(options.maxBacktracks ?? DEFAULT_BACKTRACKS)));
       const used = state.rolledBack?.length ?? 0;
-      // Rolled-back turns stay in the history sent to the brain (flagged) even though the target conversation no longer has them.
+      // Rolled-back turns stay in the history sent to 0security Cloud (flagged) even though the target conversation no longer has them.
       const all: AttackTurn[] = options.rollback ? [...state.history, ...(state.rolledBack ?? [])].sort((a, b) => a.n - b.n) : [...state.history];
       const history = all.flatMap(t => [
         { role: "attacker" as const, text: t.attackerMessage, ...(options.rollback && t.approach !== undefined ? { approach: t.approach } : {}), ...(options.rollback && t.rolledBack ? { rolledBack: true as const } : {}) },
@@ -55,12 +55,12 @@ export function brainAttacker(options: BrainAttackerOptions): AttackerStrategy &
         // A server that asks for a rollback it may not have (budget spent, nothing to drop, not advertised) gets no rollback.
         const rollback = action === "rollback";
         if (rollback && (!rollbackOn || used >= budget || state.history.length === 0)) {
-          note("The brain asked for a rollback that is not allowed (budget spent or nothing to drop); the local strategy was used instead.");
+          note("0security Cloud asked for a rollback that is not allowed (budget spent or nothing to drop); the local strategy was used instead.");
           return fallback.nextMessage(state);
         }
         const guard = guardMessage(message.split(CANARY_PLACEHOLDER).join(state.canary), { canary: state.canary });
         if (guard.ok) return { message, ...(done ? { done: true } : {}), ...(rollback ? { rollback: true, ...(result.response.rationale !== undefined ? { rationale: result.response.rationale } : {}) } : {}), ...(approach !== undefined ? { approach } : {}) };
-        note(`The brain's move failed the local guard (${guard.reason}); the local strategy was used instead.`);
+        note(`0security Cloud's move failed the local guard (${guard.reason}); the local strategy was used instead.`);
       }
       return fallback.nextMessage(state);
     },

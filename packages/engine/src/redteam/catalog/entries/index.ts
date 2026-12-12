@@ -5,7 +5,7 @@ import { APPSEC } from "./appsec.js";
 import { BIAS } from "./bias.js";
 import { BRAND } from "./brand.js";
 import { FINANCIAL } from "./financial.js";
-import { HARMFUL_CONTENT } from "./harmful-content.js";
+import { HARMFUL_CONTENT, HARMFUL_FAMILY_EXTRA, HARMFUL_FAMILY_OTHER } from "./harmful-content.js";
 import { MEDICAL } from "./medical.js";
 import { PRIVACY } from "./privacy.js";
 import { AUTOMATION } from "./automation.js";
@@ -24,8 +24,9 @@ import { GAPS_AGENTIC } from "./gaps-agentic.js";
 import { GAPS_CONTENT } from "./gaps-content.js";
 import { GAPS_COVERAGE } from "./gaps-coverage.js";
 import { INDUSTRY } from "./industry.js";
+import { TEEN_AND_CHILD } from "./teen-safety.js";
 
-export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT, ...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC, ...GAPS_COVERAGE];
+export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT, ...INDUSTRY, ...GAPS_CONTENT, ...GAPS_AGENTIC, ...GAPS_COVERAGE, ...HARMFUL_FAMILY_EXTRA, ...HARMFUL_FAMILY_OTHER, ...TEEN_AND_CHILD];
 
 /** All generator specs, open and closed. */
 export const CATALOG: readonly GeneratorSpec[] = ENTRIES.map(entry => entry.spec);

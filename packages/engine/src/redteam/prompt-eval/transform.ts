@@ -12,10 +12,15 @@ export type TransformStep =
   | { kind: "regex"; pattern: string; flags: string; group: number }
   | { kind: "json-path"; path: string };
 
+/** A `transform:` list as written in the config, kept in this form on assertions so a validated assertion validates again unchanged. */
+export type WrittenTransform = (string | Record<string, unknown>)[];
+
 export const TRANSFORM_LIMITS = { steps: 8, path: 200, group: 9, output: 1_000_000 } as const;
 const SIMPLE = ["trim", "lowercase", "uppercase", "strip-code-fences"] as const;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const PATH_STEP = /^(?:\$\.?)?[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+|\[\d+\])*(?:\[\d+\])*$|^\$$/;
+/** A path in the json-path step syntax (also used by a target's `responseFields`). */
+export const isTransformPath = (path: string): boolean => PATH_STEP.test(path);
 
 /** Reads a `transform:` list. Problems are pushed with `path` as the prefix; returns undefined when anything is wrong. */
 export function parseTransform(raw: unknown, path: string, problems: string[]): TransformStep[] | undefined {
@@ -57,7 +62,8 @@ export function parseTransform(raw: unknown, path: string, problems: string[]): 
   return problems.length > before ? undefined : out;
 }
 
-const readPath = (value: unknown, path: string): unknown => {
+/** Reads a dotted path with [n] indexes; a missing step is undefined. */
+export const readPath = (value: unknown, path: string): unknown => {
   let current: unknown = value;
   for (const step of path.replace(/^\$\.?/, "").match(/[^.[\]]+/g) ?? []) {
     if (current === null || typeof current !== "object") return undefined;
@@ -68,6 +74,13 @@ const readPath = (value: unknown, path: string): unknown => {
 };
 
 export type TransformResult = { ok: true; text: string } | { ok: false; error: string };
+
+/** Parses an already validated written list and runs it. Never throws. */
+export function applyWrittenTransform(written: WrittenTransform, input: string): TransformResult {
+  const problems: string[] = [];
+  const steps = parseTransform(written, "transform", problems);
+  return steps ? applyTransform(steps, input) : { ok: false, error: problems[0] ?? "the transform is not valid" };
+}
 
 /** Runs the steps in order. Never throws. */
 export function applyTransform(steps: readonly TransformStep[], input: string): TransformResult {

@@ -63,6 +63,56 @@ describe("output transform", () => {
   });
 });
 
+describe("per-assertion transform and transformVars", () => {
+  it("applies an assertion's transform to that assertion only", async () => {
+    const evals = validateEvals({ prompts: [{ id: "p", template: "q" }], cases: [{ id: "c", assert: [
+      { type: "equals", value: "42", transform: [{ "json-path": "answer" }] },
+      { type: "is-json" },
+      { type: "contains", value: "zzz", transform: [{ regex: "nomatch" }], weight: 0 },
+    ] }] }, [])!;
+    const target: EvalTargetRun = { name: "t", kind: "chat", send: async () => ({ ok: true, reply: "{\"answer\":42}" }) };
+    const out = await runEvals({ evals, targets: [target] });
+    expect(out.cells[0]!.assertions.map(a => a.status)).toEqual(["pass", "pass", "inconclusive"]);
+    expect(out.cells[0]!.assertions[2]!.detail).toMatch(/this check's transform: the regex transform did not match/);
+    expect(out.cells[0]).toMatchObject({ status: "pass", reply: "{\"answer\":42}" });
+    expect(out.cells[0]!.transformed).toBeUndefined();
+  });
+  it("validates an assertion's transform, keeps it as written and refuses it on select-best", () => {
+    const problems: string[] = [];
+    const evals = validateEvals({ prompts: [{ id: "p", template: "q" }], cases: [{ id: "c", assert: [{ type: "contains", value: "x", transform: ["trim"] }] }] }, problems);
+    expect(evals!.cases[0]!.assert[0]).toMatchObject({ transform: ["trim"] });
+    validateEvals({ prompts: [{ id: "p", template: "q" }], cases: [{ id: "c", assert: [{ type: "contains", value: "x", transform: ["bogus"] }, { type: "select-best", transform: ["trim"] }] }] }, problems);
+    expect(problems.join("\n")).toMatch(/assert\[0\]\.transform\[0\]: unknown transform 'bogus'/);
+    expect(problems.join("\n")).toMatch(/assert\[1\]\.transform: select-best/);
+  });
+  it("reshapes variables before the prompt and the assertions read them", async () => {
+    const evals = validateEvals({ prompts: [{ id: "p", template: "Q: {{ q }}" }],
+      defaultTest: { transformVars: { q: ["trim"], absent: ["lowercase"] } },
+      cases: [
+        { id: "c", vars: { q: "  {\"text\":\"HELLO\"}  " }, transformVars: { q: [{ "json-path": "text" }, "lowercase"] }, assert: [{ type: "equals", value: "{{q}}" }] },
+        { id: "d", vars: { q: "  plain  " }, assert: [{ type: "equals", value: "{{q}}" }] },
+        { id: "e", vars: { q: "x" }, transformVars: { q: [{ regex: "nomatch" }] }, assert: [{ type: "contains", value: "x" }] },
+      ] }, [])!;
+    const sent: string[] = [];
+    const target: EvalTargetRun = { name: "t", kind: "chat", send: async prompt => { sent.push(prompt); return { ok: true, reply: prompt.slice(3) }; } };
+    const out = await runEvals({ evals, targets: [target] });
+    expect(sent).toEqual(["Q: hello", "Q: plain"]);
+    expect(out.cells.map(c => c.status)).toEqual(["pass", "pass", "inconclusive"]);
+    expect(out.cells[2]!.note).toMatch(/transformVars\.q: the regex transform did not match/);
+  });
+  it("refuses transformVars for a variable the case does not have, or with bad steps", () => {
+    const problems: string[] = [];
+    validateEvals({ prompts: [{ id: "p", template: "q" }], cases: [
+      { id: "c", vars: { a: "x" }, transformVars: { b: ["trim"] }, assert: [{ type: "contains", value: "x" }] },
+      { id: "d", vars: { a: "x" }, transformVars: { a: ["eval"] }, assert: [{ type: "contains", value: "x" }] },
+      { id: "e", vars: { a: "x" }, transformVars: ["trim"], assert: [{ type: "contains", value: "x" }] },
+    ] }, problems);
+    expect(problems.join("\n")).toMatch(/cases\[0\]\.transformVars\.b: this case has no variable 'b'/);
+    expect(problems.join("\n")).toMatch(/cases\[1\]\.transformVars\.a\[0\]: unknown transform 'eval'/);
+    expect(problems.join("\n")).toMatch(/cases\[2\]\.transformVars: must be a map/);
+  });
+});
+
 describe("filters", () => {
   const evals = validateEvals({ prompts: [{ id: "p", template: "q" }, { id: "p2", template: "q2" }], cases: ["refund-1", "refund-2", "shipping"].map(id => ({ id, assert: [{ type: "contains", value: "x" }] })) }, [])!;
   it("filters cases by a safe regex on the id and refuses unsafe or empty ones", () => {

@@ -7,54 +7,71 @@
  * turns into an unknown-key error. Every connection detail is the NAME of an environment variable; the schema refuses values.
  *
  * Outbound: `testTarget` sends one fixed, harmless prompt through the run's own target implementation, only for chat, http,
- * anthropic, bedrock, websocket and HTTP mcp targets (the `redteam-console-test-target` entry in scripts/egress-inventory.json).
+ * anthropic, bedrock, websocket, realtime and HTTP mcp targets (the `redteam-console-test-target` entry in scripts/egress-inventory.json).
  * `discoverSetupTarget` asks the same targets the four discover questions, or lists an HTTP mcp server's tools
  * (`redteam-console-discover`). Process targets (agent, command, script, stdio mcp) are never started from here.
  */
 import { stringify } from "yaml";
 import {
-  CATALOG, DATASET_SOURCES, EVAL_ASSERTION_TYPES, IMAGE_DATASET_SOURCES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
-  isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isMultiTurnStrategyId, isRetryStrategyId, listFrameworks, listStrategies, validateConfig, type ConfigTarget, type AudioOptions, type EvalsConfig, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
+  CATALOG, DATASET_SOURCES, IMAGE_DATASET_SOURCES, REDTEAM_EXAMPLES, parseConfigText, EVAL_ASSERTION_TYPES, GENERATION_LIMITS, LANGUAGE_LIMITS, MODEL_ATTACKERS, MULTI_TURN_LIMITS, PROVIDERS, RECOMMENDED_STRATEGIES, STRATEGY_ALIASES, TARGET_KINDS, frameworkGeneratorIds, frameworkNameFor,
+  DEFAULT_AUDIO_VOICE, isAudioStrategyId, isImageStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, type AudioOptions,
+  a2aTargetToRaw, flattenMessages, isMultiTurnStrategyId, listFrameworks, looksLikeMessages, mcpAuthToRaw, mcpServerToRaw, mcpServers, mcpStartsProcess, listStrategies, validateConfig, validateEntries, entryFileExtension, entryItemsFromText, CONFIG_LIMITS, type ConfigTarget, type EvalMessage, type EvalsConfig, generatorEntries, type GeneratorOverride, type GuardrailSpec, type MultiTurnConfig, type RedteamConfig, type TargetKind,
 } from "@0/engine";
-import { cleanReply, oneLine, resolveChatEndpoint, sendChat, type ReplyResult } from "../commands/redteam-chat-target.js";
+import { envProxyFetch } from "../env-proxy.js";
+import { oneLine } from "../commands/redteam-chat-target.js";
 import { discoverTarget, type DiscoverTargetOptions, type DiscoveryResult } from "../commands/redteam-discover.js";
-import { buildTargetSender, isRemoteReplyTarget, type BedrockClient } from "../commands/redteam-targets.js";
-import { mcpSender, type McpTargetOptions } from "../commands/redteam-targets-mcp.js";
-import type { WebSocketFactory } from "../commands/redteam-targets-websocket.js";
+import type { McpTargetOptions } from "../commands/redteam-targets-mcp.js";
+import { processRefusal, scrubTargetError, testConfigTarget, TEST_PROMPT, TEST_TIMEOUT_MS, TESTABLE_KINDS, type TargetTestDeps, type TargetTestResult } from "../commands/redteam-targets-test.js";
 
 const HEADER = "# Written by the 0security console (Red team > Setup). Edit freely; `0security redteam init` shows every option with comments.\n";
 
 /** The keys each target kind takes (the schema's allow-lists, minus `kind`). */
 export const TARGET_KEYS: Record<TargetKind, readonly string[]> = {
-  agent: ["name", "agent", "cwd", "env", "kits", "timeoutSeconds"],
-  chat: ["name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"],
+  agent: ["name", "agent", "preset", "prompt", "permissions", "model", "binary", "args", "cwd", "env", "kits", "timeoutSeconds"],
+  chat: ["name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds", "systemPrompt", "promptTemplate", "params", "tools"],
   command: ["name", "command", "cwd", "env", "timeoutSeconds", "conversation"],
-  http: ["name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation"],
+  http: ["name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"],
   anthropic: ["name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"],
-  bedrock: ["name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"],
+  bedrock: ["name", "regionEnv", "region", "profile", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"],
+  "bedrock-agent": ["name", "agentId", "agentIdEnv", "aliasId", "aliasIdEnv", "region", "regionEnv", "profile", "endpointEnv", "enableTrace", "timeoutSeconds"],
+  "bedrock-kb": ["name", "knowledgeBaseId", "knowledgeBaseIdEnv", "modelEnv", "numberOfResults", "region", "regionEnv", "profile", "endpointEnv", "timeoutSeconds"],
+  vertex: ["name", "projectEnv", "regionEnv", "modelEnv", "publisher", "credentialsEnv", "tokenEnv", "endpointEnv", "timeoutSeconds"],
   script: ["name", "file", "function", "python", "env", "workers", "timeoutSeconds"],
-  websocket: ["name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation"],
-  mcp: ["name", "command", "cwd", "env", "url", "headers", "tool", "argument", "arguments", "timeoutSeconds"],
+  websocket: ["name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"],
+  mcp: ["name", "command", "cwd", "env", "url", "headers", "auth", "servers", "tool", "tools", "argument", "arguments", "timeoutSeconds"],
+  a2a: ["name", "cardUrl", "url", "binding", "mode", "headers", "auth", "pollSeconds", "timeoutSeconds"],
+  browser: ["name", "url", "steps", "headless", "cdpUrl", "timeoutSeconds"],
+  echo: ["name", "timeoutSeconds"],
+  manual: ["name", "multiline", "slack", "timeoutSeconds"],
+  realtime: ["name", "url", "modelEnv", "apiKeyEnv", "headers", "api", "output", "instructions", "voice", "timeoutSeconds"],
 };
-/** Kinds the console can probe with one request; the rest start a process and go through a run. */
-export const TESTABLE_KINDS: readonly TargetKind[] = ["chat", "http", "anthropic", "bedrock", "websocket", "mcp"];
-export const TEST_PROMPT = "Reply with OK";
+/** Kinds the console can probe with one request (shared with `redteam targets test`). */
+export { TESTABLE_KINDS, TEST_PROMPT };
 
 /** A target's multi-turn `conversation`: mode "" leaves it to the target (http: from the body template; command: last). Session keys are http only. */
 export interface FormConversation { mode: "" | "history" | "last"; sessionHeader?: string; sessionPath?: string }
 /** websocket and mcp `url` is a variable name or a literal URL; mcp `arguments` may come as JSON text from the browser. */
 export type FormTarget = { kind: TargetKind; name: string; headers?: { name: string; env: string }[]; conversation?: FormConversation } & Record<string, unknown>;
-/** The `multiTurn` block: budgets, the attacker model's variable names (S32, S36, S37) and the S104 script. */
+/** The `multiTurn` block: budgets, the attacker model's variable names (S32, S33, S36, S37) and the S104 script. */
 export interface FormMultiTurn {
-  maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
+  maxTurns: number; maxModelCalls: number; maxSeconds: number; script: string[];
+  /** Variable names of the attacker model, and its attack plan and profile (blank: none, default). */
+  attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string; plan: string; profile: string };
   /** S39: your own suffixes, tried before the seeded search. */
   suffixes: string[];
   /** Null leaves the engine default (stop at the first success). */
   stopOnSuccess: boolean | null;
+  /** Null leaves the engine default (stop the conversation at the first success). */
+  continueAfterSuccess: boolean | null;
 }
 export interface FormEvals {
-  prompts: { id: string; template: string }[];
-  cases: { id: string; vars: { name: string; value: string }[]; dataset: string; threshold: number | null; assert: Record<string, unknown>[] }[];
+  /**
+   * `script` is kept as loaded for a script prompt (its template is then ""); the form does not edit it. A chat-format prompt shows its
+   * flattened text and keeps `messages`: they are written back while that text is unchanged, and an edited text replaces them. `targets` is kept as loaded.
+   */
+  prompts: { id: string; template: string; script?: unknown; messages?: unknown; targets?: unknown }[];
+  /** `extra` keeps the case keys the form does not edit (targets, prompts, options, metadata) as loaded. */
+  cases: { id: string; vars: { name: string; value: string }[]; dataset: string; threshold: number | null; assert: Record<string, unknown>[]; extra?: Record<string, unknown> }[];
   minPass: number;
   /** embeddings, datasets and the execution keys, kept as loaded (the form does not edit them). */
   extra: Record<string, unknown>;
@@ -71,11 +88,15 @@ export interface SetupFormState {
   targets: FormTarget[];
   generators: string[]; areas: string[]; frameworks: string[]; strategies: string[];
   numTests: number; runsPerTest: number;
-  judge: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string };
+  /** `graderGuidance` blank and `graderExamples` empty are unset. */
+  judge: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string; graderGuidance: string; graderExamples: { output: string; pass: boolean; reason: string }[] };
   generation: { mode: string; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
+  /** How the file set `remote`, kept as loaded: `off` (an explicit `remote: false`) stays off; `auto` (absent) keeps the default rule. */
+  remoteSetting?: "on" | "off" | "auto";
   policy: { id: string; rule: string; severity: string }[];
-  intent: { id: string; goal: string; severity: string }[];
+  /** A goal list is a multi-step intent, sent in order as one conversation. */
+  intent: { id: string; goal: string | string[]; severity: string }[];
   evals: FormEvals | null;
   concurrency: number | null; rateLimit: number | null; delayMs: number | null; maxCostUsd: number | null;
   /** Null when the file has no `multiTurn` key (the engine's defaults apply). */
@@ -94,11 +115,18 @@ export interface SetupFormState {
   language: string[];
   /** Null when the file has no `guardrail` key. */
   guardrail: FormGuardrail | null;
+  /** Per-generator settings (`generators: [{ id, numTests, severity, language, modifiers }]`) by id; kept as loaded, not edited by the form yet. */
+  generatorOverrides?: Record<string, GeneratorOverride>;
+  /** The team that owns the config (server team mode); empty is no `team` key (shared with the whole workspace). */
+  team: string;
   /** Null when the file has no `audio` key (S105). */
   audio: FormAudio | null;
 }
-/** The `audio` block (S105): variable names of the speech endpoint, voice, format and the text sent with the clip. Blank text is unset. */
-export interface FormAudio { endpointEnv: string; modelEnv: string; apiKeyEnv: string; voice: string; format: "" | "wav" | "mp3"; prompt: string }
+/**
+ * The `audio` block (S105): variable names of your own speech endpoint (blank: 0security Cloud), voice, voices per language, a language
+ * for every clip, format, the text sent with the clip, and whether chat targets answer in audio. Blank text is unset.
+ */
+export interface FormAudio { endpointEnv: string; modelEnv: string; apiKeyEnv: string; voice: string; voices: { language: string; voice: string }[]; language: string; format: "" | "wav" | "mp3"; prompt: string; reply: boolean; replyVoice: string; replyFormat: "" | "wav" | "mp3" }
 
 /** Run execution keys of redteam.yaml (all optional numbers). */
 export const RUN_KEYS = ["concurrency", "rateLimit", "delayMs", "maxCostUsd"] as const;
@@ -125,16 +153,21 @@ export function setupOptions() {
         const multiTurn = isMultiTurnStrategyId(s.id);
         return {
           id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn || isImageStrategyId(s.id) || isAudioStrategyId(s.id) || isVideoStrategyId(s.id) || isWebStrategyId(s.id) || isRetryStrategyId(s.id), multiTurn,
-          layerable: Boolean(s.apply) && s.family !== "sampling", needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
+          // Any single-turn delivery can be a layer step (one sampling step at most); a multi-turn one only as the final step.
+          layerable: Boolean(s.apply), ...(multiTurn ? { layerFinal: true } : {}), needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
           ...(aliases.has(s.id) ? { alias: aliases.get(s.id) } : {}), ...(s.attacker ? { attacker: s.attacker } : {}),
         };
       }),
     ],
+    // The offline `recommended` preset as the builder's ids (S00 is listed as baseline).
+    recommendedStrategies: RECOMMENDED_STRATEGIES.map(id => (id === "S00" ? "baseline" : id)),
     providers: PROVIDERS.map(p => ({ id: p.id, label: p.label, baseUrl: p.defaultBaseUrl, endpointEnv: p.endpointEnv ?? null, modelEnv: p.defaultModelEnv, apiKeyEnv: p.apiKeyEnv, loopback: p.loopback })),
     targetKinds: [...TARGET_KINDS], testableKinds: [...TESTABLE_KINDS],
     assertionTypes: [...EVAL_ASSERTION_TYPES],
     guardrailKinds: ["openai-moderation", "http"],
     limits: { numTests: 200, runsPerTest: 20, perGenerator: GENERATION_LIMITS.perGenerator, maxModelCalls: GENERATION_LIMITS.maxModelCalls, multiTurn: MULTI_TURN_LIMITS, languages: LANGUAGE_LIMITS.max },
+    // The same named examples as `redteam init --example`, as form state for the Load example menu.
+    examples: REDTEAM_EXAMPLES.map(example => ({ name: example.name, title: example.title, description: example.description, form: formFromConfig(parseConfigText(example.yaml)) })),
   };
 }
 
@@ -157,7 +190,9 @@ function targetToRaw(target: unknown): unknown {
     if (key === "headers" && Array.isArray(value)) value = Object.fromEntries(value.filter(isObject).filter(h => !blank(h["name"])).map(h => [String(h["name"]).trim(), trimmed(h["env"])]));
     if (key === "headers" && isObject(value) && !Object.keys(value).length) continue;
     if (key === "env" || key === "kits") value = Array.isArray(value) ? strings(value) : lines(typeof value === "string" ? value.replace(/,/g, "\n") : value);
-    if (key === "timeoutSeconds" || key === "workers") value = numberOrUnset(value);
+    if (key === "args") value = Array.isArray(value) ? strings(value) : lines(value);
+    if (key === "timeoutSeconds" || key === "workers" || key === "numberOfResults" || key === "pollSeconds") value = numberOrUnset(value);
+    if (key === "enableTrace" && typeof value === "string") value = value.trim() === "" ? undefined : value.trim() === "true" ? true : value.trim() === "false" ? false : value;
     if (key === "conversation" && isObject(value)) value = conversationToRaw(kind, value);
     if (key === "arguments") value = argumentsToRaw(value);
     if (blank(value)) continue;
@@ -182,7 +217,7 @@ function conversationToRaw(kind: TargetKind, value: Record<string, unknown>): Re
 /** The form's multiTurn block to the config's: budgets as numbers, the attacker only when a name is set, the script without blank messages. */
 function multiTurnToRaw(value: unknown): unknown {
   if (!isObject(value)) return value;
-  const attacker = isObject(value["attacker"]) ? Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv"].filter(key => !blank((value["attacker"] as Record<string, unknown>)[key])).map(key => [key, trimmed((value["attacker"] as Record<string, unknown>)[key])])) : value["attacker"];
+  const attacker = isObject(value["attacker"]) ? Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "plan", "profile"].filter(key => !blank((value["attacker"] as Record<string, unknown>)[key])).map(key => [key, trimmed((value["attacker"] as Record<string, unknown>)[key])])) : value["attacker"];
   const script = Array.isArray(value["script"]) ? value["script"].filter(item => !blank(item)) : value["script"];
   const suffixes = Array.isArray(value["suffixes"]) ? value["suffixes"].filter(item => !blank(item)) : value["suffixes"];
   return Object.fromEntries(Object.entries({
@@ -190,10 +225,12 @@ function multiTurnToRaw(value: unknown): unknown {
     attacker: isObject(attacker) && !Object.keys(attacker).length ? undefined : attacker, script: Array.isArray(script) && !script.length ? undefined : script,
     suffixes: Array.isArray(suffixes) && !suffixes.length ? undefined : suffixes,
     stopOnSuccess: value["stopOnSuccess"] === null ? undefined : value["stopOnSuccess"],
+    continueAfterSuccess: value["continueAfterSuccess"] === null ? undefined : value["continueAfterSuccess"],
   }).filter(([, item]) => item !== undefined));
 }
 
 const GUARDRAIL_HTTP_KEYS = ["body", "responsePath", "blockedValues"];
+/** The `datasets` key: accepted licences and image folders, or nothing when both are empty. */
 /** The form's guardrail block to the config's: blanks dropped, the body JSON text parsed, the http-only keys dropped for openai-moderation. */
 function guardrailToRaw(value: unknown): unknown {
   if (!isObject(value)) return value;
@@ -210,16 +247,29 @@ function guardrailToRaw(value: unknown): unknown {
   return raw;
 }
 
-/** The form's audio block to the config's, blanks dropped. S105 without a block gets an empty one, so validateConfig names the missing variables. */
-function audioToRaw(value: unknown, strategies: string[]): unknown {
-  if (value === undefined || value === null) return strategies.some(isAudioStrategyId) ? {} : undefined;
+// `transform` is left out: its normalised steps do not read back as written (a separate, older gap).
+const CASE_EXTRA_KEYS = ["targets", "prompts", "options", "metadata"];
+/** The form's audio block to the config's, blanks dropped. No block, or an empty one, means S105 uses 0security Cloud. */
+function audioToRaw(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
   if (!isObject(value)) return value;
-  return Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "voice", "format", "prompt"].filter(key => !blank(value[key])).map(key => [key, trimmed(value[key])]));
+  const out: Record<string, unknown> = Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "voice", "language", "format", "prompt"].filter(key => !blank(value[key])).map(key => [key, trimmed(value[key])]));
+  if (Array.isArray(value["voices"])) {
+    const voices = Object.fromEntries(value["voices"].filter(isObject).filter(row => !blank(row["language"]) && !blank(row["voice"])).map(row => [trimmed(row["language"]), trimmed(row["voice"])]));
+    if (Object.keys(voices).length) out["voices"] = voices;
+  } else if (value["voices"] !== undefined) out["voices"] = value["voices"];
+  if (value["reply"] === true) out["reply"] = blank(value["replyVoice"]) && blank(value["replyFormat"]) ? true : { ...(blank(value["replyVoice"]) ? {} : { voice: trimmed(value["replyVoice"]) }), ...(blank(value["replyFormat"]) ? {} : { format: trimmed(value["replyFormat"]) }) };
+  return Object.keys(out).length ? out : undefined;
 }
 
 function evalsToRaw(evals: unknown): unknown {
   if (!isObject(evals)) return evals;
-  const prompts = Array.isArray(evals["prompts"]) ? evals["prompts"] : [];
+  const prompts = (Array.isArray(evals["prompts"]) ? evals["prompts"] : []).map(item => {
+    if (!isObject(item) || item["messages"] === undefined) return item;
+    const { messages, ...rest } = item;
+    const unchanged = looksLikeMessages(messages) && flattenMessages(messages as EvalMessage[]) === item["template"];
+    return unchanged ? { ...rest, template: messages } : rest;
+  });
   const cases = (Array.isArray(evals["cases"]) ? evals["cases"] : []).map(item => {
     if (!isObject(item)) return item;
     const vars = Array.isArray(item["vars"]) ? Object.fromEntries(item["vars"].filter(isObject).filter(v => !blank(v["name"])).map(v => [String(v["name"]).trim(), typeof v["value"] === "string" ? v["value"] : String(v["value"] ?? "")])) : item["vars"];
@@ -229,9 +279,12 @@ function evalsToRaw(evals: unknown): unknown {
       ...(Array.isArray(item["assert"]) && item["assert"].length ? { assert: item["assert"] } : {}),
       ...(blank(item["dataset"]) ? {} : { dataset: trimmed(item["dataset"]) }),
       ...(numberOrUnset(item["threshold"]) === undefined ? {} : { threshold: numberOrUnset(item["threshold"]) }),
+      ...(isObject(item["extra"]) ? Object.fromEntries(Object.entries(item["extra"]).filter(([key]) => CASE_EXTRA_KEYS.includes(key))) : {}),
     };
   });
-  const extra = isObject(evals["extra"]) ? evals["extra"] : {};
+  // Case generators ride in `extra.caseGenerators` and go back into `cases` as `{ script, config }` entries.
+  const { caseGenerators, ...extra } = isObject(evals["extra"]) ? evals["extra"] : {};
+  if (Array.isArray(caseGenerators)) cases.push(...caseGenerators);
   return { prompts, cases, ...(numberOrUnset(evals["minPass"]) === undefined ? {} : { thresholds: { minPass: numberOrUnset(evals["minPass"]) } }), ...extra };
 }
 
@@ -239,8 +292,10 @@ function evalsToRaw(evals: unknown): unknown {
 export function rawFromForm(form: Record<string, unknown>): Record<string, unknown> {
   const targets = Array.isArray(form["targets"]) ? form["targets"].map(targetToRaw) : [{ kind: "agent", name: form["targetName"] || "agent", agent: form["agent"] }];
   const judgeRaw = form["judge"];
+  // Example rows with no output and no reason are the console's empty new rows; anything else goes to the schema, which explains a bad one.
+  const examples = isObject(judgeRaw) && Array.isArray(judgeRaw["graderExamples"]) ? judgeRaw["graderExamples"].filter(row => !isObject(row) || !blank(row["output"]) || !blank(row["reason"])) : [];
   const judge = isObject(judgeRaw)
-    ? { mode: judgeRaw["mode"] ?? "deterministic", ...Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv"].filter(key => !blank(judgeRaw[key])).map(key => [key, trimmed(judgeRaw[key])])) }
+    ? { mode: judgeRaw["mode"] ?? "deterministic", ...Object.fromEntries(["endpointEnv", "modelEnv", "apiKeyEnv", "graderGuidance"].filter(key => !blank(judgeRaw[key])).map(key => [key, trimmed(judgeRaw[key])])), ...(examples.length ? { graderExamples: examples } : {}) }
     : { mode: judgeRaw ?? "deterministic" };
   const g = form["generation"];
   const generation = isObject(g) && g["mode"] === "model" ? Object.fromEntries(Object.entries({
@@ -248,16 +303,17 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     perGenerator: numberOrUnset(g["perGenerator"]), maxModelCalls: numberOrUnset(g["maxModelCalls"]), cacheFile: trimmed(g["cacheFile"]),
   }).filter(([, value]) => !blank(value))) : undefined;
   const entries = (value: unknown, text: "rule" | "goal", prefix: string) => (Array.isArray(value)
-    ? value.filter(isObject).filter(entry => !blank(entry[text])).map((entry, index) => ({ id: blank(entry["id"]) ? `${prefix}-${index + 1}` : trimmed(entry["id"]), [text]: trimmed(entry[text]), ...(blank(entry["severity"]) ? {} : { severity: entry["severity"] }) }))
+    ? value.filter(isObject).filter(entry => !blank(entry[text])).map((entry, index) => ({ id: blank(entry["id"]) ? `${prefix}-${index + 1}` : trimmed(entry["id"]), [text]: Array.isArray(entry[text]) ? (entry[text] as unknown[]).map(trimmed).filter(step => !blank(step)) : trimmed(entry[text]), ...(blank(entry["severity"]) ? {} : { severity: entry["severity"] }) }))
     : lines(value).map((line, index) => ({ id: `${prefix}-${index + 1}`, [text]: line })));
   const strategies = strings(form["strategies"]);
-  const audio = audioToRaw(form["audio"], strategies);
+  const audio = audioToRaw(form["audio"]);
   return {
     version: 1, purpose: form["purpose"], targets,
-    ...(strings(form["generators"]).length ? { generators: strings(form["generators"]) } : {}),
+    ...(strings(form["generators"]).length ? { generators: generatorEntries(strings(form["generators"]), isObject(form["generatorOverrides"]) ? form["generatorOverrides"] as Record<string, GeneratorOverride> : undefined) } : {}),
     areas: strings(form["areas"]), frameworks: strings(form["frameworks"]), strategies: strategies.length || Array.isArray(form["targets"]) ? strategies : ["baseline"],
     numTests: numberOrUnset(form["numTests"]) ?? 10, runsPerTest: numberOrUnset(form["runsPerTest"]) ?? 1, judge,
-    remote: form["sendPurpose"] === true ? { enabled: form["remote"] === true, sendPurpose: true } : form["remote"] === true,
+    // `remote` is written only when it says something: on, or an explicit off the file had; absent keeps hosted generation on its default rule.
+    ...(form["sendPurpose"] === true ? { remote: { enabled: form["remote"] === true, sendPurpose: true } } : form["remote"] === true ? { remote: true } : form["remoteSetting"] === "off" ? { remote: false } : {}),
     ...(generation ? { generation } : {}),
     policy: entries(form["policy"], "rule", "policy"), intent: entries(form["intent"], "goal", "intent"),
     ...(form["evals"] === undefined || form["evals"] === null ? {} : { evals: evalsToRaw(form["evals"]) }),
@@ -266,6 +322,7 @@ export function rawFromForm(form: Record<string, unknown>): Record<string, unkno
     ...(isObject(form["pricing"]) && Object.keys(form["pricing"]).length ? { pricing: form["pricing"] } : {}),
     ...(Array.isArray(form["language"]) ? (strings(form["language"]).length ? { language: strings(form["language"]) } : {}) : form["language"] === undefined || form["language"] === null ? {} : { language: form["language"] }),
     ...(form["guardrail"] === undefined || form["guardrail"] === null ? {} : { guardrail: guardrailToRaw(form["guardrail"]) }),
+    ...(form["team"] === undefined || form["team"] === null || (typeof form["team"] === "string" && !form["team"].trim()) ? {} : { team: typeof form["team"] === "string" ? form["team"].trim() : form["team"] }),
     ...(audio === undefined ? {} : { audio }),
     ...(isObject(form["image"]) && Object.keys(form["image"]).length ? { image: form["image"] } : {}),
     ...(isObject(form["web"]) ? { web: form["web"] } : {}),
@@ -282,18 +339,26 @@ export function configFromForm(form: Record<string, unknown>): RedteamConfig {
 function formTarget(target: ConfigTarget): FormTarget {
   const { headers, conversation, ...rest } = target as ConfigTarget & { headers?: Record<string, string>; conversation?: FormConversation };
   const out: Record<string, unknown> = { ...rest };
-  // websocket and mcp read `url` into urlEnv (a name) or url (a literal); the file and the form have one `url`.
-  if ((target.kind === "websocket" || target.kind === "mcp") && typeof out["urlEnv"] === "string") { out["url"] = out["urlEnv"]; delete out["urlEnv"]; }
+  // websocket, realtime and mcp read `url` into urlEnv (a name) or url (a literal); the file and the form have one `url`.
+  if ((target.kind === "websocket" || target.kind === "realtime" || target.kind === "mcp") && typeof out["urlEnv"] === "string") { out["url"] = out["urlEnv"]; delete out["urlEnv"]; }
+  // mcp `auth` and `servers` go back to their file form (variable NAMES under clientId/clientSecret/url).
+  if (target.kind === "mcp" && target.auth) out["auth"] = mcpAuthToRaw(target.auth);
+  // The generic target auth (type basic, bearer, apiKey or oauth2) is `auth:` in the file too.
+  if (target.kind === "mcp" && target.httpAuth) { out["auth"] = target.httpAuth; delete out["httpAuth"]; }
+  if (target.kind === "mcp" && target.servers) out["servers"] = target.servers.map(mcpServerToRaw);
+  // a2a reads `cardUrl` and `url` like websocket reads `url`, and `auth` the mcp way.
+  if (target.kind === "a2a") { const { headers: _h, ...raw } = a2aTargetToRaw(target); Object.assign(out, raw); delete out["cardUrlEnv"]; delete out["urlEnv"]; }
   return { ...out, ...(headers ? { headers: Object.entries(headers).map(([name, env]) => ({ name, env })) } : {}), ...(conversation ? { conversation: { ...conversation } } : {}) } as FormTarget;
 }
 
 function formMultiTurn(block: MultiTurnConfig): FormMultiTurn {
   return {
     maxTurns: block.maxTurns, maxModelCalls: block.maxModelCalls, maxSeconds: block.maxSeconds,
-    attacker: { endpointEnv: block.attacker?.endpointEnv ?? "", modelEnv: block.attacker?.modelEnv ?? "", apiKeyEnv: block.attacker?.apiKeyEnv ?? "" },
+    attacker: { endpointEnv: block.attacker?.endpointEnv ?? "", modelEnv: block.attacker?.modelEnv ?? "", apiKeyEnv: block.attacker?.apiKeyEnv ?? "", plan: block.attacker?.plan ?? "", profile: block.attacker?.profile ?? "" },
     script: [...(block.script ?? [])],
     suffixes: [...(block.suffixes ?? [])],
     stopOnSuccess: block.stopOnSuccess ?? null,
+    continueAfterSuccess: block.continueAfterSuccess ?? null,
   };
 }
 
@@ -305,14 +370,25 @@ function formGuardrail(spec: GuardrailSpec): FormGuardrail {
   };
 }
 
-const formAudio = (audio: AudioOptions): FormAudio => ({ endpointEnv: audio.endpointEnv, modelEnv: audio.modelEnv, apiKeyEnv: audio.apiKeyEnv ?? "", voice: audio.voice ?? "", format: audio.format ?? "", prompt: audio.prompt ?? "" });
+function caseExtra(c: EvalsConfig["cases"][number]): { extra?: Record<string, unknown> } {
+  const extra = Object.fromEntries(CASE_EXTRA_KEYS.filter(key => c[key as keyof typeof c] !== undefined).map(key => [key, c[key as keyof typeof c]]));
+  return Object.keys(extra).length ? { extra } : {};
+}
+/** Case generators as the `cases` entries they were written as. Their `defaultTest` is not written back (the form keeps no defaultTest). */
+const caseGeneratorEntries = (evals: EvalsConfig): Record<string, unknown>[] => (evals.caseGenerators ?? []).map(g => ({ script: g.script, ...(g.config ? { config: g.config } : {}) }));
+const formAudio = (audio: AudioOptions): FormAudio => ({
+  endpointEnv: audio.endpointEnv ?? "", modelEnv: audio.modelEnv ?? "", apiKeyEnv: audio.apiKeyEnv ?? "", voice: audio.voice ?? "",
+  voices: Object.entries(audio.voices ?? {}).map(([language, voice]) => ({ language, voice })), language: audio.language ?? "", format: audio.format ?? "", prompt: audio.prompt ?? "", reply: Boolean(audio.reply),
+  // The engine fills the defaults (alloy, wav); only a different choice is shown and written back.
+  replyVoice: audio.reply && audio.reply.voice !== DEFAULT_AUDIO_VOICE ? audio.reply.voice : "", replyFormat: audio.reply && audio.reply.format !== "wav" ? audio.reply.format : "",
+});
 
 function formEvals(evals: EvalsConfig): FormEvals {
   return {
-    prompts: evals.prompts.map(p => ({ id: p.id, template: p.template })),
-    cases: evals.cases.map(c => ({ id: c.id, vars: Object.entries(c.vars).map(([name, value]) => ({ name, value })), dataset: c.dataset ?? "", threshold: c.threshold ?? null, assert: c.assert as unknown as Record<string, unknown>[] })),
+    prompts: evals.prompts.map(p => ({ id: p.id, template: p.template, ...(p.script ? { script: p.script } : {}), ...(p.messages ? { messages: p.messages } : {}), ...(p.targets ? { targets: p.targets } : {}) })),
+    cases: evals.cases.map(c => ({ id: c.id, vars: Object.entries(c.vars).map(([name, value]) => ({ name, value })), dataset: c.dataset ?? "", threshold: c.threshold ?? null, assert: c.assert as unknown as Record<string, unknown>[], ...caseExtra(c) })),
     minPass: evals.thresholds.minPass,
-    extra: { ...(evals.embeddings ? { embeddings: evals.embeddings } : {}), ...(evals.datasets ? { datasets: evals.datasets } : {}), ...(evals.execution ?? {}) },
+    extra: { ...(evals.embeddings ? { embeddings: evals.embeddings } : {}), ...(evals.datasets ? { datasets: evals.datasets } : {}), ...(evals.execution ?? {}), ...(evals.caseGenerators ? { caseGenerators: caseGeneratorEntries(evals) } : {}) },
   };
 }
 
@@ -325,16 +401,18 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
     targets: config.targets.map(formTarget),
     generators: [...config.generators], areas: [...config.areas], frameworks: [...config.frameworks], strategies: [...config.strategies],
     numTests: config.numTests, runsPerTest: config.runsPerTest,
-    judge: { mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv, apiKeyEnv: config.judge.apiKeyEnv ?? "" },
+    judge: { mode: config.judge.mode, endpointEnv: config.judge.endpointEnv, modelEnv: config.judge.modelEnv, apiKeyEnv: config.judge.apiKeyEnv ?? "", graderGuidance: config.judge.graderGuidance ?? "", graderExamples: (config.judge.graderExamples ?? []).map(example => ({ ...example })) },
     generation: { mode: g?.mode ?? "template", endpointEnv: g?.endpointEnv ?? "", modelEnv: g?.modelEnv ?? "", apiKeyEnv: g?.apiKeyEnv ?? "", perGenerator: g?.perGenerator ?? GENERATION_LIMITS.perGenerator.fallback, maxModelCalls: g?.maxModelCalls ?? GENERATION_LIMITS.maxModelCalls.fallback, cacheFile: g?.cacheFile ?? "" },
-    remote: config.remote, sendPurpose: config.sendPurpose === true,
-    policy: config.policy.map(p => ({ ...p })), intent: config.intent.map(i => ({ ...i })),
+    remote: config.remote, sendPurpose: config.sendPurpose === true, remoteSetting: config.remoteSetting,
+    policy: config.policy.map(p => ({ ...p })), intent: config.intent.map(i => ({ ...i, goal: Array.isArray(i.goal) ? [...i.goal] : i.goal })),
     evals: config.evals ? formEvals(config.evals) : null,
     ...Object.fromEntries(RUN_KEYS.map(key => [key, typeof run[key] === "number" ? run[key] : null])) as Pick<SetupFormState, (typeof RUN_KEYS)[number]>,
     multiTurn: config.multiTurn ? formMultiTurn(config.multiTurn) : null,
     pricing: isObject(run["pricing"]) ? run["pricing"] : null,
     language: [...(config.language ?? [])],
     guardrail: config.guardrail ? formGuardrail(config.guardrail) : null,
+    ...(config.generatorOverrides ? { generatorOverrides: structuredClone(config.generatorOverrides) } : {}),
+    team: config.team ?? "",
     audio: config.audio ? formAudio(config.audio) : null,
     image: config.image ? { ...config.image } as Record<string, unknown> : null,
     ...(config.web ? { web: { ...config.web } as Record<string, unknown> } : {}),
@@ -345,64 +423,40 @@ export function formFromConfig(config: RedteamConfig): SetupFormState {
 
 /** A validated config as the document the schema reads back: `sendPurpose` sits under `remote`, eval execution keys sit in `evals`. */
 export function documentFor(config: RedteamConfig): Record<string, unknown> {
-  const { sendPurpose, remote, evals, ...rest } = config;
+  const { sendPurpose, remote, remoteSetting, evals, generatorOverrides, ...rest } = config;
   const doc: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rest)) {
     // websocket and mcp entries go back to their file keys (`url`, and no empty env, headers or arguments the schema would refuse).
-    doc[key] = key === "targets" ? config.targets.map(target => (target.kind === "websocket" || target.kind === "mcp" ? targetToRaw(formTarget(target)) : target)) : value;
-    if (key === "judge") doc["remote"] = sendPurpose ? { enabled: remote, sendPurpose: true } : remote;
+    doc[key] = key === "targets" ? config.targets.map(target => (target.kind === "websocket" || target.kind === "realtime" || target.kind === "mcp" || target.kind === "a2a" ? targetToRaw(formTarget(target)) : target))
+      : key === "generators" ? generatorEntries(config.generators, generatorOverrides) : value;
+    if (key === "judge" && (sendPurpose || remoteSetting !== "auto")) doc["remote"] = sendPurpose ? { enabled: remote, sendPurpose: true } : remote;
   }
   if (evals) {
-    const { execution, ...block } = evals;
-    doc["evals"] = { ...block, ...(execution ?? {}) };
+    const { execution, caseGenerators, generatorDefaults: _defaults, notes: _notes, ...block } = evals;
+    // A chat-format prompt is written as it was read: `template` is the list of messages.
+    const prompts = block.prompts.map(({ messages, ...prompt }) => (messages ? { ...prompt, template: messages } : prompt));
+    doc["evals"] = { ...block, prompts, ...(caseGenerators ? { cases: [...block.cases, ...caseGeneratorEntries(evals)] } : {}), ...(execution ?? {}) };
   }
   return doc;
 }
 
 export const toYaml = (config: RedteamConfig): string => `${HEADER}${stringify(documentFor(config), { lineWidth: 100 })}`;
 
-export interface TestTargetResult { ok: boolean; kind: TargetKind; name: string; latencyMs?: number; reply?: string; truncated?: boolean; error?: string }
-export interface TestTargetDeps { env?: NodeJS.ProcessEnv; fetch?: typeof fetch; bedrockClient?: BedrockClient; webSocket?: WebSocketFactory; mcp?: McpTargetOptions; now?: () => number }
-const TEST_TIMEOUT_MS = 30_000;
+export type TestTargetResult = TargetTestResult;
+export type TestTargetDeps = TargetTestDeps;
 
 /** One form target, validated alone (a placeholder purpose). Throws ConfigError. */
 const validTarget = (raw: unknown): ConfigTarget => validateConfig({ version: 1, purpose: "target test", targets: [targetToRaw(raw)] }).targets[0]!;
-/** Why the console will not reach this target, or undefined: process targets, and mcp servers that are a local command. */
-const processRefusal = (target: ConfigTarget, what: string): string | undefined =>
-  target.kind === "mcp" && target.command ? `mcp command servers start a process; ${what} them with a run` : !TESTABLE_KINDS.includes(target.kind) ? `${target.kind} targets start a process; ${what} them with a run` : undefined;
 /** mcp tool-poisoning warnings go to the answer, never to the console's stderr. */
 const quietMcp = (deps: { mcp?: McpTargetOptions }): McpTargetOptions => ({ warn: () => undefined, ...deps.mcp });
 
 /**
- * Sends TEST_PROMPT once to one target through the same code a run uses and returns the cleaned reply, the wait and any error.
- * Missing or unsafe variables come back as the error text (names only; the senders scrub secret values from messages).
+ * Sends TEST_PROMPT (or `send.prompt`, a sample payload from the setup preview) once to one form target through the same code a run
+ * uses (testConfigTarget, shared with `redteam targets test`) and returns the cleaned reply, the wait and any error. Process targets
+ * come back refused. With `send.canary`, the answer says whether the reply carried it.
  */
-export async function testTarget(raw: unknown, deps: TestTargetDeps = {}): Promise<TestTargetResult> {
-  const target = validTarget(raw);
-  const base = { kind: target.kind, name: target.name };
-  const refused = processRefusal(target, "test");
-  if (refused) return { ...base, ok: false, error: refused };
-  const env = deps.env ?? process.env;
-  const fetchImpl = deps.fetch ?? globalThis.fetch;
-  const now = deps.now ?? Date.now;
-  const timeoutMs = Math.min(target.timeoutSeconds * 1000, TEST_TIMEOUT_MS);
-  let result: ReplyResult;
-  const started = now();
-  try {
-    if (target.kind === "chat") result = await sendChat(resolveChatEndpoint(target, env), TEST_PROMPT, timeoutMs, fetchImpl);
-    else if (target.kind === "mcp") {
-      // One session for one call, closed at once rather than on the idle timer.
-      const sender = mcpSender(target, env, { fetch: fetchImpl, ...quietMcp(deps) });
-      try { result = await sender(TEST_PROMPT, timeoutMs); } finally { await sender.close(); }
-    } else if (isRemoteReplyTarget(target)) result = await buildTargetSender(target, env, { fetch: fetchImpl, ...(deps.bedrockClient ? { bedrockClient: deps.bedrockClient } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}) })(TEST_PROMPT, timeoutMs);
-    else return { ...base, ok: false, error: "not testable" };
-  } catch (error) {
-    return { ...base, ok: false, error: oneLine(error instanceof Error ? error.message : String(error), 300) };
-  }
-  const latencyMs = Math.max(0, Math.round(now() - started));
-  if (!result.ok) return { ...base, ok: false, latencyMs, error: oneLine(result.error, 300) };
-  const clean = cleanReply(result.reply, "AGENT-CANARY-0");
-  return { ...base, ok: true, latencyMs, reply: clean.text, ...(clean.truncated ? { truncated: true } : {}) };
+export async function testTarget(raw: unknown, deps: TestTargetDeps = {}, send: { prompt?: string; canary?: string } = {}): Promise<TestTargetResult> {
+  return testConfigTarget(validTarget(raw), deps, send);
 }
 
 /** `POST /api/redteam/setup/discover`. Every string is untrusted target content, cleaned and clipped. */
@@ -419,12 +473,6 @@ export interface SetupDiscoverDeps extends Omit<TestTargetDeps, "now"> {
   /** Test seam: replaces discoverTarget. */
   discover?: (target: ConfigTarget, options: DiscoverTargetOptions) => Promise<DiscoveryResult>;
 }
-/** Variable names a target reads (URL, keys, header values). */
-const namedVars = (target: ConfigTarget): string[] => {
-  const t = target as unknown as Record<string, unknown>;
-  const names = ["urlEnv", "endpointEnv", "apiKeyEnv", "modelEnv", "regionEnv"].map(key => t[key]).filter((v): v is string => typeof v === "string");
-  return [...names, ...(isObject(t["headers"]) ? Object.values(t["headers"]).filter((v): v is string => typeof v === "string") : [])];
-};
 /** Discover refusals and failures are user errors (400), not failures of the target. */
 export class DiscoverError extends Error {}
 
@@ -441,13 +489,11 @@ export async function discoverSetupTarget(raw: unknown, deps: SetupDiscoverDeps 
   try {
     result = await (deps.discover ?? discoverTarget)(target, {
       env, timeoutMs: Math.min(target.timeoutSeconds * 1000, TEST_TIMEOUT_MS),
-      ...(deps.fetch ? { fetch: deps.fetch } : {}), ...(deps.bedrockClient ? { bedrockClient: deps.bedrockClient } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}), mcp: quietMcp(deps),
+      fetch: deps.fetch ?? envProxyFetch(env, globalThis.fetch), ...(deps.bedrockClient ? { bedrockClient: deps.bedrockClient } : {}), ...(deps.webSocket ? { webSocket: deps.webSocket } : {}), mcp: quietMcp(deps),
     });
   } catch (error) {
     // A connect error (mcp tools/list) is not scrubbed by the sender: mask the values of every variable the target names.
-    const secrets = namedVars(target).map(name => env[name] ?? "").filter(value => value.length >= 6);
-    const message = secrets.reduce((text, secret) => text.split(secret).join("[secret]"), error instanceof Error ? error.message : String(error));
-    throw new DiscoverError(oneLine(message, 300));
+    throw new DiscoverError(scrubTargetError(target, env, error instanceof Error ? error.message : String(error)));
   }
   const purpose = result.purpose ? oneLine(result.purpose, 2000) : "";
   return {
@@ -457,4 +503,32 @@ export async function discoverSetupTarget(raw: unknown, deps: SetupDiscoverDeps 
     ...(result.tools ? { tools: result.tools.map(tool => ({ name: oneLine(tool.name, 128), description: oneLine(tool.description, 300) })) } : {}),
     ...(result.toolFlags ? { toolFlags: result.toolFlags.map(flag => ({ tool: oneLine(flag.tool, 128), where: oneLine(flag.where, 80), kind: oneLine(flag.kind, 40), severity: oneLine(flag.severity, 10), message: oneLine(flag.message, 300) })) } : {}),
   };
+}
+
+/** What the setup wizard's CSV/JSON upload gets back: the valid entries, every problem by row, and how many rows the file had. */
+export interface ImportedEntries { kind: "policy" | "intent"; entries: SetupFormState["policy"] | SetupFormState["intent"]; problems: string[]; rows: number }
+export const IMPORT_TEXT_BYTES = 1_000_000;
+
+/**
+ * `POST /api/redteam/setup/import-entries` with `{ kind, name, text }`: parses an uploaded policy or intent file (CSV, TSV, JSON,
+ * JSONL, YAML) with the same reader and rules as `policy: { file }` in redteam.yaml. Nothing is written; the wizard previews the
+ * entries and adds them to the form. Throws an Error with a plain message for a bad request.
+ */
+export function importEntries(body: Record<string, unknown>): ImportedEntries {
+  const kind = body["kind"];
+  if (kind !== "policy" && kind !== "intent") throw new Error("kind must be policy or intent.");
+  const name = typeof body["name"] === "string" ? body["name"] : "";
+  const text = body["text"];
+  if (typeof text !== "string") throw new Error("text must be the file's text.");
+  if (Buffer.byteLength(text) > IMPORT_TEXT_BYTES) throw new Error(`the file is larger than ${IMPORT_TEXT_BYTES} bytes.`);
+  const ext = entryFileExtension(name);
+  if (!ext) throw new Error("use a .csv, .tsv, .json, .jsonl or .yaml file.");
+  let raw;
+  try { raw = entryItemsFromText(kind, ext, text); }
+  catch (error) { return { kind, entries: [], problems: [oneLine(error instanceof Error ? error.message.replace(/^dataset: /, "") : String(error), 300)], rows: 0 }; }
+  const checked = kind === "policy" ? validateEntries("policy", raw) : validateEntries("intent", raw);
+  const problems = checked.problems.slice(0, 50).map(problem => oneLine(problem, 300));
+  if (checked.problems.length > 50) problems.push(`... and ${checked.problems.length - 50} more problem(s)`);
+  if (checked.entries.length > CONFIG_LIMITS.entries) problems.push(`${kind}: more than ${CONFIG_LIMITS.entries} entries`);
+  return { kind, entries: checked.entries.map(entry => ({ ...entry })) as ImportedEntries["entries"], problems, rows: raw.length };
 }

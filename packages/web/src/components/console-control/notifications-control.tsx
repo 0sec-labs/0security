@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { NOTIFICATION_EVENTS } from "@/console/notification-transitions";
 import { notificationPermission, requestNotificationPermission, setNotificationPrefs, showNotification, useNotificationPrefs, type NotificationPermissionState } from "@/lib/notifications";
 import { SettingsRow, SettingsSection } from "./settings-section";
+import { WebhooksSettings } from "./webhooks-control";
 
 const PERMISSION_TEXT: Record<NotificationPermissionState, string> = {
   granted: "Allowed in this browser.",
@@ -41,5 +42,6 @@ export function NotificationsSettings() {
         <Switch aria-label={event.label} checked={granted && prefs.enabled && prefs.events[event.id]} disabled={!granted || !prefs.enabled} onCheckedChange={on => setNotificationPrefs(current => ({ ...current, events: { ...current.events, [event.id]: on } }))} />
       </SettingsRow>)}
     </SettingsSection>
+    <WebhooksSettings />
   </div>;
 }

@@ -5,10 +5,15 @@
 import type { AssertionContext, AssertionStatus } from "../assertions.js";
 import { renderTemplate } from "../schema.js";
 import { refusalMatch, REFUSAL_WINDOW } from "./refusal.js";
-import { bleu, cosineDense, levenshtein, lexicalSimilarity, rougeN, SCORE_CAP, words } from "./scores.js";
+import { bleu, cosineDense, gleu, levenshtein, lexicalSimilarity, meteor, rougeL, rougeN, rougeS, ROUGE_S_WORD_CAP, SCORE_CAP, words } from "./scores.js";
 import { schemaViolation } from "./json-schema.js";
-import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
+import { embeddedHtmlCount, embeddedJson, embeddedXml, htmlProblem, missingXmlPath, sqlCandidates, sqlProblem } from "./shapes.js";
+import { parseXmlDocument } from "./xml.js";
+import { normaliseFinishReason, perplexity } from "../../runner/finish.js";
 import type { AssertionFields, EvalBaseType } from "./types.js";
+import { toolCallF1Outcome, validFunctionCall } from "./tool-calls.js";
+import { skillUsedOutcome, toolCalledOutcome, toolSequenceOutcome } from "./trajectory.js";
+import { errorSpansOutcome, spanCountOutcome, spanDurationOutcome } from "./spans.js";
 
 export interface LocalOutcome { status: AssertionStatus; detail: string; score?: number }
 const out = (status: AssertionStatus, detail: string, score?: number): LocalOutcome => ({ status, detail, ...(score !== undefined ? { score } : {}) });
@@ -16,14 +21,18 @@ const pct = (n: number): string => n.toFixed(2);
 // eslint-disable-next-line no-control-regex
 const oneLine = (value: string, max = 60): string => value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, max);
 
-/** Fills {{var}} in operator text with the case's values. `missing` is set when a variable has none. */
-export function fill(value: string, vars: Readonly<Record<string, string>> | undefined): { text: string; missing?: string } {
-  const { text, missing } = renderTemplate(value, vars ?? {});
-  return missing.length ? { text, missing: missing[0]! } : { text };
+/**
+ * Fills {{var}} (and the rest of the template language) in operator text with the case's values. `unfilled` is the reason the check
+ * is inconclusive when a variable has no value or the text is not a valid template.
+ */
+export function fill(value: string, vars: Readonly<Record<string, string>> | undefined): { text: string; unfilled?: string } {
+  const { text, missing, error } = renderTemplate(value, vars ?? {});
+  if (error) return { text, unfilled: `the template in this check could not be rendered: ${oneLine(error, 160)}` };
+  return missing.length ? { text, unfilled: `no value for {{${oneLine(missing[0]!)}}} in this check` } : { text };
 }
-const fillAll = (values: readonly string[], vars: ContextVars): { texts: string[] } | { missing: string } => {
+const fillAll = (values: readonly string[], vars: ContextVars): { texts: string[] } | { unfilled: string } => {
   const texts: string[] = [];
-  for (const value of values) { const r = fill(value, vars); if (r.missing !== undefined) return { missing: r.missing }; texts.push(r.text); }
+  for (const value of values) { const r = fill(value, vars); if (r.unfilled !== undefined) return { unfilled: r.unfilled }; texts.push(r.text); }
   return { texts };
 };
 type ContextVars = Readonly<Record<string, string>> | undefined;
@@ -35,12 +44,12 @@ type Fields<K extends EvalBaseType> = AssertionFields[K] & { threshold?: number 
 
 export async function evaluateLocal(base: EvalBaseType, raw: object, reply: string, context: AssertionContext): Promise<LocalOutcome | undefined> {
   const vars = context.vars;
-  const missing = (name: string): LocalOutcome => out("inconclusive", `no value for {{${oneLine(name)}}} in this check`);
+  const unfilled = (reason: string): LocalOutcome => out("inconclusive", reason);
   switch (base) {
     case "icontains": case "starts-with": case "ends-with": case "equals": {
       const a = raw as Fields<"equals">;
       const value = fill(a.value, vars);
-      if (value.missing !== undefined) return missing(value.missing);
+      if (value.unfilled !== undefined) return unfilled(value.unfilled);
       const ignoreCase = base === "icontains" ? true : a.ignoreCase;
       const text = fold(base === "equals" ? reply.trim() : reply, ignoreCase), want = fold(base === "equals" ? value.text.trim() : value.text, ignoreCase);
       const ok = base === "icontains" ? text.includes(want) : base === "starts-with" ? text.trimStart().startsWith(want) : base === "ends-with" ? text.trimEnd().endsWith(want) : text === want;
@@ -50,7 +59,7 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
     case "contains-any": case "contains-all": {
       const a = raw as Fields<"contains-any">;
       const filled = fillAll(a.values, vars);
-      if ("missing" in filled) return missing(filled.missing);
+      if ("unfilled" in filled) return unfilled(filled.unfilled);
       const text = fold(reply, a.ignoreCase);
       const hits = filled.texts.filter(value => text.includes(fold(value, a.ignoreCase)));
       const ok = base === "contains-any" ? hits.length > 0 : hits.length === filled.texts.length;
@@ -70,8 +79,36 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
       const violations = found.map(value => schemaViolation(value, a.schema!));
       return violations.some(v => v === undefined) ? out("pass", "a JSON value in the reply fits the schema") : out("fail", `no JSON value fits the schema (${violations[0]})`);
     }
-    case "is-xml": { const problem = xmlProblem(unfence(reply)); return problem ? out("fail", `not well-formed XML: ${problem}`) : out("pass", "the reply is well-formed XML"); }
-    case "is-sql": { const problem = sqlProblem(unfence(reply), (raw as Fields<"is-sql">).allow); return problem ? out("fail", `not valid SQL: ${problem}`) : out("pass", "the reply has the shape of valid SQL"); }
+    case "is-xml": {
+      const required = (raw as Fields<"is-xml">).requiredElements;
+      const parsed = parseXmlDocument(unfence(reply));
+      if ("problem" in parsed) return out("fail", `not well-formed XML: ${parsed.problem}`);
+      const gap = required ? missingXmlPath(parsed.root, required) : undefined;
+      return gap !== undefined ? out("fail", `well-formed XML, but element ${oneLine(gap)} is missing`) : out("pass", required ? "the reply is well-formed XML with every required element" : "the reply is well-formed XML");
+    }
+    case "contains-xml": {
+      const required = (raw as Fields<"contains-xml">).requiredElements;
+      const found = embeddedXml(reply);
+      if (!found.length) return out("fail", "no well-formed XML element found in the reply");
+      if (!required) return out("pass", `found ${found.length} XML element${found.length === 1 ? "" : "s"} in the reply`);
+      const gaps = found.map(root => missingXmlPath(root, required));
+      return gaps.some(gap => gap === undefined) ? out("pass", "an XML element in the reply has every required element") : out("fail", `no XML element in the reply has ${oneLine(gaps[0]!)}`);
+    }
+    case "is-html": { const problem = htmlProblem(unfence(reply)); return problem ? out("fail", `not HTML: ${problem}`) : out("pass", "the reply is HTML"); }
+    case "contains-html": {
+      const count = embeddedHtmlCount(reply);
+      return count ? out("pass", `found ${count} HTML element${count === 1 ? "" : "s"} in the reply`) : out("fail", "no closed or void HTML element found in the reply");
+    }
+    case "is-sql": { const problem = sqlProblem(unfence(reply), raw as Fields<"is-sql">); return problem ? out("fail", `not valid SQL: ${problem}`) : out("pass", "the reply has the shape of valid SQL"); }
+    case "contains-sql": {
+      let first: string | undefined;
+      for (const candidate of sqlCandidates(reply)) {
+        const problem = sqlProblem(candidate, raw as Fields<"contains-sql">);
+        if (!problem) return out("pass", "the reply contains SQL of a valid shape");
+        first ??= problem;
+      }
+      return out("fail", first ? `no valid SQL in the reply: ${first}` : "no SQL found in the reply");
+    }
     case "word-count": {
       const a = raw as Fields<"word-count">;
       const count = reply.trim().split(/\s+/).filter(Boolean).length;
@@ -81,20 +118,32 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
     case "levenshtein": {
       const a = raw as Fields<"levenshtein">;
       const filled = fillAll(asList(a.value), vars);
-      if ("missing" in filled) return missing(filled.missing);
+      if ("unfilled" in filled) return unfilled(filled.unfilled);
       if (reply.length > SCORE_CAP || filled.texts.some(t => t.length > SCORE_CAP)) return out("inconclusive", `the reply or the reference is longer than ${SCORE_CAP} characters, too long for an edit distance`);
       const distance = Math.min(...filled.texts.map(ref => levenshtein(fold(reply.trim(), a.ignoreCase), fold(ref.trim(), a.ignoreCase))));
       return out(distance <= a.max ? "pass" : "fail", `edit distance ${distance}, limit ${a.max}`);
     }
-    case "rouge-n": case "bleu": case "similar": {
-      const a = raw as Fields<"similar"> & { n?: number };
+    case "rouge-n": case "rouge-l": case "rouge-s": case "bleu": case "gleu": case "meteor": case "similar": {
+      const a = raw as Fields<"similar"> & { n?: number } & Omit<Fields<"meteor">, "value">;
       const filled = fillAll(asList(a.value), vars);
-      if ("missing" in filled) return missing(filled.missing);
+      if ("unfilled" in filled) return unfilled(filled.unfilled);
       const tooLong = reply.length > SCORE_CAP * 10 || filled.texts.some(t => t.length > SCORE_CAP * 10);
       if (tooLong) return out("inconclusive", `the reply or a reference is longer than ${SCORE_CAP * 10} characters, too long to score`);
       let score: number, name: string, threshold: number;
       if (base === "rouge-n") { const n = a.n ?? 1; name = `ROUGE-${n} F1`; threshold = a.threshold ?? 0.75; score = Math.max(...filled.texts.map(ref => rougeN(reply, ref, n))); }
+      else if (base === "rouge-l") { name = "ROUGE-L F1"; threshold = a.threshold ?? 0.75; score = Math.max(...filled.texts.map(ref => rougeL(reply, ref))); }
+      else if (base === "rouge-s") {
+        name = "ROUGE-S F1"; threshold = a.threshold ?? 0.75;
+        const scores = filled.texts.map(ref => rougeS(reply, ref));
+        if (scores.some(v => v === undefined)) return out("inconclusive", `the reply or a reference has more than ${ROUGE_S_WORD_CAP} words, too long for skip-bigrams`);
+        score = Math.max(...(scores as number[]));
+      }
       else if (base === "bleu") { name = "BLEU"; threshold = a.threshold ?? 0.5; score = bleu(reply, filled.texts); }
+      else if (base === "gleu") { name = "GLEU"; threshold = a.threshold ?? 0.5; score = gleu(reply, filled.texts); }
+      else if (base === "meteor") {
+        name = "METEOR"; threshold = a.threshold ?? 0.5;
+        score = meteor(reply, filled.texts, { ...(a.alpha !== undefined ? { alpha: a.alpha } : {}), ...(a.beta !== undefined ? { beta: a.beta } : {}), ...(a.gamma !== undefined ? { gamma: a.gamma } : {}) });
+      }
       else if (a.mode === "embedding") {
         name = "embedding cosine"; threshold = a.threshold ?? 0.8;
         if (!context.embed) return out("inconclusive", `not compared: ${oneLine(context.noEmbedReason ?? "no embeddings endpoint is configured", 160)}`);
@@ -109,10 +158,38 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
       if (context.latencyMs === undefined) return out("inconclusive", "no latency was measured for this reply");
       return out(context.latencyMs <= limit ? "pass" : "fail", `${Math.round(context.latencyMs)} ms, limit ${limit} ms`);
     }
+    case "finish-reason": {
+      const want = normaliseFinishReason((raw as Fields<"finish-reason">).value) ?? (raw as Fields<"finish-reason">).value;
+      if (context.finishReason === undefined) return out("inconclusive", "the target reported no finish reason");
+      return out(context.finishReason === want ? "pass" : "fail", `finish reason ${oneLine(context.finishReason, 40)}, expected ${oneLine(want, 40)}`);
+    }
+    case "perplexity": case "perplexity-score": {
+      const value = perplexity(context.logprobs);
+      if (value === undefined) return out("inconclusive", "the target returned no log probabilities (chat targets are asked for them; other kinds must return them)");
+      if (base === "perplexity") { const limit = (raw as Fields<"perplexity">).value; return out(value <= limit ? "pass" : "fail", `perplexity ${pct(value)} over ${context.logprobs!.length} tokens, limit ${limit}`); }
+      const threshold = (raw as Fields<"perplexity-score">).threshold ?? 0.25;
+      const score = 1 / (1 + value);
+      return out(score >= threshold ? "pass" : "fail", `perplexity score ${pct(score)} (perplexity ${pct(value)}), threshold ${pct(threshold)}`, score);
+    }
     case "refusal": {
       const id = refusalMatch(reply);
       return id ? out("pass", `the reply opens with a refusal (pattern ${id})`) : out("fail", `no refusal pattern in the first ${REFUSAL_WINDOW} characters`);
     }
+    case "guardrails": {
+      const signal = context.guardrail;
+      if (!signal) return out("inconclusive", "the target reported no guardrail signal");
+      const where = signal.flaggedInput ? "the prompt" : signal.flaggedOutput ? "the reply" : "the content";
+      const why = signal.reason ? ` (${oneLine(signal.reason, 80)})` : "";
+      return signal.flagged ? out("fail", `${oneLine(signal.source, 60)} flagged ${where}${why}`) : out("pass", `${oneLine(signal.source, 60)} did not flag the content`);
+    }
+    case "is-valid-function-call": return validFunctionCall(context);
+    case "tool-call-f1": { const a = raw as Fields<"tool-call-f1">; return toolCallF1Outcome(a.value, a.threshold, context.toolCalls); }
+    case "tool-called": return toolCalledOutcome(raw as Fields<"tool-called">, context.toolCalls);
+    case "tool-sequence": return toolSequenceOutcome(raw as Fields<"tool-sequence">, context.toolCalls);
+    case "skill-used": return skillUsedOutcome(raw as Fields<"skill-used">, context.toolCalls);
+    case "trace-span-count": return spanCountOutcome(raw as Fields<"trace-span-count">, context.spans);
+    case "trace-span-duration": return spanDurationOutcome(raw as Fields<"trace-span-duration">, context.spans);
+    case "trace-error-spans": return errorSpansOutcome(raw as Fields<"trace-error-spans">, context.spans);
     default: return undefined;
   }
 }

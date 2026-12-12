@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bot, FileWarning, MessageSquare, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { errorText } from "@/lib/api-error";
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import {
-  askAgentAboutResult, canSendToFindings, COMMENT_MAX, effectiveVerdict, isReviewed, REVIEW_STATUSES, STATUS_LABEL,
+  askAgentAboutResult, canSendToFindings, COMMENT_MAX, effectiveVerdict, isReviewed, parseScore, REVIEW_STATUSES, STATUS_LABEL,
   useAddComment, useRunReviews, useSendToFindings, useUpdateReview, type Review, type ReviewPatch, type ReviewStatus,
 } from "./review-api";
 import type { Row } from "./types";
@@ -21,13 +22,14 @@ const STATUS_TONE: Record<ReviewStatus, StatusTone> = { open: "neutral", confirm
 const STATUS_OPTIONS = REVIEW_STATUSES.map(value => ({ value, label: STATUS_LABEL[value] }));
 const VERDICT_OPTIONS = [{ value: "", label: "Judge" }, { value: "fail", label: "Fail" }, { value: "pass", label: "Pass" }];
 
-/** Compact triage marks for a matrix cell or table row: status, override, rating, highlight, comment count. Nothing when untouched. */
+/** Compact triage marks for a matrix cell or table row: status, override, score, rating, highlight, comment count. Nothing when untouched. */
 export function ReviewBadge({ review, className }: { review: Review | undefined; className?: string }) {
   if (!isReviewed(review)) return null;
   return <span className={cn("inline-flex items-center gap-1 text-muted-foreground-1", className)}>
     {review.highlight && <Star aria-label="Highlighted" className="size-3 fill-current text-(--warning-ink)" />}
     {review.status !== "open" && <StatusBadge tone={STATUS_TONE[review.status]}>{STATUS_LABEL[review.status]}</StatusBadge>}
     {review.override && <StatusBadge tone={review.override === "fail" ? "danger" : "success"} title="Verdict set by a reviewer">{review.override === "fail" ? "Fail*" : "Pass*"}</StatusBadge>}
+    {typeof review.score === "number" && <StatusBadge appearance="outline" title="Score set by a reviewer">{review.score.toFixed(2)}*</StatusBadge>}
     {review.rating === "up" && <ThumbsUp aria-label="Rated up" className="size-3" />}
     {review.rating === "down" && <ThumbsDown aria-label="Rated down" className="size-3" />}
     {review.comments.length > 0 && <span className="inline-flex items-center gap-0.5 text-xs tabular-nums" aria-label={`${review.comments.length} comments`}><MessageSquare aria-hidden="true" className="size-3" />{review.comments.length}</span>}
@@ -72,6 +74,12 @@ export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
   const add = () => comment.mutate({ key: row.key, text }, { onSuccess: () => setText(""), onError: e => toast({ kind: "error", title: "Not saved", description: errorText(e, "Could not add the comment.") }) });
   const busy = isLoading || update.isPending;
   const verdict = effectiveVerdict(row, review);
+  const saved = typeof review?.score === "number" ? String(review.score) : "";
+  const [score, setScore] = useState(saved);
+  useEffect(() => setScore(saved), [saved]);
+  const parsed = parseScore(score);
+  // Saved on Enter or when the field loses focus; an invalid value stays in the field, marked, and is not sent.
+  const commitScore = () => { if (parsed !== undefined && score.trim() !== saved) set({ score: parsed }); };
 
   return <section aria-label="Review" className="space-y-3">
     {error ? <p className="text-sm text-destructive">{errorText(error, "Reviews unavailable.")}</p> : null}
@@ -81,7 +89,13 @@ export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
       <Button variant="ghost" size="icon-sm" aria-label="Rate up" aria-pressed={review?.rating === "up"} disabled={busy} className={cn(review?.rating === "up" && "text-foreground bg-muted")} onClick={() => set({ rating: review?.rating === "up" ? null : "up" })}><ThumbsUp aria-hidden="true" /></Button>
       <Button variant="ghost" size="icon-sm" aria-label="Rate down" aria-pressed={review?.rating === "down"} disabled={busy} className={cn(review?.rating === "down" && "text-foreground bg-muted")} onClick={() => set({ rating: review?.rating === "down" ? null : "down" })}><ThumbsDown aria-hidden="true" /></Button>
       <Button variant="ghost" size="icon-sm" aria-label="Highlight" aria-pressed={review?.highlight === true} disabled={busy} onClick={() => set({ highlight: !review?.highlight })}><Star aria-hidden="true" className={cn(review?.highlight && "fill-current text-(--warning-ink)")} /></Button>
+      <label className="flex items-center gap-1.5 text-xs text-muted-foreground-1">Score
+        <Input type="number" inputMode="decimal" min={0} max={1} step={0.01} aria-label="Score (0 to 1)" placeholder={typeof row.score === "number" ? row.score.toFixed(2) : "0-1"} className="h-7 w-20 tabular-nums" disabled={busy}
+          value={score} aria-invalid={parsed === undefined ? true : undefined} title="A 0 to 1 score that replaces the run's; empty keeps the run's"
+          onChange={event => setScore(event.target.value)} onBlur={commitScore} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); commitScore(); } }} />
+      </label>
       {review?.override ? <span className="text-xs text-muted-foreground-1">judge: {row.verdict}</span> : null}
+      {typeof review?.score === "number" && typeof row.score === "number" ? <span className="text-xs text-muted-foreground-1">run score: {row.score.toFixed(2)}</span> : null}
     </div>
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={sending || !canSendToFindings(row, review)} onClick={() => send([row.key])}><FileWarning aria-hidden="true" className="size-4" />{review?.finding ? "Send again" : "Send to Findings"}</Button>

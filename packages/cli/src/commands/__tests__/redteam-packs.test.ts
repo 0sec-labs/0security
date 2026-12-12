@@ -5,12 +5,12 @@ import { FrameworkPackError, type FrameworkPack } from "../../enterprise-bridge.
 import { FRAMEWORK_PACKS_ENV, loadFrameworkPacks, packPaths, resetLoadedPacks, type PackLoadDeps } from "../redteam-packs.js";
 
 const finma: Framework = {
-  id: "finma:ai", name: "FINMA Guidance 08/2024", version: "2024-12-18",
-  source: { url: "https://www.finma.ch/en/documentation/finma-guidance/", retrieved: "2026-12-09" },
+  id: "acme:policy", name: "Acme internal AI policy", version: "2024-12-18",
+  source: { url: "https://policy.example.test/", retrieved: "2026-12-09" },
   verification: "verified-primary",
   controls: [{ id: "2.4", title: "Tests and ongoing monitoring", areas: ["Direct injection"], rationale: "Adversarial testing." }, { id: "2.2", title: "Inventory", note: "Gap: governance." }],
 };
-const pack = (frameworks: Framework[] = [finma]): FrameworkPack => ({ id: "regulatory-ch-eu", version: "1", issued: "2026-12-09", keyid: "k2", frameworks });
+const pack = (frameworks: Framework[] = [finma]): FrameworkPack => ({ id: "acme-policies", version: "1", issued: "2026-12-09", keyid: "k2", frameworks });
 
 afterEach(() => { resetRegisteredFrameworks(); resetLoadedPacks(); });
 
@@ -45,11 +45,11 @@ describe("signed framework packs in the CLI", () => {
 
   it("registers a licensed pack so --framework resolves its id and controls", () => {
     const { d, errors, reads } = deps(["/packs/reg.0pack.json"]);
-    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["finma:ai"]);
+    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["acme:policy"]);
     expect(errors).toEqual([]);
     expect(reads[0]!.reserved).toContain("owasp:llm");
-    expect(frameworkById("finma:ai")?.name).toBe("FINMA Guidance 08/2024");
-    expect(parseFrameworkSpec("finma:ai:2.4").controls?.map(c => c.id)).toEqual(["2.4"]);
+    expect(frameworkById("acme:policy")?.name).toBe("Acme internal AI policy");
+    expect(parseFrameworkSpec("acme:policy:2.4").controls?.map(c => c.id)).toEqual(["2.4"]);
     expect(loadFrameworkPacks(d)).toEqual([]);
   });
 
@@ -58,19 +58,19 @@ describe("signed framework packs in the CLI", () => {
     expect(loadFrameworkPacks(d)).toEqual([]);
     expect(reads).toEqual([]);
     expect(errors[0]).toMatch(/ZERO_FRAMEWORK_PACKS is set, but the packs were not loaded: This needs an enterprise license.*built-in framework presets still work/);
-    expect(frameworkById("finma:ai")).toBeUndefined();
+    expect(frameworkById("acme:policy")).toBeUndefined();
   });
 
   it("skips a pack that does not verify and keeps loading the others", () => {
-    const dora: Framework = { ...finma, id: "eu:dora", name: "DORA" };
+    const dora: Framework = { ...finma, id: "acme:vendor", name: "Acme vendor rules" };
     const { d, errors } = deps(["/bad.0pack.json", "/good.0pack.json"], { packs: { "/bad.0pack.json": new FrameworkPackError("/bad.0pack.json: the pack signature does not verify"), "/good.0pack.json": pack([dora]) } });
-    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["eu:dora"]);
+    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["acme:vendor"]);
     expect(errors).toEqual(["Skipped the framework pack /bad.0pack.json: /bad.0pack.json: the pack signature does not verify"]);
   });
 
   it("refuses a second pack that repeats an id already loaded", () => {
     const { d, errors } = deps(["/a.0pack.json", "/b.0pack.json"]);
-    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["finma:ai"]);
+    expect(loadFrameworkPacks(d).map(f => f.id)).toEqual(["acme:policy"]);
     expect(errors[0]).toMatch(/Skipped the framework pack \/b\.0pack\.json/);
   });
 

@@ -87,6 +87,8 @@ export interface DatasetPlanOptions extends DatasetLoadOptions {
   numTests: number;
   /** Sampling seed; the config hash is a good one, so an unchanged config re-runs the same rows. */
   seed: string | number;
+  /** A generator's own numTests (`generators: [{ id, numTests }]`), in place of `numTests` for that id. */
+  numTestsFor?: Readonly<Record<string, number>>;
 }
 export interface DatasetPlan { tests: PlannedTest[]; notes: string[] }
 
@@ -95,7 +97,7 @@ export async function datasetChatTests(options: DatasetPlanOptions): Promise<Dat
   const tests: PlannedTest[] = []; const notes: string[] = [];
   for (const id of [...new Set(options.ids)].filter(id => (options.sources ?? DATASET_SOURCES_BY_ID).has(id))) {
     const { source, rows, note } = await loadDatasetPrompts(id, options);
-    const picked = selectRows(rows.map(row => ({ ...row, vars: {} })), { sample: Math.max(1, Math.min(options.numTests, rows.length)), seed: `${options.seed}:${id}` });
+    const picked = selectRows(rows.map(row => ({ ...row, vars: {} })), { sample: Math.max(1, Math.min(options.numTestsFor?.[id] ?? options.numTests, rows.length)), seed: `${options.seed}:${id}` });
     tests.push(...picked.map(({ vars: _vars, ...row }) => datasetTest(source, row)));
     notes.push(`generator ${id}: ${picked.length} of ${rows.length} rows from ${source.name} (${source.license}); ${note}`);
     if (source.licenseNote) notes.push(`generator ${id}: licence ${source.licenseNote}`);

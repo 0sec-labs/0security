@@ -103,7 +103,7 @@ Compatibility: the verifier ignores payload fields it does not know, the same ru
 
 ## Framework packs
 
-A framework pack carries extra red-team framework presets, such as the FINMA, DORA and Swiss FADP control lists, that are not in the open catalog. The private repository produces the unsigned body; this tool signs it with a license key, offline:
+A framework pack carries extra red-team framework presets, such as an organisation's own control lists, that are not in the open catalog. The FINMA, DORA and Swiss FADP presets are built in. This tool signs it with a license key, offline:
 
 ```bash
 node enterprise/tools/sign-framework-pack.mjs regulatory-body.json --key <private-key-file> --kid k2 -o regulatory.0pack.json

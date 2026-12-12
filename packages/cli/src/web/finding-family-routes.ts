@@ -13,6 +13,7 @@ import { workflowTransitionRejection } from "./dashboard-api.js";
 import { hasFindingsServer, suppressionReasonError, triageHistoryAction } from "../findings-server-bridge.js";
 import type { TargetFilter } from "./findings-scope.js";
 import { findingFixInfo, locationOf } from "./finding-fix.js";
+import { emitFindingStatusChange, wantsWebhookEvent } from "./outbound-webhook-events.js";
 
 type Persisted = { id: string; kind: string; title?: string; label?: string; owner?: string | null; status?: string; summary?: string | null; content?: string | null };
 
@@ -51,16 +52,20 @@ export async function handleFindingFamilyRequest(
       if (missingReason) { json(res, 400, { error: missingReason }); return; }
     }
     const actor = caller.engineRequest ? "engine" : caller.userId ?? "local operator";
+    const notify = wantsWebhookEvent("finding.status_changed");
+    let change: { before: unknown; after: unknown } | undefined;
     // The decision applies to the whole family, in every database that holds one of its findings.
     await findings.writeFamily(fingerprint, db => {
-      const before = recordHistory ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
+      const before = recordHistory || notify ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
       db.updateFindingTriageByFingerprint(fingerprint, status, note);
+      if (notify && before && !change) change = { before, after: db.getLatestFindingByFingerprint(fingerprint) };
       if (recordHistory) {
         const labels = db.repoOfFingerprint(fingerprint);
         db.appendFindingHistory({ fingerprint, actor, action: triageHistoryAction(status), reason: note?.trim() || null, prevState: before?.triageStatus ?? "new", newState: status, repo: labels?.repo ?? null, source: labels?.source ?? null });
       }
     });
     audit({ actor: auditActor(caller), action: "finding.triage", subject: fingerprint, detail: { fingerprint, decision: status, ...(caller.userId ? { id: caller.userId } : {}) } });
+    if (change) emitFindingStatusChange(change.before, change.after, actor);
     json(res, 200, { ok: true });
     return;
   }
@@ -79,16 +84,20 @@ export async function handleFindingFamilyRequest(
     const missingReason = recordHistory && nextWorkflow === "cancelled" && current.triageStatus !== "suppressed" ? suppressionReasonError("suppressed", current.triageNote) : null;
     if (missingReason) { json(res, 400, { error: `${missingReason} Dismiss the finding with a note instead.` }); return; }
     const actor = caller.engineRequest ? "engine" : caller.userId ?? "local operator";
+    const notify = wantsWebhookEvent("finding.status_changed");
+    let change: { before: unknown; after: unknown } | undefined;
     await findings.writeFamily(fingerprint, db => {
-      const before = recordHistory ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
+      const before = recordHistory || notify ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
       db.updateFindingWorkflowByFingerprint(fingerprint, nextWorkflow, assignee);
-      const after = recordHistory ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
-      if (before && after && (before.triageStatus ?? "new") !== (after.triageStatus ?? "new")) {
+      const after = recordHistory || notify ? db.getLatestFindingByFingerprint(fingerprint) : undefined;
+      if (notify && before && after && !change) change = { before, after };
+      if (recordHistory && before && after && (before.triageStatus ?? "new") !== (after.triageStatus ?? "new")) {
         const labels = db.repoOfFingerprint(fingerprint);
         const newState = after.triageStatus ?? "new";
         db.appendFindingHistory({ fingerprint, actor, action: triageHistoryAction(newState), reason: newState === "suppressed" ? before.triageNote ?? null : null, prevState: before.triageStatus ?? "new", newState, repo: labels?.repo ?? null, source: labels?.source ?? null });
       }
     });
+    if (change) emitFindingStatusChange(change.before, change.after, actor);
     json(res, 200, { ok: true });
     return;
   }

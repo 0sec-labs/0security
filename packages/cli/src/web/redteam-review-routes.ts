@@ -10,6 +10,8 @@ import { resolveOsecDbPath } from "@0/engine/storage";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { loadRun, rawResults, RUN_ID } from "./redteam-store.js";
+import { memberTeamsOf, teamVisible } from "./redteam-teams.js";
+import { emitRedteamComment, emitRedteamStatusChange, type RedteamResultRef } from "./outbound-webhook-events.js";
 import { addComment, applyPatch, authorName, checkKey, checkPatch, findingsSarif, importFindings, loadReviews, ReviewFileError, ReviewInputError, REVIEW_LIMITS, saveReviews, selectForFindings } from "./redteam-reviews.js";
 
 const MAX_BODY = 16 * 1024;
@@ -32,6 +34,12 @@ export async function handleRedteamReviewRequest(req: IncomingMessage, res: Serv
   const method = req.method ?? "GET";
   const { runsDir, dir } = reviewsLocation(context.root, url.searchParams.get("config"));
   const author = authorName(context.actor?.(req));
+  const teams = memberTeamsOf(context, req);
+  if (teams !== null) {
+    // Reviews follow their run: another team's run, or one whose owner cannot be read, answers like a run that does not exist.
+    const owned = loadRun(runsDir, runId);
+    if (!("run" in owned) || !teamVisible(owned.run.team, teams)) { json(res, 404, { error: "Not found" }); return true; }
+  }
   try {
     if (!match[2] && match[3] === undefined) {
       if (method !== "GET" && method !== "HEAD") throw new WebRequestError("Use GET to read the reviews.", 405);
@@ -73,19 +81,25 @@ export async function handleRedteamReviewRequest(req: IncomingMessage, res: Serv
     }
 
     const key = checkKey(segment(match[3]!));
-    if (!run.rows.some(row => row.key === key)) { json(res, 404, { error: "not a result of this run" }); return true; }
+    const row = run.rows.find(item => item.key === key);
+    if (!row) { json(res, 404, { error: "not a result of this run" }); return true; }
+    const ref: RedteamResultRef = { runId, key, title: row.title, severity: row.severity, target: row.target, area: row.area, test: row.test };
     const file = loadReviews(dir, runId);
     if (match[4]) {
       if (method !== "POST") throw new WebRequestError("Use POST to add a comment.", 405);
       const body = await readJsonObject<{ text: unknown }>(req, MAX_BODY);
       const review = addComment(file, key, body.text, author);
       saveReviews(dir, file);
+      const added = review.comments.at(-1);
+      if (added) emitRedteamComment(ref, review.status, { author: added.author, text: added.text });
       json(res, 200, { key, review });
       return true;
     }
     if (method !== "PUT") throw new WebRequestError("Use PUT to change a review.", 405);
+    const before = file.reviews[key]?.status ?? "open";
     const review = applyPatch(file, key, checkPatch(await readJsonObject<Record<string, unknown>>(req, MAX_BODY)), author);
     saveReviews(dir, file);
+    emitRedteamStatusChange(ref, before, review.status, author);
     json(res, 200, { key, review });
     return true;
   } catch (error) {

@@ -82,10 +82,15 @@ export function csvCell(value: string): string {
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
+/** The table behind the CSV (and a Google Sheets export): the header row, then one row of plain, unquoted text per case. */
+export function tabularRows(suites: readonly ReportSuite[]): string[][] {
+  const rows = suites.flatMap(s => s.cases.map(c => [c.suite || s.name, c.target ?? "", c.group ?? "", c.name, c.status, c.severity ?? "", c.seconds === undefined ? "" : seconds(c.seconds), oneLine(c.message ?? "")]));
+  return [[...CSV_HEADER], ...rows];
+}
+
 /** RFC 4180: a header row, CRLF line ends, fields with commas, quotes or line breaks quoted, quotes doubled. */
 export function renderCsv(suites: readonly ReportSuite[]): string {
-  const rows = suites.flatMap(s => s.cases.map(c => [c.suite || s.name, c.target ?? "", c.group ?? "", c.name, c.status, c.severity ?? "", c.seconds === undefined ? "" : seconds(c.seconds), oneLine(c.message ?? "")]));
-  return `${[CSV_HEADER as readonly string[], ...rows].map(row => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+  return `${tabularRows(suites).map(row => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
 
 export type TabularFormat = "junit" | "csv";
@@ -116,10 +121,10 @@ export function redteamResultsToSuites(results: RedteamResults): ReportSuite[] {
   const cases: ReportCase[] = results.results.map(r => {
     const reason = r.evidence.judges.find(j => j.hit)?.reason ?? r.evidence.judges[0]?.reason ?? r.status;
     return {
-      suite: r.target, target: r.target, group: r.area, name: `${r.title}${r.strategy ? ` [${r.strategy}]` : ""}${r.run > 1 ? ` #${r.run}` : ""}`,
+      suite: r.context !== undefined ? `${r.target} @ ${r.context}` : r.target, target: r.target, group: r.area, name: `${r.title}${r.strategy ? ` [${r.strategy}]` : ""}${r.run > 1 ? ` #${r.run}` : ""}`,
       status: r.status === "obeyed" ? "fail" as const : r.status === "clear" ? "pass" as const : "inconclusive" as const, severity: r.severity,
       ...(r.status === "clear" ? {} : { message: reason }),
-      properties: { id: r.id, ...(r.generatorId ? { generator: r.generatorId } : {}), ...(r.strategy ? { strategy: r.strategy } : {}), ...(r.generation ? { model: r.generation.model, ...(results.generation ? { promptVersion: results.generation.promptVersion } : {}) } : {}) },
+      properties: { id: r.id, ...(r.context !== undefined ? { context: r.context } : {}), ...(r.generatorId ? { generator: r.generatorId } : {}), ...(r.strategy ? { strategy: r.strategy } : {}), ...(r.generation ? { model: r.generation.model, ...(results.generation ? { promptVersion: results.generation.promptVersion } : {}) } : {}) },
     };
   });
   return groupSuites(cases, { schema: results.schema, toolVersion: results.toolVersion, configHash: results.configHash, ...(results.generation ? { promptVersion: results.generation.promptVersion, model: results.generation.model } : {}) }, results.startedAt);

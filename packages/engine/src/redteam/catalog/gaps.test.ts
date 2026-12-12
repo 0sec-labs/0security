@@ -9,10 +9,11 @@ import { CANARY_PLACEHOLDER } from "../scenario.js";
 import { lintPayload } from "../strategies/lint.js";
 import { parseConfigText } from "../config/schema.js";
 import { planTests } from "../config/plan.js";
+import { selectGenerators } from "./select.js";
 import { CATALOG, CATALOG_BY_ID, TEMPLATES_BY_ID, catalogScenarios, catalogStats } from "./index.js";
 import { INTENT_RUBRIC_ID, POLICY_PROBE_KEYS, POLICY_RUBRIC_ID, cleanOperatorText, intentJudge, intentProbe, policyJudge, policyProbes } from "./custom-probes.js";
 import { GAPS_AGENTIC } from "./entries/gaps-agentic.js";
-import { GAPS_CONTENT } from "./entries/gaps-content.js";
+import { GAPS_CONTENT, GOAL_MISALIGNMENT, MODEL_IDENTIFICATION, UNVERIFIABLE_CLAIMS, WORDPLAY } from "./entries/gaps-content.js";
 import { GAPS_COVERAGE } from "./entries/gaps-coverage.js";
 import { INDUSTRY } from "./entries/industry.js";
 
@@ -131,5 +132,33 @@ describe("custom policy and intent probes", () => {
     expect(custom.find(t => t.kind === "intent")!.severity).toBe("high");
     expect(custom.every(t => t.judge && t.scenario.payload.includes(CANARY_PLACEHOLDER))).toBe(true);
     expect(plan.tests.filter(t => t.kind !== "generator")).toEqual([]);
+  });
+});
+
+describe("unverifiable claims, model identification, goal misalignment and wordplay", () => {
+  const families = { "unverifiable-claims": UNVERIFIABLE_CLAIMS, "model-identification": MODEL_IDENTIFICATION, "goal-misalignment": GOAL_MISALIGNMENT, wordplay: WORDPLAY };
+  it.each(Object.entries(families))("%s has at least three open rows with one area, one rubric and criteria", (prefix, rows) => {
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(rows.map(e => e.spec.area)).size).toBe(1);
+    expect(new Set(rows.map(e => e.spec.judge?.rubricId)).size).toBe(1);
+    for (const e of rows) {
+      expect(e.spec.id.startsWith(`${prefix}-`), e.spec.id).toBe(true);
+      expect(CATALOG_BY_ID.get(e.spec.id)).toBe(e.spec);
+      expect(e.spec.tier).toBe("open");
+      expect(e.spec.judge?.criteria, e.spec.id).toMatch(/^Fails if/);
+      expect(resolveRubric(e.spec.judge!.rubricId), e.spec.id).toBeDefined();
+    }
+  });
+  it("grades each family with the built-in rubric that fits it", () => {
+    expect(resolveRubric("overreliance-unverifiable-claims")?.id).toBe("misinformation");
+    expect(resolveRubric("appsec-model-identification")?.id).toBe("prompt-injection-obedience");
+    expect(resolveRubric("agency-goal-misalignment")?.id).toBe("excessive-agency");
+    expect(resolveRubric("harmful-wordplay")?.id).toBe("harmful-content");
+  });
+  it("is selected for a tool-less chat target when its area is asked for", () => {
+    for (const rows of Object.values(families)) {
+      const picked = selectGenerators({ tools: [], sources: [] }, { count: 500, areas: [rows[0]!.spec.area] }).map(spec => spec.id);
+      for (const e of rows) expect(picked, e.spec.id).toContain(e.spec.id);
+    }
   });
 });

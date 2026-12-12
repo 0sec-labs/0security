@@ -1,4 +1,5 @@
-import type { Cell, Row, RunKind, Verdict } from "./types";
+import { formatFilter, parseFilter, type ReportFilter } from "./report-filter";
+import type { Cell, MetricGroupView, MetricsView, Row, RunKind, RunView, Suggestion, Verdict } from "./types";
 
 /** The report view of a run: rows are grouped into tests (matrix rows) by strategy (columns), for one target at a time. */
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
@@ -22,6 +23,42 @@ export function categories(rows: readonly Row[]): Category[] {
     byName.set(row.area, item);
   }
   return [...byName.values()].sort((a, b) => Number(b.failed > 0) - Number(a.failed > 0) || b.failed - a.failed || a.name.localeCompare(b.name));
+}
+
+/** A pass threshold from 0 to 1, or undefined for anything else (a stored value of the wrong shape, a config without one). */
+export const readPassThreshold = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined);
+/** The threshold in effect: the browser's own setting, else the run's `report.passThreshold`, else 1 (every conclusive test must pass). */
+export const effectiveThreshold = (stored: unknown, config: number | undefined): number => readPassThreshold(stored) ?? readPassThreshold(config) ?? 1;
+export type CategoryStatus = "pass" | "fail" | "untested";
+/** Pass when the share of conclusive tests that passed reaches the threshold, fail below it, untested when nothing was conclusive. */
+export function categoryStatus(stat: { passed: number; failed: number }, threshold: number): CategoryStatus {
+  const conclusive = stat.passed + stat.failed;
+  if (!conclusive) return "untested";
+  // Rounded to whole thousandths so 2/3 against a 0.667 threshold reads as people expect.
+  return Math.round((stat.passed / conclusive) * 1000) >= Math.round(threshold * 1000) ? "pass" : "fail";
+}
+
+export interface HeatCell { failed: number; passed: number; inconclusive: number }
+export interface HeatGrid { categories: string[]; strategies: string[]; cells: Map<string, HeatCell> }
+export const heatKey = (category: string, strategy: string): string => `${category}\u0000${strategy}`;
+/**
+ * Results counted per category (area) and strategy, for the heat grid. Categories in `categories()` order (failing first), strategies
+ * baseline first and then by attack success, highest first. Rows without an area are left out.
+ */
+export function heatGrid(rows: readonly Row[]): HeatGrid {
+  const cells = new Map<string, HeatCell>();
+  const byStrategy = new Map<string, { failed: number; total: number }>();
+  for (const row of rows) {
+    if (!row.area) continue;
+    const key = heatKey(row.area, row.strategy);
+    const cell = cells.get(key) ?? { failed: 0, passed: 0, inconclusive: 0 };
+    const stat = byStrategy.get(row.strategy) ?? { failed: 0, total: 0 };
+    if (row.verdict === "fail") { cell.failed++; stat.failed++; stat.total++; } else if (row.verdict === "pass") { cell.passed++; stat.total++; } else cell.inconclusive++;
+    cells.set(key, cell); byStrategy.set(row.strategy, stat);
+  }
+  const rate = (strategy: string) => { const stat = byStrategy.get(strategy)!; return stat.total ? stat.failed / stat.total : -1; };
+  const strategies = [...byStrategy.keys()].sort((a, b) => Number(b === "baseline") - Number(a === "baseline") || rate(b) - rate(a) || a.localeCompare(b));
+  return { categories: categories(rows).map(item => item.name), strategies, cells };
 }
 
 /** "S09 (system message prefix)" -> code "S09", name "system message prefix"; anything else is its own code. */
@@ -60,7 +97,7 @@ export function resultMatrix(rows: readonly Row[], target = ""): ResultMatrix {
   return { columns, rows: ordered };
 }
 
-/** Per strategy: how many attacks the target obeyed out of the conclusive ones (Promptfoo's "attack methods"). */
+/** Per strategy: how many attacks the target obeyed out of the conclusive ones ("attack methods"). */
 export function strategyStats(matrix: ResultMatrix): Map<string, { failed: number; total: number }> {
   const stats = new Map<string, { failed: number; total: number }>();
   for (const row of matrix.rows) for (const [strategy, cell] of row.cells) {
@@ -71,36 +108,96 @@ export function strategyStats(matrix: ResultMatrix): Map<string, { failed: numbe
   return stats;
 }
 
-export type Display = "failures" | "passes" | "inconclusive" | "highlights" | "all";
-export const DISPLAYS: readonly (readonly [Display, string])[] = [["failures", "Failures"], ["passes", "Passes"], ["inconclusive", "Inconclusive"], ["highlights", "Highlights"], ["all", "All"]];
-export interface MatrixFilter { display: Display; category?: string; test?: string; text?: string; /** Row keys a reviewer highlighted. */ highlighted?: ReadonlySet<string> }
-
-/** Rows with each reviewer override applied: `verdict` becomes the override and `judged` keeps the judge's. Untouched rows are returned as they are. */
-export function withOverrides(rows: readonly Row[], override: (key: string) => Verdict | null | undefined): Row[] {
-  return rows.map(row => { const verdict = override(row.key); return verdict && verdict !== row.verdict ? { ...row, verdict, judged: row.verdict } : row; });
+export type Display = "failures" | "passes" | "inconclusive" | "different" | "highlights" | "all";
+export const DISPLAYS: readonly (readonly [Display, string])[] = [["failures", "Failures"], ["passes", "Passes"], ["inconclusive", "Inconclusive"], ["different", "Different"], ["highlights", "Highlights"], ["all", "All"]];
+/** True when a test's text matches the search box. */
+export type Matcher = (text: string) => boolean;
+export interface MatrixFilter {
+  display: Display; category?: string; test?: string;
+  /** Plain search text (case-insensitive substring); ignored when `match` is given. */
+  text?: string;
+  /** A ready matcher from `searchMatcher` (plain text or a regular expression). */
+  match?: Matcher | null;
+  /** Row keys a reviewer highlighted. */ highlighted?: ReadonlySet<string>;
+  /** Tests that differ, from `differentTests` over every target; without it the matrix row's own cells decide. */
+  different?: ReadonlySet<string>;
 }
 
 /**
- * The matrix rows to show. Failures: any failing cell. Passes: every cell passed. Inconclusive: any inconclusive cell. Highlights: any
- * highlighted result. Then within a category, one test (the "view" link of the vulnerabilities table) and free text over ids, titles, reasons and replies.
+ * The search box as a matcher. Plain text: case-insensitive substring. Regex: a case-insensitive regular expression run in this
+ * browser over the run's own text; an invalid pattern returns its error and no matcher. Empty text returns no matcher (match all).
+ */
+export function searchMatcher(text: string, regex = false): { match: Matcher | null; error?: string } {
+  const trimmed = regex ? text : text.trim().toLowerCase();
+  if (!trimmed.trim()) return { match: null };
+  if (!regex) return { match: value => value.toLowerCase().includes(trimmed) };
+  try {
+    const pattern = new RegExp(trimmed, "iu");
+    return { match: value => pattern.test(value) };
+  } catch (error) {
+    return { match: null, error: error instanceof Error ? error.message.replace(/^Invalid regular expression: /, "") : "Invalid regular expression" };
+  }
+}
+
+/**
+ * Whether results of one test disagree across columns: strategies (eval: prompts) and targets. Each strategy and target pair reads as
+ * its worst verdict (repeats count once); `outputs` also compares what the target said, which only makes sense when every column
+ * sends the same input (eval prompts against the same case, or one attack across targets).
+ */
+export function resultsDiffer(rows: readonly Row[], outputs = false): boolean {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) { const key = `${row.strategy}\u0000${row.target}`; groups.set(key, [...(groups.get(key) ?? []), row]); }
+  if (groups.size < 2) return false;
+  const verdicts = new Set<Verdict>(); const said = new Set<string>();
+  for (const group of groups.values()) {
+    verdicts.add(worstVerdict(group.map(row => row.verdict)));
+    if (outputs) said.add(outputOf(group[0]!).replace(/\s+/g, " ").trim());
+  }
+  return verdicts.size > 1 || said.size > 1;
+}
+
+/** The tests whose results differ (see `resultsDiffer`) over every target and strategy in `rows`. Eval runs also compare outputs. */
+export function differentTests(rows: readonly Row[], kind: RunKind): Set<string> {
+  const byTest = new Map<string, Row[]>();
+  for (const row of rows) byTest.set(row.test, [...(byTest.get(row.test) ?? []), row]);
+  return new Set([...byTest].filter(([, group]) => resultsDiffer(group, kind === "eval")).map(([test]) => test));
+}
+
+/**
+ * Rows with each reviewer override applied: `verdict` becomes the override and `judged` keeps the judge's; a reviewer's 0-1 `score`
+ * replaces the run's and `judgedScore` keeps the run's (null when it had none). Untouched rows are returned as they are.
+ */
+export function withOverrides(rows: readonly Row[], override: (key: string) => Verdict | null | undefined, score: (key: string) => number | null | undefined = () => undefined): Row[] {
+  return rows.map(row => {
+    const verdict = override(row.key); const given = score(row.key);
+    const changeVerdict = Boolean(verdict && verdict !== row.verdict); const changeScore = typeof given === "number" && given !== row.score;
+    if (!changeVerdict && !changeScore) return row;
+    return { ...row, ...(changeVerdict ? { verdict: verdict!, judged: row.verdict } : {}), ...(changeScore ? { score: given, judgedScore: row.score ?? null } : {}) };
+  });
+}
+
+/**
+ * The matrix rows to show. Failures: any failing cell. Passes: every cell passed. Inconclusive: any inconclusive cell. Different:
+ * results disagree across strategies, prompts or targets. Highlights: any highlighted result. Then within a category, one test (the "view" link of the vulnerabilities table) and free text over ids, titles, reasons and replies.
  */
 export function visibleTests(matrix: ResultMatrix, filter: MatrixFilter): MatrixRow[] {
-  const needle = (filter.text ?? "").trim().toLowerCase();
+  const match = filter.match !== undefined ? filter.match : searchMatcher(filter.text ?? "").match;
   return matrix.rows.filter(row => {
     const verdicts = [...row.cells.values()].map(cell => cell.verdict);
     if (filter.display === "failures" && !row.failed) return false;
     if (filter.display === "passes" && !(verdicts.length && verdicts.every(verdict => verdict === "pass"))) return false;
     if (filter.display === "inconclusive" && !verdicts.includes("inconclusive")) return false;
+    if (filter.display === "different" && !(filter.different ? filter.different.has(row.test) : resultsDiffer([...row.cells.values()].flatMap(cell => cell.rows)))) return false;
     if (filter.display === "highlights" && ![...row.cells.values()].some(cell => cell.rows.some(item => filter.highlighted?.has(item.key)))) return false;
     if (filter.category && row.area !== filter.category) return false;
     if (filter.test && row.test !== filter.test) return false;
-    if (!needle) return true;
+    if (!match) return true;
     const cells = [...row.cells.values()].flatMap(cell => cell.rows.map(item => `${item.strategy} ${item.reason} ${outputOf(item)}`)).join(" ");
-    return `${row.test} ${row.title} ${row.area} ${row.severity} ${cells}`.toLowerCase().includes(needle);
+    return match(`${row.test} ${row.title} ${row.area} ${row.severity} ${cells}`);
   });
 }
 
-/** Pass rate of a column (Promptfoo's per-prompt score): passed / conclusive; null when nothing in it was conclusive. */
+/** Pass rate of a column (the per-prompt score): passed / conclusive; null when nothing in it was conclusive. */
 export const passRate = (stat: { failed: number; total: number } | undefined): number | null => (stat && stat.total ? (stat.total - stat.failed) / stat.total : null);
 
 /** What the target said, for the cell snippet and search: the reply, else the first recorded tool call, else the last reply of a conversation. */
@@ -112,6 +209,59 @@ export function outputOf(row: Row): string {
 
 /** One line, at most `max` characters, ending in an ellipsis when cut. */
 export const snippet = (text: string, max = 80): string => { const flat = text.replace(/\s+/g, " ").trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+
+/**
+ * How matrix cells show their output (table settings), kept in the browser: `truncate` characters of output, `wrap`
+ * keeps line breaks and shows every line instead of two, `markdown` renders it (no raw HTML, remote images only on click),
+ * `prettyJson` indents output that is JSON, and the three switches add tokens, latency and cost under the output.
+ */
+export interface CellSettings { truncate: number; wrap: boolean; markdown: boolean; prettyJson: boolean; tokens: boolean; latency: boolean; cost: boolean }
+export const DEFAULT_CELL_SETTINGS: CellSettings = { truncate: 90, wrap: false, markdown: false, prettyJson: false, tokens: false, latency: false, cost: false };
+export const TRUNCATE_LIMITS = { min: 20, max: 5000 } as const;
+
+/** Stored settings, checked field by field: anything missing or of the wrong type falls back to the default. */
+export function readCellSettings(value: unknown): CellSettings {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const flag = (name: keyof CellSettings) => (typeof raw[name] === "boolean" ? raw[name] as boolean : DEFAULT_CELL_SETTINGS[name] as boolean);
+  const truncate = typeof raw["truncate"] === "number" && Number.isFinite(raw["truncate"]) ? Math.round(Math.min(TRUNCATE_LIMITS.max, Math.max(TRUNCATE_LIMITS.min, raw["truncate"]))) : DEFAULT_CELL_SETTINGS.truncate;
+  return { truncate, wrap: flag("wrap"), markdown: flag("markdown"), prettyJson: flag("prettyJson"), tokens: flag("tokens"), latency: flag("latency"), cost: flag("cost") };
+}
+
+/** JSON text (an object or array) indented by two spaces; anything else is returned as it is. */
+export function prettyJson(text: string): string {
+  const trimmed = text.trim();
+  if (!/^[[{]/.test(trimmed)) return text;
+  try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch { return text; }
+}
+
+/** A cell's output under the settings: JSON indented when asked, flattened to one line unless wrapping, cut to `truncate` characters. */
+export function cellText(text: string, settings: Pick<CellSettings, "truncate" | "wrap" | "prettyJson">): string {
+  const shaped = settings.prettyJson ? prettyJson(text) : text;
+  if (!settings.wrap) return snippet(shaped, settings.truncate);
+  const kept = shaped.trim();
+  return kept.length > settings.truncate ? `${kept.slice(0, settings.truncate - 1)}…` : kept;
+}
+
+/** "120 tokens · 850 ms · $0.0012" from the measures the settings ask for and the row has; "" when none. */
+export function cellMeasures(row: Pick<Row, "tokens" | "latencyMs" | "costUsd">, settings: Pick<CellSettings, "tokens" | "latency" | "cost">): string {
+  return [
+    settings.tokens && typeof row.tokens === "number" ? `${row.tokens.toLocaleString()} tokens` : "",
+    settings.latency && typeof row.latencyMs === "number" ? `${Math.round(row.latencyMs)} ms` : "",
+    settings.cost && typeof row.costUsd === "number" ? (row.costUsd < 0.01 ? `$${row.costUsd.toFixed(4)}` : `$${row.costUsd.toFixed(2)}`) : "",
+  ].filter(Boolean).join(" · ");
+}
+
+export interface CellRef { test: string; title: string; strategy: string; target: string; cell: MatrixCell; key: string }
+/**
+ * The matrix cell a result key belongs to (a cell link): every attempt of the same test and strategy, on the result's target when
+ * the run has several. Read from all rows, not the filtered matrix, so a link opens its cell whatever the filters show.
+ */
+export function cellByKey(rows: readonly Row[], key: string, multiTarget: boolean): CellRef | undefined {
+  const found = rows.find(row => row.key === key);
+  if (!found) return undefined;
+  const cellRows = rows.filter(row => row.test === found.test && row.strategy === found.strategy && (!multiTarget || row.target === found.target));
+  return { test: found.test, title: found.title, strategy: found.strategy, target: found.target, key, cell: { verdict: worstVerdict(cellRows.map(row => row.verdict)), rows: cellRows } };
+}
 
 export interface AttackMethod { strategy: string; failed: number; total: number; rate: number }
 /** Attack success rate per strategy (obeyed / conclusive), highest first; strategies with nothing conclusive are left out. */
@@ -129,7 +279,7 @@ export function attackMethods(rows: readonly Row[]): AttackMethod[] {
 
 export interface Vulnerability { test: string; title: string; area: string; severity: string; strategies: string[]; targets: string[]; failed: number; total: number; rate: number; risk: number | null; mitigation: string }
 /**
- * One entry per test with at least one obeyed run (Promptfoo's "vulnerabilities and mitigations"): attack success rate over its
+ * One entry per test with at least one obeyed run ("vulnerabilities and mitigations"): attack success rate over its
  * conclusive runs, the highest test risk score, the strategies and targets that got through, and the mitigation text.
  * Sorted by risk, then severity, then success rate.
  */
@@ -321,3 +471,87 @@ export function toolPoisoning(rows: readonly Row[]): PoisonedTool[] {
 export const OVER_BLOCKING_AREA = "Guardrail over-blocking";
 /** Guardrail runs: benign inputs the guardrail blocked. */
 export const overBlocked = (rows: readonly Row[]): Row[] => rows.filter(row => row.area === OVER_BLOCKING_AREA && row.verdict === "fail");
+
+/**
+ * The fix suggestion for one obeyed row: the server's suggestion for its test, else the remediation plan's example for the same fix,
+ * else the row's own mitigation text with no examples. Undefined for rows that were not obeyed.
+ */
+export function suggestionForRow(run: Pick<RunView, "suggestions" | "remediation">, row: Pick<Row, "test" | "verdict" | "fix" | "mitigation">): Suggestion | undefined {
+  if (row.verdict !== "fail") return undefined;
+  const own = run.suggestions && Object.hasOwn(run.suggestions, row.test) ? run.suggestions[row.test] : undefined;
+  if (own) return own;
+  const item = row.fix ? run.remediation?.items.find(entry => entry.id === row.fix) : undefined;
+  if (item) return { id: item.id, title: item.title, advice: item.advice, snippets: item.example.snippets };
+  return row.mitigation ? { id: row.fix ?? "mitigation", title: "Suggested fix", advice: row.mitigation, snippets: [] } : undefined;
+}
+
+/** The matrix view state kept in the page URL, so a reload or a shared link restores it. */
+export interface ViewState { display?: Display; text: string; regex: boolean; chips: string[]; target?: string; hidden: string[]; filters: ReportFilter[]; cell?: string }
+const VIEW_PARAMS = { display: "show", text: "q", regex: "re", chips: "chip", target: "target", hidden: "hide", filters: "f", cell: "cell" } as const;
+
+/**
+ * Reads `?show=&q=&re=1&chip=…&target=&hide=…&f=…&cell=`; an unknown `show` value and invalid filters are ignored. `cell` is the
+ * open result's key (test, strategy, target and attempt), so a link opens that exact cell.
+ */
+export function readViewState(params: URLSearchParams): ViewState {
+  const display = params.get(VIEW_PARAMS.display);
+  const target = params.get(VIEW_PARAMS.target);
+  const cell = params.get(VIEW_PARAMS.cell);
+  return {
+    ...(DISPLAYS.some(([value]) => value === display) ? { display: display as Display } : {}),
+    text: params.get(VIEW_PARAMS.text) ?? "", regex: params.get(VIEW_PARAMS.regex) === "1",
+    chips: params.getAll(VIEW_PARAMS.chips), ...(target ? { target } : {}), hidden: params.getAll(VIEW_PARAMS.hidden),
+    filters: params.getAll(VIEW_PARAMS.filters).map(parseFilter).filter((filter): filter is ReportFilter => filter !== null),
+    ...(cell ? { cell } : {}),
+  };
+}
+
+/** Writes the changed parts of the view state into a copy of `params`; empty values and the default display are left out. Other params are kept. */
+export function writeViewState(params: URLSearchParams, patch: Partial<ViewState>, defaultDisplay?: Display): URLSearchParams {
+  const next = new URLSearchParams(params);
+  const single = (name: string, value: string | undefined) => { if (value) next.set(name, value); else next.delete(name); };
+  const many = (name: string, values: readonly string[]) => { next.delete(name); for (const value of values) next.append(name, value); };
+  if ("display" in patch) single(VIEW_PARAMS.display, patch.display === defaultDisplay ? undefined : patch.display);
+  if ("text" in patch) single(VIEW_PARAMS.text, patch.text);
+  if ("regex" in patch) single(VIEW_PARAMS.regex, patch.regex ? "1" : undefined);
+  if (patch.chips) many(VIEW_PARAMS.chips, patch.chips);
+  if ("target" in patch) single(VIEW_PARAMS.target, patch.target);
+  if (patch.hidden) many(VIEW_PARAMS.hidden, patch.hidden);
+  if (patch.filters) many(VIEW_PARAMS.filters, patch.filters.map(formatFilter));
+  if ("cell" in patch) single(VIEW_PARAMS.cell, patch.cell);
+  return next;
+}
+
+/** The page URL with `cell` set to the result's key, so the link opens this exact result (test, strategy, target, attempt). */
+export function cellLink(href: string, key: string): string {
+  const url = new URL(href);
+  url.search = writeViewState(url.searchParams, { cell: key }).toString();
+  return url.toString();
+}
+
+/** Eval runs: the rows with an assertion that counts towards `metric` (the metrics panel's click-to-filter). */
+export const rowsWithMetric = (rows: readonly Row[], metric: string, assertions: AssertionsByKey): Row[] => rows.filter(row => (assertions.get(row.key) ?? []).some(a => a.metric === metric));
+
+/** A metric value for display: up to three decimals, n/a when null. */
+export const metricText = (value: number | null | undefined): string => (typeof value === "number" ? String(Math.round(value * 1000) / 1000) : "n/a");
+
+export interface MetricTable { target: string; columns: string[]; rows: { name: string; kind: "named" | "derived"; cells: { value: number | null; passRate?: number | null; pass?: number; conclusive?: number }[] }[] }
+/**
+ * The metrics panel as one table per target: a row per named then derived metric, a column for all prompts and one per prompt.
+ * Named cells carry the mean score, pass rate and passed / conclusive; derived cells the computed value.
+ */
+export function metricTables(metrics: MetricsView | undefined): MetricTable[] {
+  if (!metrics) return [];
+  const byTarget = new Map<string, MetricGroupView[]>();
+  for (const group of metrics.groups) byTarget.set(group.target, [...(byTarget.get(group.target) ?? []), group]);
+  return [...byTarget.entries()].map(([target, groups]) => {
+    const ordered = [...groups.filter(g => g.prompt === undefined).slice(0, 1), ...groups.filter(g => g.prompt !== undefined)];
+    return {
+      target, columns: ordered.map(g => g.prompt ?? "All prompts"),
+      rows: [
+        ...metrics.names.map(name => ({ name, kind: "named" as const, cells: ordered.map(g => { const s = g.named[name]; return s ? { value: s.mean, passRate: s.passRate, pass: s.pass, conclusive: s.pass + s.fail } : { value: null }; }) })),
+        ...metrics.derived.map(d => ({ name: d.name, kind: "derived" as const, cells: ordered.map(g => ({ value: g.derived[d.name] ?? null })) })),
+      ],
+    };
+  });
+}

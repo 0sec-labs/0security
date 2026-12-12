@@ -240,8 +240,8 @@
     },
     {
       "name": "brain",
-      "label": "hosted attack generation",
-      "gates": "Calls to the hosted attack-generation service.",
+      "label": "0security Cloud hosted generation",
+      "gates": "Calls to 0security Cloud, the hosted attack-generation service.",
       "honouredBy": [
         "brain"
       ],
@@ -283,7 +283,7 @@
     {
       "name": "framework-packs",
       "label": "signed framework packs",
-      "gates": "Loading signed regulatory framework packs (FINMA, DORA, Swiss FADP) for red-team coverage and compliance reports.",
+      "gates": "Loading signed custom framework packs (an organisation's own control lists) for red-team coverage and compliance reports.",
       "honouredBy": [
         "cli"
       ],

@@ -314,8 +314,8 @@ const RETIRED_CONFIG_NAMES = new Set(["dogfood-review.yml"]);
 /** Configuration files of other scanners that the docs say 0 does not read from a scanned folder. */
 const SCANNED_FOLDER_CONFIG_NAMES = new Set([".foxguard.yml", ".checkov.yaml", ".checkov.yml"]);
 
-/** Files the docs tell the user to create themselves (`0 redteam init` writes one); the repository does not track them. */
-const USER_CREATED_CONFIG_NAMES = new Set(["redteam.yaml"]);
+/** Files the docs tell the user to create themselves or that a command writes for them (`0 redteam init`, `0 redteam poison`; the CI pages give a .travis.yml to save); the repository does not track them. */
+const USER_CREATED_CONFIG_NAMES = new Set(["redteam.yaml", ".travis.yml", "poison-redteam.yaml"]);
 
 function trackedBasename(name, rootDir) {
   try {

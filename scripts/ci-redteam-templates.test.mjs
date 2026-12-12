@@ -1,4 +1,5 @@
-// Contract tests for the red-team CI gate templates in deploy/ci/redteam/ (GitHub Actions, GitLab CI, Bitbucket Pipelines).
+// Contract tests for the red-team CI gate templates in deploy/ci/redteam/ (GitHub Actions, GitLab CI, Bitbucket Pipelines,
+// Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild).
 // The gate commands of each template run for real in a shell with a stand-in `0security` that records its arguments and
 // exits as told, so the exit-code contract (0 clear, 1 failed threshold or new failure, 2 inconclusive) is tested, not assumed.
 // One more test drives the built CLI against a local chat endpoint when packages/cli/dist exists. No external network, no model.
@@ -17,6 +18,19 @@ const { parse } = createRequire(join(repo, "packages/cli/package.json"))("yaml")
 const cliVersion = JSON.parse(readFileSync(join(repo, "packages/cli/package.json"), "utf8")).version;
 const read = (path) => readFileSync(join(repo, path), "utf8");
 const FILES = ["deploy/ci/redteam/github-actions.yml", "deploy/ci/redteam/gitlab-ci.yml", "deploy/ci/redteam/bitbucket-pipelines.yml"];
+// Templates for the other CI systems: each runs the same gate lines as the GitHub template, with history, JUnit and SARIF.
+const MORE = {
+  jenkins: "deploy/ci/redteam/Jenkinsfile",
+  azure: "deploy/ci/redteam/azure-pipelines.yml",
+  circleci: "deploy/ci/redteam/circleci-config.yml",
+  travis: "deploy/ci/redteam/travis.yml",
+  codebuild: "deploy/ci/redteam/buildspec.yml",
+};
+const ALL = [...FILES, ...Object.values(MORE)];
+/** The body of a `(` ... `)` subshell block: the lines between the first line that is `(` and the last line that starts with `)`. */
+const subshellBody = (block) => { const lines = block.split("\n"); return lines.slice(lines.indexOf("(") + 1, lines.findLastIndex((l) => l.startsWith(")"))).join("\n"); };
+/** The shell scripts of the Jenkinsfile's `sh '''...'''` steps. */
+const jenkinsScripts = () => [...read(MORE.jenkins).matchAll(/sh '''\n([\s\S]*?)'''/g)].map((m) => m[1]);
 
 /** The gate step of each template as a shell script: everything after the install, for the evals job and the agent job. */
 function gateScripts() {
@@ -30,6 +44,29 @@ function gateScripts() {
     "gitlab agent": gitlab["redteam-agent"].script.slice(1).join("\n"),
     "bitbucket evals": bitbucket[0],
     "bitbucket agent": bitbucket[1],
+    ...moreGateScripts(),
+  };
+}
+
+function moreGateScripts() {
+  const jenkins = jenkinsScripts();
+  const azure = parse(read(MORE.azure)).jobs;
+  const circle = parse(read(MORE.circleci)).jobs;
+  const travis = parse(read(MORE.travis)).jobs.include;
+  const codebuild = parse(read(MORE.codebuild)).phases.build.commands;
+  const azureGate = (job) => job.steps.find((s) => s.displayName?.startsWith("Run the")).bash;
+  const circleGate = (job) => job.steps.find((s) => s.run?.name?.startsWith("Run the")).run.command;
+  return {
+    "jenkins evals": jenkins.find((s) => s.includes("redteam evals --config")),
+    "jenkins agent": jenkins.find((s) => s.includes("redteam run --config")),
+    "azure evals": azureGate(azure[0]),
+    "azure agent": azureGate(azure[1]),
+    "circleci evals": circleGate(circle["redteam-evals"]),
+    "circleci agent": circleGate(circle["redteam-agent"]),
+    "travis evals": travis[0].script[0],
+    "travis agent": travis[1].script[0],
+    "codebuild evals": subshellBody(codebuild[0]),
+    "codebuild agent": subshellBody(codebuild[1]),
   };
 }
 
@@ -55,9 +92,9 @@ function runGate(script, { run = 0, compare = 0 } = {}) {
 }
 
 test("every template is valid YAML and pins the CLI to this release, fetching only that tag", () => {
-  for (const file of FILES) {
+  for (const file of ALL) {
     const text = read(file);
-    parse(text);
+    if (file.endsWith(".yml")) parse(text);
     assert.ok(new RegExp(`${cliVersion.replaceAll(".", "\\.")}['"]?\\s*(?:#|//) Pin the CLI`).test(text), `${file} pins ${cliVersion}`);
     for (const url of text.match(/https:\/\/[^\s"']+/g) ?? []) assert.ok(/^https:\/\/(raw\.githubusercontent\.com\/0sec-labs\/0security\/v\$\{VERSION\}|github\.com\/0sec-labs\/0security\/releases\/download\/v\$\{VERSION\})/.test(url), `${file}: ${url}`);
     assert.ok(!/releases\/latest|\/main\//.test(text.replace(/branches: \[main\]/, "")), `${file} does not follow latest or main`);
@@ -140,7 +177,7 @@ test("pull and merge requests get one sticky summary, written by the gate jobs a
 
 test("the docs page shows every template as it is in deploy/ci/redteam/", () => {
   const docs = read("docs/src/content/docs/redteam-ci.md");
-  for (const file of FILES) assert.ok(docs.includes(`\n${read(file).trimEnd()}\n`), `docs/src/content/docs/redteam-ci.md shows ${file} unchanged`);
+  for (const file of ALL) assert.ok(docs.includes(`\n${read(file).trimEnd()}\n`), `docs/src/content/docs/redteam-ci.md shows ${file} unchanged`);
   for (const term of ["exit code", "offline", "--fail-on-new", "JUnit"]) assert.ok(docs.toLowerCase().includes(term.toLowerCase()), `the page mentions ${term}`);
 });
 
@@ -205,4 +242,93 @@ test("the example folders fail and pass the gate as described", { skip: !existsS
     const run = spawnSync(process.execPath, [join(repo, "packages/cli/dist/index.js"), "redteam", "evals", "--config", "redteam.yaml", "--no-history", "--unsafe-no-isolation", "--results", join(mkdtempSync(join(tmpdir(), "0-redteam-example-")), "r.json")], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: tmpdir(), ZERO_TELEMETRY: "0", DO_NOT_TRACK: "1" } });
     assert.equal(run.status, expected, `${folder}: ${run.stderr}`);
   }
+});
+
+// ---- Jenkins, Azure Pipelines, CircleCI, Travis CI and AWS CodeBuild ----
+
+/** The gate lines of a script: the run, the comparison and the two exits, without comments, guards or the platform's error prefix. */
+const gateLines = (script) => script.split("\n").map((l) => l.trim()).filter((l) => /^(code=0;|cmp=0;|\[ "\$code" -eq 0 \]|exit "\$cmp")/.test(l));
+
+test("the other templates run exactly the GitHub template's gate lines", () => {
+  const scripts = gateScripts();
+  for (const name of Object.keys(moreGateScripts())) {
+    const github = gateLines(scripts[`github ${name.split(" ")[1]}`]);
+    assert.equal(github.length, 4);
+    assert.deepEqual(gateLines(scripts[name]), github, name);
+  }
+});
+
+test("the other templates keep the run history, the JUnit report and a SARIF file, even when the gate fails", () => {
+  const jenkins = read(MORE.jenkins);
+  assert.match(jenkins, /cp -R "\$history\/\." \.redteam\/runs\//, "restores the history");
+  assert.match(jenkins, /\[ "\$\{BRANCH_NAME:-\}" = main \][^\n]*cp -R \.redteam\/runs\/\. "\$history\/"/, "only main saves the history");
+  assert.match(jenkins, /post \{\n\s+always \{[\s\S]*junit allowEmptyResults: true, testResults: 'redteam-evals\.xml, redteam-run\.xml'[\s\S]*archiveArtifacts[^\n]*redteam-run\.sarif/);
+  assert.equal((jenkins.match(/catchError\(buildResult: 'FAILURE', stageResult: 'FAILURE'\)/g) ?? []).length, 2, "a failed evals gate does not skip the agent gate");
+
+  const azure = parse(read(MORE.azure));
+  assert.deepEqual(azure.trigger.branches.include, ["main"]);
+  for (const [job, xml] of [[azure.jobs[0], "redteam-evals.xml"], [azure.jobs[1], "redteam-run.xml"]]) {
+    const cache = job.steps.find((s) => s.task === "Cache@2");
+    assert.equal(cache.inputs.path, "$(System.DefaultWorkingDirectory)/.redteam/runs");
+    assert.ok(cache.inputs.key.startsWith(`${cache.inputs.restoreKeys} | `), "the key is unique per build and restores the newest by prefix");
+    const junit = job.steps.find((s) => s.task === "PublishTestResults@2");
+    assert.equal(junit.condition, "always()");
+    assert.equal(junit.inputs.testResultsFiles, xml);
+    assert.equal(job.steps.find((s) => s.publish).condition, "always()");
+    assert.equal(job.steps.find((s) => s.displayName?.startsWith("Install")).env, undefined, "the install step sees no secret");
+  }
+  assert.ok(azure.jobs[1].steps.some((s) => s.condition === "always()" && /redteam report redteam-results\.json --format sarif -o redteam-run\.sarif \|\| true/.test(s.bash ?? "")));
+
+  const circle = parse(read(MORE.circleci)).jobs;
+  for (const [key, xml] of [["redteam-evals", "redteam-evals.xml"], ["redteam-agent", "redteam-run.xml"]]) {
+    const steps = circle[key].steps;
+    assert.deepEqual(steps.find((s) => s.restore_cache).restore_cache.keys, [`${key}-{{ .Branch }}-`, `${key}-main-`]);
+    const save = steps.find((s) => s.save_cache).save_cache;
+    assert.equal(save.when, "always");
+    assert.deepEqual(save.paths, [".redteam/runs"]);
+    assert.equal(steps.find((s) => s.store_test_results).store_test_results.path, xml);
+  }
+  assert.ok(circle["redteam-agent"].steps.some((s) => s.run?.when === "always" && /--format sarif -o redteam-run\.sarif \|\| true/.test(s.run.command)));
+
+  const travis = parse(read(MORE.travis));
+  assert.deepEqual(travis.cache.directories, [".redteam/runs"]);
+  assert.notEqual(travis.jobs.include[0].env, travis.jobs.include[1].env, "each job keeps its own cache");
+  for (const job of travis.jobs.include) for (const line of job.script) assert.ok(line.startsWith("(\n") && line.trimEnd().endsWith("\n)"), "a gate never exits the build session");
+  assert.ok(travis.before_install[0].startsWith("(\nset -e\n"), "the install runs in a subshell and stops on a bad checksum");
+  assert.ok(travis.jobs.include[1].after_script.some((l) => /--format sarif -o redteam-run\.sarif \|\| true/.test(l)));
+
+  const codebuild = parse(read(MORE.codebuild));
+  assert.deepEqual(codebuild.cache.paths, [".redteam/runs/**/*"]);
+  assert.deepEqual(Object.values(codebuild.reports).map((r) => [r.files, r["file-format"]]), [[["redteam-evals.xml"], "JUNITXML"], [["redteam-run.xml"], "JUNITXML"]]);
+  assert.ok(codebuild.artifacts.files.includes("redteam-run.sarif"));
+  assert.match(codebuild.phases.post_build.commands[0], /--format sarif -o redteam-run\.sarif \|\| true/);
+});
+
+test("the other templates skip fork pull requests", () => {
+  assert.match(read(MORE.jenkins), /when \{ allOf \{ anyOf \{ branch 'main'; changeRequest\(\) \}; expression \{ !env\.CHANGE_FORK \} \} \}/);
+  for (const job of parse(read(MORE.azure)).jobs) assert.equal(job.condition, "ne(variables['System.PullRequest.IsFork'], 'True')");
+  assert.match(read(MORE.circleci), /if \[ -n "\$\{CIRCLE_PR_REPONAME:-\}" \]; then [^\n]*circleci-agent step halt; fi/);
+  for (const name of ["travis evals", "travis agent"]) {
+    const script = gateScripts()[name];
+    const fork = runGate(script.replace("(\n", '(\nTRAVIS_PULL_REQUEST=7 TRAVIS_PULL_REQUEST_SLUG=evil/r TRAVIS_REPO_SLUG=o/r\n'), { run: 1 });
+    assert.deepEqual([fork.status, fork.calls], [0, []], `${name}: a fork pull request runs nothing`);
+    const same = runGate(script.replace("(\n", '(\nTRAVIS_PULL_REQUEST=7 TRAVIS_PULL_REQUEST_SLUG=o/r TRAVIS_REPO_SLUG=o/r\n'), { run: 1 });
+    assert.equal(same.status, 1, `${name}: a pull request from the repository runs the gate`);
+  }
+});
+
+test("CodeBuild runs both gates and fails with the first failing gate's code", () => {
+  const commands = parse(read(MORE.codebuild)).phases.build.commands;
+  const script = commands.join("\n");
+  for (const [run, expected] of [[0, 0], [1, 1], [2, 2]]) {
+    const result = runGate(script, { run });
+    assert.equal(result.status, expected, `run exit ${run}`);
+    assert.equal(result.calls.filter((c) => /^redteam (evals|run) /.test(c)).length, 2, "the agent gate runs after a failed evals gate");
+  }
+  assert.equal(runGate(script, { compare: 1 }).status, 1, "a new failure fails the build");
+});
+
+test("the red-team templates pass yamllint with the folder's settings", { skip: spawnSync("yamllint", ["--version"]).status !== 0 && "yamllint is not installed" }, () => {
+  const lint = spawnSync("yamllint", ["-f", "parsable", "-c", join(repo, "deploy/ci/redteam/.yamllint.yml"), join(repo, "deploy/ci/redteam")], { encoding: "utf8" });
+  assert.equal(lint.status, 0, lint.stdout + lint.stderr);
 });
