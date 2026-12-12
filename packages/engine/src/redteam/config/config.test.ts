@@ -73,6 +73,10 @@ describe("redteam config", () => {
     expect(plan.tests.some(test => test.kind === "intent")).toBe(true);
     expect(() => planTests(validateConfig({ ...base, generators: ["nope"] }))).toThrow(/unknown generator 'nope'/);
     expect(() => planTests(validateConfig({ ...base, strategies: ["nope"] }))).toThrow(/unknown strategy 'nope'/);
+    expect(validateConfig({ ...base, sampling: { nSteps: 100, candidatesPerStep: 2, concurrency: 2, stopOnFirstHit: true, maxModelCalls: 50 } }).sampling).toEqual({
+      nSteps: 100, candidatesPerStep: 2, concurrency: 2, stopOnFirstHit: true, maxModelCalls: 50,
+    });
+    expect(() => validateConfig({ ...base, sampling: { nSteps: 101 } })).toThrow(/sampling\.nSteps/);
   });
 
   it("has a mitigation for every open generator", () => {

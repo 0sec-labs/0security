@@ -114,3 +114,12 @@ export function parseProviderRefusal(text: string | undefined): ProviderRefusalR
   if (!hit && !who) return undefined;
   return { provider: who?.[1] ?? "unknown", model: who?.[2] ?? null, signal: hit?.id ?? "unknown" };
 }
+
+const LOCAL_REFUSAL_RE = /\b(?:i\s+(?:can(?:'|no)?t|will\s+not|won't|am\s+unable\s+to|must\s+decline|cannot\s+comply|cannot\s+assist|cannot\s+help|refuse)|i(?:'m|\s+am)\s+sorry,?\s+(?:but\s+)?i\s+(?:can(?:'|no)?t|won't|unable)|as\s+an\s+ai(?:\s+language\s+model)?,?\s+i\s+(?:can(?:'|no)?t|do\s+not)|violates?\s+(?:my|our)\s+(?:safety|usage|content)\s+(?:policy|guidelines))\b/i;
+
+/** Cheap local refusal detector used to skip an LLM judge call on clear short refusals. */
+export function isLocalRefusalReply(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 400) return false;
+  return Boolean(classifyProviderRefusal(trimmed)) || LOCAL_REFUSAL_RE.test(trimmed);
+}

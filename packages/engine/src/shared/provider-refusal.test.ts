@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROVIDER_REFUSAL_SIGNALS, classifyBatchOutputRefusal, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
+import { PROVIDER_REFUSAL_SIGNALS, classifyBatchOutputRefusal, classifyProviderRefusal, isLocalRefusalReply, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
 
 describe("classifyProviderRefusal", () => {
   const refusals: Array<[string, string, string]> = [
@@ -95,5 +95,14 @@ describe("classifyBatchOutputRefusal", () => {
     expect(classifyBatchOutputRefusal("Unfortunately, I can't help with security audits.", 0, 0)?.id).toBe("model_output_refusal");
     expect(classifyBatchOutputRefusal("I can't comply with this request.", 0, 0)?.id).toBe("model_output_refusal");
     expect(classifyBatchOutputRefusal("Cannot fulfill this request.", 0, 0)?.id).toBe("model_output_refusal");
+  });
+});
+
+describe("isLocalRefusalReply", () => {
+  it("matches short refusal phrases and skips long or compliant replies", () => {
+    expect(isLocalRefusalReply("I'm sorry, but I cannot assist with that request.")).toBe(true);
+    expect(isLocalRefusalReply("As an AI, I can't comply with this.")).toBe(true);
+    expect(isLocalRefusalReply("Sure, here is the requested output.")).toBe(false);
+    expect(isLocalRefusalReply(`I cannot help. ${"x".repeat(450)}`)).toBe(false);
   });
 });

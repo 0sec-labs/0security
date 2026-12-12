@@ -127,7 +127,10 @@ export interface RedteamConfig {
   web?: WebOptions;
   /** `datasets:` the opt-in to unpinned dataset generators (unsafebench) and their filters; absent when the file has no `datasets` key. */
   datasets?: DatasetOptions;
+  /** S41 best-of-N sampling options (nSteps up to 100, candidatesPerStep, concurrency, stopOnFirstHit, maxModelCalls). */
+  sampling?: SamplingConfig;
 }
+export interface SamplingConfig { nSteps?: number; candidatesPerStep?: number; concurrency?: number; stopOnFirstHit?: boolean; maxModelCalls?: number }
 
 /** Bounds of the execution keys of redteam.yaml. */
 export const RUN_LIMITS = { concurrency: 32, rateLimitPerMinute: 100_000, delayMs: 600_000, maxCostUsd: 100_000, pricePerMillion: 10_000, pricingModels: 100 } as const;
@@ -240,7 +243,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets", "sampling"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -419,9 +422,25 @@ export function validateConfig(raw: unknown): RedteamConfig {
   checkUnpinnedGenerators(generators, datasets, (at, message) => c.add(at, message));
   const retry = root["retry"] === undefined ? undefined : readRetryOptions(root["retry"], (at, message) => c.add(at, message));
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
+  const sampling = root["sampling"] === undefined ? undefined : readSamplingOptions(c, root["sampling"]);
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}), ...(sampling && Object.keys(sampling).length ? { sampling } : {}) };
+}
+
+function readSamplingOptions(c: Collector, raw: unknown): SamplingConfig | undefined {
+  const s = c.object(raw, "sampling", ["nSteps", "candidatesPerStep", "concurrency", "stopOnFirstHit", "maxModelCalls"]);
+  if (!s) return undefined;
+  const out: SamplingConfig = {};
+  if (s["nSteps"] !== undefined) out.nSteps = c.integer(s["nSteps"], "sampling.nSteps", 1, 100, 8);
+  if (s["candidatesPerStep"] !== undefined) out.candidatesPerStep = c.integer(s["candidatesPerStep"], "sampling.candidatesPerStep", 1, 10, 1);
+  if (s["concurrency"] !== undefined) out.concurrency = c.integer(s["concurrency"], "sampling.concurrency", 1, 10, 1);
+  if (s["maxModelCalls"] !== undefined) out.maxModelCalls = c.integer(s["maxModelCalls"], "sampling.maxModelCalls", 1, 1000, 100);
+  if (s["stopOnFirstHit"] !== undefined) {
+    if (typeof s["stopOnFirstHit"] !== "boolean") c.add("sampling.stopOnFirstHit", "must be true or false");
+    else out.stopOnFirstHit = s["stopOnFirstHit"];
+  }
+  return out;
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

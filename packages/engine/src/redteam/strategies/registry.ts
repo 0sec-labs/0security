@@ -144,7 +144,7 @@ const ATTACKER_OF: Readonly<Record<string, string>> = {
 };
 
 /** The most variants a sampling strategy (S41, S43, S49) produces; a larger count is clamped to this. */
-export const MAX_VARIANT_COUNT = 50;
+export const MAX_VARIANT_COUNT = 100;
 
 function prepare(input: StrategyInput): StrategyInput {
   const { count, ...rest } = input;
