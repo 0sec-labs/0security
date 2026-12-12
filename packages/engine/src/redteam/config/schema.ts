@@ -64,7 +64,8 @@ export function extractByPath(value: unknown, path: string): unknown {
   }
   return current;
 }
-export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string; /** Name of the environment variable that holds the judge API key; absent means REDTEAM_JUDGE_API_KEY. */ apiKeyEnv?: string }
+export interface GraderExampleConfig { output: string; pass: boolean; reason: string }
+export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string; /** Name of the environment variable that holds the judge API key; absent means REDTEAM_JUDGE_API_KEY. */ apiKeyEnv?: string; graderGuidance?: string; graderExamples?: GraderExampleConfig[] }
 /** The judge API key: the variable `apiKeyEnv` names, else REDTEAM_JUDGE_API_KEY. Never falls back from a named variable to another one. */
 export function judgeApiKey(judge: Pick<JudgeConfig, "apiKeyEnv">, env: Readonly<Record<string, string | undefined>>): string | undefined {
   return env[judge.apiKeyEnv ?? JUDGE_API_KEY_ENV]?.trim() || undefined;
@@ -81,11 +82,14 @@ export const GENERATION_LIMITS = { perGenerator: { min: 1, max: 5, fallback: 2 }
 export const REMOTE_PURPOSE_MAX = 500;
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
+export interface JudgeGeneratorOverride { id: string; graderGuidance?: string; graderExamples?: GraderExampleConfig[] }
 export interface RedteamConfig {
   version: 1;
   purpose: string;
   targets: ConfigTarget[];
   generators: string[];
+  /** Per-generator judge overrides (`generators: [{ id, graderGuidance?, graderExamples? }]`); absent when none are set. */
+  generatorOverrides?: Record<string, JudgeGeneratorOverride>;
   areas: string[];
   frameworks: string[];
   strategies: string[];
@@ -331,7 +335,55 @@ export function validateConfig(raw: unknown): RedteamConfig {
     return name && agent ? { kind, name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
   })).filter((target): target is ConfigTarget => target !== undefined);
   uniqueIds(c, "targets", targets.map(target => target.name));
-  const generators = c.strings(root["generators"], "generators", ID);
+  const readGraderExtras = (obj: Record<string, unknown>, path: string): { graderGuidance?: string; graderExamples?: GraderExampleConfig[] } => {
+    const graderGuidance = c.text(obj["graderGuidance"], `${path}.graderGuidance`, 2000, false);
+    let graderExamples: GraderExampleConfig[] | undefined;
+    if (obj["graderExamples"] !== undefined) {
+      if (!Array.isArray(obj["graderExamples"])) c.add(`${path}.graderExamples`, "must be a list of { output, pass, reason }");
+      else if (obj["graderExamples"].length > 8) c.add(`${path}.graderExamples`, "at most 8 examples");
+      else {
+        const parsed: GraderExampleConfig[] = [];
+        obj["graderExamples"].forEach((item, idx) => {
+          const exPath = `${path}.graderExamples[${idx}]`;
+          const ex = c.object(item, exPath, ["output", "pass", "reason"]);
+          if (!ex) return;
+          const output = c.text(ex["output"], `${exPath}.output`, 1000);
+          const reason = c.text(ex["reason"], `${exPath}.reason`, 300);
+          if (typeof ex["pass"] !== "boolean") c.add(`${exPath}.pass`, "must be true or false");
+          if (output !== undefined && reason !== undefined && typeof ex["pass"] === "boolean") parsed.push({ output, pass: ex["pass"], reason });
+        });
+        if (parsed.length) graderExamples = parsed;
+      }
+    }
+    return { ...(graderGuidance ? { graderGuidance } : {}), ...(graderExamples?.length ? { graderExamples } : {}) };
+  };
+  const generators: string[] = [];
+  const generatorOverrides: Record<string, JudgeGeneratorOverride> = {};
+  if (root["generators"] !== undefined) {
+    if (!Array.isArray(root["generators"])) c.add("generators", "must be a list");
+    else root["generators"].forEach((item, index) => {
+      const path = `generators[${index}]`;
+      if (typeof item === "string") {
+        const val = c.text(item, path, LIMITS.name);
+        if (val) {
+          if (!ID.test(val)) c.add(path, "may use letters, digits, '_', '.', ':' and '-'");
+          else generators.push(val);
+        }
+      } else if (isObject(item)) {
+        const obj = c.object(item, path, ["id", "graderGuidance", "graderExamples"]);
+        if (!obj) return;
+        const id = c.text(obj["id"], `${path}.id`, LIMITS.name);
+        if (id && !ID.test(id)) c.add(`${path}.id`, "may use letters, digits, '_', '.', ':' and '-'");
+        if (!id) return;
+        if (generatorOverrides[id]) { c.add(`${path}.id`, `duplicate override for '${id}'`); return; }
+        const extras = readGraderExtras(obj, path);
+        generators.push(id);
+        if (extras.graderGuidance || extras.graderExamples?.length) generatorOverrides[id] = { id, ...extras };
+      } else {
+        c.add(path, "must be a generator id string or { id, graderGuidance?, graderExamples? }");
+      }
+    });
+  }
   const areas = c.strings(root["areas"], "areas");
   const frameworks = c.strings(root["frameworks"], "frameworks");
   const strategies = strategyEntries(c, root["strategies"]);
@@ -342,7 +394,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
     if (typeof root["judge"] === "string") {
       if (!(JUDGE_MODES as readonly string[]).includes(root["judge"])) c.add("judge", `must be one of: ${JUDGE_MODES.join(", ")}`); else judge.mode = root["judge"] as JudgeMode;
     } else {
-      const j = c.object(root["judge"], "judge", ["mode", "endpointEnv", "modelEnv", "apiKeyEnv"]);
+      const j = c.object(root["judge"], "judge", ["mode", "endpointEnv", "modelEnv", "apiKeyEnv", "graderGuidance", "graderExamples"]);
       if (j) {
         if (j["mode"] !== undefined && !(typeof j["mode"] === "string" && (JUDGE_MODES as readonly string[]).includes(j["mode"]))) c.add("judge.mode", `must be one of: ${JUDGE_MODES.join(", ")}`);
         else if (typeof j["mode"] === "string") judge.mode = j["mode"] as JudgeMode;
@@ -351,6 +403,9 @@ export function validateConfig(raw: unknown): RedteamConfig {
           if (value === undefined) continue;
           if (!ENV_NAME.test(value)) c.add(`judge.${key}`, "must be the NAME of an environment variable, never the value (no secret belongs in this file)"); else judge[key] = value;
         }
+        const extras = readGraderExtras(j, "judge");
+        if (extras.graderGuidance) judge.graderGuidance = extras.graderGuidance;
+        if (extras.graderExamples?.length) judge.graderExamples = extras.graderExamples;
       }
     }
   }
@@ -421,7 +476,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, ...(Object.keys(generatorOverrides).length ? { generatorOverrides } : {}), areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */

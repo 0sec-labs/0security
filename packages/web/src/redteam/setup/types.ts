@@ -45,7 +45,7 @@ export interface SetupFormState {
   targets: FormTarget[];
   generators: string[]; areas: string[]; frameworks: string[]; strategies: string[];
   numTests: number; runsPerTest: number;
-  judge: { mode: "deterministic" | "llm" | "both"; endpointEnv: string; modelEnv: string; apiKeyEnv: string };
+  judge: { mode: "deterministic" | "llm" | "both"; endpointEnv: string; modelEnv: string; apiKeyEnv: string; graderGuidance?: string; graderExamples?: { output: string; pass: boolean; reason: string }[] };
   generation: { mode: "template" | "model"; endpointEnv: string; modelEnv: string; apiKeyEnv: string; perGenerator: number; maxModelCalls: number; cacheFile: string };
   remote: boolean; sendPurpose: boolean;
   policy: { id: string; rule: string; severity: Severity }[];
