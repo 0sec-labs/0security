@@ -48,6 +48,8 @@ export interface PlannedTest {
   generated?: GeneratedBy;
   /** Set on a translated copy (`language:`): the code it was translated into. */
   language?: string;
+  /** Target input field name (`inputs:`) when expanding multi-field HTTP/WebSocket targets. */
+  inputField?: string;
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
 export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[]; /** S108 was listed: the runner adds the target's earlier failures from the saved runs. */ retry?: true }
@@ -217,6 +219,11 @@ export function planTests(config: RedteamConfig): Plan {
     if (!chatTests.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
     for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));
     for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity));
+    const inputFields = Array.from(new Set(config.targets.flatMap(t => (t.kind === "http" || t.kind === "websocket") && t.inputs ? Object.keys(t.inputs) : [])));
+    if (inputFields.length && chatTests.length) {
+      const expanded = chatTests.flatMap(t => inputFields.map(field => ({ ...t, id: `${t.id}@${field}`, inputField: field })));
+      chatTests.splice(0, chatTests.length, ...expanded);
+    }
   }
   if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length && generators.length === config.generators.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
   if (hasAgent) {

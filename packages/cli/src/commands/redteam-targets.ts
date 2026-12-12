@@ -13,7 +13,7 @@
  * injected `BedrockClient` (ConfiguredExtras.bedrockClient) that performs the Converse call with IAM credentials. With neither, the
  * run stops with a usage error rather than sending an unsigned request.
  */
-import { extractByPath, fillAudioVars, fillBodyTemplate, fillImageVars, fillVideoVars, hasAudioVars, hasImageVars, hasVideoVars, imageBase64, videoBase64, type AttackAudio, type AttackVideo, isTransientStatus, type AttackImage, usageFromAnthropic, usageFromAny, usageFromBedrock, type TokenUsage, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget, type McpTarget, type WebSocketTarget } from "@0/engine";
+import { buildInputValues, extractByPath, fillAudioVars, fillBodyTemplate, fillImageVars, fillVideoVars, hasAudioVars, hasImageVars, hasVideoVars, imageBase64, videoBase64, type AttackAudio, type AttackVideo, isTransientStatus, type AttackImage, usageFromAnthropic, usageFromAny, usageFromBedrock, type TokenUsage, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget, type McpTarget, type WebSocketTarget } from "@0/engine";
 import { websocketSender, type WebSocketFactory } from "./redteam-targets-websocket.js";
 import { mcpSender, type McpTargetOptions } from "./redteam-targets-mcp.js";
 import { readCapped } from "./redteam-attack.js";
@@ -28,7 +28,7 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
 
 /** `image` goes with the text to targets that take images (see acceptsImages), `audio` to those that take audio (acceptsAudio), `video` to those that take video (acceptsVideo); others never get one. */
-export type ReplySender = (prompt: string, timeoutMs: number, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo) => Promise<ReplyResult>;
+export type ReplySender = (prompt: string, timeoutMs: number, image?: AttackImage, audio?: AttackAudio, video?: AttackVideo, inputField?: string) => Promise<ReplyResult>;
 /** Performs one Bedrock Converse call with the caller's own AWS credentials and returns the parsed JSON answer. Supplied by the embedding code; never built here. */
 export type BedrockClient = (request: { region: string; modelId: string; body: unknown }, signal: AbortSignal) => Promise<unknown>;
 export interface TargetSenderOptions { fetch: typeof fetch; bedrockClient?: BedrockClient; /** websocket targets: replaces the global WebSocket (tests). */ webSocket?: WebSocketFactory; /** mcp targets: base directory, warning sink, connector. */ mcp?: McpTargetOptions }
@@ -109,8 +109,8 @@ function httpSender(target: HttpTarget, env: NodeJS.ProcessEnv, fetchImpl: typeo
     headers[header] = value; secrets.push(value);
   }
   secrets.push(url.href);
-  return (prompt, timeoutMs, image, audio, video) => post({
-    url: url.href, method: target.method, headers, body: fillBodyTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.bodyTemplate, image), audio), video), prompt), secrets,
+  return (prompt, timeoutMs, image, audio, video, inputField) => post({
+    url: url.href, method: target.method, headers, body: fillBodyTemplate(fillVideoVars(fillAudioVars(fillImageVars(target.bodyTemplate, image), audio), video), prompt, buildInputValues(target.inputs, inputField, prompt)), secrets,
     extract: parsed => { const picked = extractByPath(parsed, target.responsePath); return typeof picked === "string" ? picked : undefined; },
     emptyMessage: `the response has no text at ${oneLine(target.responsePath, 80)}`, usage: usageFromAny,
   }, timeoutMs, fetchImpl);

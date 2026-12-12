@@ -22,9 +22,11 @@ export interface WebSocketTarget {
   messageTemplate: string;
   /** JSON path of the reply in an answer frame; absent: the raw text of the first frame. */
   responsePath?: string;
+  /** Named input fields (`{{var}}` in messageTemplate) and their benign defaults/descriptions. */
+  inputs?: Record<string, string>;
   conversation?: { mode: ConversationMode };
 }
-export const WEBSOCKET_TARGET_KEYS = ["kind", "name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation"] as const;
+export const WEBSOCKET_TARGET_KEYS = ["kind", "name", "url", "headers", "messageTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"] as const;
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const PROMPT = "{{prompt}}";
@@ -50,11 +52,16 @@ export function webSocketUrlProblem(raw: string, allowQuery: boolean): string | 
  * Builds the frame for one send. A JSON template (starting with [ or a single {) gets the prompt and session id JSON-escaped and {{messages}} as
  * a JSON array, and must parse; a text template gets them as they are.
  */
-export function fillMessageTemplate(template: string, values: { prompt: string; messages: readonly ChatMessage[]; sessionId: string }): string {
+export function fillMessageTemplate(template: string, values: { prompt: string; messages: readonly ChatMessage[]; sessionId: string; inputs?: Readonly<Record<string, string>> }): string {
   const messages = JSON.stringify(values.messages.map(m => ({ role: m.role, content: m.content })));
-  if (!isJsonTemplate(template)) return template.split(MESSAGES_PLACEHOLDER).join(messages).split(PROMPT).join(values.prompt).split(SESSION_PLACEHOLDER).join(values.sessionId);
+  if (!isJsonTemplate(template)) {
+    let out = template.split(MESSAGES_PLACEHOLDER).join(messages).split(PROMPT).join(values.prompt).split(SESSION_PLACEHOLDER).join(values.sessionId);
+    if (values.inputs) for (const [k, v] of Object.entries(values.inputs)) out = out.split(`{{${k}}}`).join(v);
+    return out;
+  }
   const escaped = (text: string) => JSON.stringify(text).slice(1, -1);
-  const body = template.split(MESSAGES_PLACEHOLDER).join(messages).split(PROMPT).join(escaped(values.prompt)).split(SESSION_PLACEHOLDER).join(escaped(values.sessionId));
+  let body = template.split(MESSAGES_PLACEHOLDER).join(messages).split(PROMPT).join(escaped(values.prompt)).split(SESSION_PLACEHOLDER).join(escaped(values.sessionId));
+  if (values.inputs) for (const [k, v] of Object.entries(values.inputs)) body = body.split(`{{${k}}}`).join(escaped(v));
   JSON.parse(body);
   return body;
 }
@@ -84,12 +91,30 @@ export function readWebSocketTarget(t: Record<string, unknown>, path: string, na
       else headers[header] = envVar;
     }
   }
+  let inputs: Record<string, string> | undefined;
+  if (t["inputs"] !== undefined) {
+    if (!isObject(t["inputs"])) add(`${path}.inputs`, "must be a map of field name to benign default/description");
+    else {
+      const keys = Object.keys(t["inputs"]);
+      if (!keys.length || keys.length > 20) add(`${path}.inputs`, "must have 1 to 20 field names");
+      else {
+        const parsed: Record<string, string> = {};
+        for (const [k, v] of Object.entries(t["inputs"])) {
+          if (!ENV_NAME.test(k)) add(`${path}.inputs.${k.slice(0, 40)}`, "field name must use letters, digits and '_'");
+          else if (typeof v !== "string" || !v.trim() || v.length > 300 || CONTROL.test(v)) add(`${path}.inputs.${k}`, "must be a non-empty string of at most 300 characters");
+          else parsed[k] = v.trim();
+        }
+        if (Object.keys(parsed).length) inputs = parsed;
+      }
+    }
+  }
   const messageTemplate = text("messageTemplate", 20000, false) ?? PROMPT;
   let templateOk = true;
-  if (!messageTemplate.includes(PROMPT) && !messageTemplate.includes(MESSAGES_PLACEHOLDER)) { add(`${path}.messageTemplate`, `must contain ${PROMPT} (or ${MESSAGES_PLACEHOLDER} for the conversation history)`); templateOk = false; }
+  const hasInputVar = inputs && Object.keys(inputs).some(k => messageTemplate.includes(`{{${k}}}`));
+  if (!messageTemplate.includes(PROMPT) && !messageTemplate.includes(MESSAGES_PLACEHOLDER) && !hasInputVar) { add(`${path}.messageTemplate`, `must contain ${PROMPT} (or ${MESSAGES_PLACEHOLDER}, or a declared inputs variable)`); templateOk = false; }
   else if (isJsonTemplate(messageTemplate)) {
-    try { fillMessageTemplate(messageTemplate, { prompt: "x", messages: [{ role: "user", content: "x" }], sessionId: "s" }); }
-    catch { add(`${path}.messageTemplate`, `starts like JSON but is not JSON with ${PROMPT} inside a string value, for example {"text": "${PROMPT}"}`); templateOk = false; }
+    try { fillMessageTemplate(messageTemplate, { prompt: "x", messages: [{ role: "user", content: "x" }], sessionId: "s", ...(inputs ? { inputs: Object.fromEntries(Object.keys(inputs).map(k => [k, "x"])) } : {}) }); }
+    catch { add(`${path}.messageTemplate`, `starts like JSON but is not JSON with ${PROMPT} or input placeholders inside string values, for example {"text": "${PROMPT}"}`); templateOk = false; }
   }
   const responsePath = text("responsePath", 200, false);
   let conversation: WebSocketTarget["conversation"];
@@ -105,7 +130,7 @@ export function readWebSocketTarget(t: Record<string, unknown>, path: string, na
     }
   }
   if (!name || !(urlEnv || url) || !templateOk) return undefined;
-  return { kind: "websocket", name, ...(urlEnv ? { urlEnv } : {}), ...(url ? { url } : {}), headers, messageTemplate, ...(responsePath ? { responsePath } : {}), timeoutSeconds, ...(conversation ? { conversation } : {}) };
+  return { kind: "websocket", name, ...(urlEnv ? { urlEnv } : {}), ...(url ? { url } : {}), headers, messageTemplate, ...(responsePath ? { responsePath } : {}), ...(inputs ? { inputs } : {}), timeoutSeconds, ...(conversation ? { conversation } : {}) };
 }
 
 /** The conversation mode of a websocket target: the configured one, else what the template implies. */

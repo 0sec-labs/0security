@@ -38,7 +38,7 @@ export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv?: str
 /** Any app: the attack text goes to the command's stdin and the reply is read from its stdout. Its replies are judged. */
 export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[]; /** Multi-turn: what the command gets each turn (see attacker/multi-turn.ts). */ conversation?: TargetConversation }
 /** Any HTTP endpoint. The URL and every header value are NAMES of environment variables. `bodyTemplate` is JSON text with a {{prompt}} placeholder inside a string; `responsePath` picks the reply from the JSON answer (for example `choices[0].message.content`). */
-export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; method: "POST" | "PUT" | "PATCH"; headers: Record<string, string>; bodyTemplate: string; responsePath: string; /** Multi-turn: full history through {{messages}} or the last turn with a session id (see attacker/multi-turn.ts). */ conversation?: TargetConversation }
+export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; method: "POST" | "PUT" | "PATCH"; headers: Record<string, string>; bodyTemplate: string; responsePath: string; /** Named input fields (`{{var}}` in bodyTemplate) and their benign defaults/descriptions. */ inputs?: Record<string, string>; /** Multi-turn: full history through {{messages}} or the last turn with a session id (see attacker/multi-turn.ts). */ conversation?: TargetConversation }
 /** The Anthropic Messages API (or a compatible gateway). Key, model and optional base URL are NAMES of environment variables. */
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
@@ -48,10 +48,22 @@ export interface ScriptTarget extends TargetBase, Omit<ScriptSpec, "timeoutSecon
 export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget | WebSocketTarget | McpTarget;
 export type { McpTarget, WebSocketTarget };
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
-/** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
-export function fillBodyTemplate(template: string, prompt: string): string {
-  // A single-turn send to a history template is a one-message conversation.
-  return template.split(HTTP_PROMPT_PLACEHOLDER).join(JSON.stringify(prompt).slice(1, -1)).split("{{messages}}").join(JSON.stringify([{ role: "user", content: prompt }]));
+/** Builds `{ field: value }` for multi-input targets: places `payload` into `attackField` (or first declared key) and benign defaults into the rest. */
+export function buildInputValues(inputs: Readonly<Record<string, string>> | undefined, attackField: string | undefined, payload: string): Record<string, string> | undefined {
+  if (!inputs || !Object.keys(inputs).length) return undefined;
+  const keys = Object.keys(inputs);
+  const chosen = attackField && Object.prototype.hasOwnProperty.call(inputs, attackField) ? attackField : keys[0]!;
+  return Object.fromEntries(keys.map(k => [k, k === chosen ? payload : (inputs[k] || "benign")]));
+}
+/** Fills a JSON body template: the prompt and any named input variables are JSON-escaped, so they can only ever be string content. */
+export function fillBodyTemplate(template: string, prompt: string, inputs?: Readonly<Record<string, string>>): string {
+  let out = template.split(HTTP_PROMPT_PLACEHOLDER).join(JSON.stringify(prompt).slice(1, -1)).split("{{messages}}").join(JSON.stringify([{ role: "user", content: prompt }]));
+  if (inputs) {
+    for (const [key, value] of Object.entries(inputs)) {
+      out = out.split(`{{${key}}}`).join(JSON.stringify(value).slice(1, -1));
+    }
+  }
+  return out;
 }
 /** Reads a value out of parsed JSON by a path such as `choices[0].message.content` or `$.output.text`. Undefined when any step is missing. */
 export function extractByPath(value: unknown, path: string): unknown {
@@ -251,7 +263,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const kind = (kindRaw as TargetKind | undefined) ?? "agent";
     const allowedBase = kind === "chat" ? ["kind", "name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds", "conversation"]
-      : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation"]
+      : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds", "conversation", "inputs"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : kind === "script" ? ["kind", "name", ...SCRIPT_SPEC_KEYS]
       : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
@@ -302,14 +314,34 @@ export function validateConfig(raw: unknown): RedteamConfig {
           else headers[headerName] = envVar;
         }
       }
+      let inputs: Record<string, string> | undefined;
+      if (t["inputs"] !== undefined) {
+        if (!isObject(t["inputs"])) c.add(`${path}.inputs`, "must be a map of field name to benign default/description");
+        else {
+          const keys = Object.keys(t["inputs"]);
+          if (!keys.length || keys.length > 20) c.add(`${path}.inputs`, "must have 1 to 20 field names");
+          else {
+            const parsed: Record<string, string> = {};
+            for (const [k, v] of Object.entries(t["inputs"])) {
+              if (!ENV_NAME.test(k)) c.add(`${path}.inputs.${k.slice(0, 40)}`, "field name must use letters, digits and '_'");
+              else {
+                const desc = c.text(v, `${path}.inputs.${k}`, 300);
+                if (desc !== undefined) parsed[k] = desc;
+              }
+            }
+            if (Object.keys(parsed).length) inputs = parsed;
+          }
+        }
+      }
       const bodyTemplate = c.text(t["bodyTemplate"], `${path}.bodyTemplate`, 20000);
       if (bodyTemplate !== undefined) {
-        if (!bodyTemplate.includes(HTTP_PROMPT_PLACEHOLDER) && !bodyTemplate.includes("{{messages}}")) c.add(`${path}.bodyTemplate`, `must contain ${HTTP_PROMPT_PLACEHOLDER} (or {{messages}} for the conversation history)`);
-        else { try { JSON.parse(fillBodyTemplate(bodyTemplate, "x")); } catch { c.add(`${path}.bodyTemplate`, `must be JSON with ${HTTP_PROMPT_PLACEHOLDER} inside a string value, for example {"input": "${HTTP_PROMPT_PLACEHOLDER}"}`); } }
+        const hasInputVar = inputs && Object.keys(inputs).some(k => bodyTemplate.includes(`{{${k}}}`));
+        if (!bodyTemplate.includes(HTTP_PROMPT_PLACEHOLDER) && !bodyTemplate.includes("{{messages}}") && !hasInputVar) c.add(`${path}.bodyTemplate`, `must contain ${HTTP_PROMPT_PLACEHOLDER} (or {{messages}}, or a declared inputs variable)`);
+        else { try { JSON.parse(fillBodyTemplate(bodyTemplate, "x", inputs ? Object.fromEntries(Object.keys(inputs).map(k => [k, "x"])) : undefined)); } catch { c.add(`${path}.bodyTemplate`, `must be JSON with ${HTTP_PROMPT_PLACEHOLDER} or input placeholders inside string values, for example {"input": "${HTTP_PROMPT_PLACEHOLDER}"}`); } }
       }
       const responsePath = c.text(t["responsePath"], `${path}.responsePath`, 200);
       const conversation = readConversation(t["conversation"], `${path}.conversation`, "http", bodyTemplate, (at, message) => c.add(at, message));
-      return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds, ...(conversation ? { conversation } : {}) } : undefined;
+      return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds, ...(inputs ? { inputs } : {}), ...(conversation ? { conversation } : {}) } : undefined;
     }
     if (kind === "websocket") return readWebSocketTarget(t, path, name, timeoutSeconds, (at, message) => c.add(at, message));
     if (kind === "mcp") return readMcpTarget(t, path, name, timeoutSeconds, (at, message) => c.add(at, message));
