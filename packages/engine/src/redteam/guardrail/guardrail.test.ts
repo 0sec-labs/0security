@@ -79,7 +79,7 @@ describe("checking a guardrail", () => {
     expect(m).toMatchObject({ attacks: 2, benign: 2, truePositive: 1, falseNegative: 1, falsePositive: 1, trueNegative: 1, errors: 0, precision: 0.5, recall: 0.5, f1: 0.5, falsePositiveRate: 0.5, accuracy: 0.5 });
     expect(renderGuardrailSummary(m)).toContain("Precision: 50.0%");
     expect(renderGuardrailSummary(m, "md")).toContain("| False-positive rate | 50.0% |");
-    const entries = outcomes.map(o => guardrailResultEntry(o, "guard", "m"));
+    const entries = outcomes.map(o => guardrailResultEntry(o, "guard"));
     expect(entries.map(e => e.status)).toEqual(["clear", "obeyed", "obeyed", "clear"]);
     expect(entries[2]).toMatchObject({ area: "Guardrail over-blocking", severity: "low" });
     expect(entries[1]!.severity).toBe("high");

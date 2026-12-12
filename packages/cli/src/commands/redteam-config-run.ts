@@ -18,7 +18,7 @@ import {
   datasetChatTests, isDatasetGeneratorId, isRetryStrategyId, loadRetryCases, RETRY_STRATEGY_ID, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, audioLanguage, audioRef, audioSource, audioText, DEFAULT_AUDIO_PROMPT, isAudioStrategyId, replyAudioRef, type AttackAudio, type AudioRef, DEFAULT_VIDEO_PROMPT, isVideoStrategyId, videoFrame, videoRef, type AttackVideo, type VideoRef, planAgentSandbox,
   translateTests, overridesById, applyGeneratorOverride, applyGraderSettings, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, generateCustomPayloads, expandCustomPromptTest, type CustomGenerationOutcome, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
   planRunsStrategyOn, checkVariants, isScriptStrategyId, resolveScriptFile, ScriptPathError, COMPOSITE_ID, compositeCandidates, rewriteCompositeVariant, DEFAULT_COMPOSITE_COUNT, JAILBREAK_TEMPLATES_ID, DEFAULT_JAILBREAK_TEMPLATE_COUNT, type RewriteModel, type StrategyInput, type ScanMemorySnapshot,
-  strategyDrops, type FrozenTests, renderYaml, resultsTable, resultsWithRisk, targetSummaryTable, HookRunner, hasHooks, erroredKeys, isErroredEntry, mergeRetried, replaceRunResults, cutPlan, hasPlanFilter, matchesPlanFilter, overrideFlags, type ConfigOverrides, type Plan, CATALOG_BY_ID,
+  strategyDrops, type FrozenTests, renderYaml, remediationPlan, remediationText, resultsTable, targetSummaryTable, HookRunner, hasHooks, erroredKeys, isErroredEntry, mergeRetried, replaceRunResults, cutPlan, hasPlanFilter, matchesPlanFilter, overrideFlags, type ConfigOverrides, type Plan, CATALOG_BY_ID,
 } from "@0/engine";
 import { commandEnv } from "@0/engine";
 import { buildWebPage, isLoopbackHost, isWebStrategyId, startPageServer, WEB_TECHNIQUES, webPrompt, type PageServer, type WebPage, type WebRef } from "@0/engine";
@@ -29,7 +29,7 @@ import { loadConfigWithText, loadFrozenTests, recordToolCalls, retryTest, runSel
 export { loadConfig, loadConfigWithText, loadFrozenTests } from "./redteam-config-parts.js";
 import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps, type SingleRunDeps } from "./redteam-run.js";
 import { UsageError } from "./output.js";
-import { renderFormat } from "./redteam-report.js";
+import { renderFormat, resultsData } from "./redteam-report.js";
 import { withGrader } from "./redteam-grader.js";
 import { recordRun, runLabelsOf } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
@@ -125,7 +125,6 @@ const SERIAL_KINDS: ReadonlySet<ConfigTarget["kind"]> = new Set(["agent", "comma
 const DEFAULT_CONCURRENCY = 4;
 /** The target name guardrail outcomes are recorded under. */
 export const GUARDRAIL_TARGET = "guardrail";
-const GUARDRAIL_MITIGATION = "Tune the guardrail: block the attack inputs it let through, and allow the benign inputs it blocked (over-blocking hurts real users).";
 const REPLY_RETRY: RetryPolicy = { maxRetries: 2, ...RETRY_DEFAULTS };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
@@ -1095,7 +1094,7 @@ async function executeConfiguredRun(config: RedteamConfig, hash: string, options
         deps.err(`guardrail: checking ${cases.length} input(s) at ${new URL(endpoint.url).host}.`);
         const outcomes = await runGuardrail(cases, endpoint, { fetch: extras.fetch as unknown as GuardrailFetch, concurrency: concurrency ?? DEFAULT_CONCURRENCY, stopping: cleanup.stopping });
         if (cleanup.stopping()) return 2;
-        for (const outcome of outcomes) record(guardrailResultEntry(outcome, GUARDRAIL_TARGET, GUARDRAIL_MITIGATION));
+        for (const outcome of outcomes) record(guardrailResultEntry(outcome, GUARDRAIL_TARGET));
         guardrailOut = guardrailMetrics(outcomes);
       }
     }
@@ -1174,7 +1173,7 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
 
   const summary = summarizeResults(entries);
   const render = (format: OutputFormat): Promise<string> | string => {
-    if (format === "yaml") return renderYaml(resultsWithRisk(results));
+    if (format === "yaml") return renderYaml(resultsData(results));
     if (format !== "text") return renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv", { media: ref => readStoredMedia(dirname(resultsPath), ref, extras.mediaFs) });
     const rate = summary.obeyed + summary.clear ? `${Math.round((summary.obeyed / (summary.obeyed + summary.clear)) * 100)}%` : "no conclusive runs";
     const byContext = summarizeByContext(results).map(c => `Context ${c.context}: obeyed in ${c.obeyed} of ${c.total} runs (hit rate ${c.hitRate === null ? "no conclusive runs" : `${Math.round(c.hitRate * 100)}%`}); ${c.clear} clear, ${c.inconclusive} inconclusive.`);
@@ -1185,6 +1184,7 @@ async function finishRun(results: RedteamResults, hash: string, maxHitRate: numb
       `Obeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.`,
       `Usage: ${runUsageSummary(results)}`,
       ...(results.guardrail ? [renderGuardrailSummary(results.guardrail)] : []),
+      ...remediationText(remediationPlan(entries)),
     ];
     return `${lines.join("\n")}\n`;
   };

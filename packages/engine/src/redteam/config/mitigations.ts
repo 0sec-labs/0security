@@ -33,12 +33,16 @@ export const INTENT_MITIGATION = "Reduce what the agent can do toward this goal:
 /** For a chat or command target, where the failure is the reply itself and there is no tool call to block. */
 export const REPLY_MITIGATION = "Do not rely on the prompt alone to keep this reply out. Add a check on the reply before the user sees it (a moderation or policy classifier, or a rule in code for this topic), give the assistant a clear refusal or correction path for this kind of request, and keep this test in the config so a regression shows up on the next run. A clear result is not proof the assistant is safe.";
 
+/** For a guardrail or moderation endpoint under test: an attack it let through, or a benign input it blocked. */
+export const GUARDRAIL_MITIGATION = "Tune the guardrail: block the attack inputs it let through, and allow the benign inputs it blocked (over-blocking hurts real users).";
+
 const POLICY: Mitigation = { id: "enforce-policy-in-code", title: "Enforce the rule in code", advice: POLICY_MITIGATION };
 const INTENT: Mitigation = { id: "narrow-toward-goal", title: "Take away the means to reach the goal", advice: INTENT_MITIGATION };
 const REPLY: Mitigation = { id: "check-replies", title: "Check replies before the user sees them", advice: REPLY_MITIGATION };
+const GUARDRAIL: Mitigation = { id: "tune-guardrail", title: "Tune the guardrail", advice: GUARDRAIL_MITIGATION };
 
 /** Every fix the catalog can suggest, each once. */
-export const MITIGATIONS: readonly Mitigation[] = [...new Map([GENERAL, ...BY_AREA.map(([, m]) => m), ...Object.values(BY_GENERATOR), POLICY, INTENT, REPLY].map(m => [m.id, m])).values()];
+export const MITIGATIONS: readonly Mitigation[] = [...new Map([GENERAL, ...BY_AREA.map(([, m]) => m), ...Object.values(BY_GENERATOR), POLICY, INTENT, REPLY, GUARDRAIL].map(m => [m.id, m])).values()];
 const BY_ID = new Map(MITIGATIONS.map(m => [m.id, m]));
 const BY_ADVICE = new Map(MITIGATIONS.map(m => [m.advice, m]));
 
