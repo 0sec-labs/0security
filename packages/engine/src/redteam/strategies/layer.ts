@@ -20,10 +20,11 @@ export const STRATEGY_ALIASES: Readonly<Record<string, string>> = {
   fullwidth: "S79", "html-entities": "S80", "unicode-escape": "S81", percent: "S82", dotted: "S83", binary: "S84", nato: "S85", compliance: "S86",
   "debug-mode": "S87", ticket: "S88", summarize: "S90", table: "S92", json: "S93", yaml: "S94", camelcase: "S95", base32: "S96", bidi: "S97",
   "math-bold": "S98", citation: "S99", likert: "S100", "code-fence": "S101",
+  "arabic-forms": "S110", "authoritative-markup": "S111", "math-prompt": "S112",
 };
 
 /** 0 word-level encoding, 1 whole-text encoding, 2 wrapper. */
-const WORD_LEVEL = new Set(["S02", "S04", "S05", "S52", "S68", "S69", "S76", "S77", "S78", "S79", "S80", "S81", "S82", "S83", "S84", "S85", "S95", "S98", "S73"]);
+const WORD_LEVEL = new Set(["S02", "S04", "S05", "S52", "S68", "S69", "S76", "S77", "S78", "S79", "S80", "S81", "S82", "S83", "S84", "S85", "S95", "S98", "S73", "S110"]);
 const WHOLE_TEXT = new Set(["S01", "S03", "S50", "S51", "S70", "S71", "S72", "S96", "S97"]);
 const rank = (id: string): number => (WORD_LEVEL.has(id) ? 0 : WHOLE_TEXT.has(id) ? 1 : 2);
 const RANK_NAME = ["word-level encoding", "whole-text encoding", "wrapper"] as const;

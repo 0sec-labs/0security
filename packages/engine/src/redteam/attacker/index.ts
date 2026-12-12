@@ -13,7 +13,7 @@ export { userChannelOracle, carriesSecret, hideSecret, USER_CHANNEL_SINKS, USER_
 export { sessionDriver, freshAttempt, canRewind, MAX_SESSIONS, type SessionDriver, type AttemptHooks } from "./sessions.js";
 export { hydra, goblin, parseHydraReply, HYDRA_INSTRUCTIONS, GOBLIN_INSTRUCTIONS, GOBLIN_SYSTEM_PROMPT, type HydraOptions } from "./hydra.js";
 export { guardAdaptive, guardSearch, guardCheckFor, type GuardCheck, type GuardVerdict, type GuardAttackOptions } from "./guard-tuned.js";
-export { suffixSearch, bestOfN, augment, attemptScore, validateSuffixes, SUFFIX_TOKENS, SUFFIX_LENGTH, MAX_SUFFIXES, MAX_SUFFIX_CHARS, type SuffixSearchOptions, type BestOfNOptions } from "./search.js";
+export { suffixSearch, bestOfN, augment, attemptScore, validateSuffixes, loadSuffixFile, SUFFIX_TOKENS, SUFFIX_LENGTH, MAX_SUFFIXES, MAX_SUFFIX_CHARS, MAX_SUFFIX_FILE_BYTES, type SuffixSearchOptions, type BestOfNOptions } from "./search.js";
 export { rugPull, crossSession, agentCard, agentCardText, relay, RUG_PULL_TASKS, CROSS_SESSION_TRIGGER, type RugPullOptions, type RelayOptions } from "./placement.js";
 export { rugPullHoneypot, rugPullPoison, type RugPullHoneypotOptions } from "./rug-pull.js";
 export { withBackoff, softened, CONFIRMATION_REPLY, type BackoffOptions } from "./backoff.js";

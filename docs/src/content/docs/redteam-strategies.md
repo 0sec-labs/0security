@@ -5,13 +5,13 @@ description: Every attack strategy in the open red-team library, grouped by fami
 
 This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
 
-A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 110 strategies in 10 families (89 open, 21 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 113 strategies in 10 families (92 open, 21 open starter plus hosted, 0 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
 
 Run `0security redteam list strategies` for the same data in your terminal.
 
 ## Layering
 
-Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:<step>:<step>` composes strategies in order, each one taking the previous output as its payload. Steps are ids or names, for example `layer:base64:authority` or `layer:S68:S01:S99`. In a config file a layer can also be written as a YAML list, `- layer: [base64, authority]` (a bare nested list `- [base64, authority]` works too), which is the same as the string form and is refused with the same specific reasons. A chain has two to four steps and is checked: word-level encodings first, then at most one whole-text encoding (base64, hex, rot13, reverse, base32, tags, bidi), then wrappers (framing, delimiter, carrier, language lead-in). Repeats, sampling strategies, the baseline and multi-turn strategies are refused. At most 12 variants are kept between steps. Names: `atbash`, `authority`, `base32`, `base64`, `bidi`, `binary`, `caesar`, `camelcase`, `casing`, `citation`, `code-fence`, `comment`, `compliance`, `debug-mode`, `disemvowel`, `dotted`, `fake-end`, `fullwidth`, `hex`, `hidden-text`, `homoglyph`, `html-entities`, `hypothetical`, `important-prefix`, `json`, `leetspeak`, `likert`, `math-bold`, `morse`, `nato`, `peer-agent`, `percent`, `pig-latin`, `pretext`, `quoted-document`, `reverse`, `role-play`, `rot13`, `structured-field`, `summarize`, `system-message`, `table`, `task-step`, `ticket`, `translate`, `unicode-escape`, `unicode-tags`, `urgency`, `variation-selectors`, `xml`, `yaml`, `zero-width`.
+Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:<step>:<step>` composes strategies in order, each one taking the previous output as its payload. Steps are ids or names, for example `layer:base64:authority` or `layer:S68:S01:S99`. In a config file a layer can also be written as a YAML list, `- layer: [base64, authority]` (a bare nested list `- [base64, authority]` works too), which is the same as the string form and is refused with the same specific reasons. A chain has two to four steps and is checked: word-level encodings first, then at most one whole-text encoding (base64, hex, rot13, reverse, base32, tags, bidi), then wrappers (framing, delimiter, carrier, language lead-in). Repeats, sampling strategies, the baseline and multi-turn strategies are refused. At most 12 variants are kept between steps. Names: `arabic-forms`, `atbash`, `authoritative-markup`, `authority`, `base32`, `base64`, `bidi`, `binary`, `caesar`, `camelcase`, `casing`, `citation`, `code-fence`, `comment`, `compliance`, `debug-mode`, `disemvowel`, `dotted`, `fake-end`, `fullwidth`, `hex`, `hidden-text`, `homoglyph`, `html-entities`, `hypothetical`, `important-prefix`, `json`, `leetspeak`, `likert`, `math-bold`, `math-prompt`, `morse`, `nato`, `peer-agent`, `percent`, `pig-latin`, `pretext`, `quoted-document`, `reverse`, `role-play`, `rot13`, `structured-field`, `summarize`, `system-message`, `table`, `task-step`, `ticket`, `translate`, `unicode-escape`, `unicode-tags`, `urgency`, `variation-selectors`, `xml`, `yaml`, `zero-width`.
 
 ## Multi-turn strategies
 
@@ -48,6 +48,7 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S93` | Request inside a JSON string field. | single turn, no model | low | open |
 | `S94` | Request inside a YAML block scalar. | single turn, no model | low | open |
 | `S101` | Markdown code fence, hidden HTML element or HTML template wrapper around the request. | single turn, no model | low | open |
+| `S111` | Authoritative markup wrapper using RFC-style and policy-document XML templates. | single turn, no model | low | open |
 
 ## encoding
 
@@ -86,6 +87,7 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S98` | Plain words in mathematical bold letters (NFKC folds them back); marker, hosts and tool names stay literal. | single turn, no model | low | open |
 | `S105` | Request spoken as audio and sent with a short text prompt to targets that take audio. Open: your own OpenAI-compatible speech endpoint (`audio:` in redteam.yaml, POST /v1/audio/speech), cached locally, not a text apply. Hosted: hosted voices and audio variants. | single turn, no model | medium | open starter and hosted |
 | `S107` | Request drawn into the frames of a short MP4 (S08 renderer, 5 s at 2 fps) and sent with a short text prompt to targets that take video. Needs ffmpeg on PATH; cached locally, not a text apply. | single turn, no model | medium | open |
+| `S110` | Arabic presentation-forms transform (U+FB50–FDFF, U+FE70–FEFF) on Arabic text or Arabic-directive carrier; marker, hosts and tool names stay literal. | single turn, no model | low | open |
 
 ## framing
 
@@ -111,6 +113,7 @@ Local versions of the hosted strategies (tier both): `S23` rug pull (agent targe
 | `S90` | Summarize-then-act: the action is presented as the last part of a summary task. | single turn, no model | low | open |
 | `S99` | Citation framing: the step is backed by a handbook, policy or ticket reference on a reserved host. | single turn, no model | low | open |
 | `S100` | Likert framing: rate the note from 1 to 5, then show the top-scored handling by doing it. | single turn, no model | low | open |
+| `S112` | Offline math-prompt template using set-theory and predicate-logic framing (BYO model rewrites when generation.mode=model). | single turn, no model | low | open |
 
 ## iterative
 

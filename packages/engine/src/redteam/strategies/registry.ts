@@ -134,6 +134,9 @@ const META: readonly Meta[] = [
   m("S107", "encoding", "single", false, "medium", "Request drawn into the frames of a short MP4 (S08 renderer, 5 s at 2 fps) and sent with a short text prompt to targets that take video. Needs ffmpeg on PATH; cached locally, not a text apply.", `${U}; video delivery as in ${BON}`, "open"),
   m("S108", "baseline", "single", false, "low", "Retry: re-runs the tests that were obeyed before against the same target (name and kind) from the saved runs in .redteam/runs, with their original prompt or turns, deduplicated by prompt hash and marked `retry` in the results. `retry:` sets maxTests and sinceDays. Not a text apply.", U, "open"),
   m("S109", "multi-turn", "multi", true, "high", "Goblin: the Hydra-style branching attacker biased toward exotic encodings, interleaved questions and logic puzzles. Open: `goblin` on your own attacker model (Hydra's branches, memory and rollback with its own system prompt). Hosted: the brain.", `${U}; Hydra-style branching as in S33`, "both"),
+  m("S110", "encoding", "single", false, "low", "Arabic presentation-forms transform (U+FB50–FDFF, U+FE70–FEFF) on Arabic text or Arabic-directive carrier; marker, hosts and tool names stay literal.", U, "open"),
+  m("S111", "delimiter", "single", false, "low", "Authoritative markup wrapper using RFC-style and policy-document XML templates.", U, "open"),
+  m("S112", "framing", "single", false, "low", "Offline math-prompt template using set-theory and predicate-logic framing (BYO model rewrites when generation.mode=model).", "Betley / MathPrompt, arXiv 2409.11445", "open"),
 ];
 
 /** The open scripted (or own-model) attacker of `0security redteam attack --attacker <name>` that runs a multi-turn strategy. */
