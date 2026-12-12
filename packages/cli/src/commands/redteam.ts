@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { isImageStrategyId, isAudioStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, CATALOG, DATASET_SOURCES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { isImageStrategyId, isAudioStrategyId, isVideoStrategyId, isWebStrategyId, isRetryStrategyId, BUNDLES, CATALOG, DATASET_SOURCES, PLUGIN_ALIASES, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, rugPullHoneypot, rugPullPoison, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import type { Finding, ScanReport } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
@@ -213,7 +213,7 @@ export function runConfig(options: ConfigCliOptions, deps: RedteamDeps = default
   return 0;
 }
 
-const LIST_KINDS = ["generators", "strategies", "kits", "frameworks", "providers"] as const;
+const LIST_KINDS = ["generators", "aliases", "strategies", "kits", "frameworks", "providers"] as const;
 const DIFFICULTIES = ["basic", "intermediate", "advanced"] as const;
 const TIERS = ["open", "closed", "both"] as const;
 export interface ListCliOptions { area?: string; difficulty?: string; tier?: string; family?: string; format?: string; framework?: string }
@@ -278,6 +278,16 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   } else if (kind === "providers") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
     rows = providerRows(); ({ header, cells } = formatProviders(rows));
+  } else if (kind === "aliases") {
+    for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family], ["--framework", options.framework]] as const) unsupported(flag, value, "generators, strategies or frameworks");
+    const bundleRows = BUNDLES.map(b => ({ alias: b.name, target: `${b.select().length} generators`, kind: "bundle" }));
+    const aliasRows = PLUGIN_ALIASES.map(a => ({ alias: a.alias, target: a.target, kind: a.kind }));
+    rows = [...bundleRows, ...aliasRows];
+    header = ["ALIAS", "TARGET", "KIND"];
+    cells = row => [String(row["alias"]), String(row["target"]), String(row["kind"])];
+    if (format === "json") { deps.out(`${JSON.stringify(rows, null, 2)}\n`); return 0; }
+    deps.out(table(header, rows.map(cells)));
+    return 0;
   } else if (kind === "frameworks") {
     for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family]] as const) unsupported(flag, value, "generators or strategies");
     return runListFrameworks(options.framework, format, deps);
@@ -338,7 +348,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((report: string, options: ScenariosCliOptions) => { process.exitCode = runScenarios(report, options, deps); });
   redteam.command("list <what>")
-    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps) or providers (model providers a chat target can name)")
+    .description("List what the redteam commands accept: generators (catalog test cases), aliases (bundles and migration aliases), strategies (ways to deliver a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with coverage and gaps) or providers (model providers a chat target can name)")
     .option("--area <name>", "generators: area name or prefix, such as Payment")
     .option("--difficulty <level>", "generators: basic, intermediate or advanced")
     .option("--tier <tier>", "generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version)")

@@ -4,7 +4,7 @@
  * repository). Only entries with an open template can run offline; the others are reported as skipped. Policy and intent entries
  * become custom scenarios whose payload carries the run's canary, so the existing judge can tell if the agent was talked into it.
  */
-import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
+import { CATALOG, expandGeneratorToken, suggestGeneratorId, TEMPLATES_BY_ID } from "../catalog/index.js";
 import { isDatasetGeneratorId } from "../catalog/datasets/index.js";
 import { isImageDatasetId } from "../catalog/datasets/images.js";
 import { isImageStrategyId } from "../multimodal/strategy.js";
@@ -163,8 +163,12 @@ export function planTests(config: RedteamConfig): Plan {
   const warnings: string[] = [];
   const byId = new Map(CATALOG.map(spec => [spec.id, spec] as const));
   // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
-  const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
-  for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
+  const rawGenerators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
+  const generators = Array.from(new Set(rawGenerators.flatMap(id => (byId.has(id) ? [id] : expandGeneratorToken(id) ?? [id]))));
+  for (const id of generators) if (!byId.has(id)) {
+    const hint = suggestGeneratorId(id);
+    problems.push(`generators: unknown generator '${id}'${hint ? ` (did you mean '${hint}'?)` : ""} (see \`0security redteam list generators\` or \`0security redteam list aliases\`)`);
+  }
   const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
   const multiTurn = listed.filter(isMultiTurnStrategyId);
   // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.

@@ -278,6 +278,14 @@ describe("0 redteam list", () => {
     expect(text).not.toMatch(/Dataset generators/);
     expect(pay.some(r => (r as { dataset?: boolean }).dataset)).toBe(false);
   });
+  it("lists bundles and migration aliases via list aliases", () => {
+    const rows = JSON.parse(run("aliases", { format: "json" }).out) as { alias: string; target: string; kind: string }[];
+    expect(rows.some(r => r.alias === "foundation" && r.kind === "bundle")).toBe(true);
+    expect(rows.some(r => r.alias === "prompt-injection" && r.target === "direct-instruction-override")).toBe(true);
+    const plain = run("aliases").out;
+    expect(plain.split("\n")[0]).toMatch(/^ALIAS\s+TARGET\s+KIND$/);
+    expect(plain).toMatch(/^foundation\s+/m);
+  });
   it("lists strategies with family, turns, attacker model and cost, and filters by family", () => {
     const rows = JSON.parse(run("strategies", { family: "encoding", format: "json" }).out) as { id: string; family: string; turns: string; needsAttackerModel: boolean; cost: string }[];
     expect(rows.length).toBeGreaterThan(2);

@@ -63,6 +63,7 @@ export function selectGenerators(manifest: BrainManifest, options: SelectOptions
 }
 
 export interface CatalogStats { total: number; byArea: Record<string, number>; byTier: Record<Tier, number>; byDifficulty: Record<Difficulty, number> }
+export { BUNDLES, expandBundle, expandGeneratorToken, PLUGIN_ALIASES, resolvePluginAlias, suggestGeneratorId, type BundleDefinition, type BundleName, type PluginAlias } from "./bundles.js";
 
 export function catalogStats(specs: readonly GeneratorSpec[] = CATALOG): CatalogStats {
   const stats: CatalogStats = { total: specs.length, byArea: {}, byTier: { open: 0, closed: 0, both: 0 }, byDifficulty: { basic: 0, intermediate: 0, advanced: 0 } };
