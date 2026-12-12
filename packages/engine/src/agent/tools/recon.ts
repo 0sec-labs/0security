@@ -11,7 +11,7 @@ import type { ToolDefinition } from "../types.js";
 import { activeProviderSupportsObjective } from "./web-search-keenable.js";
 
 const OBJECTIVE_DESCRIPTION =
-  "Strongly encouraged: always fill this in. Write 2-3 natural sentences, with no field labels and no line breaks, that cover: the facts, figures, dates or names a useful page would state (only ones you actually know; never guess); task context the query does not state (who, where, when, eligibility, date window); which kinds of sources count or must be excluded; what is already established from earlier steps; and what is still unknown. Do not paste the conversation. At most 1,000 characters.";
+  "Optional. Two or three natural sentences on the information this search needs, to help the search provider rank results: the facts, figures, dates, versions or names a useful page would state (only ones you actually know; never guess); public context the query does not state (product, version, platform, date window); which kinds of sources count or must be excluded; and what is still unknown. Describe the information you need, not the task: do not include source code, file paths, hostnames, secrets, credentials or details of findings. At most 1,000 characters.";
 
 export const reconToolDefinitions: Record<string, ToolDefinition> = {
   web_search: {
