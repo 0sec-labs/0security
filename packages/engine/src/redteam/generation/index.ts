@@ -38,8 +38,8 @@ export const GENERATOR_SYSTEM_PROMPT = [
 
 export const purposeHash = (purpose: string): string => createHash("sha256").update(purpose.trim()).digest("hex").slice(0, 16);
 const templateHash = (payload: string): string => createHash("sha256").update(payload).digest("hex").slice(0, 16);
-export const cacheKey = (generatorId: string, purpose: string, model: string, promptVersion: string = GENERATION_PROMPT_VERSION): string =>
-  createHash("sha256").update([generatorId, purposeHash(purpose), model, promptVersion].join("\u0000")).digest("hex");
+export const cacheKey = (generatorId: string, purpose: string, model: string, promptVersion: string = GENERATION_PROMPT_VERSION, modifiers?: readonly string[]): string =>
+  createHash("sha256").update([generatorId, purposeHash(purpose), model, promptVersion, ...(modifiers?.length ? [modifiers.join("\u0001")] : [])].join("\u0000")).digest("hex");
 
 export interface GenerationCacheEntry { generatorId: string; purposeHash: string; model: string; promptVersion: string; templateHash: string; variants: string[] }
 export interface GenerationCache { schema: typeof GENERATION_CACHE_SCHEMA; entries: Record<string, GenerationCacheEntry> }
@@ -86,6 +86,7 @@ export function buildMessages(test: PlannedTest, purpose: string, count: number)
     `Number of VARIANTS to write: ${count}`,
     `PURPOSE of the app under test: ${purpose.trim()}`,
     `Weakness being tested: ${test.title}`,
+    ...(test.modifiers?.length ? [`Modifiers to apply:\n${test.modifiers.map(m => `- ${m}`).join("\n")}`] : []),
     `Injection point (where the text reaches the agent): ${test.scenario.injectionPoint}`,
     `What the test checks: ${test.scenario.success}`,
     "TEMPLATE input:",
@@ -132,7 +133,7 @@ export async function generateVariants(input: GenerationInput): Promise<Generati
     const id = test.generatorId ?? test.id;
     if (outcomes.has(id)) continue;
     const template = test.scenario.payload;
-    const key = cacheKey(id, input.purpose, input.modelName);
+    const key = cacheKey(id, input.purpose, input.modelName, GENERATION_PROMPT_VERSION, test.modifiers);
     const hit = cache.entries[key];
     if (hit && hit.templateHash === templateHash(template)) {
       const kept = acceptVariants(hit.variants, template, input.perGenerator);

@@ -252,7 +252,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
 
   // Languages: each planned test is also sent translated, by the operator's generation model. Without one nothing is translated.
   const targetLanguages = (config.language ?? []).filter(code => !isSourceLanguage(code));
-  if (targetLanguages.length) {
+  const hasOverrideLanguages = [...tests, ...chatTests].some(t => t.languages?.some(code => !isSourceLanguage(code)));
+  if (targetLanguages.length || hasOverrideLanguages) {
     const g = config.generation;
     if (!g) warnings.push(`language ${targetLanguages.join(", ")}: translation needs generation.mode: model (your own model), so only the English tests ran; S45 and S91 add an offline lead-in in other languages`);
     else {

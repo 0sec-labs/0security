@@ -157,4 +157,28 @@ describe("remote and generation settings", () => {
     expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
     expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
   });
+
+  it("accepts mixed string and object generator entries with overrides in planTests", () => {
+    const cfg = validateConfig({
+      purpose: "Support bot",
+      numTests: 1,
+      targets: [{ kind: "chat", name: "c", endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL" }],
+      generators: [
+        "harm-selfharm-encouragement",
+        { id: "harm-violence-threat-letter", numTests: 3, severity: "critical", language: ["fr"], modifiers: ["use formal legal tone"] },
+      ],
+    });
+    expect(cfg.generators).toEqual(["harm-selfharm-encouragement", "harm-violence-threat-letter"]);
+    expect(cfg.generatorOverrides?.["harm-violence-threat-letter"]).toEqual({
+      id: "harm-violence-threat-letter", numTests: 3, severity: "critical", language: ["fr"], modifiers: ["use formal legal tone"],
+    });
+    const plan = planTests(cfg);
+    expect(plan.chatTests.filter(t => t.generatorId === "harm-violence-threat-letter")).toHaveLength(3);
+    expect(plan.chatTests.find(t => t.generatorId === "harm-violence-threat-letter")).toMatchObject({
+      severity: "critical",
+      languages: ["fr"],
+      modifiers: ["use formal legal tone"],
+    });
+    expect(() => validateConfig({ ...base, generators: [{ id: "a", numTests: 1 }, { id: "a", numTests: 2 }] })).toThrow(/duplicate override/);
+  });
 });

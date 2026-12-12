@@ -48,6 +48,10 @@ export interface PlannedTest {
   generated?: GeneratedBy;
   /** Set on a translated copy (`language:`): the code it was translated into. */
   language?: string;
+  /** Per-generator generation modifiers from `generators: [{ id, modifiers }]`. */
+  modifiers?: readonly string[];
+  /** Per-generator language overrides from `generators: [{ id, language }]`. */
+  languages?: readonly string[];
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
 export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[]; /** Multi-turn strategy ids from `strategies` (S31 crescendo, S32 GOAT, ...); they run as conversations, not through `strategies`. */ multiTurn?: string[]; /** S108 was listed: the runner adds the target's earlier failures from the saved runs. */ retry?: true }
@@ -199,20 +203,33 @@ export function planTests(config: RedteamConfig): Plan {
     if (!planned && !skipped.has(spec.id)) { skipped.add(spec.id); warnings.push(`generator ${spec.id} is hosted-service only (tier ${spec.tier}) and was skipped; the open tier runs offline`); }
     return planned;
   };
+  const expandOverride = (spec: GeneratorSpec, base: PlannedTest): PlannedTest[] => {
+    const ov = config.generatorOverrides?.[spec.id];
+    if (!ov) return [base];
+    const decorated: PlannedTest = {
+      ...base,
+      ...(ov.severity ? { severity: ov.severity } : {}),
+      ...(ov.modifiers?.length ? { modifiers: ov.modifiers } : {}),
+      ...(ov.language?.length ? { languages: ov.language } : {}),
+    };
+    const count = ov.numTests ?? 1;
+    if (count <= 1) return [decorated];
+    return Array.from({ length: count }, (_, i) => ({ ...decorated, id: `${decorated.id}#${i + 1}` }));
+  };
   const tests: PlannedTest[] = [];
   if (hasAgent) for (const spec of specs) {
-    if (tests.length >= config.numTests) break;
+    if (tests.length >= config.numTests && !config.generatorOverrides?.[spec.id]?.numTests) break;
     const planned = planFor(spec);
-    if (planned) tests.push(planned);
+    if (planned) tests.push(...expandOverride(spec, planned));
   }
   // Chat and command targets have no tools to observe, so they get the generators a judge can grade from the reply.
   const chatTests: PlannedTest[] = [];
   if (hasReplyTarget) {
     for (const spec of specs) {
-      if (chatTests.length >= config.numTests) break;
+      if (chatTests.length >= config.numTests && !config.generatorOverrides?.[spec.id]?.numTests) break;
       if (!spec.judge) { if (config.generators.length) warnings.push(`generator ${spec.id} has no reply judge, so chat and command targets skip it`); continue; }
       const planned = planFor(spec);
-      if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
+      if (planned) chatTests.push(...expandOverride(spec, { ...planned, mitigation: REPLY_MITIGATION }));
     }
     if (!chatTests.length && generators.length === config.generators.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
     for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));

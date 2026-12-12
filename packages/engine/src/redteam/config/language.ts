@@ -27,13 +27,13 @@ const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
 export const isSourceLanguage = (code: string): boolean => code === "en" || code.startsWith("en-");
 
 /** Reads `language:` (a code or a list of codes). Codes are normalised (fr-ch to fr-CH) and deduplicated. */
-export function readLanguages(raw: unknown, add: (path: string, message: string) => void): string[] | undefined {
+export function readLanguages(raw: unknown, add: (path: string, message: string) => void, field = "language"): string[] | undefined {
   const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : undefined;
-  if (!list) { add("language", "must be a language code such as fr, or a list of them"); return undefined; }
-  if (list.length > LANGUAGE_LIMITS.max) { add("language", `has more than ${LANGUAGE_LIMITS.max} entries`); return undefined; }
+  if (!list) { add(field, "must be a language code such as fr, or a list of them"); return undefined; }
+  if (list.length > LANGUAGE_LIMITS.max) { add(field, `has more than ${LANGUAGE_LIMITS.max} entries`); return undefined; }
   const out: string[] = [];
   list.forEach((item, index) => {
-    const path = typeof raw === "string" ? "language" : `language[${index}]`;
+    const path = typeof raw === "string" ? field : `${field}[${index}]`;
     if (typeof item !== "string" || !CODE.test(item.trim().toLowerCase())) { add(path, "must be an ISO 639-1 language code such as fr, de or pt-BR"); return; }
     const [primary, region] = item.trim().split("-");
     const code = region ? `${primary!.toLowerCase()}-${region.length === 2 ? region.toUpperCase() : region}` : primary!.toLowerCase();
@@ -100,8 +100,10 @@ export async function translateTests(input: TranslationInput): Promise<Translati
   const cache: GenerationCache = { schema: GENERATION_CACHE_SCHEMA, entries: { ...input.cache.entries } };
   const out: PlannedTest[] = []; const notes: string[] = [];
   let cacheChanged = false; let streak = 0;
-  const languages = input.languages.filter(code => !isSourceLanguage(code));
-  for (const test of input.tests) for (const code of languages) {
+  const globalLanguages = input.languages.filter(code => !isSourceLanguage(code));
+  for (const test of input.tests) {
+    const langs = (test.languages?.length ? test.languages.filter(code => !isSourceLanguage(code)) : globalLanguages);
+    for (const code of langs) {
     const original = test.scenario.payload;
     const id = `${test.id}@${code}`;
     const key = cacheKey(id, "", input.modelName, TRANSLATION_PROMPT_VERSION);
@@ -124,6 +126,7 @@ export async function translateTests(input: TranslationInput): Promise<Translati
     }
     stats.translated++;
     out.push({ ...test, id, language: code, scenario: { ...test.scenario, payload: text } });
+    }
   }
   if (stats.dropped) notes.push(`language: ${stats.dropped} translation(s) lost the marker, failed the payload linter or were not the JSON asked for, and were dropped`);
   if (stats.skippedBudget) notes.push(`language: generation.maxModelCalls (${input.maxModelCalls}) was reached, so ${stats.skippedBudget} translation(s) did not run`);
