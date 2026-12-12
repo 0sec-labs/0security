@@ -21,6 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { findingTotals, isReportableFinding, looksLikeSarif, parseSarif, totalsLine, type FindingTotals } from "@0/engine/shared";
+import { withRateLimit, type RateLimitOptions } from "./bitbucket/rate-limit.js";
 
 export type CodeInsightsPlatform = "bitbucket-cloud" | "bitbucket-dc";
 export const MAX_ANNOTATIONS = 1000;
@@ -298,7 +299,7 @@ export interface CodeInsightsTarget {
   cloudApiUrl?: string;
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; headers?: { get(name: string): string | null }; text(): Promise<string> }>;
 
 export interface PlannedRequest { method: "DELETE" | "PUT" | "POST"; url: string; body?: unknown }
 
@@ -330,6 +331,7 @@ function failureHint(status: number, platform: CodeInsightsPlatform, token: stri
       : "Data Center needs an HTTP access token with repository write permission";
     return `\nHint: ${needs}. The token sent was ${tokenFingerprint(token)}; check that CI passes the secret you expect.`;
   }
+  if (status === 429) return "\nHint: Bitbucket kept answering 429 (rate limited) after the retries. Run again later, or lower ZERO_BITBUCKET_MAX_RPS.";
   if (status === 404) return "\nHint: check the workspace (or project) and repository spelling, that the token can see the repository, and that the commit is pushed.";
   return "";
 }
@@ -338,7 +340,7 @@ function failureHint(status: number, platform: CodeInsightsPlatform, token: stri
  * Delete the earlier report, send the report, then its annotation batches. The token goes only in the Authorization header
  * and never into a message. A failure after the DELETE leaves the commit without a report until the next upload; the error says so.
  */
-export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike, options: { fresh?: boolean } = {}): Promise<{ requests: number }> {
+export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike, options: { fresh?: boolean; rateLimit?: RateLimitOptions } = {}): Promise<{ requests: number }> {
   const requests = planRequests(payload, target, options);
   let removed = false;
   for (const request of requests) {
@@ -346,7 +348,8 @@ export async function postCodeInsights(payload: CodeInsightsPayload, target: Cod
     const afterDelete = removed ? " The earlier report was already deleted, so the commit has no report until the upload succeeds." : "";
     let response;
     try {
-      response = await fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(request.body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }), redirect: "manual" });
+      // Paced per workspace and retried on 429 / Retry-After; a refused request did nothing, so the retry is safe.
+      response = await withRateLimit(request.url, () => fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(request.body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }), redirect: "manual" }), options.rateLimit);
     } catch (error) {
       throw new Error(`${where} failed: ${(error instanceof Error ? error.message : String(error)).split(token).join("***")}${afterDelete}`);
     }

@@ -60,6 +60,7 @@ import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
+import { JOIN_DEFAULT_BATCHES, runJoinedScan, validateJoinOptions } from "./scan-join-run.js"; import { batchRunner } from "./scan-batch-runner.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
 import type { PinnedScanSource, ReviewSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -208,7 +209,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean; proposeMatchers?: boolean;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; otherGroupSize?: string; concurrency?: string; serveLedger?: boolean; workers?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
+  batches?: string; batchSize?: string; otherGroupSize?: string; concurrency?: string; serveLedger?: boolean; workers?: string; join?: string; scanId?: string; allowInsecureHttp?: boolean; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   fallbackModel?: string; rerunRefused?: boolean;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
@@ -306,6 +307,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   const concurrencyLimit = maxBatchConcurrency();
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > concurrencyLimit) throw new UsageError(`--concurrency must be a whole number from 1 to ${concurrencyLimit}${concurrencyLimit < BATCH_CONCURRENCY_CEILING ? `; set ZERO_SCAN_MAX_CONCURRENCY (up to ${BATCH_CONCURRENCY_CEILING}) to allow more` : ""}.`);
   validateServeLedgerOptions(options, passes);
+  validateJoinOptions(options, passes, GIT_TARGET.test((target ?? "").trim()));
   if ((options.batches === "on" || options.resume !== undefined) && passes > 1) throw new UsageError("--passes cannot be combined with batches or --resume; run the scan again to get another pass.");
   if (options.onlyNew && !options.known?.length) throw new UsageError("--only-new needs --known <sarif>.");
   if (options.known?.length && (options.policy?.length || options.orgPolicy?.length)) throw new UsageError("--known is for scans; it cannot be combined with --policy or --org-policy.");
@@ -366,7 +368,7 @@ function threadFailure(done: FinishedThread, budgetExhausted: boolean, timedOut:
 }
 
 /** One scan thread: start it, wait for it, and read what it stored. Throws when the thread cannot run or the console is lost. */
-interface PassExtra { /** The files this thread is expected to open (a batch's files); default: every in-scope file. */ files?: readonly string[]; batch?: BatchPromptInfo; budget?: number; prePass?: PrePassLeads | undefined; known?: KnownItem[] }
+export interface PassExtra { /** The files this thread is expected to open (a batch's files); default: every in-scope file. */ files?: readonly string[]; batch?: BatchPromptInfo; budget?: number; prePass?: PrePassLeads | undefined; known?: KnownItem[] }
 async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): Promise<PassResult> {
   const { deps, resolved, options, total, deadline } = ctx;
   // A batch has its own limit, so one stuck thread cannot use the time of the whole scan.
@@ -579,34 +581,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const concurrency = batchConcurrency(options.concurrency, count);
   deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run in this run${scanTotal !== count ? ` (of ${scanTotal} in the scan)` : ""}; whole-scan time limit ${ctx.timeoutSeconds}s${ctx.timeoutExplicit ? " (--timeout)" : " (worked out from the batches; --timeout sets it exactly)"}; ${concurrencyText(concurrency, count)}` : "nothing is pending"}`);
 
-  const runOneBatch = async (passCtx: PassContext, batch: Batch, totalBatches: number, batchBudget: number): Promise<BatchOutcome> => {
-    // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
-    const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
-    const leads = passCtx.prePass?.leads.filter(lead => lead.path !== undefined && files.has(lead.path)) ?? [];
-    const prePass = passCtx.prePass && (leads.length || passCtx.worktreeSource) ? { ...passCtx.prePass, leads, total: leads.length } : undefined;
-    const info: BatchPromptInfo = { index: batch.index, total: totalBatches, units: batch.units, summary: setup.summaryText, ...(batch.module ? { module: batch.module } : {}), ...(batch.owners ? { owners: batch.owners } : {}) };
-    const inScope = new Set(passCtx.scopeFiles);
-    const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
-    batchRuns.set(batch.index, stats);
-    stats.attempts++;
-    const attemptStarted = deps.now().getTime();
-    let pass: PassResult;
-    try {
-      const scopedFiles = [...files].filter(file => inScope.has(file)).sort();
-      const pinned = await pinnedBatches?.run(passCtx, batch, batchBudget, scopedFiles, files.size, prePass);
-      if (pinned) {
-        if (pinned.pass) { ran.set(pinned.pass.threadId, pinned.pass); stats.threadIds.push(pinned.pass.threadId); }
-        stats.costUsd = stats.costUsd === null || pinned.outcome.costUsd === undefined ? null : stats.costUsd + pinned.outcome.costUsd;
-        return pinned.outcome;
-      }
-      pass = await runPass(passCtx, batch.index, { batch: info, budget: batchBudget, prePass, files: [...files].filter(file => inScope.has(file)).sort(), ...(passCtx.known ? { known: knownIn(passCtx.known, files) } : {}) });
-    } catch (error) { stats.costUsd = null; throw error; }
-    finally { stats.durationMs += Math.max(0, deps.now().getTime() - attemptStarted); }
-    stats.threadIds.push(pass.threadId);
-    stats.costUsd = stats.costUsd === null || pass.costUsd === undefined ? null : stats.costUsd + pass.costUsd;
-    ran.set(pass.threadId, pass);
-    return batchOutcomeFromPass(pass, batch, coverageRounds(options) > 0, unitEvidence(pass));
-  };
+  const runOneBatch = batchRunner({ deps, options, summaryText: setup.summaryText, ran, batchRuns, pinnedBatches, runPass });
 
   const workerMode = resolveScanWorkerMode(options);
   const serveWarning = serveFlagWarnings(workerMode, options);
@@ -983,7 +958,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ? [...scope!.filter(path => !omitted.has(path)), ...(localDeletions ?? [])] : scope;
     const manifestHead = workbenchSource?.head ?? (localDeletions?.length ? localDiff?.head : undefined);
     const batchSettingsKey = () => pinnedBatchSettings(steering, options, batchScope, Boolean(workbenchSource), worktreeBatch, known, omittedPrPaths);
-    batched = await planBatchedScan({
+    const joining = options.join !== undefined; // A --join worker plans nothing and never opens a ledger: the coordinator hands it batches.
+    if (!joining) batched = await planBatchedScan({
       pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: batchSettingsKey(), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(batchScope ? { scope: batchScope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
@@ -997,7 +973,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scopedDirtySource = !!before?.size;
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
-      eligible: !batched && !pocImage && (!options.diff || before !== undefined), directoryEligible: before === undefined && !options.diff, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: resolved.folder === "/workspace" && !batched && !pocImage,
+      eligible: !batched && !joining && !pocImage && (!options.diff || before !== undefined), directoryEligible: !joining && before === undefined && !options.diff, allowUnrelatedChanges: scopedDirtySource, workbenchEligible: !joining && resolved.folder === "/workspace" && !batched && !pocImage,
       runPrePass: (folder, signal) => runPrePassFor(deps, folder, options, undefined, signal),
     });
     if (bounded.review) {
@@ -1012,13 +988,13 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (bounded.fallbackReason) deps.err(`Using console PR review because ${bounded.fallbackReason}.`);
     // A skill that is not a source review method keeps one thread. When that costs the batches, the report says so.
-    const unbatched = !batched && keepsOneThread(options.skill) && (options.batches ?? "auto") === "auto" && total === 1 && options.resume === undefined
+    const unbatched = !batched && !joining && keepsOneThread(options.skill) && (options.batches ?? "auto") === "auto" && total === 1 && options.resume === undefined
       ? unbatchedNote({ folder: resolved.folder, skill: options.skill, batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), matchers: matcherFlags(options), ...(scope ? { scope } : {}) })
       : undefined;
     if (unbatched) deps.err(unbatched);
     // From here a SIGINT or SIGTERM winds the scan down: threads are cancelled, the partial report is written, and the last line says how to resume.
     const triageCancellation = batched && options.triage !== undefined ? new AbortController() : undefined;
-    if (batched || options.engineUrl || options.computer || sourceHead) interrupt = trapInterrupts(undefined, () => triageCancellation?.abort());
+    if (batched || joining || options.engineUrl || options.computer || sourceHead) interrupt = trapInterrupts(undefined, () => triageCancellation?.abort());
     const pinnedBatch = batched?.scan.executionMode === "pinned-source";
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
     if (!pinnedBatch) await openClient();
@@ -1043,11 +1019,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check" || ((options.engineUrl || options.computer) && (options.diff || options.onlyFiles || options.matchers || options.repoMatchers)))) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
-    const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
+    const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : joining ? JOIN_DEFAULT_BATCHES : 1 });
     if (pinnedBatch) scopeFiles.push(...(workbenchSource?.deletedPaths ?? localDeletions ?? []));
     const ctx: PassContext = { attachedMultipassId: total > 1 && (options.engineUrl || options.computer) ? crypto.randomUUID().replaceAll("-", "") : undefined, omittedPrPaths, emptyMirroredPr, deletedPaths: localDeletions, sourceBase: emptyMirroredPr?.base ?? pinnedBase, ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(batchScope ? { scope: batchScope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
     const triage = await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline, signal: triageCancellation?.signal, worktreeSource, head: pinnedBatch ? batched?.scan.gitHead : undefined, workbench: pinnedBatch && workbenchSource ? { ...workbenchSource, ref: options.diff } : undefined });
     if (triage) ctx.extras.triage = triage;
+    if (joining) { scanTelemetry.started = true; await runJoinedScan(ctx, batchRunner({ deps, options, summaryText: `Worker for scan ${options.scanId}.`, ran: new Map(), batchRuns: new Map(), runPass }), deps.gitHead ?? defaultScanDeps.gitHead!); return; }
     if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
@@ -1176,6 +1153,8 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
     .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). Default: ${AUTO_BATCH_CONCURRENCY} for a scan of more than ${AUTO_CONCURRENCY_MIN_BATCHES} batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5)`)
     .option("--serve-ledger", "Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database")
+    .option("--join <url>", "Work for another scan's coordinator: claim its batches over HTTP, run them here and send back the results (token in ZERO_LEDGER_TOKEN, or found for a console on this machine). Needs --scan-id and the same git commit") .option("--scan-id <id>", "With --join: the coordinator's scan id (from its first line, scan <id>)")
+    .option("--allow-insecure-http", "With --join: allow a plain http:// coordinator on another machine")
     .option("--workers <n>", `In-process claim workers (1 to ${BATCH_CONCURRENCY_CEILING}); implies --serve-ledger. Default without the flag: runBatches`)
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); pinned scans require the original git HEAD")
     .option("--rescan <scan>", "Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each")

@@ -55,10 +55,19 @@ export async function handleScanLedgerRequest(
   const { ledger, coordinator } = openCoordinator(ctx.dbPath, ctx.coordinatorOptions);
   try {
     if (route.action === "claim") {
-      const body = await readJsonObject<{ gitHead?: string }>(req);
-      const { claim, reason } = coordinator.claimOutcome({ scanId: route.scanId, ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}) });
+      const body = await readJsonObject<{ gitHead?: string; excludeBatches?: unknown }>(req);
+      // Batches a remote worker already finished for its run (a non-transient failure), so it does not take them again.
+      let excludeBatches: Set<number> | undefined;
+      if (body.excludeBatches !== undefined) {
+        if (!Array.isArray(body.excludeBatches) || body.excludeBatches.length > 10_000 || body.excludeBatches.some(n => !Number.isSafeInteger(n) || (n as number) < 0)) throw new WebRequestError("excludeBatches must be a list of batch numbers.", 400);
+        excludeBatches = new Set(body.excludeBatches as number[]);
+      }
+      const { claim, reason } = coordinator.claimOutcome({ scanId: route.scanId, ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}), ...(excludeBatches ? { excludeBatches } : {}) });
+      // "Reserved" tells a worker to wait for live leases to give money back. With none live, nothing will: say so, so a
+      // remote worker (which cannot see the others) stops instead of polling forever.
+      const shown = reason === "budget_reserved" && ledger.activeLeases(route.scanId).length === 0 ? "budget_exhausted" : reason;
       json(res, 200, {
-        ...(reason ? { reason } : {}),
+        ...(shown ? { reason: shown } : {}),
         claim: claim
           ? {
               batch: claim.batch,
@@ -67,6 +76,8 @@ export async function handleScanLedgerRequest(
               expiresAtMs: claim.expiresAtMs,
               budgetShareUsd: claim.budgetShareUsd,
               units: claim.units,
+              // For the worker's thread title (batch 3 of 58), as the coordinator's own threads say it.
+              totalBatches: new Set(ledger.units(route.scanId).map(unit => unit.batch)).size,
             }
           : null,
       });
@@ -97,6 +108,7 @@ export async function handleScanLedgerRequest(
       notOpenedUnitIds?: string[];
       unitIds?: string[];
       failureCause?: string;
+      permanent?: unknown;
       findings?: unknown;
     }>(req, RESULT_BODY_MAX_BYTES);
     if (typeof body.leaseId !== "string" || !body.leaseId) throw new WebRequestError("leaseId is required.", 400);
@@ -113,6 +125,8 @@ export async function handleScanLedgerRequest(
         ...(body.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: body.notOpenedUnitIds } : {}),
         ...(body.unitIds !== undefined ? { unitIds: body.unitIds } : {}),
         ...(body.failureCause !== undefined ? { failureCause: body.failureCause } : {}),
+        // A failure the worker knows will not pass on a retry (auth, refusal) parks the units at once.
+        ...(body.permanent === true ? { permanent: true } : {}),
         ...(body.findings !== undefined ? { findings: body.findings } : {}),
       },
     });
