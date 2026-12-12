@@ -43,7 +43,7 @@ export function failingFromResults(results: unknown, evals: EvalsConfig, targetN
   const targets = new Set(targetNames);
   const missing = [...new Set(bad.filter(c => !cases.has(c.case) || !prompts.has(c.prompt) || !targets.has(c.target)).map(c => `${c.target} / ${c.prompt} / ${c.case}`))];
   const crossCell = new Set<string>();
-  for (const c of bad) { const found = cases.get(c.case); if (found?.assert.some(a => splitType(a.type)?.base === "select-best")) crossCell.add(c.case); }
+  for (const c of bad) { const found = cases.get(c.case); if (found?.assert.some(a => { const b = splitType(a.type)?.base; return b === "select-best" || b === "max-score"; })) crossCell.add(c.case); }
   return {
     include: cell => wanted.has(keyOf(cell)) || crossCell.has(cell.case),
     failing: bad.length, missing, wholeCases: [...crossCell],

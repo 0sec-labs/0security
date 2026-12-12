@@ -25,6 +25,12 @@ const SKIP_FIELDS = new Set(["type", "rubricId", "pattern", "flags"]);
 function renderAssertion(raw: Record<string, unknown>, vars: Readonly<Record<string, string>>, where: string): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw)) {
+    if (key === "assert" && Array.isArray(value)) {
+      out[key] = value.map((item, i) => (typeof item === "object" && item !== null && !Array.isArray(item)
+        ? renderAssertion(item as Record<string, unknown>, vars, `${where}.assert[${i}]`)
+        : item));
+      continue;
+    }
     out[key] = typeof value !== "string" || SKIP_FIELDS.has(key) ? value : value.replace(PLACEHOLDER, (whole, name: string) => {
       if (Object.prototype.hasOwnProperty.call(vars, name)) return vars[name]!;
       if (name === "expected") throw new DatasetError(`dataset: ${where} uses {{expected}} but the row has no expected answer (columns: ${DEFAULT_EXPECTED_COLUMNS.join(", ")}, or evals.datasets.expectedColumns)`);

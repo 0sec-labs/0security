@@ -100,7 +100,18 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
       catch (error) { return result("script", "inconclusive", `the script check failed: ${oneLine(error instanceof Error ? error.message : String(error), 160)}`); }
     }
     case "select-best":
+    case "max-score":
       return result(assertion.type, "inconclusive", "decided across all the replies of the case once they are in");
+    case "assert-set": {
+      const children = (assertion as { assert: EvalAssertion[]; threshold?: number }).assert;
+      const results: AssertionResult[] = [];
+      for (const child of children) results.push(await evaluateAssertion(child, reply, context));
+      const score = caseScore(results);
+      const status = combine(results, (assertion as { threshold?: number }).threshold);
+      const passed = results.filter(r => r.status === "pass").length;
+      const detail = `assert-set: ${passed}/${results.length} passed${score !== undefined ? ` (score ${score.toFixed(2)})` : ""}`;
+      return { type: assertion.type, status, detail, ...(score !== undefined ? { score } : {}) };
+    }
     default:
       return result(assertion.type, "inconclusive", "this assertion type is not evaluated here");
   }

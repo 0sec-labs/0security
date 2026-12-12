@@ -64,7 +64,7 @@ export interface DoctorInput {
 }
 export interface DoctorReport { problems: string[]; warnings: string[]; ok: string[] }
 export const DOCTOR_CELL_WARNING = 5000;
-const MODEL_GRADED = new Set(["llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best"]);
+const MODEL_GRADED = new Set(["llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "model-graded-closedqa", "select-best"]);
 
 /** Offline checks of everything a real run would need. Reads the environment and the disk only. */
 export async function doctorEvals(input: DoctorInput): Promise<DoctorReport> {

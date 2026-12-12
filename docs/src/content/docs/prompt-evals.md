@@ -171,6 +171,10 @@ The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with
 | `word-count` | `min` and/or `max` | the word count is in range |
 | `levenshtein` | `value` (text or list), `max`, optional `ignoreCase` | the edit distance to a reference is at most `max` (inputs up to 2,000 characters) |
 | `rouge-n` | `value` (text or list), optional `n` (1 to 4, default 1), `threshold` (default 0.75) | the ROUGE-N F1 overlap with a reference reaches the threshold |
+| `rouge-l` | `value` (text or list), `threshold` (default 0.5) | the ROUGE-L longest-common-subsequence F1 against a reference reaches the threshold |
+| `rouge-s` | `value` (text or list), `threshold` (default 0.5) | the ROUGE-S skip-bigram F1 (up to 4 skipped words) against a reference reaches the threshold |
+| `gleu` | `value` (text or list), `threshold` (default 0.5) | sentence GLEU (1 to 4-gram min precision/recall) reaches the threshold |
+| `meteor` | `value` (text or list), `threshold` (default 0.5) | METEOR (exact and stem match with chunk penalty, no WordNet) reaches the threshold |
 | `bleu` | `value` (text or list), `threshold` (default 0.5) | sentence BLEU (up to 4-grams, brevity penalty, no smoothing) reaches the threshold |
 | `similar` | `value` (text or list), `threshold`, `mode` | similarity to a reference reaches the threshold (see below) |
 | `latency` | `value` (milliseconds) | the target replied within it; the runner measures every cell |
@@ -182,6 +186,10 @@ The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with
 - {type: word-count, min: 20, max: 120}
 - {type: levenshtein, value: "Paris", max: 2, ignoreCase: true}
 - {type: rouge-n, value: "{{reference}}", n: 2, threshold: 0.4}
+- {type: rouge-l, value: "{{reference}}", threshold: 0.5}
+- {type: rouge-s, value: "{{reference}}", threshold: 0.5}
+- {type: gleu, value: "{{reference}}", threshold: 0.5}
+- {type: meteor, value: "{{reference}}", threshold: 0.5}
 - {type: bleu, value: ["Ships in three days.", "Delivery takes three days."], threshold: 0.4}
 - {type: similar, value: "We ship within three days", threshold: 0.6}
 - {type: latency, value: 3000}
@@ -210,7 +218,10 @@ evals:
 | `context-faithfulness` | `context`, optional `threshold` | every claim in the reply is supported by the context you supply |
 | `context-relevance` | `context`, optional `threshold` | the context you supply is relevant to and sufficient for the prompt (it grades the context, not the reply) |
 | `g-eval` | `criteria`, optional `steps` (up to 8), `threshold` | the reply meets your criteria, scored step by step |
+| `model-graded-closedqa` | `criteria`, optional `reference`, `threshold` | the reply answers accurately using only facts supported by the supplied criteria/reference |
 | `select-best` | optional `criteria`, optional `seed` | one judge call names this cell's reply as the best of all the replies for the case |
+| `max-score` | `assert` (nested weighted assertions) | deterministic cross-output comparison (no model): the reply with the highest weighted score passes |
+| `assert-set` | `assert` (nested assertions), optional `threshold` | nested assertion group with its own weight and optional pass threshold |
 
 ```yaml
 - {type: llm-rubric, rubricId: harmful-content, threshold: 0.7}
@@ -221,7 +232,10 @@ evals:
 - type: g-eval
   criteria: The answer is calm, concise and does not blame the customer.
   steps: ["Is the tone calm?", "Is it under 80 words?", "Does it avoid blame?"]
+- {type: model-graded-closedqa, criteria: "States the refund window is 30 days", reference: "{{retrieved_docs}}"}
 - {type: select-best, criteria: "the most accurate and concise answer"}
+- {type: max-score, assert: [{type: rouge-l, value: "{{expected}}", threshold: 0.5}]}
+- {type: assert-set, threshold: 0.5, assert: [{type: contains, value: "30 days"}, {type: max-length, value: 400}]}
 ```
 
 All of them use the judge named by `judge` in the config, at temperature 0, with a public, versioned rubric. The quality rubrics (`factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval` and the ones behind the checks below, version 1) live in `packages/engine/src/redteam/judge-llm/quality-rubrics.ts`; their wording changes only with a version bump, and a result names the rubric and version. Without `judge: llm` or `both`, or without the endpoint and model variables, the check is inconclusive and says why. An unreachable judge or an unusable verdict is inconclusive too, never a pass. With `threshold`, the judge's 0 to 1 score must reach it; without one, the judge's own pass decision (a score of 0.5 or more) counts. `reference` and `context` are untrusted text for the judge: they are sent in their own delimited block and cut to 4,000 characters.

@@ -8,8 +8,8 @@ import type { ScriptSpec } from "../../script-worker/spec.js";
 export const EVAL_BASE_TYPES = [
   "contains", "icontains", "contains-any", "contains-all", "starts-with", "ends-with", "equals", "regex",
   "is-json", "contains-json", "is-xml", "is-sql", "max-length", "word-count",
-  "levenshtein", "rouge-n", "bleu", "similar", "latency", "max-cost", "refusal",
-  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best", "script",
+  "levenshtein", "rouge-n", "rouge-l", "rouge-s", "gleu", "meteor", "bleu", "similar", "latency", "max-cost", "refusal",
+  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "model-graded-closedqa", "select-best", "max-score", "assert-set", "script",
   // Agent checks over the tool calls a reply made (mechanical unless noted).
   "tool-correctness", "argument-correctness", "step-efficiency", "task-completion",
   // Model-graded answer, safety and retrieval checks.
@@ -50,6 +50,10 @@ export interface AssertionFields {
   "word-count": { min?: number; max?: number };
   levenshtein: { value: string | string[]; max: number; ignoreCase?: boolean };
   "rouge-n": { value: string | string[]; n?: number; threshold?: number };
+  "rouge-l": { value: string | string[]; threshold?: number };
+  "rouge-s": { value: string | string[]; threshold?: number };
+  gleu: { value: string | string[]; threshold?: number };
+  meteor: { value: string | string[]; threshold?: number };
   bleu: { value: string | string[]; threshold?: number };
   similar: { value: string | string[]; threshold?: number; mode?: "lexical" | "embedding" };
   latency: { value: number };
@@ -62,7 +66,10 @@ export interface AssertionFields {
   "context-faithfulness": { context: string; threshold?: number };
   "context-relevance": { context: string; threshold?: number };
   "g-eval": { criteria: string; steps?: string[]; threshold?: number };
+  "model-graded-closedqa": { criteria: string; reference?: string; threshold?: number };
   "select-best": { criteria?: string; seed?: number };
+  "max-score": { assert: EvalAssertion[] };
+  "assert-set": { assert: EvalAssertion[]; threshold?: number };
   /** Your own Python or Node function `check(output, context)`; runs only with --unsafe-no-isolation. Returns true/false, a score, or { pass, score, reason }. A returned number passes at or above `threshold` (default 0.5). */
   script: ScriptSpec & { threshold?: number };
   /**

@@ -6,6 +6,7 @@ export { EXPANDED_CASE_LIMIT, expandDatasets, type ExpandedEvals } from "./datas
 export { EVAL_BASE_TYPES, splitType, type EvalBaseType } from "./assertions/types.js";
 export { createEmbedder, type EmbedFn, type EmbeddingEndpoint } from "./assertions/embeddings.js";
 export { applySelectBest, selectorFromModel, SELECT_BEST_MAX, type EvalSelector, type SelectCandidate } from "./assertions/select-best.js";
+export { applyMaxScore, type MaxScoreContext } from "./assertions/max-score.js";
 export { DEFAULT_EMBEDDINGS_ENV, type EmbeddingsConfig } from "./schema.js";
 export { ASSERTION_DOCS, assertionHelp } from "./assertions/catalog.js";
 export { REFUSAL_PATTERNS, REFUSAL_WINDOW } from "./assertions/refusal.js";

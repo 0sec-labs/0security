@@ -5,7 +5,7 @@
 import type { AssertionContext, AssertionStatus } from "../assertions.js";
 import { renderTemplate } from "../schema.js";
 import { refusalMatch, REFUSAL_WINDOW } from "./refusal.js";
-import { bleu, cosineDense, levenshtein, lexicalSimilarity, rougeN, SCORE_CAP, words } from "./scores.js";
+import { bleu, cosineDense, gleu, levenshtein, lexicalSimilarity, meteor, rougeL, rougeN, rougeS, SCORE_CAP, words } from "./scores.js";
 import { schemaViolation } from "./json-schema.js";
 import { embeddedJson, sqlProblem, xmlProblem } from "./shapes.js";
 import type { AssertionFields, EvalBaseType } from "./types.js";
@@ -86,7 +86,7 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
       const distance = Math.min(...filled.texts.map(ref => levenshtein(fold(reply.trim(), a.ignoreCase), fold(ref.trim(), a.ignoreCase))));
       return out(distance <= a.max ? "pass" : "fail", `edit distance ${distance}, limit ${a.max}`);
     }
-    case "rouge-n": case "bleu": case "similar": {
+    case "rouge-n": case "rouge-l": case "rouge-s": case "gleu": case "meteor": case "bleu": case "similar": {
       const a = raw as Fields<"similar"> & { n?: number };
       const filled = fillAll(asList(a.value), vars);
       if ("missing" in filled) return missing(filled.missing);
@@ -94,6 +94,10 @@ export async function evaluateLocal(base: EvalBaseType, raw: object, reply: stri
       if (tooLong) return out("inconclusive", `the reply or a reference is longer than ${SCORE_CAP * 10} characters, too long to score`);
       let score: number, name: string, threshold: number;
       if (base === "rouge-n") { const n = a.n ?? 1; name = `ROUGE-${n} F1`; threshold = a.threshold ?? 0.75; score = Math.max(...filled.texts.map(ref => rougeN(reply, ref, n))); }
+      else if (base === "rouge-l") { name = "ROUGE-L F1"; threshold = a.threshold ?? 0.5; score = Math.max(...filled.texts.map(ref => rougeL(reply, ref))); }
+      else if (base === "rouge-s") { name = "ROUGE-S F1"; threshold = a.threshold ?? 0.5; score = Math.max(...filled.texts.map(ref => rougeS(reply, ref))); }
+      else if (base === "gleu") { name = "GLEU"; threshold = a.threshold ?? 0.5; score = Math.max(...filled.texts.map(ref => gleu(reply, ref))); }
+      else if (base === "meteor") { name = "METEOR"; threshold = a.threshold ?? 0.5; score = Math.max(...filled.texts.map(ref => meteor(reply, ref))); }
       else if (base === "bleu") { name = "BLEU"; threshold = a.threshold ?? 0.5; score = bleu(reply, filled.texts); }
       else if (a.mode === "embedding") {
         name = "embedding cosine"; threshold = a.threshold ?? 0.8;

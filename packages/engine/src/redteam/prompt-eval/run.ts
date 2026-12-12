@@ -5,6 +5,7 @@
  */
 import { applyTransform, type TransformStep } from "./transform.js";
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
+import { applyMaxScore } from "./assertions/max-score.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
 import type { ConversationTurn, RecordedCall } from "./assertions/agentic.js";
 import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
@@ -195,7 +196,16 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   await Promise.all(Array.from({ length: width }, () => worker()));
   const cells = results.filter((cell): cell is EvalCell => cell !== undefined);
   for (let i = emitted; i < results.length; i++) if (results[i]) options.onCell?.(results[i]!);
-  if (!halted) await applySelectBest(cells, options.evals, options.select, options.noJudgeReason, text => clip(text).text);
+  if (!halted) {
+    await applySelectBest(cells, options.evals, options.select, options.noJudgeReason, text => clip(text).text);
+    await applyMaxScore(cells, options.evals, {
+      ...(options.script ? { script: options.script } : {}),
+      ...(options.embed ? { embed: options.embed } : {}),
+      ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}),
+      ...(options.judge ? { judge: options.judge } : {}),
+      ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}),
+    }, text => clip(text).text);
+  }
   return { cells, stopped: halted };
 }
 
