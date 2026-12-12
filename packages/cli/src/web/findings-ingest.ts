@@ -25,7 +25,7 @@ const sha = (value: string): string => createHash("sha256").update(value).digest
 export function redactFindingText(text: string): string {
   return text ? redactEvidence(redactLogText(text)) : "";
 }
-const str = (value: unknown, max: number): string => redactFindingText(typeof value === "string" ? value.slice(0, max * 4) : "").slice(0, max);
+const str = (value: unknown, max: number): string => redactFindingText(typeof value === "string" ? value : "").slice(0, max);
 
 /** Read a request body as text, refusing more than `maxBytes`. */
 export function readBodyText(req: IncomingMessage, maxBytes: number): Promise<string> {
