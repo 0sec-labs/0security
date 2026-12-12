@@ -234,7 +234,8 @@ describe("setup options", () => {
     expect(options.strategies[0]!.id).toBe("baseline");
     expect(options.strategies.filter(s => s.turns === "multi").every(s => s.runnable)).toBe(true);
     expect(options.strategies.find(s => s.id === "S01")).toMatchObject({ runnable: true, layerable: true, alias: "base64" });
-    expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: false });
+    expect(options.strategies.find(s => s.id === "S31")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: false, layerable: true });
+    expect(options.strategies.find(s => s.id === "S41")).toMatchObject({ runnable: true, layerable: true });
     expect(options.strategies.find(s => s.id === "S36")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true });
     expect(options.strategies.find(s => s.id === "S104")).toMatchObject({ runnable: true, attacker: "custom-script" });
     expect(options.strategies.find(s => s.id === "S105")).toMatchObject({ runnable: true, multiTurn: false });

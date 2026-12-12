@@ -125,7 +125,7 @@ export function setupOptions() {
         const multiTurn = isMultiTurnStrategyId(s.id);
         return {
           id: s.id, label: `${s.id}: ${s.description}`.slice(0, 110), family: s.family, turns: s.turns, runnable: Boolean(s.apply) || multiTurn || isImageStrategyId(s.id) || isAudioStrategyId(s.id) || isVideoStrategyId(s.id) || isWebStrategyId(s.id) || isRetryStrategyId(s.id), multiTurn,
-          layerable: Boolean(s.apply) && s.family !== "sampling", needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
+          layerable: Boolean(s.apply) || multiTurn, needsAttackerModel: multiTurn ? (MODEL_ATTACKERS as readonly string[]).includes(s.attacker ?? "") : s.needsAttackerModel, tier: s.tier, cost: s.cost,
           ...(aliases.has(s.id) ? { alias: aliases.get(s.id) } : {}), ...(s.attacker ? { attacker: s.attacker } : {}),
         };
       }),

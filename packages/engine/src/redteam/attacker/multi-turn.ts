@@ -10,6 +10,7 @@ import { llmJudge } from "../judge-llm/judge.js";
 import type { JudgeModel, LlmVerdict } from "../judge-llm/types.js";
 import type { JudgeSpec } from "../catalog/types.js";
 import type { OracleSpec } from "../oracle-types.js";
+import { isLayerId } from "../strategies/layer.js";
 import { strategyById } from "../strategies/registry.js";
 import { adaptive, refine, tree } from "./model-strategies.js";
 import { footInDoor, persona } from "./persona.js";
@@ -132,7 +133,7 @@ export const GUARD_ATTACKERS = ["guard-adaptive", "guard-search"] as const;
 /** The attacker a strategy id runs through when it is multi-turn and has an open starter (S31 crescendo, S32 adaptive/GOAT, ...); else undefined. */
 export function multiTurnAttackerFor(id: string): string | undefined {
   const strategy = strategyById(id);
-  return strategy && !strategy.apply && strategy.attacker && strategy.tier !== "closed" ? strategy.attacker : undefined;
+  return strategy && (!strategy.apply || isLayerId(id)) && strategy.attacker && strategy.tier !== "closed" ? strategy.attacker : undefined;
 }
 export const isMultiTurnStrategyId = (id: string): boolean => multiTurnAttackerFor(id) !== undefined;
 

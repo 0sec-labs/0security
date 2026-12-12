@@ -245,7 +245,7 @@ export function groupStrategies(items: readonly StrategyOption[]): [string, Stra
 
 /** `layer:a:b` from the chosen steps, using the short alias when the strategy has one. */
 export function layerId(steps: readonly StrategyOption[]): string {
-  return `layer:${steps.map(step => step.alias ?? step.id).join(":")}`;
+  return `layer:${steps.map(step => step.alias ?? step.attacker ?? step.id).join(":")}`;
 }
 
 /** The field an assertion type is edited by in the evals table; types without one only take a weight. */

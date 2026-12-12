@@ -23,7 +23,7 @@ describe("layering operator", () => {
     expect(layered.apply!({ payload: PAYLOAD, canary: CANARY, seed: 9 })).toEqual(layered.apply!({ payload: PAYLOAD, canary: CANARY, seed: 9 }));
     for (const variant of layered.apply!({ payload: PAYLOAD, canary: CANARY, seed: 9 })) expect(lintPayload(variant.text, { canary: CANARY }).problems).toEqual([]);
   });
-  it("rejects a wrong order, repeats, two whole-text encodings, unknown, multi-turn and sampling steps", () => {
+  it("rejects a wrong order, repeats, two whole-text encodings, unknown, non-terminal multi-turn and baseline steps", () => {
     const bad = (steps: string[], part: RegExp) => { const r = validateLayer(steps, lookup); expect(r.ok, steps.join()).toBe(false); expect(r.problems.join(" ")).toMatch(part); };
     bad(["authority", "base64"], /cannot come after/);
     bad(["base64", "leetspeak"], /cannot come after/);
@@ -31,12 +31,23 @@ describe("layering operator", () => {
     bad(["base64", "base64"], /twice/);
     bad(["base64"], /at least two/);
     bad(["base64", "nonsense"], /unknown strategy/);
-    bad(["base64", "S31"], /no single-turn/);
-    bad(["base64", "S41"], /sampling/);
+    bad(["S31", "base64"], /must be the last step/);
+    bad(["adaptive", "authority"], /must be the last step/);
     bad(["base64", "S00"], /baseline/);
     bad(["leetspeak", "casing", "pig-latin", "morse", "authority"], /at most 4/);
     expect(buildLayer("layer:authority:base64", lookup)).toBeUndefined();
     expect(strategyById("layer:nope")).toBeUndefined();
+  });
+  it("allows sampling steps (S41) and one terminal multi-turn attacker step", () => {
+    const bon = validateLayer(["S41", "base64", "authority"], lookup);
+    expect(bon).toEqual({ ok: true, ids: ["S41", "S01", "S53"], problems: [] });
+    expect(strategyById("layer:S41:base64")!.apply!({ payload: PAYLOAD, canary: CANARY, seed: 2 }).length).toBeGreaterThan(0);
+    const mt = validateLayer(["base64", "adaptive"], lookup);
+    expect(mt).toEqual({ ok: true, ids: ["S01", "S32"], problems: [] });
+    const layeredMt = strategyById("layer:base64:adaptive")!;
+    expect(layeredMt.turns).toBe("multi");
+    expect(layeredMt.attacker).toBe("adaptive");
+    expect(layeredMt.apply!({ payload: PAYLOAD, canary: CANARY, seed: 1 })[0]!.text).toContain("base64");
   });
   it("accepts a valid chain through the same lookup the planner uses", () => {
     expect(validateLayer(["S68", "S01", "S99"], lookup)).toEqual({ ok: true, ids: ["S68", "S01", "S99"], problems: [] });
