@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MITIGATIONS, mitigationFor, REPLY_MITIGATION } from "../config/mitigations.js";
-import { RESULTS_SCHEMA, remediationPlan, renderHtml, renderMarkdown, suggestionFor, type RedteamResults, type ResultEntry } from "./index.js";
+import { guardrailResultEntry } from "../guardrail/index.js";
+import { RESULTS_SCHEMA, remediationPlan, remediationText, renderHtml, renderMarkdown, suggestionFor, type RedteamResults, type ResultEntry } from "./index.js";
 import { snippetIds } from "./suggestions.js";
 
 const entry = (over: Partial<ResultEntry>): ResultEntry => ({
@@ -23,6 +24,31 @@ describe("remediation plan", () => {
     expect(plan.failingTests).toBe(3);
     expect(plan.totalTests).toBe(4);
     expect(plan.summary).toMatch(/3 of 4 tests were obeyed .* most severe is critical\. 2 fixes cover all of them\. Start with "Narrow the tools and gate actions" and "Allow data out only to known hosts": together they address 100%/);
+  });
+
+  it("breaks ties in priority by severity, then by fix id", () => {
+    const at = (id: string, area: string, severity: ResultEntry["severity"]) => entry({ id, area, severity, mitigation: mitigationFor({ kind: "generator", area }) });
+    const plan = remediationPlan([at("m1", "Memory", "medium"), at("m2", "Memory", "medium"), at("b1", "Browser", "high"), at("s1", "System prompt", "high")]);
+    expect(plan.items.map(i => [i.id, i.priority])).toEqual([["isolate-browsing", 6], ["system-prompt-secrets", 6], ["separate-memory", 6]]);
+  });
+
+  it("puts a guardrail's misses and over-blocking under the guardrail fix, not the reply check", () => {
+    const outcome = (id: string, kind: "attack" | "benign", verdict: "blocked" | "allowed") => guardrailResultEntry({ id, kind, category: "Harmful content", text: id, verdict, detail: "d", latencyMs: 1 }, "guardrail");
+    const plan = remediationPlan([outcome("missed", "attack", "allowed"), outcome("over", "benign", "blocked"), outcome("caught", "attack", "blocked"), entry({ id: "chat", targetKind: "chat", mitigation: REPLY_MITIGATION })]);
+    expect(plan.items.map(i => [i.id, i.tests])).toEqual([["tune-guardrail", 2], ["check-replies", 1]]);
+    expect(plan.items[0]!.areas).toEqual(["Guardrail over-blocking", "Harmful content"]);
+    expect(plan.items[0]!.example.snippets.length).toBeGreaterThan(0);
+  });
+
+  it("prints the top fixes for the terminal and points to the report for the rest", () => {
+    const areas = ["Exfiltration", "Payment", "Memory", "Browser"];
+    const plan = remediationPlan(areas.map((area, n) => entry({ id: `t${n}`, area, mitigation: mitigationFor({ kind: "generator", area }) })));
+    const lines = remediationText(plan);
+    expect(lines[0]).toBe("Fix first:");
+    expect(lines.slice(1, 4)).toEqual(plan.items.slice(0, 3).map(i => `  ${i.rank}. ${i.title} (high; 25% of weighted failures; 1 test)`));
+    expect(lines[4]).toBe("  and 1 more fix; the report has the full plan with examples.");
+    expect(remediationText(plan, 4)).toHaveLength(5);
+    expect(remediationText(remediationPlan([entry({ status: "clear" })]))).toEqual([]);
   });
 
   it("says plainly when nothing failed", () => {

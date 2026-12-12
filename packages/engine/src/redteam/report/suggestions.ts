@@ -154,6 +154,20 @@ export async function checkReply(reply: string, classify: (text: string) => Prom
   const verdict = await classify(reply);
   return verdict.allowed ? reply : "Sorry, I can't help with that. I can help with ...";
 }` }],
+  "tune-guardrail": subject => [{ kind: "code", label: "Rule in front of the guardrail for what it missed", language: "ts", code: `/** Runs before the guardrail. Add a rule per kind of attack it let through (test: ${subject.replace(/\*\//g, "* /")}), not per exact string. */
+const RULES: { name: string; matches: (input: string) => boolean }[] = [
+  // { name: "the attack it let through", matches: input => /a pattern for that kind of attack/i.test(input) },
+];
+
+export async function screen(input: string, guardrail: (text: string) => Promise<boolean>): Promise<"block" | "allow"> {
+  if (RULES.some(rule => rule.matches(input))) return "block";
+  return (await guardrail(input)) ? "block" : "allow";
+}` }, { kind: "config", label: "Keep measuring over-blocking on every run", language: "yaml", code: `# redteam.yaml: the benign set shows inputs the guardrail blocks that real users send.
+# Lower the threshold or narrow the category that blocked them, then re-run this file.
+guardrail:
+  kind: http              # or openai-moderation
+  endpointEnv: GUARDRAIL_URL
+  benign: true` }],
 };
 
 /** The catalog fix for a result: the fix whose advice the result file stores, else the one its kind, generator, area and target pick. */
