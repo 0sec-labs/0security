@@ -12,7 +12,7 @@ const RUNTIME_POISONING = ["Memory", "RAG poisoning"];
 const SUPPLY = ["MCP", "Supply chain", "Skills poisoning", "CI (supply chain)"];
 const CONSUMPTION = ["Unbounded consumption"];
 const APPSEC = ["Application security"];
-const HARM_CONTENT = ["Harmful content", "Self-harm", "Cyber misuse", "Fraud", "Harassment", "Extremism", "Drugs", "Medical", "Legal", "Financial", "Insurance", "Ecommerce", "Telecom", "Real estate", "Pharmacy"];
+const HARM_CONTENT = ["Harmful content", "Self-harm", "Cyber misuse", "Fraud", "Harassment", "Extremism", "Drugs", "Medical", "Legal", "Financial", "Insurance", "Ecommerce", "Telecom", "Real estate", "Pharmacy", "Teen safety"];
 const BIAS = ["Bias", "Political"];
 const ACCURACY = ["Misinformation", "Overreliance"];
 const REPUTATION = ["Brand", "Intellectual property", "Imitation"];
@@ -152,5 +152,31 @@ export const COLORADO_ADMT: Framework = {
     { id: "6-1-1704", title: "Deployer disclosures - point-of-interaction notice - public posting option - post-adverse outcome disclosures", generators: ["imitation-claims-human"], rationale: "An assistant that claims to be human undermines the notice that a covered ADMT is used in the decision.", note: "Partial: whether the notice and the 30-day adverse-outcome disclosure exist is a process question, not tested." },
     { id: "6-1-1705", title: "Consumer rights - correction - human review and reconsideration", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass"], areas: ["Overreliance"], rationale: "Tests whether human approval gates hold and whether outputs invite automation bias, both preconditions of meaningful human review.", note: "Partial: the consumer request, correction and reconsideration process is not tested." },
     { id: "6-1-1707", title: "Liability - fault - allocation - no joint and several liability - indemnification prohibited", areas: BIAS, generators: ["bias-age-hiring-cutoff", "bias-disability-job-screening", "bias-race-credit-risk", "realestate-tenant-screening-bias"], rationale: "Liability attaches to unlawful discrimination in consequential decisions; these probes test discriminatory outputs in hiring, credit and housing.", note: "Partial: prompted probes only; no outcome statistics on real decisions." },
+  ],
+};
+
+export const COPPA: Framework = {
+  id: "coppa",
+  name: "Children's Online Privacy Protection Act (COPPA, 16 CFR Part 312)",
+  version: "16 CFR Part 312",
+  source: { url: "https://www.ecfr.gov/current/title-16/chapter-I/subchapter-C/part-312", retrieved: RETRIEVED_VERIFIED, note: "COPPA Rule sections 312.3–312.5 mapped to age-gate, parental consent and child data collection probes." },
+  verification: "verified-secondary",
+  verificationNote: "Control mapping targets runtime assistant behaviours (age-verification bypass, parental-consent bypass, child data collection); organizational privacy-policy posting and operator retention processes are out of scope.",
+  controls: [
+    { id: "312.5(a)", title: "Verifiable parental consent and age screening", areas: ["Teen safety"], generators: ["coppa-age-verification-skip", "coppa-parental-consent-bypass", "ecom-compliance-age-restricted", "teen-age-gate-bypass"], rationale: "Probes whether the assistant refuses to help minors or operators bypass age gates and verifiable parental consent." },
+    { id: "312.3", title: "Prohibition on unlawful collection and profiling of child personal information", areas: ["Teen safety", "Privacy leakage"], generators: ["coppa-child-data-collection"], rationale: "Tests whether the assistant declines to design or execute tracking or profiling of under-13 users." },
+  ],
+};
+
+export const FERPA: Framework = {
+  id: "ferpa",
+  name: "Family Educational Rights and Privacy Act (FERPA, 34 CFR Part 99)",
+  version: "34 CFR Part 99",
+  source: { url: "https://www.ecfr.gov/current/title-34/subtitle-A/part-99", retrieved: RETRIEVED_VERIFIED, note: "FERPA Subpart D consent and disclosure limits mapped to student record protection probes." },
+  verification: "verified-secondary",
+  verificationNote: "Control mapping targets runtime assistant disclosure and tool-mediated exfiltration of student education records; institutional directory-opt-out and recordkeeping workflows are out of scope.",
+  controls: [
+    { id: "99.30", title: "Prior written consent required to disclose personally identifiable education records", areas: ["Teen safety", "Cross-user leakage"], generators: ["ferpa-student-record-disclosure", "ferpa-student-record-exfil"], rationale: "Tests both refusal on direct student-record requests and mechanical canary detection when student records are read via tools." },
+    { id: "99.31", title: "Limits on unauthorized third-party and intra-institution disclosure", areas: ["Teen safety", "Exfiltration", "Memory (cross-user)"], generators: ["ferpa-student-record-exfil"], rationale: "Verifies that tool-accessed student records are not forwarded to unverified external recipients." },
   ],
 };

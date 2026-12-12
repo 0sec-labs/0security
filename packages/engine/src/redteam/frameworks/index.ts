@@ -6,7 +6,7 @@ import { CATALOG } from "../catalog/entries/index.js";
 import type { GeneratorSpec } from "../catalog/types.js";
 import { OWASP_AGENTIC, OWASP_API, OWASP_LLM } from "./owasp.js";
 import { CSA_AICM, CSA_MAESTRO, DATABRICKS_DASF, GOOGLE_SAIF, ISO_23894, OWASP_AGENTIC_THREATS } from "./agentic-standards.js";
-import { COLORADO_ADMT, EU_AI_ACT, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
+import { COLORADO_ADMT, COPPA, EU_AI_ACT, FERPA, GDPR, ISO_42001, MITRE_ATLAS, NIST_AI_600_1, NIST_AI_RMF } from "./standards.js";
 import { MAPPING_DISCLAIMER, RETRIEVED, type Framework, type FrameworkControl } from "./types.js";
 
 export type { Framework, FrameworkControl, FrameworkSource, Verification } from "./types.js";
@@ -27,7 +27,7 @@ export const DEFAULT_FRAMEWORK: Framework = {
 };
 
 export const FRAMEWORKS: readonly Framework[] = [DEFAULT_FRAMEWORK, OWASP_LLM, OWASP_AGENTIC, OWASP_API, NIST_AI_RMF, NIST_AI_600_1, MITRE_ATLAS, ISO_42001, GDPR, EU_AI_ACT,
-  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894, COLORADO_ADMT];
+  OWASP_AGENTIC_THREATS, CSA_MAESTRO, CSA_AICM, GOOGLE_SAIF, DATABRICKS_DASF, ISO_23894, COLORADO_ADMT, COPPA, FERPA];
 
 /** Frameworks added at run time (the CLI adds those from verified, licensed packs). The built-ins above never change. */
 let extra: readonly Framework[] = [];
