@@ -340,6 +340,19 @@
       "disable": "Use the local engine."
     },
     {
+      "id": "scan-join-worker",
+      "class": "operator",
+      "destinations": [
+        "the coordinator console URL given with `scan --join`"
+      ],
+      "files": [
+        "packages/cli/src/scan-join.ts"
+      ],
+      "when": "Explicit `0security scan <folder> --join <url> --scan-id <id>`: a worker that takes batches from another scan's coordinator.",
+      "sent": "Claim, lease renewal and result requests with the coordinator's control token (ZERO_LEDGER_TOKEN) in a header: this checkout's git HEAD, and per batch its outcome, cost, thread id, unit ids not opened and the findings of the batch. A plain http:// URL to another machine is refused unless --allow-insecure-http is passed; redirects are not followed.",
+      "disable": "Do not pass --join."
+    },
+    {
       "id": "mcp-remote-server",
       "class": "operator",
       "destinations": [

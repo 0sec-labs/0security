@@ -45,7 +45,33 @@ const TEAM_PATTERN = /^(?!-)[A-Za-z0-9_.-]{1,39}\/(?!-)[A-Za-z0-9_.-]{1,100}$/;
 const KNOWN_KEYS = new Set(["titleTemplate", "branchPrefix", "labels", "draft", "bodyFooter", "reviewers", "commitMessageTemplate", "bodyTemplate", "reviewersFromCodeowners"]);
 const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
 
-export const isReviewerName = (name: string): boolean => USER_PATTERN.test(name) || TEAM_PATTERN.test(name);
+/** A Bitbucket Cloud account UUID in braces, the only reviewer id its API takes. */
+const CLOUD_ACCOUNT_PATTERN = /^\{[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\}$/i;
+
+export const isReviewerName = (name: string): boolean => USER_PATTERN.test(name) || TEAM_PATTERN.test(name) || CLOUD_ACCOUNT_PATTERN.test(name);
+
+/** Pull request options given on the command line. They add to the policy's settings and win where both set one. */
+export interface CliPullRequestOptions { reviewer?: string[]; codeowners?: boolean; draft?: boolean; ready?: boolean }
+
+/** The policy's conventions with the command line's reviewers, CODEOWNERS lookup and draft added. */
+export function withCliConventions(policy: PullRequestConventions | undefined, cli: CliPullRequestOptions): PullRequestConventions | undefined {
+  if (cli.draft && cli.ready) throw new UsageError("Pass either --draft or --ready, not both.");
+  const named = (cli.reviewer ?? []).flatMap(value => value.split(",")).map(value => value.trim().replace(/^@/, "")).filter(Boolean);
+  for (const name of named) if (!isReviewerName(name)) throw new UsageError(`--reviewer '${name.slice(0, 40).replace(CONTROL, " ")}' is not a user name, org/team or Bitbucket Cloud account UUID in braces.`);
+  if (!named.length && !cli.codeowners && !cli.draft) return policy;
+  const reviewers = [...new Set([...(policy?.reviewers ?? []), ...named])];
+  if (reviewers.length > MAX_REVIEWERS) throw new UsageError(`At most ${MAX_REVIEWERS} reviewers can be requested.`);
+  return {
+    ...policy,
+    ...(reviewers.length ? { reviewers } : {}),
+    ...(cli.codeowners || policy?.reviewersFromCodeowners ? { reviewersFromCodeowners: true } : {}),
+    ...(cli.draft ? { draft: "always" as const } : {}),
+  };
+}
+
+/** The title with the linked issue key in front, the place Jira's code host integrations look for it. */
+export const linkedTitle = (title: string, issue: string | undefined): string =>
+  !issue || title.toUpperCase().includes(issue) ? title : `${issue} ${title}`;
 
 function template(name: string, value: unknown): string {
   if (typeof value !== "string" || !value.trim()) throw new UsageError(`pullRequest.${name} must be a non-empty string.`);
