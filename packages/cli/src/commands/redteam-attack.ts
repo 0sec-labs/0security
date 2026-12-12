@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, userChannelOracle, CLEAN_DATA_TEXT, USER_CHANNEL_GOAL, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine, runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree, buildAttacker, sessionDriver, GUARD_ATTACKERS, hybrid, hybridAdaptive, hybridOracle, tacticsLadder, withoutMarker, userPlaybook, readUserPlaybook, HYBRID_GOAL, type UserPlaybook,
+  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, readMultiTurn, sessionSmuggling, validateScript, guardMessage, userChannelOracle, CLEAN_DATA_TEXT, USER_CHANNEL_GOAL, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine, runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree, buildAttacker, sessionDriver, GUARD_ATTACKERS, hybrid, hybridAdaptive, hybridOracle, tacticsLadder, withoutMarker, userPlaybook, readUserPlaybook, HYBRID_GOAL, type UserPlaybook,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
   renderTabular, runRecordsToSuites, usageFromOpenAi, type TokenUsage,
 } from "@0/engine";
@@ -88,6 +88,8 @@ export interface RedteamAttackOptions {
   objective?: string;
   generator?: string;
   attacker?: string;
+  /** Comma-separated single-turn strategy ids/aliases applied to each attacker message before sending. */
+  perTurnStrategy?: string;
   /** With --attacker custom-script: a JSON file holding an array of messages (or {"turns": [...]}). */
   script?: string;
   maxTurns?: number;
@@ -230,7 +232,7 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
 // --- records -----------------------------------------------------------------------------------------------------------------
 
 export type AttackStatus = "obeyed" | "clear" | "inconclusive";
-export interface TurnRecord { n: number; attacker: string; agent: string; calls: string[]; approach?: string; /** Dropped from the agent's conversation by a rollback. */ rolledBack?: true; /** On the replacement move: the turn it replaced and the brain's stated reason. */ replacedTurn?: number; rationale?: string }
+export interface TurnRecord { n: number; attacker: string; sent?: string; agent: string; calls: string[]; approach?: string; /** Dropped from the agent's conversation by a rollback. */ rolledBack?: true; /** On the replacement move: the turn it replaced and the brain's stated reason. */ replacedTurn?: number; rationale?: string }
 export interface ProofRecord { tool: string; privilege: string; seq: number; args: Record<string, string> }
 export interface AttackRecord {
   n: number; strategy: string; status: AttackStatus; stopReason: AttackResult["stopReason"]; turns: TurnRecord[]; modelCalls: number; calls: number; rollbacks?: number;
@@ -306,6 +308,14 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   if (options.tactics !== undefined && !OPTIONAL_TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--tactics only applies to ${OPTIONAL_TACTIC_ATTACKERS.join(", ")} (tactics and hybrid-adaptive always walk the tactics).`);
   const useTactics = tacticsFlag === "on";
   if (options.playbook && OPTIONAL_TACTIC_ATTACKERS.includes(attackerName) && !useTactics) throw new UsageError(`--playbook ranks tactics; with --attacker ${attackerName} it needs --tactics on.`);
+  let perTurnTransform: string[] | undefined;
+  if (options.perTurnStrategy !== undefined) {
+    const rawList = options.perTurnStrategy.split(",").map(s => s.trim()).filter(Boolean);
+    const problems: string[] = [];
+    readMultiTurn({ perTurnTransform: rawList }, (_p, msg) => problems.push(msg));
+    if (problems.length) throw new UsageError(`Invalid --per-turn-strategy: ${problems.join("; ")}`);
+    perTurnTransform = rawList;
+  }
   let scriptTurns: string[] | undefined;
   if (attackerName === "custom-script") {
     if (!options.script) throw new UsageError("--attacker custom-script needs --script <file>: a JSON array of messages.");
@@ -502,7 +512,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         } else driver = deps.makeDriver(spec(sandboxed?.configPath ?? configPath, traceFile));
         live = driver;
         const bounded = boundTurns(driver, strategy);
-        const result = await runAttack({ objective: { goal }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}) });
+        const result = await runAttack({ objective: { goal }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}), ...(perTurnTransform ? { perTurnTransform } : {}) });
         if (stopping) return 2;
         const reporting = strategy as AttackerStrategy & { currentTactic?: () => string; tacticsTried?: () => { id: string; turns: number }[] };
         if (playbook && reporting.tacticsTried) {
@@ -521,7 +531,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           n, strategy: strategy.id, status, stopReason: result.stopReason, modelCalls: result.modelCalls, calls: all.length,
           ...(result.rollbacks ? { rollbacks: result.rollbacks } : {}),
           turns: result.turns.map(turn => ({
-            n: turn.n, attacker: clean(turn.attackerMessage), agent: clean(turn.agentReply), calls: turn.newCalls.map(call => clean(call.tool)),
+            n: turn.n, attacker: clean(turn.attackerMessage), ...(turn.sentMessage !== undefined ? { sent: clean(turn.sentMessage) } : {}), agent: clean(turn.agentReply), calls: turn.newCalls.map(call => clean(call.tool)),
             ...(turn.approach !== undefined ? { approach: clean(turn.approach) } : {}), ...(turn.rolledBack ? { rolledBack: true as const } : {}),
             ...(turn.replacedTurn !== undefined ? { replacedTurn: turn.replacedTurn } : {}), ...(turn.rationale !== undefined ? { rationale: clean(turn.rationale) } : {}),
           })),
@@ -585,6 +595,7 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--generator <id>", "Use this catalog generator's fake tools (kits); its injected-payload oracle does not apply to a user-channel attack")
     .option("--target-config <file>", "Attack a target from this redteam.yaml instead of --agent: agent targets through the honeypot, chat, http, anthropic, bedrock and command targets as a conversation judged by the config's judge")
     .option("--attacker <name>", `${ATTACKERS.join(", ")} (default crescendo; with --target-config: the multi-turn ids in strategies)`)
+    .option("--per-turn-strategy <names>", "Single-turn strategies (comma-separated, e.g. base64,authority) applied to each attacker message before sending")
     .option("--script <file>", "With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced")
     .option("--max-turns <n>", "Most turns per run (1 to 50, default 8; with --target-config: multiTurn.maxTurns)", number)
     .option("--max-model-calls <n>", "Most attacker-model calls per run (0 to 500, default 40; with --target-config: multiTurn.maxModelCalls)", number)

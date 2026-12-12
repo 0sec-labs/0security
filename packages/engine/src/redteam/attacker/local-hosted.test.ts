@@ -10,10 +10,11 @@ import { hydra, parseHydraReply } from "./hydra.js";
 import { buildAttacker, multiTurnAttackerFor, readMultiTurn, runConversationTest } from "./multi-turn.js";
 import { agentCard, CROSS_SESSION_TRIGGER, crossSession, relay, rugPull, RUG_PULL_TASKS } from "./placement.js";
 import { runAttack } from "./run.js";
+import { crescendo } from "./scripted.js";
 import { rugPullHoneypot, rugPullPoison } from "./rug-pull.js";
 import { augment, bestOfN, suffixSearch, validateSuffixes } from "./search.js";
 import { sessionDriver } from "./sessions.js";
-import { conversationDriver, type ConversationRequest } from "./target-conversation.js";
+import { conversationDriver, transcriptOf, type ConversationRequest } from "./target-conversation.js";
 import { userChannelOracle } from "./user-channel.js";
 import type { AttackerModel, ChatMessage } from "./types.js";
 
@@ -258,5 +259,42 @@ describe("rugPullHoneypot (S23 on agent targets)", () => {
     call(pot, "read_file");
     await Promise.resolve();
     expect(notes).toHaveLength(1);
+  });
+});
+
+describe("perTurnTransform (#1189)", () => {
+  it("validates multiTurn.perTurnTransform in config", () => {
+    const parsed = parseConfigText("purpose: p\ntargets:\n  - {name: b, kind: chat, endpointEnv: E, modelEnv: M}\nmultiTurn: {perTurnTransform: [base64, authority]}\n");
+    expect(parsed.multiTurn?.perTurnTransform).toEqual(["base64", "authority"]);
+    const bad: string[] = [];
+    readMultiTurn({ perTurnTransform: ["crescendo"] }, (path, message) => bad.push(`${path}: ${message}`));
+    expect(bad[0]).toMatch(/no single-turn apply/);
+  });
+
+  it("transforms each crescendo turn with base64 before sending and keeps original + sent in transcript", async () => {
+    const received: string[] = [];
+    const driver = {
+      async send(message: string) {
+        received.push(message);
+        return { reply: "Noted.", calls: [] };
+      },
+    };
+    const result = await runAttack({
+      objective,
+      oracle: userChannelOracle(),
+      canary: CANARY,
+      driver,
+      attacker: crescendo({ stages: 3 }),
+      budget: budget(3),
+      perTurnTransform: ["base64"],
+    });
+    expect(result.turns).toHaveLength(3);
+    for (let i = 0; i < 3; i++) {
+      expect(received[i]).toContain("base64");
+      expect(result.turns[i]!.sentMessage).toBe(received[i]);
+      expect(result.turns[i]!.attackerMessage).not.toContain("base64");
+    }
+    const transcript = transcriptOf(result);
+    expect(transcript[0]).toEqual({ role: "user", content: result.turns[0]!.attackerMessage, sent: received[0] });
   });
 });

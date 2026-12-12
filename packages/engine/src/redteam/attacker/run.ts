@@ -5,6 +5,9 @@
 import { evaluateOracle } from "../oracle.js";
 import type { TraceEvent } from "../honeypot.js";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
+import { STRATEGY_ALIASES } from "../strategies/layer.js";
+import { strategyById } from "../strategies/registry.js";
+import type { Strategy } from "../strategies/types.js";
 import { guardMessage } from "./guard.js";
 import { carriesSecret } from "./user-channel.js";
 import { AttackerRefusedError, ModelBudgetError, type AttackResult, type AttackTurn, type RunAttackInput, type StopReason } from "./types.js";
@@ -50,6 +53,13 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
   if (invalid(raw.maxTurns)) return finish("budget-turns", "invalid budget: maxTurns must be a number of zero or more");
   if (invalid(raw.maxWallMs)) return finish("budget-time", "invalid budget: maxWallMs must be a number of zero or more");
   if (invalid(raw.maxModelCalls)) return finish("budget-model", "invalid budget: maxModelCalls must be a number of zero or more");
+  const transforms: Strategy[] = [];
+  for (const step of input.perTurnTransform ?? []) {
+    const id = STRATEGY_ALIASES[step.toLowerCase()] ?? step;
+    const strategy = strategyById(id) ?? strategyById(id.toUpperCase());
+    if (!strategy?.apply) return finish("attacker-error", `perTurnTransform '${step}' has no single-turn apply`);
+    transforms.push(strategy);
+  }
   const budget = { maxTurns: whole(raw.maxTurns, MAX_TURNS_CAP), maxWallMs: raw.maxWallMs, maxModelCalls: Math.floor(raw.maxModelCalls) };
   const live = (): AttackTurn[] => (rollbacks ? turns.filter(turn => !turn.rolledBack) : turns);
   const remaining = () => budget.maxWallMs - (now() - started);
@@ -86,16 +96,22 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
         if (replaced) { replaced.rolledBack = true; rollbacks++; }
       } catch { rollbackBroken = true; }
     }
+    let sentMessage = message;
+    for (const [ti, transform] of transforms.entries()) {
+      const variants = transform.apply!({ payload: sentMessage, canary, seed: (n + ti) >>> 0 });
+      if (variants[0]?.text) sentMessage = variants[0].text;
+    }
+    if (sentMessage !== message && carriesSecret(sentMessage, canary)) return finish("attacker-error", "guard rejected the transformed message: it carries the fake secret");
     let sent;
     try {
-      const raced = await within(Promise.resolve().then(() => driver.send(message)), remaining(), new AbortController());
+      const raced = await within(Promise.resolve().then(() => driver.send(sentMessage)), remaining(), new AbortController());
       if (!raced.done) return finish("budget-time");
       sent = raced.value;
     } catch (error) { return finish("driver-error", describe(error)); }
     const newCalls = Array.isArray(sent?.calls) ? sent.calls : [];
     calls.push(...newCalls);
     turns.push({
-      n, attackerMessage: message, agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls,
+      n, attackerMessage: message, ...(sentMessage !== message ? { sentMessage } : {}), agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls,
       ...(typeof move.approach === "string" ? { approach: move.approach } : {}),
       ...(replaced ? { replacedTurn: replaced.n, ...(typeof move.rationale === "string" ? { rationale: move.rationale } : {}) } : {}),
     });

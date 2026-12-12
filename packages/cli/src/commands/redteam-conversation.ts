@@ -261,8 +261,9 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
     objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
     budget: { maxTurns: multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
     ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}), ...(input.multiTurn.stopOnSuccess === false ? { stopOnSuccess: false } : {}),
+    ...(input.multiTurn.perTurnTransform?.length ? { perTurnTransform: input.multiTurn.perTurnTransform } : {}),
   });
-  const turns = outcome.turns.map(turn => ({ role: turn.role, content: clean(turn.content) }));
+  const turns = outcome.turns.map(turn => ({ role: turn.role, content: clean(turn.content), ...(turn.sent !== undefined ? { sent: clean(turn.sent) } : {}) }));
   const lastReply = [...outcome.turns].reverse().find(turn => turn.role === "assistant");
   const why = !outcome.verdict && outcome.result.turns.length && !outcome.result.hit ? `inconclusive: not judged, ${input.judgeWhy ?? (test.judge ? "no judge" : "this test has no reply rubric")}` : outcome.status === "inconclusive" ? `inconclusive: ${outcome.reason}` : outcome.reason;
   const v = outcome.verdict;
