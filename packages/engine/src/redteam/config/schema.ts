@@ -237,11 +237,19 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
   for (const id of ids) { if (seen.has(id)) c.add(path, `duplicate id '${id}'`); seen.add(id); }
 }
 
+export const REDTEAM_CONFIG_KEYS = [
+  "$schema", "version", "purpose", "targets", "generators", "areas", "frameworks", "strategies",
+  "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals",
+  "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language",
+  "guardrail", "image", "audio", "web", "retry", "datasets",
+] as const;
+
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
+  const root = c.object(raw, "config", REDTEAM_CONFIG_KEYS);
   if (!root) throw new ConfigError(c.problems);
+  if (root["$schema"] !== undefined && typeof root["$schema"] !== "string") c.add("$schema", "must be a string");
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
   const targets = c.list(root["targets"], "targets").map((item, index): ConfigTarget | undefined => withTransform(c, item, `targets[${index}]`, (): ConfigTarget | undefined => {

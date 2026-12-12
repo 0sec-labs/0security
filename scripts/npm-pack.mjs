@@ -164,10 +164,15 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null }
   }
 
   const mainDir = join(outDir, MAIN_PACKAGE);
+  const schemaSrc = join(ROOT, "schemas/redteam.schema.json");
   mkdirSync(join(mainDir, "bin"), { recursive: true });
   copyFileSync(join(ROOT, "deploy/npm/launcher.cjs"), join(mainDir, "bin/0.js"));
   chmodSync(join(mainDir, "bin/0.js"), 0o755);
   copyFileSync(join(ROOT, "deploy/npm/README.md"), join(mainDir, "README.md"));
+  if (existsSync(schemaSrc)) {
+    mkdirSync(join(mainDir, "schemas"), { recursive: true });
+    copyFileSync(schemaSrc, join(mainDir, "schemas/redteam.schema.json"));
+  }
   copyLicenses(mainDir);
   writeJson(join(mainDir, "package.json"), {
     name: MAIN_PACKAGE,
@@ -175,7 +180,7 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null }
     keywords: KEYWORDS,
     ...common(version),
     bin: { 0: "bin/0.js", [MAIN_PACKAGE]: "bin/0.js" },
-    files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+    files: ["bin", ...(existsSync(schemaSrc) ? ["schemas"] : []), "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
     optionalDependencies: Object.fromEntries(PLATFORMS.map((platform) => [platformPackageName(platform), version])),
     engines: { node: ">=18" },
     publishConfig,
@@ -187,13 +192,17 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null }
   writeFileSync(join(aliasDir, "bin/0.js"), `#!/usr/bin/env node\n"use strict";\n// 0sec-cli is the old name of 0security. It runs the same program.\nrequire("${MAIN_PACKAGE}/bin/0.js");\n`);
   chmodSync(join(aliasDir, "bin/0.js"), 0o755);
   writeFileSync(join(aliasDir, "README.md"), `# ${ALIAS_PACKAGE}\n\nThe old name of [${MAIN_PACKAGE}](https://www.npmjs.com/package/${MAIN_PACKAGE}). It installs \`${MAIN_PACKAGE}\` and runs it. Use \`npx ${MAIN_PACKAGE}\` or \`npm install -g ${MAIN_PACKAGE}\` from now on.\n`);
+  if (existsSync(schemaSrc)) {
+    mkdirSync(join(aliasDir, "schemas"), { recursive: true });
+    copyFileSync(schemaSrc, join(aliasDir, "schemas/redteam.schema.json"));
+  }
   copyLicenses(aliasDir);
   writeJson(join(aliasDir, "package.json"), {
     name: ALIAS_PACKAGE,
     description: `The old name of ${MAIN_PACKAGE}. ${DESCRIPTION}`,
     ...common(version),
     bin: { 0: "bin/0.js", "0sec": "bin/0.js" },
-    files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+    files: ["bin", ...(existsSync(schemaSrc) ? ["schemas"] : []), "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
     dependencies: { [MAIN_PACKAGE]: version },
     engines: { node: ">=18" },
     publishConfig,

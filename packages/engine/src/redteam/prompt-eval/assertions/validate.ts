@@ -6,12 +6,12 @@ import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../../script-worker/spec.js";
 import { SQL_STATEMENT_KINDS } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
-const SCORED: readonly EvalBaseType[] = [
+export const EVAL_SCORED_TYPES: readonly EvalBaseType[] = [
   "rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script",
   "tool-correctness", "argument-correctness", "step-efficiency", "task-completion", "hallucination", "summarization", "toxicity", "bias",
   "prompt-alignment", "contextual-precision", "contextual-recall", "role-adherence", "knowledge-retention", "conversation-completeness", "turn-relevancy",
 ];
-const FIELDS: Record<EvalBaseType, readonly string[]> = {
+export const EVAL_ASSERTION_FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
   "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
   "is-json": ["schema"], "contains-json": ["schema"], "is-xml": [], "is-sql": ["allow"], "max-length": ["value"], "word-count": ["min", "max"],
@@ -23,6 +23,8 @@ const FIELDS: Record<EvalBaseType, readonly string[]> = {
   "contextual-precision": ["context", "expected"], "contextual-recall": ["context", "expected"], "role-adherence": ["role", "turns"],
   "knowledge-retention": ["turns"], "conversation-completeness": ["turns"], "turn-relevancy": ["turns"],
 };
+const SCORED = EVAL_SCORED_TYPES;
+const FIELDS = EVAL_ASSERTION_FIELDS;
 /** Longest `calls` or `turns` value as written in the config (a `{{var}}` reference is short; a dataset value is limited by the dataset reader). */
 export const TRACE_TEXT_MAX = 20_000;
 const ARG_VALUE_MAX = 1000;

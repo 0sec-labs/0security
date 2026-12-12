@@ -152,9 +152,11 @@ export function datasetProblem(path: string): string | undefined {
 }
 
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
+export const EVALS_CONFIG_KEYS = ["prompts", "promptsDir", "cases", "thresholds", "embeddings", "datasets", ...EXECUTION_KEYS] as const;
+
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "promptsDir", "cases", "thresholds", "embeddings", "datasets", ...EXECUTION_KEYS]);
+  const root = keys(problems, raw, "evals", EVALS_CONFIG_KEYS);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);

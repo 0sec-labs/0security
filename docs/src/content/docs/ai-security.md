@@ -184,6 +184,12 @@ An `adaptive` suite config (or `--adaptive-turns`) turns each security case into
 0security redteam report redteam-results.json -o redteam-report.html
 ```
 
+For editor autocomplete and inline validation (such as VS Code's YAML extension), `redteam init` includes a `yaml-language-server` modeline pointing at the offline schema shipped in the npm package (or set `$schema` directly):
+
+```yaml
+# yaml-language-server: $schema=./node_modules/0security/schemas/redteam.schema.json
+```
+
 Keys (unknown ones are errors):
 
 | Key | Meaning |
