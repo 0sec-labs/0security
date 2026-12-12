@@ -2229,8 +2229,8 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--otlp-host <host>` | — | With --otlp-receive: the address to listen on (default 127.0.0.1); anything that can reach it can post spans |
 | `--otlp-wait <ms>` | — | With --otlp-receive: how long to wait for a test's spans before judging it (default 2000) |
 | `--retry-errors [run]` | — | With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again |
-| `--upload` | off | With --config: after the run, send one result event per test to the hub named by `--hub-url` or `ZERO_HUB_URL`, with `ZERO_FINDINGS_API_KEY` (see [Red-team results in a hub](/redteam-hub/)) |
-| `--hub-url <url>` | `ZERO_HUB_URL` | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest |
+| `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
+| `--hub-url <url>` | — | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL) |
 | `--allow-insecure-http` | — | With --upload: allow a plain http:// hub URL that is not on this machine |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
 | `--cache` | — | With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true` |
