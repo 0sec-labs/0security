@@ -75,7 +75,7 @@ describe.skipIf(process.platform === "win32")("resolve options for mirrors", () 
     writeFileSync(join(dir, "pom.xml"), "<project/>"); writeFileSync(join(dir, "build.gradle"), "");
     await resolveJvmDependencies(dir, { env: { PATH: `${bin}:/usr/bin:/bin` }, mavenSettings: "/ops/settings.xml", gradleInitScript: "/ops/mirror.init.gradle" });
     const calls = readFileSync(log, "utf8");
-    expect(calls).toContain("-s /ops/settings.xml dependency:tree");
+    expect(calls).toContain("-s /ops/settings.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree");
     expect(calls).toContain("-I /ops/mirror.init.gradle -p");
   });
 });

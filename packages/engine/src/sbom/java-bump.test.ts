@@ -18,7 +18,7 @@ describe("bumpJavaDependency: Maven", () => {
   it("changes a literal version and nothing else", () => {
     const dir = project({ "pom.xml": pom(`<dependencies>${dep("org.apache.commons", "commons-text", "1.9")}${dep("junit", "junit", "4.13.2")}</dependencies>`) });
     const result = bumpJavaDependency(dir, CT);
-    expect(result).toEqual({ applied: true, edits: [{ path: "pom.xml", line: 1, was: "1.9", now: "1.10.0", where: "version" }] });
+    expect(result).toEqual({ applied: true, tool: "maven", edits: [{ path: "pom.xml", line: 1, was: "1.9", now: "1.10.0", where: "version" }] });
     expect(text(dir, "pom.xml")).toContain("<version>1.10.0</version>");
     expect(text(dir, "pom.xml")).toContain("<version>4.13.2</version>");
   });
@@ -41,6 +41,59 @@ describe("bumpJavaDependency: Maven", () => {
     const dir = project({ "pom.xml": pom(`<dependencies>${dep("org.apache.commons", "commons-text", "1.11.0")}</dependencies>`) });
     expect(bumpJavaDependency(dir, CT)).toEqual({ applied: false, reason: "org.apache.commons/commons-text is already at 1.10.0 or newer." });
     expect(text(dir, "pom.xml")).toContain("1.11.0");
+  });
+  it("pins a transitive package with a dependencyManagement entry in the root pom, only when asked", () => {
+    const body = [
+      "<project>",
+      "  <modelVersion>4.0.0</modelVersion>",
+      "  <modules><module>app</module></modules>",
+      "  <dependencies>",
+      "    <dependency><groupId>g</groupId><artifactId>other</artifactId><version>1</version></dependency>",
+      "  </dependencies>",
+      "</project>",
+      "",
+    ].join("\n");
+    const dir = project({ "pom.xml": body, "app/pom.xml": pom(`<dependencies>${dep("g", "other")}</dependencies>`) });
+    const result = bumpJavaDependency(dir, { ...CT, currentVersion: "1.9", transitive: true });
+    expect(result).toEqual({ applied: true, tool: "maven", transitive: true, edits: [{ path: "pom.xml", line: 12, was: "1.9", now: "1.10.0", where: "dependencyManagement entry (transitive)" }] });
+    expect(text(dir, "pom.xml")).toBe(body.replace("</project>", [
+      "  <dependencyManagement>",
+      "    <dependencies>",
+      "      <dependency>",
+      "        <groupId>org.apache.commons</groupId>",
+      "        <artifactId>commons-text</artifactId>",
+      "        <version>1.10.0</version>",
+      "      </dependency>",
+      "    </dependencies>",
+      "  </dependencyManagement>",
+      "</project>",
+    ].join("\n")));
+    expect(text(dir, "app/pom.xml")).not.toContain("commons-text");
+  });
+  it("adds the transitive pin to an existing dependencyManagement section, not one inside a profile", () => {
+    const body = [
+      "<project>",
+      "  <profiles><profile><id>x</id><dependencyManagement><dependencies></dependencies></dependencyManagement></profile></profiles>",
+      "  <dependencyManagement>",
+      "    <dependencies>",
+      "      <dependency><groupId>g</groupId><artifactId>bom</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>",
+      "    </dependencies>",
+      "  </dependencyManagement>",
+      "</project>",
+    ].join("\n");
+    const dir = project({ "pom.xml": body });
+    expect(bumpJavaDependency(dir, { ...CT, transitive: true })).toMatchObject({ applied: true, transitive: true, edits: [{ line: 9 }] });
+    const after = text(dir, "pom.xml");
+    expect(after).toContain("<profile><id>x</id><dependencyManagement><dependencies></dependencies></dependencyManagement></profile>");
+    expect(after).toContain([
+      "<scope>import</scope></dependency>",
+      "      <dependency>",
+      "        <groupId>org.apache.commons</groupId>",
+      "        <artifactId>commons-text</artifactId>",
+      "        <version>1.10.0</version>",
+      "      </dependency>",
+      "    </dependencies>",
+    ].join("\n"));
   });
   it("declines a transitive package, an outside property and a range, and writes nothing", () => {
     const transitive = project({ "pom.xml": pom(`<dependencies>${dep("g", "other", "1")}</dependencies>`) });
@@ -177,6 +230,51 @@ describe("bumpJavaDependency: Gradle", () => {
       'unrelated = { group = "junit", name = "junit", version = "4.13.2" } # do not touch',
       ""
     ].join("\n"));
+  });
+  it("pins a transitive package with a constraint in each build file that declares Java dependencies", () => {
+    const root = "subprojects {\n  apply plugin: 'java-library'\n}\n";
+    const groovy = "dependencies {\n    implementation 'g:other:1'\n}\n";
+    const kts = "plugins { `java-library` }\n\ndependencies {\n  api(\"g:other:1\") // a { brace } in a comment\n  testImplementation(\"junit:junit:4.13.2\")\n}\n";
+    const dir = project({ "build.gradle": root, "core/build.gradle": groovy, "app/build.gradle.kts": kts });
+    const result = bumpJavaDependency(dir, { ...CT, currentVersion: "1.9", transitive: true, advisory: "GHSA-599f-7c49-w659" });
+    expect(result).toMatchObject({ applied: true, tool: "gradle", transitive: true, edits: [
+      { path: "app/build.gradle.kts", line: 5, where: "constraint (transitive)" },
+      { path: "core/build.gradle", line: 3, where: "constraint (transitive)" },
+    ] });
+    expect(text(dir, "build.gradle")).toBe(root);
+    expect(text(dir, "core/build.gradle")).toBe([
+      "dependencies {",
+      "    constraints {",
+      "        implementation(\"org.apache.commons:commons-text:1.10.0\") {",
+      "            because(\"GHSA-599f-7c49-w659: lowest fixed version (0security findings fix)\")",
+      "        }",
+      "    }",
+      "    implementation 'g:other:1'",
+      "}",
+      "",
+    ].join("\n"));
+    expect(text(dir, "app/build.gradle.kts")).toContain("dependencies {\n  constraints {\n    implementation(\"org.apache.commons:commons-text:1.10.0\") {\n");
+  });
+  it("adds to an existing constraints block and bumps an existing constraint instead of adding another", () => {
+    const withBlock = project({ "build.gradle": "dependencies {\n  implementation 'g:other:1'\n  constraints {\n    implementation 'x:y:2'\n  }\n}\n" });
+    expect(bumpJavaDependency(withBlock, { ...CT, transitive: true })).toMatchObject({ applied: true, transitive: true });
+    expect(text(withBlock, "build.gradle").match(/constraints \{/g)).toHaveLength(1);
+    expect(text(withBlock, "build.gradle")).toContain("constraints {\n    implementation(\"org.apache.commons:commons-text:1.10.0\") {");
+    const existing = project({ "build.gradle": "dependencies {\n  implementation 'g:other:1'\n  constraints {\n    implementation 'org.apache.commons:commons-text:1.9'\n  }\n}\n" });
+    expect(bumpJavaDependency(existing, { ...CT, transitive: true })).toMatchObject({ applied: true, tool: "gradle", edits: [{ where: "version", was: "1.9" }] });
+    expect(text(existing, "build.gradle")).not.toContain("because");
+  });
+  it("pins in the build tool the finding names when the repository has both", () => {
+    const files = { "pom.xml": pom(`<dependencies>${dep("g", "other", "1")}</dependencies>`), "build.gradle": "dependencies {\n  implementation 'g:other:1'\n}\n" };
+    expect(bumpJavaDependency(project(files), { ...CT, transitive: true })).toMatchObject({ applied: true, tool: "maven" });
+    const gradle = project(files);
+    expect(bumpJavaDependency(gradle, { ...CT, transitive: true, prefer: "gradle" })).toMatchObject({ applied: true, tool: "gradle" });
+    expect(text(gradle, "pom.xml")).not.toContain("commons-text");
+  });
+  it("declines a transitive pin when no build file declares Java dependencies", () => {
+    const dir = project({ "build.gradle": "plugins { id 'base' }\n" });
+    expect(bumpJavaDependency(dir, { ...CT, transitive: true })).toMatchObject({ applied: false, reason: expect.stringContaining("no build.gradle") });
+    expect(text(dir, "build.gradle")).toBe("plugins { id 'base' }\n");
   });
   it("declines a variable version", () => {
     const dir = project({ "build.gradle": "dependencies { implementation \"org.apache.commons:commons-text:$textVersion\" }\n" });

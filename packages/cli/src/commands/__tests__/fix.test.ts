@@ -267,6 +267,7 @@ describe("0 findings fix", () => {
       const h = harness();
       h.deps.makeTemp = () => temp;
       h.deps.loadFinding = () => dependencyFinding;
+      resolving(h, mavenTree("1.10.0"));
       const outcome = await runFix("f-1", options({ test: ["mvn -q test"] }), h.deps);
       expect(readFileSync(join(temp, "tree", "pom.xml"), "utf8")).toContain("<version>1.10.0</version>");
       expect(h.requests).toEqual([]); // no console, no thread
@@ -285,6 +286,118 @@ describe("0 findings fix", () => {
       expect(readFileSync(join(temp, "tree", "pom.xml"), "utf8")).toContain("${external.version}");
       const message = h.requests.find(([, path]) => path.endsWith("/messages"))![2] as { text: string };
       expect(message.text).toContain("java-dependency-fix");
+    });
+
+    const mavenTree = (version: string) => `@@0security-tree-begin\ncom.example:app:jar:1.0.0\n+- com.example:lib:jar:2.0:compile\n|  \\- org.apache.commons:commons-text:jar:${version}:compile\n@@0security-tree-end\n`;
+    /** A check that answers the resolution check with `tree` and passes every other command. */
+    const resolving = (h: ReturnType<typeof harness>, tree: string, seen: string[] = []) => {
+      h.deps.check = async (_cwd, command, sandbox) => {
+        seen.push(command.includes("@@0security-tree-begin") ? `resolution${sandbox ? ` network ${sandbox.network ? "on" : "off"}` : ""}${command.includes(" -o ") ? " offline" : ""}` : command);
+        return { command, code: 0, output: command.includes("@@0security-tree-begin") ? tree : "ok", ...(sandbox ? { sandbox: `img, network ${sandbox.network ? "on" : "off"}` } : {}) };
+      };
+      return seen;
+    };
+    it("writes the advisory for a finding with no fixed version without asking a model, and opens nothing", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => ({ ...dependencyFinding, description: "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659: Arbitrary code execution. No fixed version known." });
+      let checked = false;
+      h.deps.check = async (_cwd, command) => { checked = true; return { command, code: 0, output: "" }; };
+      const outcome = await runFix("f-1", options({ test: ["mvn -q test"] }), h.deps);
+      expect(h.requests).toEqual([]); // no console, no thread, no model
+      expect(checked).toBe(false);
+      expect(outcome).toMatchObject({ changed: false, committed: false, costUsd: 0, tokens: 0 });
+      expect(outcome?.advisory).toContain("the advisory names none, so 0 did not pick one");
+      expect(readFileSync(join(temp, "tree", "pom.xml"), "utf8")).toContain("<version>1.9</version>");
+      expect(h.calls.some(call => / commit --quiet |^git push|^gh pr/.test(call))).toBe(false);
+    });
+    it("pins a transitive dependency in the root pom, confirms it resolves before the tests, and commits", async () => {
+      const temp = withTree("<project>\n  <dependencies>\n    <dependency><groupId>com.example</groupId><artifactId>lib</artifactId><version>2.0</version></dependency>\n  </dependencies>\n</project>\n");
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => dependencyFinding;
+      const seen = resolving(h, mavenTree("1.10.0"));
+      const outcome = await runFix("f-1", options({ test: ["mvn -q test"], pr: false }), h.deps);
+      expect(h.requests).toEqual([]);
+      expect(readFileSync(join(temp, "tree", "pom.xml"), "utf8")).toContain("<dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>org.apache.commons</groupId>");
+      expect(seen).toEqual(["resolution", "mvn -q test"]);
+      expect(outcome).toMatchObject({ changed: true, committed: true, verified: true });
+      expect(outcome?.checks[0]).toMatchObject({ code: 0, command: expect.stringContaining("resolution check: org.apache.commons/commons-text at 1.10.0 or newer"), output: "The build resolves org.apache.commons/commons-text 1.10.0." });
+      expect(outcome?.summary).toContain("pinned org.apache.commons/commons-text, a transitive dependency at 1.9");
+      expect(h.calls.some(call => / commit --quiet /.test(call))).toBe(true);
+    });
+    it("never pins a package from another ecosystem into the pom, even when its name looks like group/artifact", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness({ status: "" });
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => ({ ...dependencyFinding, title: "guzzlehttp/guzzle 7.4.0 has GHSA-q559-8m2m-g699", description: "guzzlehttp/guzzle 7.4.0 has GHSA-q559-8m2m-g699: header leak. Fixed in 7.4.5.", path: "composer.lock" });
+      await runFix("f-1", options(), h.deps);
+      expect(readFileSync(join(temp, "tree", "pom.xml"), "utf8")).toBe(pom("1.9"));
+      expect(h.requests.some(([, path]) => path.endsWith("/messages"))).toBe(true); // handed to the model as before
+    });
+    it("blocks the commit and the pull request when the build still resolves the vulnerable version", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => dependencyFinding;
+      const seen = resolving(h, mavenTree("1.9"));
+      const outcome = await runFix("f-1", options({ test: ["mvn -q test"] }), h.deps);
+      expect(seen).toEqual(["resolution"]); // the tests do not run on a bump that did not take effect
+      expect(outcome).toMatchObject({ changed: false, committed: false, verified: false });
+      expect(outcome?.checks).toMatchObject([{ code: 1, output: expect.stringContaining("The bump did not take effect: the build still resolves org.apache.commons/commons-text 1.9") }]);
+      expect(outcome?.advisory).toContain("Why nothing changed: 0 changed the build files, but the build still resolves");
+      expect(h.calls.some(call => / commit --quiet |^git push|^gh pr/.test(call))).toBe(false);
+    });
+    it("records a resolution check that could not run as a failed check, so the pull request is a draft", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => dependencyFinding;
+      h.deps.check = async (_cwd, command) => ({ command, code: command.includes("@@0security-tree-begin") ? 1 : 0, output: "[ERROR] Could not resolve dependencies" });
+      const outcome = await runFix("f-1", options({ test: ["mvn -q test"] }), h.deps);
+      expect(outcome).toMatchObject({ changed: true, committed: true, verified: false, pullRequest: { draft: true } });
+      expect(outcome?.checks[0]).toMatchObject({ code: 1, command: expect.stringContaining("resolution check") });
+    });
+    it("says the resolved version was not checked when no --test or --sandbox ran", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => dependencyFinding;
+      let checked = false;
+      h.deps.check = async (_cwd, command) => { checked = true; return { command, code: 0, output: "" }; };
+      const outcome = await runFix("f-1", options({ pr: false }), h.deps);
+      expect(checked).toBe(false);
+      expect(outcome?.summary).toContain("The resolved version was not checked");
+    });
+    it("with sandbox setup: resolves online before the setup, then checks offline before the tests", async () => {
+      const temp = withTree(pom("1.9"));
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => dependencyFinding;
+      const seen = resolving(h, mavenTree("1.10.0"));
+      const outcome = await runFix("f-1", options({ test: ["mvn -o test"], sandbox: "docker", sandboxImage: "maven:3-eclipse-temurin-21", sandboxSetup: ["mvn -q test"], pr: false }), h.deps);
+      expect(seen.filter(entry => !entry.includes("loopback"))).toEqual(["resolution network on", "mvn -q test", "resolution network off offline", "mvn -o test"]);
+      expect(outcome).toMatchObject({ committed: true, verified: true });
+    });
+  });
+
+  describe("a Gradle dependency finding with a lockfile", () => {
+    it("pins a transitive dependency with a constraint and writes the refreshed lockfile into the commit", async () => {
+      const temp = mkdtempSync(join(tmpdir(), "0-fixdirect-"));
+      mkdirSync(join(temp, "tree", "app"), { recursive: true });
+      writeFileSync(join(temp, "tree", "app", "build.gradle"), "dependencies {\n    implementation 'com.example:lib:2.0'\n}\n");
+      writeFileSync(join(temp, "tree", "app", "gradle.lockfile"), "org.apache.commons:commons-text:1.9=runtimeClasspath\n");
+      const h = harness();
+      h.deps.makeTemp = () => temp;
+      h.deps.loadFinding = () => ({ ...finding, category: "dependency", title: "org.apache.commons/commons-text 1.9 has GHSA-599f-7c49-w659", description: "Fixed in 1.10.0.", path: "app/build.gradle" });
+      const output = "@@0security-tree-begin\n+--- com.example:lib:2.0\n|    \\--- org.apache.commons:commons-text:1.9 -> 1.10.0\n@@0security-tree-end\n@@0security-lockfile app/gradle.lockfile\norg.apache.commons:commons-text:1.10.0=runtimeClasspath\n@@0security-lockfile-end\n";
+      h.deps.check = async (_cwd, command) => ({ command, code: 0, output: command.includes("--write-locks") ? output : "ok" });
+      const outcome = await runFix("f-1", options({ test: ["gradle test"], pr: false }), h.deps);
+      expect(readFileSync(join(temp, "tree", "app", "build.gradle"), "utf8")).toContain("constraints {\n        implementation(\"org.apache.commons:commons-text:1.10.0\") {");
+      expect(readFileSync(join(temp, "tree", "app", "gradle.lockfile"), "utf8")).toBe("org.apache.commons:commons-text:1.10.0=runtimeClasspath\n");
+      expect(outcome).toMatchObject({ committed: true, verified: true });
+      expect(outcome?.checks[0]?.output).toBe("The build resolves org.apache.commons/commons-text 1.10.0. Refreshed app/gradle.lockfile.");
     });
   });
 

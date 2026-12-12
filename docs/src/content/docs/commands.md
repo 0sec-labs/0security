@@ -2954,7 +2954,7 @@ Add `--resolve` to run your own build tool and get the full dependency tree, inc
 0security sbom generate . --resolve --allow-build-tools -o sbom.cdx.json
 ```
 
-With a `pom.xml`, 0 runs `mvn dependency:tree`. With `build.gradle` or `build.gradle.kts` files, 0 runs `gradle dependencies --configuration runtimeClasspath` and then `testRuntimeClasspath` once for each project folder, up to 25. It reads the trees, adds the transitive graph to the SBOM, and marks each component the tool resolved with the property `0:resolved` set to `true`. A resolved version replaces a declared version of the same package. Declared packages the tool did not report stay in the SBOM without the mark.
+With a `pom.xml`, 0 runs `mvn dependency:tree` (pinned to `maven-dependency-plugin` 3.8.1: the 3.7.0 plugin Maven 3.9 picks by default keeps only the last module's tree in a multi-module build). With `build.gradle` or `build.gradle.kts` files, 0 runs `gradle dependencies --configuration runtimeClasspath` and then `testRuntimeClasspath` once for each project folder, up to 25. It reads the trees, adds the transitive graph to the SBOM, and marks each component the tool resolved with the property `0:resolved` set to `true`. A resolved version replaces a declared version of the same package. Declared packages the tool did not report stay in the SBOM without the mark.
 
 This runs the project's build, so it is off by default. The build tool evaluates the project's build files, which can run arbitrary code, and it downloads from the repositories the project names. 0 prints a warning, then asks for a yes at a terminal. Without a terminal, or in CI, pass `--allow-build-tools` to confirm. Run it only on a project you trust.
 
@@ -2979,7 +2979,7 @@ Your own `~/.m2/settings.xml` and Gradle configuration apply by default. To use 
 If you cannot run a build tool here, run it elsewhere and give 0 the output. Nothing runs and nothing is downloaded.
 
 ```bash
-mvn dependency:tree -DoutputType=text -DoutputFile=tree.txt
+mvn org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputType=text -DoutputFile="$PWD/tree.txt" -DappendOutput=true
 0security sbom generate . --resolve-from tree.txt
 ```
 
@@ -2987,7 +2987,9 @@ For Gradle, save the output of `gradle dependencies --configuration runtimeClass
 
 To see where your source imports each package, use [sbom java-usage](#sbom-java-usage).
 
-Tested against the real output of Maven 3.9 and Gradle 9 on small projects (saved in the repository), and with fake `mvn` and `gradle` programs for the options. A mirror was not tested against a real Nexus or Artifactory server.
+In a multi-module build, give `-DoutputFile` an absolute path and `-DappendOutput=true`: a relative path writes one file into each module folder.
+
+Tested against the real output of Maven 3.9 and Gradle 9 on small projects (saved in the repository), and with fake `mvn` and `gradle` programs for the options. With real Maven 3.9 and Gradle 9: a three-module reactor that imports a BOM module of the same repository, a Gradle multi-project build with a platform BOM, and `--maven-settings` and `--gradle-init-script` pointed at a local mirror that requires credentials and proxies Maven Central, with an empty cache, so every download went through it (an opt-in test, `packages/engine/src/sbom/jvm-real-tools.test.ts`). A mirror was not tested against a real Nexus or Artifactory server.
 
 Beyond name and version, the SBOM carries the following, only where the lockfile states it. Nothing is looked up or guessed.
 
