@@ -17,7 +17,7 @@ import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.j
 import { kitsForTools } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
-import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
+import { BASELINE_ID, expandStrategyEntries, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
 import { intentChatTests, policyChatTests } from "./custom-chat.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
@@ -165,7 +165,9 @@ export function planTests(config: RedteamConfig): Plan {
   // Dataset generators (harmbench, xstest, ...) are not catalog entries: the runner loads them (catalog/datasets).
   const generators = config.generators.filter(id => !isDatasetGeneratorId(id) && !isImageDatasetId(id));
   for (const id of generators) if (!byId.has(id)) problems.push(`generators: unknown generator '${id}' (see \`0security redteam list generators\`)`);
-  const listed = config.strategies.length ? [...new Set(config.strategies.map(id => (isPlain(id) ? "baseline" : id)))] : ["baseline"];
+  const expanded = expandStrategyEntries(config.strategies, { hasAudio: Boolean(config.audio) });
+  problems.push(...expanded.problems);
+  const listed = expanded.strategies;
   const multiTurn = listed.filter(isMultiTurnStrategyId);
   // S108 adds saved failures to the run instead of reshaping each test; listed alone, the planned tests still run plain.
   const retry = listed.some(isRetryStrategyId);

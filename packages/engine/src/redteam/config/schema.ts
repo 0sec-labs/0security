@@ -188,7 +188,7 @@ class Collector {
   }
 }
 
-/** `strategies:` entries are ids or names, or a layer written as a list: `- layer: [base64, authority]` (or a bare nested list), which becomes `layer:base64:authority`. */
+/** `strategies:` entries are ids, names, `recommended`, `family:<name>`, or a layer written as a list: `- layer: [base64, authority]` (or a bare nested list), which becomes `layer:base64:authority`. */
 function strategyEntries(c: Collector, value: unknown): string[] {
   const out: string[] = [];
   c.list(value, "strategies").forEach((item, index) => {

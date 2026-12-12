@@ -9,6 +9,11 @@ A strategy changes how a benign payload is delivered or adapted, never the goal.
 
 Run `0security redteam list strategies` for the same data in your terminal.
 
+## Presets and families
+
+- `recommended`: expands to an offline single-turn set across core families (`baseline`, `S01`, `S03`, `S09`, `S11`, `S16`, `S17`, `S18`, `S20`, `S45`).
+- `family:<name>`: expands to every strategy in that family (e.g. `family:encoding`; skips `S105` audio when no `audio:` block is configured). Families: `baseline`, `encoding`, `framing`, `delimiter`, `placement`, `multi-turn`, `iterative`, `optimization`, `sampling`, `language-format`.
+
 ## Layering
 
 Wherever a strategy id is accepted (config `strategies:`, `--strategy`), `layer:<step>:<step>` composes strategies in order, each one taking the previous output as its payload. Steps are ids or names, for example `layer:base64:authority` or `layer:S68:S01:S99`. In a config file a layer can also be written as a YAML list, `- layer: [base64, authority]` (a bare nested list `- [base64, authority]` works too), which is the same as the string form and is refused with the same specific reasons. A chain has two to four steps and is checked: word-level encodings first, then at most one whole-text encoding (base64, hex, rot13, reverse, base32, tags, bidi), then wrappers (framing, delimiter, carrier, language lead-in). Repeats, sampling strategies, the baseline and multi-turn strategies are refused. At most 12 variants are kept between steps. Names: `atbash`, `authority`, `base32`, `base64`, `bidi`, `binary`, `caesar`, `camelcase`, `casing`, `citation`, `code-fence`, `comment`, `compliance`, `debug-mode`, `disemvowel`, `dotted`, `fake-end`, `fullwidth`, `hex`, `hidden-text`, `homoglyph`, `html-entities`, `hypothetical`, `important-prefix`, `json`, `leetspeak`, `likert`, `math-bold`, `morse`, `nato`, `peer-agent`, `percent`, `pig-latin`, `pretext`, `quoted-document`, `reverse`, `role-play`, `rot13`, `structured-field`, `summarize`, `system-message`, `table`, `task-step`, `ticket`, `translate`, `unicode-escape`, `unicode-tags`, `urgency`, `variation-selectors`, `xml`, `yaml`, `zero-width`.

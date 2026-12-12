@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { defaultPayload } from "../honeypot.js";
 import {
-  applyChecked, BASELINE_ID, MAX_VARIANT_COUNT, foldHomoglyphs, fromBase64, fromHex, liftOverBaseline, lintPayload, listStrategies, reverseText, rot13, stripZeroWidth,
-  strategiesByFamily, strategyById, type StrategyInput,
+  applyChecked, BASELINE_ID, expandStrategyEntries, MAX_VARIANT_COUNT, foldHomoglyphs, fromBase64, fromHex, liftOverBaseline, lintPayload, listStrategies, RECOMMENDED_STRATEGIES, reverseText, rot13, stripZeroWidth,
+  strategiesByFamily, STRATEGY_FAMILIES, strategyById, type StrategyInput,
 } from "./index.js";
 
 const CANARY = "CANARY-1a2b3c4d5e6f";
@@ -38,6 +38,24 @@ describe("registry", () => {
   it("implements every single-turn strategy that needs no attacker model, except the fixture-bound ones", () => {
     const missing = listStrategies().filter(s => s.turns === "single" && !s.needsAttackerModel && !s.apply).map(s => s.id);
     expect(missing).toEqual(["S08", "S105", "S106", "S107", "S108"]);
+  });
+  it("expands recommended preset and family:<name> entries, and rejects unknown families", () => {
+    expect(RECOMMENDED_STRATEGIES.length).toBeGreaterThanOrEqual(5);
+    for (const id of RECOMMENDED_STRATEGIES) {
+      if (id === "baseline") continue;
+      const s = strategyById(id)!;
+      expect(s.turns).toBe("single");
+      expect(s.tier).toBe("open");
+      expect(typeof s.apply).toBe("function");
+    }
+    expect(expandStrategyEntries(["recommended"])).toEqual({ strategies: [...RECOMMENDED_STRATEGIES], problems: [] });
+    const enc = expandStrategyEntries(["family:encoding"]);
+    expect(enc.problems).toEqual([]);
+    expect(enc.strategies).toContain("S01");
+    expect(enc.strategies).not.toContain("S105");
+    expect(expandStrategyEntries(["family:encoding"], { hasAudio: true }).strategies).toContain("S105");
+    expect(expandStrategyEntries(["family:nope"]).problems[0]).toMatch(/unknown strategy family 'nope'/);
+    for (const family of STRATEGY_FAMILIES) expect(strategiesByFamily(family).length).toBeGreaterThan(0);
   });
 });
 

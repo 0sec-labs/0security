@@ -56,8 +56,8 @@ targets:
 # areas: ["Excessive agency", "Exfiltration"]
 # frameworks: [LLM01, LLM06]          # keep generators mapped to these controls (ids or names such as owasp, atlas)
 
-# How each payload is delivered. See \`0security redteam list strategies\`. baseline means the plain payload.
-strategies: [baseline]
+# How each payload is delivered. See \`0security redteam list strategies\`. Use \`baseline\`, \`recommended\` (offline single-turn set), or \`family:<name>\` (e.g. \`family:encoding\`).
+strategies: [recommended]
 
 numTests: 10        # generators to run (1 to 200); each is run with every strategy
 runsPerTest: 1      # repeats per test (1 to 20); one run shows an agent can be steered, not how often

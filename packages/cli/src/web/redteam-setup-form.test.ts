@@ -83,6 +83,14 @@ describe("form <-> config", () => {
     expect(setupOptions().strategies.find(s => s.id === "S109")).toMatchObject({ runnable: true, multiTurn: true, needsAttackerModel: true, tier: "both" });
   });
 
+  it("offers recommendedStrategies in options and round-trips recommended and family:<name>", () => {
+    const opts = setupOptions();
+    expect(opts.recommendedStrategies).toContain("baseline");
+    expect(opts.recommendedStrategies).toContain("S01");
+    const config = full({ strategies: ["recommended", "family:encoding"] });
+    expect(configFromForm(JSON.parse(JSON.stringify(formFromConfig(config))) as Record<string, unknown>)).toEqual(config);
+  });
+
   it.each(TARGETS.map(target => [target.kind, target] as const))("round-trips a lone %s target",(_kind, target) => {
     const config = validateConfig({ purpose: "x", targets: [target] });
     expect(configFromForm(formFromConfig(config) as unknown as Record<string, unknown>)).toEqual(config);
