@@ -55,8 +55,16 @@ export async function handleScanLedgerRequest(
   const { ledger, coordinator } = openCoordinator(ctx.dbPath, ctx.coordinatorOptions);
   try {
     if (route.action === "claim") {
-      const body = await readJsonObject<{ gitHead?: string }>(req);
-      const { claim, reason } = coordinator.claimOutcome({ scanId: route.scanId, ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}) });
+      const body = await readJsonObject<{ gitHead?: string; excludeBatches?: unknown }>(req);
+      const exclude = body.excludeBatches;
+      if (exclude !== undefined && (!Array.isArray(exclude) || exclude.some(n => !Number.isInteger(n) || n < 0))) {
+        throw new WebRequestError("excludeBatches must be a list of batch numbers.", 400);
+      }
+      const { claim, reason } = coordinator.claimOutcome({
+        scanId: route.scanId,
+        ...(typeof body.gitHead === "string" ? { gitHead: body.gitHead } : {}),
+        ...(exclude?.length ? { excludeBatches: new Set(exclude as number[]) } : {}),
+      });
       json(res, 200, {
         ...(reason ? { reason } : {}),
         claim: claim
@@ -97,6 +105,7 @@ export async function handleScanLedgerRequest(
       notOpenedUnitIds?: string[];
       unitIds?: string[];
       failureCause?: string;
+      permanent?: boolean;
       findings?: unknown;
     }>(req, RESULT_BODY_MAX_BYTES);
     if (typeof body.leaseId !== "string" || !body.leaseId) throw new WebRequestError("leaseId is required.", 400);
@@ -113,6 +122,7 @@ export async function handleScanLedgerRequest(
         ...(body.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: body.notOpenedUnitIds } : {}),
         ...(body.unitIds !== undefined ? { unitIds: body.unitIds } : {}),
         ...(body.failureCause !== undefined ? { failureCause: body.failureCause } : {}),
+        ...(body.permanent === true ? { permanent: true } : {}),
         ...(body.findings !== undefined ? { findings: body.findings } : {}),
       },
     });

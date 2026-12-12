@@ -38,7 +38,7 @@ import {
 import { unitResultRows, type UnitRecord } from "./scan-unit-results.js";
 
 /** The coordinator refuses a result that costs more than this many times its budget share (its default). */
-const COST_OVERRUN_FACTOR = 2;
+export const COST_OVERRUN_FACTOR = 2;
 
 /** Same ceiling as `--concurrency`: enough for one machine, not unbounded. */
 export const MAX_SERVE_WORKERS = BATCH_CONCURRENCY_CEILING;
@@ -105,7 +105,7 @@ function asUnitKind(kind: string): UnitKind {
 }
 
 /** Build an InventoryUnit from a ledger row so a claim can feed the same batch runner as today. */
-export function inventoryUnitFromLedger(unit: LedgerUnit): InventoryUnit {
+export function inventoryUnitFromLedger(unit: Pick<LedgerUnit, "unitId" | "kind" | "path" | "startLine" | "name" | "files">): InventoryUnit {
   return {
     id: unit.unitId,
     kind: asUnitKind(unit.kind),

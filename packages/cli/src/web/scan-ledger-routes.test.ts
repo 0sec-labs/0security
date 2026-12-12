@@ -109,6 +109,7 @@ describe("scan ledger HTTP routes", () => {
     const check = new CoverageLedger(dbPath);
     check.addSpend(scan.id, 2);
     check.close();
+    expect((await post(base, `/api/scans/${scan.id}/claim`, { excludeBatches: ["1"] })).status).toBe(400);
     const empty = await post(base, `/api/scans/${scan.id}/claim`, {});
     expect(empty.json).toMatchObject({ claim: null, reason: "budget_exhausted" });
   });

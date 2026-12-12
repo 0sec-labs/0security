@@ -340,6 +340,19 @@
       "disable": "Use the local engine."
     },
     {
+      "id": "scan-ledger-worker",
+      "class": "operator",
+      "destinations": [
+        "the engine URL the operator gives a remote batch worker (the coordinator that serves the scan ledger); never a default"
+      ],
+      "files": [
+        "packages/cli/src/scan-ledger-worker.ts"
+      ],
+      "when": "A remote batch worker drains a served scan: one claim per batch, a lease renewal every 60 s while the batch runs, and one result upload per batch.",
+      "sent": "The scan id, the worker git HEAD, the batch number and lease id, the cost, the thread id, unit ids, and the findings of the batch. The engine token goes in the Authorization header.",
+      "disable": "Do not start a remote worker."
+    },
+    {
       "id": "mcp-remote-server",
       "class": "operator",
       "destinations": [

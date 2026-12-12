@@ -89,6 +89,7 @@ You name the destination. For audit, red-team, eval and policy rows, plain `http
 | --- | --- | --- |
 | `team-sign-in` | Your OIDC issuer | Discovery, the public signing keys (JWKS) and the token exchange. |
 | `remote-engines` | Engine URLs you configured | Console API requests. |
+| `scan-ledger-worker` | The engine URL you give a remote batch worker (the coordinator of the scan); no default | Claim, lease renewal every 60 s and the result of each batch: scan id, git HEAD, lease, cost, unit ids and the findings of the batch. |
 | `mcp-remote-server` | Remote MCP servers you added | MCP requests and tool arguments. |
 | `scan-and-probe-targets` | The git remote or URL you pass | `scan` with a git URL, `probe`, `findings verify --live` (GET, HEAD, OPTIONS; mutating methods only with `--allow-mutating <host>` on a preview or local origin in your targets file). A public host needs `--i-own-this <host>` (`--acknowledge-host` for verify). Metadata addresses are refused. See [Probe a live endpoint](/commands/#probe). |
 | `nuclei-target-scan` | The `--target-url` | `scan --scanner nuclei`. Your Nuclei sends 10 requests per second (`--rate-limit`, 1 to 150): http templates only, no redirects, intrusive, dos, fuzz or out-of-band. A public host needs `--acknowledge-host`; metadata addresses are refused. |
