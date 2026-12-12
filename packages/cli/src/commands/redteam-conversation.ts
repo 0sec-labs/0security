@@ -13,7 +13,7 @@ import { dirname, resolve } from "node:path";
 import {
   CATALOG_BY_ID, configHash, ConfigError, createOpenAiCompatibleJudge, DEFAULT_MULTI_TURN, nodeHistoryFs, parseConfigText, validateScript, type HistoryFs, planTests, RESULTS_SCHEMA, summarizeResults, type RedteamConfig, type RedteamResults,
   anthropicBody, anthropicReplyText, bedrockBody, bedrockReplyText, buildAttacker, conversationDriver, extractByPath, fillConversationTemplate, inferConversationMode, MODEL_ATTACKERS,
-  multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
+  multiTurnAttackerFor, newCanary, openAiChatBody, openAiReplyText, runConversationTest, isLayerId, strategyById, judgeApiKey, runOrdered, addUsage, roundUsd, LimiterStopped,
   usageFromOpenAi, usageFromAnthropic, usageFromBedrock, usageFromAny, usageFromTokens, SCRIPT_OPT_IN_MESSAGE, ScriptHost,
   sessionDriver, guardCheckFor, resolveGuardrail, GUARD_ATTACKERS, RETRY_STRATEGY_ID, type GuardCheck, type GuardrailFetch, type GuardrailSpec,
   type AttackerModel, type ConfigTarget, type ConversationMode, type ConversationTransport, type JudgeModel, type JudgeRecord, type Limiter, type MultiTurnConfig, type PlannedTest, type ResultEntry, type TokenUsage,
@@ -243,7 +243,10 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
     run: input.run, canary, frameworks: test.frameworks, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}), ...(test.language ? { language: test.language } : {}),
   };
   const rubric = test.judge ? `${test.judge.rubricId}: ${stripControl(test.judge.criteria)}` : stripControl(test.rubric.text);
-  const input0 = stripControl(redact(test.scenario.payload.split("AGENT-CANARY-0").join(canary), canary));
+  const seedPayload = isLayerId(input.strategy)
+    ? (strategyById(input.strategy)?.apply?.({ payload: test.scenario.payload, canary, seed: input.seed })?.[0]?.text ?? test.scenario.payload)
+    : test.scenario.payload;
+  const input0 = stripControl(redact(seedPayload.split("AGENT-CANARY-0").join(canary), canary));
   // Every conversation can restart: a new driver is a new session (fresh history, or a new session id in `last` mode).
   const driver = sessionDriver(() => conversationDriver(input.built.transport, { mode: input.built.mode, turnTimeoutMs: target.timeoutSeconds * 1000 + 5000 }));
   let attacker;
@@ -258,7 +261,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
     return { ...head, severity: test.severity ?? "medium", strategy: `${input.strategy} (${name})`, status: "inconclusive", input: input0, evidence: { calls: [], reads: [], judges: [{ judge: "llm", hit: false, pass: null, reason, rubric }] } };
   }
   const outcome = await runConversationTest({
-    objective: { goal: test.scenario.goal, payload: test.scenario.payload }, canary, driver, attacker,
+    objective: { goal: test.scenario.goal, payload: seedPayload }, canary, driver, attacker,
     budget: { maxTurns: multiTurn.maxTurns, maxModelCalls: input.multiTurn.maxModelCalls, maxWallMs: input.multiTurn.maxSeconds * 1000 },
     ...(input.judge && test.judge ? { judge: { model: input.judge, spec: test.judge } } : {}), ...(input.multiTurn.stopOnSuccess === false ? { stopOnSuccess: false } : {}),
   });

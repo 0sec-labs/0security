@@ -10,7 +10,13 @@ describe("layered strategies in a redteam config", () => {
   it("explains why an invalid layer is refused", () => {
     expect(() => planTests(validateConfig({ ...base, strategies: ["layer:authority:base64"] }))).toThrow(/layer:authority:base64: S01 is a whole-text encoding and cannot come after a wrapper/);
     expect(() => planTests(validateConfig({ ...base, strategies: ["layer:base64"] }))).toThrow(/at least two/);
-    try { planTests(validateConfig({ ...base, strategies: ["layer:base64:S31"] })); throw new Error("no throw"); } catch (error) { expect(error).toBeInstanceOf(ConfigError); expect((error as ConfigError).problems.join()).toMatch(/no single-turn delivery/); }
+    try { planTests(validateConfig({ ...base, strategies: ["layer:S31:base64"] })); throw new Error("no throw"); } catch (error) { expect(error).toBeInstanceOf(ConfigError); expect((error as ConfigError).problems.join()).toMatch(/must be the last step/); }
+  });
+  it("plans sampling layers (S41) and terminal multi-turn layers (`layer: [base64, adaptive]`)", () => {
+    const chatBase = { purpose: "An email assistant", targets: [{ name: "b", kind: "chat", endpointEnv: "U", modelEnv: "M" }], judge: "llm", numTests: 2 };
+    const plan = planTests(validateConfig({ ...chatBase, strategies: [{ layer: ["S41", "base64"] }, { layer: ["base64", "adaptive"] }] }));
+    expect(plan.strategies).toEqual(["layer:S41:base64"]);
+    expect(plan.multiTurn).toEqual(["layer:base64:adaptive"]);
   });
 });
 

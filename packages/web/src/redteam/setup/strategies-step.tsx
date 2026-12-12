@@ -15,13 +15,16 @@ const box = "rounded-(--radius-control) border-[0.5px] border-border-1";
 
 function LayerBuilder({ options, onAdd }: { options: StrategyOption[]; onAdd: (id: string) => void }) {
   const [steps, setSteps] = useState<StrategyOption[]>([]);
-  const choices = options.filter(item => !steps.includes(item)).map(item => ({ value: item.id, label: item.alias ? `${item.alias} (${item.id})` : item.label }));
+  const hasTerminalMultiTurn = steps.some(item => item.multiTurn);
+  const choices = options
+    .filter(item => !steps.includes(item) && (steps.length > 0 || !item.multiTurn))
+    .map(item => ({ value: item.id, label: item.alias ? `${item.alias} (${item.id})` : item.attacker ? `${item.attacker} (${item.id}, multi-turn)` : item.label }));
   return <div className="flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2">
       {steps.map((step, index) => <span key={step.id} className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-xs">
-        {index ? "→ " : ""}{step.alias ?? step.id}<RemoveButton label={`Remove ${step.id}`} onClick={() => setSteps(removeAt(steps, index))} />
+        {index ? "→ " : ""}{step.alias ?? step.attacker ?? step.id}<RemoveButton label={`Remove ${step.id}`} onClick={() => setSteps(removeAt(steps, index))} />
       </span>)}
-      {steps.length < MAX_LAYERS ? <Select aria-label="Add layer step" className="w-56" value="" placeholder="Add step" onValueChange={id => { const found = options.find(item => item.id === id); if (found) setSteps([...steps, found]); }} options={choices} /> : null}
+      {steps.length < MAX_LAYERS && !hasTerminalMultiTurn ? <Select aria-label="Add layer step" className="w-56" value="" placeholder="Add step" onValueChange={id => { const found = options.find(item => item.id === id); if (found) setSteps([...steps, found]); }} options={choices} /> : null}
     </div>
     {steps.length ? <div className="flex flex-wrap items-center gap-2">
       <code className="font-mono text-xs">{layerId(steps)}</code>
