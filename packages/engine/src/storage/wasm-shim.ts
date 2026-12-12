@@ -223,8 +223,9 @@ export class ShimmedDatabase {
   }
 
   /**
-   * Set for a writable WAL connection: a plain or deferred transaction that reads and then writes fails at once with
-   * SQLITE_BUSY when another process committed in between (the busy timeout cannot help), so those begin as IMMEDIATE.
+   * Set for a writable Bun connection in either journal mode: a plain or deferred transaction that reads and then
+   * writes can fail at once with SQLITE_BUSY when another process committed in between (WAL) or holds the write lock
+   * (rollback journal), where the busy timeout cannot help, so those begin as IMMEDIATE.
    * Explicit `.immediate` / `.exclusive` and read-only connections are unchanged.
    */
   writeLockedTransactions = false;
@@ -465,7 +466,8 @@ export function createShimmedDatabase(path: string, options: { readOnly?: boolea
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     }
     const bun = isBunRuntime();
-    // A Bun build of 0 leaves the file in WAL mode, which the WASM engine cannot open: convert it or explain why not.
+    // An older Bun build of 0 (or ZERO_DB_JOURNAL_MODE=wal) leaves the file in WAL mode, which the WASM engine cannot
+    // open: convert it or explain why not.
     if (disk && !bun) prepareWalDatabaseForWasm(path, { readOnly });
     const engine = bun ? createBunEngine(path, readOnly) : createWasmEngine(path, readOnly);
     return new ShimmedDatabase(engine, release);

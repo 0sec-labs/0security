@@ -1,6 +1,7 @@
 // WAL-mode databases under the Node WASM engine.
 //
-// Under Bun (the standalone binary) every writer switches 0.db to WAL (see database-concurrency-policy.ts). The Node
+// Bun builds (the standalone binary) before this fix switched 0.db to WAL on every writable open; a Bun writer still
+// does with ZERO_DB_JOURNAL_MODE=wal, and otherwise switches it back (see database-concurrency-policy.ts). The Node
 // WASM engine (the npm package, a source checkout's dist/0.js) has no WAL support: node-sqlite3-wasm fails such a file
 // with a bare "unable to open database file". A user who ran the binary and then the npm build was locked out of the
 // console with that message.
@@ -112,7 +113,7 @@ export function prepareWalDatabaseForWasm(path: string, options: { readOnly: boo
   diag.warn(
     "db_wal_converted",
     `Converted ${path} from WAL to the rollback journal so the Node build of 0 can open it ` +
-    "(a Bun build of 0, such as the standalone binary, had switched it to WAL). No data was changed.",
+    "(an older Bun build of 0, or one run with ZERO_DB_JOURNAL_MODE=wal, had switched it to WAL). No data was changed.",
     { path, walSidecar: sidecar },
   );
 }
