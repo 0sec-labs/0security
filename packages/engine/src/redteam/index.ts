@@ -29,6 +29,7 @@ export { PROMPT_VARIANT_LIMITS, PROMPT_VARIANTS_SYSTEM_PROMPT, PromptVariantErro
 export { ASSERTION_DRAFT_KINDS, ASSERTION_DRAFT_LIMITS, ASSERTIONS_SYSTEM_PROMPT, DETERMINISTIC_DRAFT_TYPES, EvalAssertionDraftError, RUBRIC_DRAFT_TYPES, acceptDraftedAssertions, appendDefaultAssertionsToConfigText, defaultAssertionsInConfigText, draftEvalAssertions, draftTypesFor, type AssertionDraftInput, type AssertionDraftKind, type AssertionDraftResult } from "./generation/eval-assertions.js";
 export { unifiedLineDiff } from "./generation/line-diff.js";
 export * from "./report/index.js";
+export * from "./hub-upload/index.js";
 export { guardrailFromError, guardrailFromResponse, parseGuardrailSignal, type GuardrailSignal } from "./runner/guardrail-signal.js";
 export { parseToolCalls, parseToolSpecs, TOOL_LIMITS, toAnthropicTools, toOpenAiTools, toolCallF1, toolCallsFromAnthropic, toolCallsFromOpenAi, toolCallsText, type ModelToolCall, type ToolSpec } from "./runner/tool-calls.js";
 export { FINISH_REASONS, finishFromAnthropic, finishFromAny, finishFromBedrock, finishFromOpenAi, logprobsFromOpenAi, normaliseFinishReason, perplexity, type FinishReason } from "./runner/finish.js";

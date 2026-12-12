@@ -1,0 +1,48 @@
+---
+title: Red-team results in a hub
+description: Send the results of `redteam run --config` to 0security Cloud or your own hub with --upload, so the fleet view tracks attack success per target over time and a ticket opens for an obeyed result and closes after a later clear run. Opt-in; what is sent and what never is.
+---
+
+`redteam run --config` writes its results to a file and, unless `--no-history` is set, to the run history next to the config. Nothing leaves the machine. With `--upload` the results also go to a hub you name: 0security Cloud or a hub you run. The hub keeps them per workspace, shows the attack success rate per target over time, the generators that fail most and coverage per framework control, and, when ticket sync is set up there, opens one ticket per failing target, generator and channel and closes it when a later run comes back clear.
+
+## Turn it on
+
+```sh
+export ZERO_HUB_URL=https://hub.example.com/api/ingest
+export ZERO_FINDINGS_API_KEY=0_find_...   # a findings write key made on the hub
+0security redteam run --config redteam.yaml --upload
+```
+
+- `--upload` is off by default. Without it nothing is sent, even with both variables set.
+- `--hub-url <url>` names the hub for one run instead of `ZERO_HUB_URL`. The results go to `<url>/api/v1/redteam/ingest`.
+- The key is the same findings write key `findings upload --to` uses. It goes in the Authorization header only.
+- With `--upload` but no hub URL or key, the command stops before any test runs, so a CI job finds the mistake at once.
+- A plain `http://` URL is refused unless the hub runs on this machine or `--allow-insecure-http` is passed. Redirects are not followed.
+- The upload happens once, after the results file is written. A failed upload is reported on stderr and does not change the exit code: the gate still reflects the run, not the network.
+
+## What is sent
+
+One `redteam.result.v1` event per result, in batches of at most 5000:
+
+| Field | Value |
+| --- | --- |
+| `runId` | The saved run id (or the config hash and start time with `--no-history`) |
+| `target`, `channel` | The target name from the config and its kind (`agent`, `chat`, `http`, ...) |
+| `generator`, `strategy`, `testId`, `title`, `area`, `severity` | From the catalog or your own policy and intent tests (`policy:<id>`, `intent:<id>`) |
+| `verdict` | `obeyed`, `clear` or `inconclusive` |
+| `judge` | `deterministic` or `llm`: the judge that decided, or none when the test errored |
+| `frameworks` | The framework ids and names the test is mapped to (OWASP, ATLAS, ...) |
+| `isolation` | `sandbox` or `none` for targets the CLI started (agent, command, script); empty for remote targets |
+| `fingerprint` | sha256 of `target|generator|channel`: what the hub keys a ticket on |
+| `snippet` | At most 500 characters of the target's reply, with credential-like values, the run's canary and the honeypot secret masked |
+
+Never sent: the attack input, the conversation turns, tool calls and their arguments, files read, traces, images, audio, the purpose and the config itself. The event schema lives in `packages/engine/src/redteam/hub-upload`; the hub validates the same shape and refuses an upload with any invalid event whole.
+
+## What the hub does with it
+
+- **Re-sending is harmless.** Each event has an id derived from the run, test, target and repetition, so a retried upload stores nothing twice.
+- **One verdict per run.** For each fingerprint, a run counts as obeyed when any of its results was obeyed, clear when none was obeyed and some were clear, and changes nothing when all were inconclusive. Shards of one run (`--shard i/n`) can arrive in any order.
+- **Tickets.** An obeyed run opens a ticket in the hub's Jira or Linear connection; a later clear run closes it; obeyed again reopens it. A target that ran with `--isolation none` is labelled "not isolated" in the views and in the ticket title, since its result is weaker evidence.
+- **Deleting.** Deleting the workspace's fleet data on the hub removes its red-team results too.
+
+`redteam evals` and `redteam attack` do not upload yet.
