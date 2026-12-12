@@ -19,6 +19,15 @@ type ApiCredential = {
 };
 type CreatedCredential = { credential: ApiCredential; token: string };
 const dateLabel = (value: string) => new Date(value).toLocaleDateString();
+type KeyAccess = "read" | "write" | "admin";
+const KEY_ACCESS_HINT: Record<KeyAccess, string> = {
+  read: "Reads findings and evidence.",
+  write: "Sends findings to this server and nothing else.",
+  admin: "Deletes findings from this server and nothing else: it cannot read or send them.",
+};
+/** The access of a key in a few words. */
+export const keyAccessLabel = (scopes: readonly string[]): string =>
+  scopes.includes("admin:findings") ? "Delete findings" : scopes.includes("write:findings") ? "Send findings" : "Read findings";
 
 export function FindingsApiAccessPage() {
   const team = useTeamAccess();
@@ -33,9 +42,13 @@ export function FindingsApiAccessPage() {
       return response.json() as Promise<{ credentials: ApiCredential[] }>;
     },
   });
-  // Sending findings (a CI key) exists only with the shared findings server; without it the form is as it always was.
-  const canSend = useOrgOverview(null, canManage).data?.canWrite === true;
-  const [sendScope, setSendScope] = useState(false);
+  // Sending findings (a CI key) exists only with the shared findings server, and deleting (a cleanup key) with its stored data,
+  // which stays after the license expires. Without the shared findings server the form is as it always was.
+  const overview = useOrgOverview(null, canManage).data;
+  const canSend = overview?.canWrite === true;
+  const canAdmin = overview?.available === true;
+  const [scopeChoice, setScope] = useState<KeyAccess>("read");
+  const scope: KeyAccess = (scopeChoice === "write" && !canSend) || (scopeChoice === "admin" && !canAdmin) ? "read" : scopeChoice;
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
   const [created, setCreated] = useState<CreatedCredential | null>(null);
@@ -46,7 +59,7 @@ export function FindingsApiAccessPage() {
   const createKey = async () => {
     setBusy(true); setError(""); setMessage("");
     try {
-      const response = await localControlFetch("/api/findings-access", { method: "POST", body: JSON.stringify({ name: name.trim(), scopes: [canSend && sendScope ? "write:findings" : "read:findings"] }) });
+      const response = await localControlFetch("/api/findings-access", { method: "POST", body: JSON.stringify({ name: name.trim(), scopes: [`${scope}:findings`] }) });
       if (!response.ok) throw new Error("Could not create this key. Check its name and your team access.");
       const result = await response.json() as CreatedCredential;
       if (typeof result.token !== "string" || !result.credential?.id) throw new Error("The key response was incomplete. Refresh the list before trying again.");
@@ -76,7 +89,7 @@ export function FindingsApiAccessPage() {
   const endpoint = `${window.location.origin}/api/v1/findings`;
 
   return <>
-    <PageHeader title="Findings API" summary={`Read-only integrations for ${team.workspace?.name ?? "this workspace"} on this server.`} actions={canManage && !creating && !created ? <Button onClick={() => { setCreating(true); setPendingRevoke(null); setError(""); setMessage(""); }}><Plus className="size-4" />Create API key</Button> : undefined} />
+    <PageHeader title="Findings API" summary={`API keys for integrations with ${team.workspace?.name ?? "this workspace"} on this server.`} actions={canManage && !creating && !created ? <Button onClick={() => { setCreating(true); setPendingRevoke(null); setError(""); setMessage(""); }}><Plus className="size-4" />Create API key</Button> : undefined} />
     {!canManage ? <p className="text-sm text-muted-foreground">Your team owner manages API access.</p> : <>
       {created && <section aria-label="New API key" className="space-y-4 rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-5">
         <h2 className="text-base font-medium">{created.credential.name}</h2>
@@ -86,8 +99,8 @@ export function FindingsApiAccessPage() {
       </section>}
       {creating && <form className="space-y-4 rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-5" onSubmit={event => { event.preventDefault(); void createKey(); }}>
         <label className="block space-y-2 text-sm"><span>Key name</span><Input autoComplete="off" value={name} onChange={event => setName(event.target.value)} maxLength={160} required disabled={busy} placeholder="Reporting integration" /></label>
-        {canSend && <label className="block space-y-2 text-sm"><span>Access</span><select aria-label="Key access" value={sendScope ? "write" : "read"} onChange={event => setSendScope(event.target.value === "write")} disabled={busy} className="h-9 w-full rounded-md border-[0.5px] border-[var(--card-hairline)] bg-background px-2 text-sm"><option value="read">Read findings</option><option value="write">Send findings from CI</option></select></label>}
-        <p className="text-xs text-muted-foreground">{canSend && sendScope ? "Sends findings to this server and nothing else. Expires in 90 days." : "Reads findings and evidence. Expires in 90 days."}</p>
+        {(canSend || canAdmin) && <label className="block space-y-2 text-sm"><span>Access</span><select aria-label="Key access" value={scope} onChange={event => setScope(event.target.value as KeyAccess)} disabled={busy} className="h-9 w-full rounded-md border-[0.5px] border-[var(--card-hairline)] bg-background px-2 text-sm"><option value="read">Read findings</option>{canSend && <option value="write">Send findings from CI</option>}{canAdmin && <option value="admin">Delete findings</option>}</select></label>}
+        <p className="text-xs text-muted-foreground">{KEY_ACCESS_HINT[scope]} Expires in 90 days.</p>
         <div className="flex gap-2"><Button type="submit" disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create key"}</Button><Button type="button" variant="outline" disabled={busy} onClick={() => { setCreating(false); setName(""); setError(""); }}>Cancel</Button></div>
       </form>}
       <QueryState pending={credentials.isPending} error={credentials.error} retry={credentials.refetch} />
@@ -95,7 +108,7 @@ export function FindingsApiAccessPage() {
         {credentials.data.credentials.map(credential => {
           const expired = credential.expiresAt !== null && Date.parse(credential.expiresAt) <= Date.now();
           return <li key={credential.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-            <div className="min-w-0 space-y-1"><p className="break-words text-sm font-medium">{credential.name}</p><p className="text-xs text-muted-foreground">{credential.scopes.includes("write:findings") ? "Send findings" : "Read findings"} · Created {dateLabel(credential.createdAt)}{credential.revokedAt ? " · Revoked" : expired ? " · Expired" : credential.expiresAt ? ` · Expires ${dateLabel(credential.expiresAt)}` : " · No expiry"}</p>{credential.lastUsedAt && <p className="text-xs text-muted-foreground">Last used {dateLabel(credential.lastUsedAt)}</p>}</div>
+            <div className="min-w-0 space-y-1"><p className="break-words text-sm font-medium">{credential.name}</p><p className="text-xs text-muted-foreground">{keyAccessLabel(credential.scopes)} · Created {dateLabel(credential.createdAt)}{credential.revokedAt ? " · Revoked" : expired ? " · Expired" : credential.expiresAt ? ` · Expires ${dateLabel(credential.expiresAt)}` : " · No expiry"}</p>{credential.lastUsedAt && <p className="text-xs text-muted-foreground">Last used {dateLabel(credential.lastUsedAt)}</p>}</div>
             {!credential.revokedAt && <Button variant="outline" size="sm" disabled={busy} onClick={() => { setPendingRevoke(credential); setError(""); setMessage(""); }}>Revoke</Button>}
           </li>;
         })}
@@ -104,7 +117,7 @@ export function FindingsApiAccessPage() {
       {pendingRevoke && <section aria-label="Confirm key revocation" className="space-y-3 rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-5"><h2 className="break-words text-base font-medium">Revoke “{pendingRevoke.name}”?</h2><p className="text-sm text-muted-foreground">Integrations using this key will lose access. You can create a new key afterward.</p><div className="flex gap-2"><Button disabled={busy} onClick={() => void revokeKey()}>{busy ? "Revoking…" : "Revoke this key"}</Button><Button variant="outline" disabled={busy} onClick={() => setPendingRevoke(null)}>Cancel</Button></div></section>}
     </>}
     <Feedback error={error} message={message} />
-    <Disclosure defaultOpen className="rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-4" summary={<> API details </>} triggerClassName="text-sm font-medium"><div className="mt-4 space-y-3 text-sm"><p className="break-all"><span className="text-muted-foreground">Endpoint</span><br /><code>{endpoint}</code></p><pre className="whitespace-pre-wrap break-all rounded-[var(--radius-control,8px)] bg-muted p-3 text-xs">{`curl --header "Authorization: Bearer <FINDINGS_API_KEY>" "${endpoint}?limit=50"`}</pre><p className="text-xs text-muted-foreground">Send the key in the Authorization header. GET and HEAD only. Use the returned nextCursor to read additional pages.</p><p className="text-xs text-muted-foreground">Finding detail: /api/v1/findings/&lt;id&gt; · Selected export: /api/v1/findings/export?id=&lt;id&gt;</p></div></Disclosure>
+    <Disclosure defaultOpen className="rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-4" summary={<> API details </>} triggerClassName="text-sm font-medium"><div className="mt-4 space-y-3 text-sm"><p className="break-all"><span className="text-muted-foreground">Endpoint</span><br /><code>{endpoint}</code></p><pre className="whitespace-pre-wrap break-all rounded-[var(--radius-control,8px)] bg-muted p-3 text-xs">{`curl --header "Authorization: Bearer <FINDINGS_API_KEY>" "${endpoint}?limit=50"`}</pre><p className="text-xs text-muted-foreground">Send the key in the Authorization header. A read key uses GET and HEAD. Use the returned nextCursor to read additional pages.</p>{canAdmin && <p className="text-xs text-muted-foreground">A delete key: DELETE /api/v1/findings/&lt;id&gt; · DELETE /api/v1/findings?repo=owner/name</p>}<p className="text-xs text-muted-foreground">Finding detail: /api/v1/findings/&lt;id&gt; · Selected export: /api/v1/findings/export?id=&lt;id&gt;</p></div></Disclosure>
     {team.enabled && <Link className="text-sm underline" to="/team">Team members</Link>}
   </>;
 }

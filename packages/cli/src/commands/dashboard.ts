@@ -32,7 +32,7 @@ import { ServiceAccountStore, type ServiceAccountPolicy } from "../web/service-a
 import { handleServiceAccountAdminRequest, handleServiceAccountApiRequest } from "../web/service-account-routes.js";
 import { FindingsReadApi, handleFindingsReadRequest } from "../web/findings-read-api.js";
 import { handleFindingsIngest } from "../web/findings-ingest.js";
-import { handleFindingsDeleteRequest, parseFindingsDeletePath, pruneFindingsServer } from "../web/findings-delete.js";
+import { handleFindingsApiDelete, handleFindingsDeleteRequest, parseFindingsDeletePath, pruneFindingsServer } from "../web/findings-delete.js";
 import { RETENTION_INTERVAL_MS, findingsRetentionDays, retentionCutoff } from "../findings-server-bridge.js";
 import { configureOutboundWebhooks, DeliveryLog, OutboundWebhookDispatcher, OutboundWebhookStore } from "../web/outbound-webhooks.js";
 import { engagementMarkdown } from "../web/engagement-report.js";
@@ -453,6 +453,9 @@ export function registerDashboardCommand(program: Command): void {
               if (requestUrl.pathname === "/api/v1/findings" || requestUrl.pathname.startsWith("/api/v1/findings/")) {
                 if (setup.status().pending) throw new WebRequestError("Workspace setup is in progress. Try again shortly.", 503);
                 if (!findingsCredential) throw new FindingsAccessError("A findings API key is required in the Authorization header.", 401);
+                // An admin:findings key deletes on the owner's rules; authenticate() let only that key reach these routes.
+                const deleted = await handleFindingsApiDelete(req.method ?? "GET", requestUrl, findingsCredential, opts.dbPath);
+                if (deleted) { json(res, deleted.status, deleted.data); return; }
                 if (requestUrl.pathname === "/api/v1/findings/ingest") {
                   const ingested = await handleFindingsIngest(req, requestUrl, findingsCredential, opts.dbPath);
                   json(res, ingested.status, ingested.data); return;

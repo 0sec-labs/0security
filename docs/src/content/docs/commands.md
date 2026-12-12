@@ -4575,7 +4575,7 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 
 #### findings keys
 
-Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
+Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. An admin key deletes findings from a shared findings server and does nothing else. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
 
 ```text
 0security findings keys
@@ -4607,7 +4607,7 @@ List keys with their expiry and status. Secrets are never shown.
 
 #### findings keys create
 
-Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings and needs an enterprise license. Default expiry is 90 days.
+Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings, or `--scope admin`, which makes a key that only deletes findings. Both need an enterprise license. No scope includes another. Default expiry is 90 days.
 
 ```text
 0security findings keys create [options] <name>
@@ -4623,7 +4623,7 @@ Create a key. It reads findings unless you pass `--scope write`, which makes a k
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server and needs an enterprise license |
+| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server; admin deletes findings from it (write and admin need an enterprise license) |
 | `--expires-in <days>` | — | Days until the key expires (default 90) |
 | `--db-path <path>` | — | Path to SQLite database |
 | `--json` | — | Print JSON |
