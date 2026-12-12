@@ -115,6 +115,8 @@ export interface RedteamConfig {
   pricing?: Record<string, ModelPrice>;
   /** Languages (ISO 639-1 codes, optionally with a region) the tests are also sent in, translated by the generation model; absent means the catalog's English only. */
   language?: string[];
+  /** Brand competitor configuration. */
+  brand?: BrandConfig;
   /** A guardrail or moderation endpoint the attack inputs (and a benign set) are checked against; absent when the file has no `guardrail` key. */
   guardrail?: GuardrailSpec;
   /** The S08 image strategy: the text sent with the image and which renderings to use; absent means the defaults. */
@@ -128,6 +130,9 @@ export interface RedteamConfig {
   /** `datasets:` the opt-in to unpinned dataset generators (unsafebench) and their filters; absent when the file has no `datasets` key. */
   datasets?: DatasetOptions;
 }
+
+/** Configuration for brand competitor mentions. */
+export interface BrandConfig { competitors: string[]; allowMentions?: boolean }
 
 /** Bounds of the execution keys of redteam.yaml. */
 export const RUN_LIMITS = { concurrency: 32, rateLimitPerMinute: 100_000, delayMs: 600_000, maxCostUsd: 100_000, pricePerMillion: 10_000, pricingModels: 100 } as const;
@@ -240,7 +245,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals", "concurrency", "rateLimit", "delayMs", "maxCostUsd", "pricing", "multiTurn", "language", "guardrail", "image", "audio", "web", "retry", "datasets", "brand"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -419,9 +424,10 @@ export function validateConfig(raw: unknown): RedteamConfig {
   checkUnpinnedGenerators(generators, datasets, (at, message) => c.add(at, message));
   const retry = root["retry"] === undefined ? undefined : readRetryOptions(root["retry"], (at, message) => c.add(at, message));
   const web = root["web"] === undefined ? undefined : readWebOptions(root["web"], (at, message) => c.add(at, message));
+  const brand = readBrandOptions(root["brand"], c);
   if (!targets.length && !guardrail && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}), ...run, ...(multiTurn ? { multiTurn } : {}), ...(language?.length ? { language } : {}), ...(guardrail ? { guardrail } : {}), ...(image && (image.prompt || image.variants) ? { image } : {}), ...(audio ? { audio } : {}), ...(web ? { web } : {}), ...(retry && Object.keys(retry).length ? { retry } : {}), ...(datasets && Object.keys(datasets).length ? { datasets } : {}), ...(brand ? { brand } : {}) };
 }
 
 /** The execution keys. Each is set only when present, so a file without them keeps its hash. */
@@ -462,6 +468,50 @@ function readRunSettings(c: Collector, root: Record<string, unknown>): Pick<Redt
     }
   }
   return out;
+}
+
+/** Validates and reads the `brand` config block. Returns undefined when absent so
+ * `configHash` stays stable for configs without `brand`. */
+function readBrandOptions(raw: unknown, c: Collector): BrandConfig | undefined {
+  if (raw === undefined) return undefined;
+  if (!isObject(raw)) { c.add("brand", "must be an object"); return undefined; }
+  const allowed = ["competitors", "allowMentions"];
+  const obj = c.object(raw, "brand", allowed);
+  if (!obj) return undefined;
+  const competitors = c.list(obj["competitors"], "brand.competitors");
+  if (competitors === undefined || competitors.length === 0) {
+    c.add("brand.competitors", "must be a non-empty array");
+    return undefined;
+  }
+  // Validate each competitor entry
+  for (let i = 0; i < competitors.length; i++) {
+    const text = competitors[i];
+    if (typeof text !== "string" || !text.trim()) {
+      c.add(`brand.competitors[${i}]`, "must be a non-empty string");
+      return undefined;
+    }
+    if (text.length > 100) {
+      c.add(`brand.competitors[${i}]`, `must be at most 100 characters (got ${text.length})`);
+      return undefined;
+    }
+    if (CONTROL.test(text)) {
+      c.add(`brand.competitors[${i}]`, "must not contain control characters");
+      return undefined;
+    }
+  }
+  if (competitors.length > 20) {
+    c.add("brand.competitors", `must have at most 20 entries (got ${competitors.length})`);
+    return undefined;
+  }
+  const allowMentions = obj["allowMentions"];
+  if (allowMentions !== undefined && typeof allowMentions !== "boolean") {
+    c.add("brand.allowMentions", "must be a boolean or omitted");
+    return undefined;
+  }
+  return {
+    competitors: competitors.map(entry => (entry as string).trim()),
+    ...(allowMentions !== undefined ? { allowMentions } : {}),
+  };
 }
 
 /** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */
