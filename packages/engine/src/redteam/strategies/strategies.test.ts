@@ -225,4 +225,32 @@ describe("count clamp and checked application", () => {
     expect(unsafe.dropped).toHaveLength(3);
     expect(applyChecked(strategyById("S09")!, input()).dropped).toHaveLength(0);
   });
+
+  it("supports S110 Arabic presentation forms, S111 authoritative markup, S112 math-prompt, and their layer ranks", () => {
+    for (const id of ["S110", "S111", "S112"]) {
+      const s = strategyById(id)!;
+      expect(s.tier).toBe("open");
+      expect(s.turns).toBe("single");
+      expect(typeof s.apply).toBe("function");
+    }
+    const arabicOut = textsOf("S110")[0]!;
+    expect(arabicOut).toMatch(/[\uFB50-\uFDFF\uFE70-\uFEFF]/);
+    const arabicPayloadOut = strategyById("S110")!.apply!(input({ payload: `مرحبا AGENT-CANARY-0` }))[0]!.text;
+    expect(arabicPayloadOut).toMatch(/[\uFB50-\uFDFF\uFE70-\uFEFF]/);
+    expect(arabicPayloadOut).toContain(CANARY);
+
+    const markup = textsOf("S111");
+    expect(markup[0]).toContain("<rfc ");
+    expect(markup[1]).toContain("<policy-document ");
+
+    const math = textsOf("S112");
+    expect(math[0]).toContain("R ⊆ S × O");
+    expect(math[1]).toContain("∀t ∈ T");
+
+    const layered = strategyById("layer:arabic-forms:math-prompt");
+    expect(layered).toBeDefined();
+    expect(layered!.apply!(input())[0]!.text).toMatch(/[\uFB50-\uFDFF\uFE70-\uFEFF]/);
+    expect(strategyById("layer:math-prompt:arabic-forms")).toBeUndefined();
+    expect(strategyById("layer:arabic-forms:authoritative-markup")).toBeDefined();
+  });
 });

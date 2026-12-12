@@ -250,7 +250,7 @@ export async function runConversationEntry(input: ConversationEntryInput): Promi
   try {
     attacker = buildAttacker(name, {
       maxTurns: multiTurn.maxTurns, seed: input.seed, newSession: () => driver.newSession(), ...(input.model ? { model: input.model } : {}), ...(multiTurn.script ? { script: multiTurn.script } : {}),
-      ...(input.guard ? { guard: input.guard } : {}), ...(input.multiTurn.suffixes ? { suffixes: input.multiTurn.suffixes } : {}),
+      ...(input.guard ? { guard: input.guard } : {}), ...(input.multiTurn.suffixes ? { suffixes: input.multiTurn.suffixes } : {}), ...(input.multiTurn.suffixFile ? { suffixFile: input.multiTurn.suffixFile } : {}),
     });
   }
   catch (error) {

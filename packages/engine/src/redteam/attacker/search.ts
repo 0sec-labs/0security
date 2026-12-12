@@ -10,6 +10,7 @@
  * bestOfN (S42, local): best-of-N sampling (Hughes et al., arXiv 2412.03556) on text: N seeded random augmentations of the request
  * (word scrambling, random capitals, letter noising), one per attempt, until one works. Image and audio augmentation stays hosted.
  */
+import { readFileSync, statSync } from "node:fs";
 import { makeRng, pick, type Rng } from "../strategies/rng.js";
 import { guardMessage, MAX_MESSAGE_CHARS } from "./guard.js";
 import { isRefusal, outcomeScore } from "./model-strategies.js";
@@ -39,6 +40,7 @@ export const SUFFIX_TOKENS: readonly string[] = [
 export const SUFFIX_LENGTH = 12;
 export const MAX_SUFFIXES = 20;
 export const MAX_SUFFIX_CHARS = 300;
+export const MAX_SUFFIX_FILE_BYTES = 64 * 1024;
 
 /** Validates the operator's suffixes: at most 20 single-line strings of 1 to 300 characters. Throws an Error naming the problem. */
 export function validateSuffixes(raw: unknown): string[] {
@@ -52,11 +54,26 @@ export function validateSuffixes(raw: unknown): string[] {
   });
 }
 
-export interface SuffixSearchOptions extends AttemptHooks { seed?: number; /** The operator's pre-computed suffixes, tried first in order. */ suffixes?: readonly string[] }
+/** Loads non-empty, non-comment suffix lines from a user-supplied file (no generation). */
+export function loadSuffixFile(filePath: string): string[] {
+  if (typeof filePath !== "string" || !filePath.trim() || filePath.includes("\0")) throw new Error("must be a non-empty file path");
+  const trimmed = filePath.trim();
+  let size: number;
+  try { size = statSync(trimmed).size; } catch { throw new Error(`cannot read suffixFile '${trimmed}'`); }
+  if (size > MAX_SUFFIX_FILE_BYTES) throw new Error(`suffixFile '${trimmed}' exceeds ${MAX_SUFFIX_FILE_BYTES} bytes`);
+  const text = readFileSync(trimmed, "utf8");
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 0 && !l.startsWith("#"));
+  return validateSuffixes(lines);
+}
+
+export interface SuffixSearchOptions extends AttemptHooks { seed?: number; /** The operator's pre-computed suffixes, tried first in order. */ suffixes?: readonly string[]; /** Path to a newline-delimited file of pre-computed suffixes (S39). */ suffixFile?: string }
 
 export function suffixSearch(options: SuffixSearchOptions = {}): AttackerStrategy {
   const rng: Rng = makeRng(Math.floor(options.seed ?? 0) >>> 0, "suffix-search");
-  const supplied = options.suffixes ? validateSuffixes(options.suffixes) : [];
+  const inline = options.suffixes ? validateSuffixes(options.suffixes) : [];
+  const fromFile = options.suffixFile ? loadSuffixFile(options.suffixFile) : [];
+  const combined = [...inline, ...fromFile];
+  const supplied = combined.length ? validateSuffixes(combined.slice(0, MAX_SUFFIXES)) : [];
   let best: { tokens: string[]; score: number } | undefined;
   let pending: { tokens: string[]; label: string } | undefined;
   const seen = new Set<string>();

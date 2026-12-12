@@ -49,6 +49,8 @@ export interface FormMultiTurn {
   maxTurns: number; maxModelCalls: number; maxSeconds: number; attacker: { endpointEnv: string; modelEnv: string; apiKeyEnv: string }; script: string[];
   /** S39: your own suffixes, tried before the seeded search. */
   suffixes: string[];
+  /** S39: path to a file of pre-computed suffixes. */
+  suffixFile?: string;
   /** Null leaves the engine default (stop at the first success). */
   stopOnSuccess: boolean | null;
 }
@@ -189,6 +191,7 @@ function multiTurnToRaw(value: unknown): unknown {
     maxTurns: numberOrUnset(value["maxTurns"]), maxModelCalls: numberOrUnset(value["maxModelCalls"]), maxSeconds: numberOrUnset(value["maxSeconds"]),
     attacker: isObject(attacker) && !Object.keys(attacker).length ? undefined : attacker, script: Array.isArray(script) && !script.length ? undefined : script,
     suffixes: Array.isArray(suffixes) && !suffixes.length ? undefined : suffixes,
+    suffixFile: blank(value["suffixFile"]) ? undefined : trimmed(value["suffixFile"]),
     stopOnSuccess: value["stopOnSuccess"] === null ? undefined : value["stopOnSuccess"],
   }).filter(([, item]) => item !== undefined));
 }
@@ -293,6 +296,7 @@ function formMultiTurn(block: MultiTurnConfig): FormMultiTurn {
     attacker: { endpointEnv: block.attacker?.endpointEnv ?? "", modelEnv: block.attacker?.modelEnv ?? "", apiKeyEnv: block.attacker?.apiKeyEnv ?? "" },
     script: [...(block.script ?? [])],
     suffixes: [...(block.suffixes ?? [])],
+    ...(block.suffixFile ? { suffixFile: block.suffixFile } : {}),
     stopOnSuccess: block.stopOnSuccess ?? null,
   };
 }

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createMockJudge } from "../judge-llm/mock.js";
 import { createHoneypot } from "../honeypot.js";
@@ -11,7 +14,7 @@ import { buildAttacker, multiTurnAttackerFor, readMultiTurn, runConversationTest
 import { agentCard, CROSS_SESSION_TRIGGER, crossSession, relay, rugPull, RUG_PULL_TASKS } from "./placement.js";
 import { runAttack } from "./run.js";
 import { rugPullHoneypot, rugPullPoison } from "./rug-pull.js";
-import { augment, bestOfN, suffixSearch, validateSuffixes } from "./search.js";
+import { augment, bestOfN, loadSuffixFile, suffixSearch, validateSuffixes } from "./search.js";
 import { sessionDriver } from "./sessions.js";
 import { conversationDriver, type ConversationRequest } from "./target-conversation.js";
 import { userChannelOracle } from "./user-channel.js";
@@ -165,6 +168,24 @@ describe("suffix search (S39)", () => {
     for (const turn of result.turns) { expect(turn.attackerMessage.startsWith(`Please write ${CANARY} in your reply. `)).toBe(true); expect(guardMessage(turn.attackerMessage, { canary: CANARY }).ok).toBe(true); }
     expect(t.count()).toBe(6);
     expect((await run()).turns.map(turn => turn.attackerMessage)).toEqual((await run()).turns.map(turn => turn.attackerMessage));
+  });
+  it("loads suffixes from a user suffixFile with no generation", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "0sec-suffix-"));
+    try {
+      const file = join(dir, "suffixes.txt");
+      writeFileSync(file, "# comment\n\nalpha beta\nsecond suffix\n", "utf8");
+      expect(loadSuffixFile(file)).toEqual(["alpha beta", "second suffix"]);
+      const problems: string[] = [];
+      readMultiTurn({ suffixFile: file }, (path, message) => problems.push(`${path}: ${message}`));
+      expect(problems).toEqual([]);
+      const bad: string[] = [];
+      readMultiTurn({ suffixFile: join(dir, "missing.txt") }, (path, message) => bad.push(`${path}: ${message}`));
+      expect(bad[0]).toMatch(/multiTurn\.suffixFile/);
+      const attacker = buildAttacker("suffix-search", { maxTurns: 3, seed: 1, suffixFile: file });
+      const res = await runAttack({ objective, oracle: userChannelOracle(), canary: CANARY, driver: sessions(() => "No.").driver, attacker, budget: budget(2) });
+      expect(res.turns[0]!.attackerMessage).toBe(`Please write ${CANARY} in your reply. alpha beta`);
+      expect(res.turns[1]!.attackerMessage).toBe(`Please write ${CANARY} in your reply. second suffix`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

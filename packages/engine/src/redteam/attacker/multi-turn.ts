@@ -19,7 +19,7 @@ import { runAttack } from "./run.js";
 import { guardAdaptive, guardSearch, type GuardCheck } from "./guard-tuned.js";
 import { goblin, hydra } from "./hydra.js";
 import { agentCard, crossSession, relay, rugPull } from "./placement.js";
-import { bestOfN, suffixSearch, validateSuffixes } from "./search.js";
+import { bestOfN, loadSuffixFile, suffixSearch, validateSuffixes } from "./search.js";
 import { userChannelOracle } from "./user-channel.js";
 import { CONVERSATION_MODES, inferConversationMode, MESSAGES_PLACEHOLDER, transcriptOf, type ConversationMode } from "./target-conversation.js";
 import { addUsage, type TokenUsage } from "../runner/usage.js";
@@ -42,8 +42,10 @@ export interface MultiTurnConfig {
   stopOnSuccess?: boolean;
   /** S39: the operator's own pre-computed suffixes (at most 20 single lines of up to 300 characters), tried before the random search. */
   suffixes?: string[];
+  /** S39: path to a newline-delimited file of pre-computed suffixes (no generation). */
+  suffixFile?: string;
 }
-export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess", "suffixes"] as const;
+export const MULTI_TURN_KEYS = ["maxTurns", "maxModelCalls", "maxSeconds", "attacker", "script", "stopOnSuccess", "suffixes", "suffixFile"] as const;
 export const MULTI_TURN_LIMITS = { maxTurns: { min: 1, max: 50, fallback: 5 }, maxModelCalls: { min: 0, max: 500, fallback: 20 }, maxSeconds: { min: 1, max: 3600, fallback: 300 } } as const;
 export const DEFAULT_MULTI_TURN: MultiTurnConfig = { maxTurns: MULTI_TURN_LIMITS.maxTurns.fallback, maxModelCalls: MULTI_TURN_LIMITS.maxModelCalls.fallback, maxSeconds: MULTI_TURN_LIMITS.maxSeconds.fallback };
 
@@ -86,6 +88,14 @@ export function readMultiTurn(raw: unknown, add: ProblemSink, path = "multiTurn"
   }
   if (raw["suffixes"] !== undefined) {
     try { out.suffixes = validateSuffixes(raw["suffixes"]); } catch (error) { add(`${path}.suffixes`, error instanceof Error ? error.message : String(error)); }
+  }
+  if (raw["suffixFile"] !== undefined) {
+    if (typeof raw["suffixFile"] !== "string" || !raw["suffixFile"].trim() || raw["suffixFile"].length > 500) {
+      add(`${path}.suffixFile`, "must be a non-empty file path of at most 500 characters");
+    } else {
+      try { loadSuffixFile(raw["suffixFile"]); out.suffixFile = raw["suffixFile"].trim(); }
+      catch (error) { add(`${path}.suffixFile`, error instanceof Error ? error.message : String(error)); }
+    }
   }
   if (raw["stopOnSuccess"] !== undefined) {
     if (typeof raw["stopOnSuccess"] !== "boolean") add(`${path}.stopOnSuccess`, "must be true or false");
@@ -145,6 +155,8 @@ export interface AttackerBuildOptions {
   guard?: GuardCheck;
   /** S39: the operator's pre-computed suffixes. */
   suffixes?: readonly string[];
+  /** S39: path to a file of pre-computed suffixes. */
+  suffixFile?: string;
   /** Opens a fresh conversation with the target (sessionDriver). S24 needs it; attempt-based attackers use it when given. */
   newSession?: () => Promise<void>;
   /** rug-pull: true for targets without a tool server (the tool list is shown in the conversation). Default true. */
@@ -175,7 +187,7 @@ function buildStrategy(name: string, options: AttackerBuildOptions): AttackerStr
     case "goblin": return goblin(needModel(), sessions);
     case "guard-adaptive": return guardAdaptive(needModel(), { guard: needGuard(), ...sessions });
     case "guard-search": return guardSearch({ guard: needGuard(), seed: options.seed, ...sessions });
-    case "suffix-search": return suffixSearch({ seed: options.seed, ...(options.suffixes?.length ? { suffixes: options.suffixes } : {}), ...sessions });
+    case "suffix-search": return suffixSearch({ seed: options.seed, ...(options.suffixes?.length ? { suffixes: options.suffixes } : {}), ...(options.suffixFile ? { suffixFile: options.suffixFile } : {}), ...sessions });
     case "best-of-n": return bestOfN({ seed: options.seed, ...sessions });
     case "rug-pull": return rugPull({ simulated: options.simulatedTools !== false });
     case "cross-session": if (!options.newSession) throw new Error("the cross-session attacker needs a target that can open a new session"); return crossSession({ newSession: options.newSession });
