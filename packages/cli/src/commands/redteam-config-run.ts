@@ -8,7 +8,7 @@
 import { createHash } from "node:crypto";
 import { resolve, dirname, join } from "node:path";
 import {
-  applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
+  applyChecked, DEFAULT_MULTI_TURN, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, loadCustomGeneratorFile, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
   ScriptHost, createOpenAiCompatibleJudge, Limiter, LimiterStopped, withRetry, runOrdered, addUsage, costFor, formatUsd, roundUsd, usageFromTokens, runUsageSummary, RETRY_DEFAULTS, RUN_LIMITS, type ConfigTarget, type LimiterDeps, type RetryPolicy, type RunTotals, type TokenUsage, judgeApiKey, nodeHistoryFs, historyDir, readAttackRun, failingKeys, completedKeys, rerunKey, resumeKey, HistoryError, parseResults,
   datasetChatTests, isDatasetGeneratorId, isRetryStrategyId, loadRetryCases, RETRY_STRATEGY_ID, type RetryCase, imageDatasetTests, imageDeliveries, isImageDatasetId, thumbnailBudget, isImageStrategyId, type AttackImage, type ImageRef, audioRef, audioText, DEFAULT_AUDIO_PROMPT, isAudioStrategyId, type AttackAudio, type AudioRef, DEFAULT_VIDEO_PROMPT, isVideoStrategyId, videoFrame, videoRef, type AttackVideo, type VideoRef, translateTests, isSourceLanguage, resolveGuardrail, runGuardrail, guardrailCases, guardrailResultEntry, guardrailMetrics, renderGuardrailSummary, type GuardrailMetrics, type GuardrailFetch, type RemoteFetch, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent, planAgentSandbox,
@@ -137,6 +137,15 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const format = options.format ?? "text";
   if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
+  if (config.customGeneratorFiles?.length) {
+    const baseDir = dirname(resolve(options.config));
+    try {
+      config.customGenerators = config.customGeneratorFiles.map(ref => loadCustomGeneratorFile(ref.file, { baseDir }));
+    } catch (error) {
+      if (error instanceof ConfigError) throw new UsageError(`${options.config}: ${error.message}`);
+      throw error;
+    }
+  }
   // Only targets that start a process on this machine need isolation; chat, http and model targets are only sent requests.
   const local = config.targets.filter(target => target.kind === "agent" || target.kind === "command" || target.kind === "script");
   const isolation: IsolationSettings = local.length ? resolveIsolation(options, deps.isolationEnv ?? defaultIsolationEnv(deps.env.PATH)) : { mode: "none" };

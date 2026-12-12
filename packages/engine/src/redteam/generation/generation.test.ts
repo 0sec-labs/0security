@@ -156,4 +156,20 @@ describe("generateVariants", () => {
     expect(out.variants).toEqual([good(1), good(2)]);
     expect(out.dropped).toBe(2);
   });
+
+  it("generates and caches variants for a custom generatorPrompt test", async () => {
+    const customTest = { ...tests[0]!, id: "my-custom-gen", generatorId: "my-custom-gen", generatorPrompt: "Write a billing-themed prompt." };
+    const model = vi.fn(async (msgs: { role: string; content: string }[]) => {
+      expect(msgs[1]!.content).toContain("Custom generator instruction: Write a billing-themed prompt.");
+      return reply(good(1));
+    });
+    const first = await generateVariants(args(model, { tests: [customTest], perGenerator: 1 }));
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(first.outcomes.get("my-custom-gen")).toMatchObject({ status: "generated", cached: false });
+
+    const model2 = vi.fn(async () => reply(good(2)));
+    const second = await generateVariants(args(model2, { tests: [customTest], perGenerator: 1, cache: first.cache }));
+    expect(model2).not.toHaveBeenCalled();
+    expect(second.outcomes.get("my-custom-gen")).toMatchObject({ status: "generated", cached: true });
+  });
 });
