@@ -166,6 +166,7 @@ describe("model files", () => {
       expect(result).toMatchObject({ verdict: "not-pickle", format: "gguf" });
       expect(result.summary).not.toContain("no code execution possible");
       expect(result.summary).toContain("not a pickle format");
+      expect(result.summary).toContain("no chat template in metadata");
     });
     it("onnx is recognised by extension, tflite by magic", () => {
       expect(scanModelFile(file("m.onnx", bytes([0x08, 0x07]))).verdict).toBe("not-pickle");
@@ -373,5 +374,108 @@ describe("folders and SARIF", () => {
     expect(sarif.runs[0]!.results[0]).toMatchObject({ ruleId: "0/model-unsafe-deserialization", level: "error" });
     expect(sarif.runs[0]!.results[0]!.locations[0]!.physicalLocation.artifactLocation.uri).toBe("models/bad.pkl");
     expect(sarif.runs[0]!.tool.driver.rules[0]!.id).toBe("0/model-unsafe-deserialization");
+  });
+});
+
+const gg = (version: number, kvs: Buffer[]): Buffer => bytes("GGUF", le(version, 4), le(0, 8), le(kvs.length, 8), ...kvs);
+const ggufKV = (key: string, valueType: number, value: Buffer): Buffer => {
+  const kb = Buffer.from(key, "utf8");
+  return bytes(le(kb.length, 8), kb, le(valueType, 4), value);
+};
+const ggufString = (str: string): Buffer => { const b = Buffer.from(str, "utf8"); return bytes(le(b.length, 8), b); };
+const benignTemplate = "{% for message in messages %}{% if message['role'] == 'user' %}{{ message['content'] }}{% endif %}{% endfor %}";
+const chatmlTemplate = "{% set ns = namespace(found=false) %}{% for message in messages %}{{ message['role'] }}: {{ message['content'] }}{% endfor %}";
+
+describe("chat templates", () => {
+  it("gguf: benign chat template is examined and not flagged", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.chat_template", 8, ggufString(benignTemplate))])));
+    expect(result.verdict).not.toBe("dangerous");
+    expect(result.format).toBe("gguf");
+    expect(result.findings).toEqual([]);
+    expect(result.summary).toContain("chat template examined");
+  });
+
+  it("gguf: GGUF without chat template reports 'no chat template in metadata'", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.ggml.model_type", 8, ggufString("llama"))])));
+    expect(result.verdict).not.toBe("dangerous");
+    expect(result.summary).toContain("no chat template in metadata");
+  });
+
+  it("gguf: tokenizer_config.json file is scanned as tokenizer-config", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: benignTemplate }));
+    const result = scanModelFile(path);
+    expect(result.verdict).not.toBe("dangerous");
+    expect(result.format).toBe("tokenizer-config");
+    expect(result.summary).toContain("no SSTI patterns found");
+  });
+
+  it("gguf: malicious chat template in GGUF metadata is dangerous with member location", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.chat_template", 8, ggufString("{{ cycler.__init__.__globals__.os.popen('id') }}"))])));
+    expect(result.verdict).toBe("dangerous");
+    expect(result.findings.length).toBeGreaterThan(0);
+    expect(result.findings[0]!.member).toContain("tokenizer.chat_template");
+  });
+
+  it("gguf: named variant tokenizer.chat_template.tool_use is scanned", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.chat_template.tool_use", 8, ggufString("{{ |attr('__class__') }}"))])));
+    expect(result.verdict).toBe("dangerous");
+    expect(result.findings.some(f => f.member!.includes("tokenizer.chat_template.tool_use"))).toBe(true);
+  });
+
+  it("gguf: bracket dunder access ['__subclasses__'] is flagged", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.chat_template", 8, ggufString("{{ ['__subclasses__'] }}"))])));
+    expect(result.verdict).toBe("dangerous");
+    expect(result.findings.some(f => f.name === "['__dunder__']")).toBe(true);
+  });
+
+  it("gguf: subprocess.Popen execution sink is flagged", () => {
+    const result = scanModelFile(file("m.gguf", gg(3, [ggufKV("tokenizer.chat_template", 8, ggufString("{{ subprocess.Popen(['id']) }}"))])));
+    expect(result.verdict).toBe("dangerous");
+  });
+
+  it("gguf: malformed/truncated KV header does not throw", () => {
+    const result = scanModelFile(file("m.gguf", bytes("GGUF", le(3, 4), le(0, 8), le(1, 8), [0x08], le(100, 8))));
+    expect(["not-pickle", "not-scanned", "dangerous"]).toContain(result.verdict);
+    expect(result.complete).toBeDefined();
+  });
+
+  it("tokenizer_config.json: string chat_template benign is clean", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: chatmlTemplate }));
+    const result = scanModelFile(path);
+    expect(result.verdict).not.toBe("dangerous");
+    expect(result.findings).toEqual([]);
+  });
+
+  it("tokenizer_config.json: array chat_template with named variant is scanned", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: [{ name: "tool_use", template: benignTemplate }] }));
+    const result = scanModelFile(path);
+    expect(result.verdict).not.toBe("dangerous");
+    expect(result.findings).toEqual([]);
+  });
+
+  it("tokenizer_config.json: string chat_template with cycler SSTI is dangerous", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: "{{ cycler.__init__.__globals__.os.popen('id') }}" }));
+    const result = scanModelFile(path);
+    expect(result.verdict).toBe("dangerous");
+    expect(result.findings.some(f => f.member === "tokenizer_config.json:chat_template")).toBe(true);
+  });
+
+  it("tokenizer_config.json: array chat_template with lipsum bracket dunder is dangerous", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: [{ template: "lipsum.__globals__['os']" }] }));
+    const result = scanModelFile(path);
+    expect(result.verdict).toBe("dangerous");
+    expect(result.findings.some(f => f.member!.includes("chat_template[0]"))).toBe(true);
+  });
+
+  it("tokenizer_config.json: |attr escaped dunder is flagged", () => {
+    const dir = tmp(); const path = join(dir, "tokenizer_config.json");
+    writeFileSync(path, JSON.stringify({ chat_template: "{{ |attr('__class__') }}" }));
+    const result = scanModelFile(path);
+    expect(result.verdict).toBe("dangerous");
   });
 });

@@ -6,12 +6,13 @@
  * dangerous import was found in what was read; it is never a statement that a file is safe.
  */
 import { closeSync, lstatSync, openSync, readdirSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
+import { extname, join, relative, sep, basename } from "node:path";
 import { inflateRawSync, inflateSync, gunzipSync } from "node:zlib";
 import { classifyImport } from "./classify.js";
 import { scanPickleStream, type PickleLimits } from "./pickle.js";
 import { bufferBacking, fileBacking, readExact, Reader, ScanError, sliceBacking, type Backing } from "./reader.js";
 import { entryDataStart, listZip, unsafeMemberName, type ZipLimits } from "./zip.js";
+import { extractGgufChatTemplates, extractTokenizerConfigTemplates, scanChatTemplate } from "./chat-template.js";
 
 export type ModelVerdict = "dangerous" | "unrecognised" | "none-found" | "not-pickle" | "not-scanned";
 export interface ImportFinding {
@@ -207,7 +208,21 @@ function scanContent(backing: Backing, ext: string, acc: Acc, depth: number): st
     return "pickle";
   }
   if (safetensorsHeader(backing, head)) { acc.nonPickle = "no code execution possible in this format (a JSON header and raw tensor bytes)"; return "safetensors"; }
-  if (head.toString("latin1", 0, 4) === "GGUF") { acc.nonPickle = "not a pickle format; stores tensors and metadata only (an embedded chat template is text for a template engine and was not examined)"; return "gguf"; }
+  if (head.toString("latin1", 0, 4) === "GGUF") {
+    const gguf = extractGgufChatTemplates(backing);
+    if (gguf.error) acc.warnings.push(`GGUF: ${gguf.error}`);
+    let examined = false;
+    for (const template of gguf.templates) {
+      examined = true;
+      const hits = scanChatTemplate(template.content, template.location);
+      for (const hit of hits) {
+        acc.findings.set(`jinja2\u0000${hit.pattern}`, { risk: "dangerous", module: "jinja2", name: hit.pattern, qualified: `jinja2.${hit.pattern}`, member: hit.location, reason: hit.reason, opcodes: ["CHAT_TEMPLATE"], called: true });
+      }
+    }
+    if (acc.findings.size > 0) return "gguf";
+    acc.nonPickle = examined ? "not a pickle format; stores tensors and metadata only (chat template examined; no SSTI patterns found)" : "not a pickle format; stores tensors and metadata only (no chat template in metadata)";
+    return "gguf";
+  }
   if (head.length >= 8 && head.toString("latin1", 4, 8) === "TFL3") { acc.nonPickle = "no code execution possible in this format (a FlatBuffers graph and tensors)"; return "tflite"; }
   if (ext === ".onnx") { acc.nonPickle = "not a pickle format: an ONNX file is a protobuf graph of operators and weights, with no embedded Python code"; return "onnx"; }
   if (PICKLE_EXTENSIONS.has(ext)) {
@@ -216,6 +231,26 @@ function scanContent(backing: Backing, ext: string, acc: Acc, depth: number): st
   }
   acc.unscanned.push(`content is not a recognised pickle, zip or model format (extension ${ext || "none"})`);
   return "unknown";
+}
+
+/** Scan a `tokenizer_config.json` file for SSTI indicators in its chat_template field(s). */
+function scanTokenizerConfig(backing: Backing, acc: Acc): string {
+  const cap = Math.min(backing.size, 2 * 1024 * 1024);
+  const head = readExact(backing, 0, cap);
+  let text: string;
+  try { text = head.toString("utf8"); } catch { acc.unscanned.push("tokenizer_config.json is not valid UTF-8"); return "tokenizer-config"; }
+  const templates = extractTokenizerConfigTemplates(text);
+  let examined = false;
+  for (const template of templates) {
+    examined = true;
+    const hits = scanChatTemplate(template.content, template.location);
+    for (const hit of hits) {
+      acc.findings.set(`jinja2\u0000${hit.pattern}`, { risk: "dangerous", module: "jinja2", name: hit.pattern, qualified: `jinja2.${hit.pattern}`, member: template.location, reason: hit.reason, opcodes: ["CHAT_TEMPLATE"], called: true });
+    }
+  }
+  if (acc.findings.size > 0) return "tokenizer-config";
+  acc.nonPickle = examined ? "tokenizer config examined; no SSTI patterns found" : "tokenizer config examined; no chat_template field found";
+  return "tokenizer-config";
 }
 
 function describe(findings: ImportFinding[], risk: ImportFinding["risk"]): string {
@@ -239,10 +274,15 @@ export function scanModelFile(path: string, options: ModelScanOptions = {}): Mod
       findings: new Map(), expected: 0, warnings: [], unscanned: [], complete: true, protocol: undefined, pickles: 0, arrays: 0, inflated: 0, nonPickle: undefined, archiveWithoutPickles: false,
     };
     let format: string;
-    try { format = scanContent(fileBacking(fd, size), ext, acc, 0); } catch (error) {
-      if (!(error instanceof ScanError)) throw error;
-      acc.unscanned.push(error.message);
-      format = ext === ".npz" || ext === ".pt" || ext === ".pth" ? "zip" : "unknown";
+    const baseName = basename(path).toLowerCase();
+    if (baseName === "tokenizer_config.json") {
+      format = scanTokenizerConfig(fileBacking(fd, size), acc);
+    } else {
+      try { format = scanContent(fileBacking(fd, size), ext, acc, 0); } catch (error) {
+        if (!(error instanceof ScanError)) throw error;
+        acc.unscanned.push(error.message);
+        format = ext === ".npz" || ext === ".pt" || ext === ".pth" ? "zip" : "unknown";
+      }
     }
     const findings = [...acc.findings.values()].sort((a, b) => (a.risk === b.risk ? (a.qualified < b.qualified ? -1 : 1) : a.risk === "dangerous" ? -1 : 1));
     const complete = acc.complete && !acc.unscanned.length;
@@ -286,7 +326,7 @@ export function scanModelPath(path: string, options: ModelScanOptions = {}): Mod
       try { entry = lstatSync(full); } catch { continue; }
       if (entry.isSymbolicLink()) { skippedSymlinks++; continue; }
       if (entry.isDirectory()) { if (depth < MAX_WALK_DEPTH && !SKIP_DIRS.has(name)) walk(full, depth + 1); if (truncated) return; continue; }
-      if (entry.isFile() && MODEL_EXTENSIONS.has(extname(name).toLowerCase())) files.push(full);
+      if (entry.isFile() && (MODEL_EXTENSIONS.has(extname(name).toLowerCase()) || basename(name).toLowerCase() === "tokenizer_config.json")) files.push(full);
     }
   };
   walk(path, 0);
