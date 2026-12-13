@@ -8,7 +8,7 @@ import { EXAMPLE_CONFIG } from "./example.js";
 import { REDTEAM_EXAMPLES } from "./examples.js";
 import { EVAL_BASE_TYPES } from "../prompt-eval/schema.js";
 
-const SHIPPED = fileURLToPath(new URL("../../../../../schema/redteam.schema.json", import.meta.url));
+const SHIPPED = fileURLToPath(new URL("../../../../../deploy/npm/redteam.schema.json", import.meta.url));
 
 /**
  * A small draft-07 checker for the keywords this schema uses, so the tests need no new dependency. It returns the paths that fail.
@@ -177,7 +177,7 @@ describe("redteam.yaml JSON Schema", () => {
     expect(() => validateConfig({ ...base, $schema: 3 })).toThrow(/\$schema: must be a non-empty string/);
   });
 
-  it("matches the shipped schema/redteam.schema.json (UPDATE_CONFIG_SCHEMA=1 rewrites it)", () => {
+  it("matches the shipped deploy/npm/redteam.schema.json (UPDATE_CONFIG_SCHEMA=1 rewrites it)", () => {
     const text = redteamConfigJsonSchemaText();
     if (process.env["UPDATE_CONFIG_SCHEMA"] === "1") writeFileSync(SHIPPED, text);
     expect(existsSync(SHIPPED)).toBe(true);

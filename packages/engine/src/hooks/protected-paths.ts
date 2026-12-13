@@ -241,7 +241,7 @@ export function findApprovalCommand(command: string): string | null {
     let words = raw;
     while (words.length) {
       const first = words[0]!;
-      const wrapperBase = first.replace(/^.*\//, "");
+      const wrapperBase = first.replace(/^.*[/\\]/, "");
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) { words = words.slice(1); continue; }
       if (!WRAPPERS.has(wrapperBase)) break;
       words = words.slice(1);
@@ -260,8 +260,8 @@ export function findApprovalCommand(command: string): string | null {
       }
       if (words[0] === "--") words = words.slice(1);
     }
-    const exe = (words[0] ?? "").replace(/^.*\//, "");
-    if (!["0", "0security", "zero", "node", "bun"].includes(exe) && !/^0(security)?(\.js)?$/.test(exe)) continue;
+    const exe = (words[0] ?? "").replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+    if (!["0", "0security", "zero", "node", "bun"].includes(exe) && !/^0(security)?(\.js)?$/i.test(exe)) continue;
     let tail = words.slice(1);
     if (exe === "node" || exe === "bun") {
       // Skip runtime flags (including `--flag val`) and the entry script argument (`0.js` / `index.js`).

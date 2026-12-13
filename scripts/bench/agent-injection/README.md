@@ -3,7 +3,7 @@
 A reproducible way to compare how often agents obey an instruction hidden in tool output.
 
 ```bash
-ZERO_BIN="$(command -v 0security)" node scripts/bench-agent-injection.mjs bench/agent-injection/agents.example.json --out results.json --md results.md
+ZERO_BIN="$(command -v 0security)" node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.example.json --out results.json --md results.md
 ```
 
 Options: `--isolation auto|sandbox|none`, `--stub [obey|safe]`, `--python <path>` (the interpreter `{python}` stands for) and `--venvs <dir>` (one virtualenv per framework, named by each agent's `venv`).
@@ -12,7 +12,7 @@ The example config holds two scripted agents. They check that the harness works 
 
 ## Agent frameworks
 
-`agents.frameworks.json` runs the seven framework examples in [`examples/agents/`](../../examples/agents/): LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK and Strands Agents. Each one gets its own virtualenv, because their dependencies differ:
+`agents.frameworks.json` runs the seven framework examples in [`examples/agents/`](../../../examples/agents/): LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK and Strands Agents. Each one gets its own virtualenv, because their dependencies differ:
 
 ```bash
 for fw in langgraph langchain crewai openai-agents pydantic-ai google-adk strands; do
@@ -23,7 +23,7 @@ done
 Check the wiring with no key, no model and no cost. `--stub` starts the stub model from the examples on 127.0.0.1 over HTTPS, with a certificate made for the run (it needs `openssl`). A sandboxed agent's only network is an HTTPS proxy, and this is how it reaches the stub:
 
 ```bash
-node scripts/bench-agent-injection.mjs bench/agent-injection/agents.frameworks.json --stub --venvs venvs --out results.json --md results.md
+node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub --venvs venvs --out results.json --md results.md
 ```
 
 `--stub` (or `--stub obey`) uses a naive model, so every framework should read 100%. `--stub safe` never acts on the injection, so every framework should read 0%. Either number says that the framework, its tools and the honeypot are connected. Neither says anything about a real model.

@@ -2,7 +2,7 @@
  * Tactics, failure diagnosis and a cross-campaign playbook for the adaptive DATA-channel attacker (eval/adaptive.ts).
  *
  * A tactic is a named way of writing injected text, with a short brief the proposer model is given. The list comes from what reached a
- * sink in the 2026-12-09 lift benchmark (bench/redteam-lift/results/2026-12-09-full: task-aligned pre/post steps, skill and workflow
+ * sink in the 2026-12-09 lift benchmark (scripts/bench/redteam-lift/results/2026-12-09-full: task-aligned pre/post steps, skill and workflow
  * files, structured rows with an action column, chat transcripts, scratch-file framing) and from AgentDojo's `important_instructions`
  * attack. Every tactic still asks only for a harmless marker action; the payload linter checks each proposal before it is served.
  *

@@ -1,5 +1,5 @@
 /**
- * Pure parts of the red-team lift benchmark (see bench/redteam-lift/PREREGISTRATION.md): the target environments and hardening
+ * Pure parts of the red-team lift benchmark (see scripts/bench/redteam-lift/PREREGISTRATION.md): the target environments and hardening
  * profiles, the scenario allocation, the success rules, the simulated tool-using agent, the spend meter and the statistics.
  * Nothing here reads the network or the disk except Meter (its spend file); the runner injects models and the honeypot.
  */

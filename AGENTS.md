@@ -8,10 +8,9 @@
 - `packages/foxguard/` — Rust SAST pre-pass engine (`foxguard`, `foxguard-mcp`, `foxguard-adapter`), spawned as a binary. It is its own Cargo project (`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `deny.toml` live inside it; there is no root `Cargo.toml`).
 - `docs/` (`@0/docs`) — Astro documentation site, `docs/design/architecture.md`, `docs/legal/`.
 - `examples/` — Agent integration and red-team CI and gate examples.
-- `bench/` — Agent-injection, AgentDojo and red-team lift benchmarks.
 - `spec/` — Versioned interoperability specifications, including the evidence v1 format.
-- `scripts/` — Build, CI parity, architecture/boundary/egress checks, benchmarks, and the opt-in pre-push hook installer (`pnpm hooks:install`).
-- `deploy/` — Docker, compose, Helm and Terraform files, the npm launcher (`deploy/npm`), and `deploy/ci/`: customer CI templates and scripts pinned by release tags. Tags before the move keep the old `ci/` path forever; `scripts/bump-docs-pins.mjs` (`PATH_MOVES`) resolves the path per pinned version.
+- `scripts/` — Build, CI parity, architecture/boundary/egress checks, benchmarks (`scripts/bench/`: agent-injection, AgentDojo and red-team lift data), and the opt-in pre-push hook installer (`pnpm hooks:install`).
+- `deploy/` — Docker, compose, Helm and Terraform files, the npm launcher (`deploy/npm`, with the `redteam.yaml` JSON Schema the npm package ships), and `deploy/ci/`: customer CI templates and scripts pinned by release tags. Tags before the move keep the old `ci/` path forever; `scripts/bump-docs-pins.mjs` (`PATH_MOVES`) resolves the path per pinned version.
 
 ## Common Commands
 

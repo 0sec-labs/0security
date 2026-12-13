@@ -24,15 +24,16 @@ it("does not silently fall back to the older VM image when companion files are m
   expect(() => currentWorkbenchAssets("file:///$bunfs/root/index.js", join(root, "bin", "0"))).toThrow("distribution is unavailable");
 });
 
-it.runIf(process.platform === "darwin")("extracts the exact embedded guest distribution from an isolated standalone executable", () => {
+it("extracts the exact embedded guest distribution from an isolated standalone executable (#1370)", () => {
   const root = mkdtempSync(join(tmpdir(), "zero-workbench-embedded-"));
   roots.push(root);
   writeFileSync(join(root, "0.js"), "// embedded guest");
-  assets.archive = execFileSync("/usr/bin/tar", ["-czf", "-", "-C", root, "0.js"]).toString("base64");
+  const tarBin = process.platform === "win32" ? "tar.exe" : "tar";
+  assets.archive = execFileSync(tarBin, ["-czf", "-", "-C", root, "0.js"]).toString("base64");
   const moduleUrl = "file:///$bunfs/root/index.js";
   const located = currentWorkbenchAssets(moduleUrl, join(root, "0"));
   roots.push(located.cliDist);
   expect(readFileSync(join(located.cliDist, "0.js"), "utf8")).toBe("// embedded guest");
-  expect(located.cliDist).toMatch(/^\/private\/tmp\/0-workbench-cli-/);
+  expect(located.cliDist).toMatch(process.platform === "darwin" ? /^\/private\/tmp\/0-workbench-cli-/ : /0-workbench-cli-/);
   expect(currentWorkbenchAssets(moduleUrl, join(root, "0"))).toEqual(located);
 });

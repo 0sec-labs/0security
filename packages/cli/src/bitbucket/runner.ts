@@ -8,7 +8,7 @@ import { metricIdentityEnv, type MetricIdentity } from "../run-metrics.js";
  * Bitbucket token and the webhook secret, so run it on a machine that holds nothing else you cannot lose.
  */
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -97,7 +97,7 @@ export function gitScanRunner(options: RunnerOptions): ReviewRunner {
       } finally {
         await git(["worktree", "remove", "--force", tree]).catch(() => undefined);
         await git(["update-ref", "-d", `refs/0/pr/${pr.id}`]).catch(() => undefined);
-        try { rmdirSync(parent); } catch { /* The scan left files behind; the system temp folder cleans them. */ }
+        try { rmSync(parent, { recursive: true, force: true }); } catch { /* best-effort temp cleanup */ }
       }
     },
   };
