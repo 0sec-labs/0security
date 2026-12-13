@@ -271,7 +271,18 @@ function parsePackageTables(source: string): PackageTable[] {
   return tables.filter(table => table.fields.name && table.fields.version);
 }
 
-/** Cargo.lock: registry crates only. Each `dependencies` entry is `name`, `name version` or `name version (source)`; `checksum` is the SHA-256 of the .crate file. */
+/** The crates.io index, as Cargo.lock records it for the git and the sparse protocol. */
+const CRATES_IO_SOURCES = new Set(["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"]);
+/** `local` for a Cargo.lock `source`: a git dependency, or a registry other than crates.io. */
+function cargoLocalOf(source: string): Component["local"] {
+  if (CRATES_IO_SOURCES.has(source)) return undefined;
+  return source.startsWith("git+") ? "workspace" : "private-registry";
+}
+/**
+ * Cargo.lock: crates with a `source` (the workspace's own crates have none). Each `dependencies` entry is `name`,
+ * `name version` or `name version (source)`; `checksum` is the SHA-256 of the .crate file. A git crate or one from
+ * another registry is marked `local`.
+ */
 export function parseCargoLock(source: string): Component[] {
   const tables = parsePackageTables(source);
   const crates = tables.filter(table => !!table.fields.source);
@@ -286,7 +297,8 @@ export function parseCargoLock(source: string): Component[] {
       if (candidates.length === 1) dependsOn.set(`${name}@${candidates[0]!.fields.version}`, { name: name!, version: candidates[0]!.fields.version! });
     }
     const hashes = hexHash("SHA-256", table.fields.checksum);
-    return { ecosystem: "cargo" as const, name: table.fields.name!, version: table.fields.version!, ...(hashes.length ? { hashes } : {}), dependsOn: [...dependsOn.values()] };
+    const local = cargoLocalOf(table.fields.source!);
+    return { ecosystem: "cargo" as const, name: table.fields.name!, version: table.fields.version!, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [...dependsOn.values()] };
   });
 }
 /**

@@ -93,6 +93,14 @@ describe("Cargo.lock", () => {
     expect(find(components, "serde_derive").hashes).toBeUndefined();   // not a valid digest
     expect(components.some(component => component.name === "mine")).toBe(false);
   });
+  it("marks git crates and crates from another registry as local, not crates.io", () => {
+    const sources = "version = 4\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.190\"\nsource = \"sparse+https://index.crates.io/\"\n\n[[package]]\nname = \"rand\"\nversion = \"0.8.5\"\nsource = \"git+https://github.com/acme/rand?branch=fix#0123456789abcdef0123456789abcdef01234567\"\n\n[[package]]\nname = \"acme-auth\"\nversion = \"2.0.0\"\nsource = \"sparse+https://crates.acme.internal/index/\"\n";
+    const components = parseCargoLock(sources);
+    expect(find(components, "serde").local).toBeUndefined();
+    expect(find(components, "rand").local).toBe("workspace");
+    expect(find(components, "acme-auth").local).toBe("private-registry");
+    expect(parseCargoLock(lock).some(component => component.local)).toBe(false);
+  });
 });
 
 describe("poetry.lock", () => {
