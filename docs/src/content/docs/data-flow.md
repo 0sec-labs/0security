@@ -31,7 +31,7 @@ Calls you start yourself stay off until you use the feature. For a true air gap,
 | `update-check` | `api.github.com`, `github.com`, `raw.githubusercontent.com` | Start-up, `0security doctor upgrade`. Latest release tag. Off: `updatePolicy off`. |
 | `model-catalog-sync` | `models.dev` | Console model picker. Public list. |
 | `pricing-discovery` | `openrouter.ai` | A model has no built-in price. Public list. |
-| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`) | The agent calls `web_search`. Sends the query, and `KEENABLE_API_KEY` if set. Off: `ZERO_FEATURE_WEB_SEARCH=0`. |
+| `web-search-tool` | `mcp.parallel.ai`, `html.duckduckgo.com`, `api.keenable.ai` (only with `ZERO_WEB_SEARCH_PROVIDER=keenable`) | The agent calls `web_search`. Sends the query, with `ZERO_WEB_SEARCH_PROVIDER=keenable` also the model-written objective if there is one (at most 1,000 characters), and `KEENABLE_API_KEY` if set. Off: `ZERO_FEATURE_WEB_SEARCH=0`. |
 | `osv-advisory-lookup` | `api.osv.dev` | `sbom check`, evidence bundles with advisories. Package URLs. |
 | `foxguard-sca-osv` | `api.osv.dev` | Foxguard `--sca` or `scan.sca` in a `.foxguard.yml` read via `--repo-ignores`; 0 never passes `--sca`. Lockfile packages. |
 | `sbom-outdated-lookup` | `api.deps.dev` | `sbom check --outdated`. Package names (at most 200). |

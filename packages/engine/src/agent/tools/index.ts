@@ -15,7 +15,7 @@ import { features as featureFlags } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
 import { packToolNames } from "../toolset.js";
 import type { ToolDefinition } from "../types.js";
-import { reconToolDefinitions } from "./recon.js";
+import { reconToolDefinitions, webSearchToolDefinition } from "./recon.js";
 import { findingsToolDefinitions } from "./findings.js";
 import { systemToolDefinitions } from "./system.js";
 import { skillsToolDefinitions } from "./skills.js";
@@ -61,7 +61,7 @@ export function getToolsForRole(opts?: { webSearchEnabled?: boolean }): ToolDefi
     .filter((name) => webSearch || name !== "web_search")
     // Pack tools (code-index) are never in the default list; a loaded skill that declares the pack adds them.
     .filter((name) => !packTools.has(name))
-    .map((name) => TOOL_DEFINITIONS[name]));
+    .map((name) => name === "web_search" ? webSearchToolDefinition() : TOOL_DEFINITIONS[name]));
 }
 
 /** Definitions of every tool that only a skill pack can advertise. */
