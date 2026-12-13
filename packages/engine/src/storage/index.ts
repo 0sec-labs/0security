@@ -52,7 +52,7 @@ export {
   type WorkerStatusDB,
   type CredentialKindDB,
 } from "./schema.js";
-export { MODEL_VERDICTS, MODEL_VERDICT_CONFIDENCES, type ModelVerdictConfidence, parseFindingModelVerification, type FindingModelVerification, type ModelVerdict } from "./finding-helpers.js";
+export { MODEL_VERDICTS, MODEL_VERDICT_CONFIDENCES, type ModelVerdictConfidence, parseFindingModelVerification, type FindingModelVerification, type ModelVerdict, buildFindingFingerprint } from "./finding-helpers.js";
 export {
   LIVE_VERDICTS, SAFE_REPLAY_METHODS, MUTATING_REPLAY_METHODS, REPLAY_METHODS,
   RecipeError, validateReplayRecipe, headerEnvNames, expandHeaderValue, parseFindingLiveVerification,

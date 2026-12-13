@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CoverageLedger } from "@0/engine/storage";
+import { CoverageLedger, osecDB } from "@0/engine/storage";
 import { handleApiRequest } from "./dashboard-api.js";
 import { parseScanLedgerPath } from "./scan-ledger-routes.js";
 
@@ -77,15 +77,38 @@ describe("scan ledger HTTP routes", () => {
       reviewed: true,
       costUsd: 0.5,
       threadId: "thread-a",
-      findings: [{ title: "x" }],
+      findings: [{ id: "f1", templateId: "source-review", title: "x", description: "", severity: "low", category: "xss", file: "a.js", line: 2, evidence: { request: "a.js:2", response: "" } }],
     });
     expect(done.status).toBe(200);
-    expect(done.json).toMatchObject({ accepted: "complete", unitsMarkedReviewed: true });
+    expect(done.json).toMatchObject({ accepted: "complete", unitsMarkedReviewed: true, findings: { imported: 1, duplicates: 0 } });
 
     const check = new CoverageLedger(dbPath);
     expect(check.getScan(scan.id)?.spentUsd).toBe(0.5);
-    expect(check.getScan(scan.id)?.threadIds).toEqual(["thread-a"]);
+    // The worker's thread is in its own database; the ledger lists the coordinator's thread that holds the imported finding.
+    expect(check.getScan(scan.id)?.threadIds).toEqual([(done.json.findings as { threadId: string }).threadId]);
+    expect(check.getScan(scan.id)?.threadIds[0]).toMatch(/^join-[a-f0-9]{24}$/);
     expect(check.units(scan.id, "reviewed").map(unit => unit.unitId)).toEqual(["a"]);
+    check.close();
+  });
+
+  it("keeps the thread of a worker that shares this database, and imports nothing for it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-http-"));
+    dirs.push(dir);
+    const dbPath = join(dir, "db.sqlite");
+    const ledger = new CoverageLedger(dbPath);
+    const scan = ledger.createScan({ folder: "/repo", label: "/repo", batchSize: 1, budgetUsd: 1 }, [{ id: "a", kind: "exec", path: "a.js", batch: 0 }]);
+    ledger.close();
+    const db = new osecDB(dbPath);
+    db.createScan({ target: "/repo", depth: "default", format: "json", runtime: "api" }, "local-thread");
+    db.close();
+
+    const { base } = await listen(dbPath);
+    const claim = (await post(base, `/api/scans/${scan.id}/claim`, {})).json.claim as { leaseId: string };
+    const done = await post(base, `/api/scans/${scan.id}/batches/0/result`, { leaseId: claim.leaseId, reviewed: true, costUsd: 0.1, threadId: "local-thread", findings: [] });
+    expect(done.status).toBe(200);
+    expect(done.json.findings).toBeUndefined();
+    const check = new CoverageLedger(dbPath);
+    expect(check.getScan(scan.id)?.threadIds).toEqual(["local-thread"]);
     check.close();
   });
 

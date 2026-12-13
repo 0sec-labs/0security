@@ -4,7 +4,8 @@
  * authenticated claim / lease / result routes in `web/scan-ledger-routes.ts`.
  *
  * The worker never opens the coordinator's database. It claims a batch, runs it with the same batch runner the
- * in-process workers use, renews the lease while it runs, and posts the outcome, cost and findings. The coordinator
+ * in-process workers use, renews the lease while it runs, and posts the outcome, cost and findings (full records, which the
+ * coordinator stores in its own findings database for the report; see `scan-remote-findings.ts`). The coordinator
  * owns the budget (each claim carries a share of what is left), the retry cap and lease expiry: a worker that dies
  * stops renewing, its lease lapses and the batch goes back to pending for another worker. A worker whose `git HEAD`
  * differs from the scan's is refused at the first claim.
@@ -13,12 +14,11 @@ import type { Batch, InventoryUnit } from "@0/engine";
 import type { ClaimRefusal, LedgerUnit } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
 import { isRetryable, retryAfterMs, retryDelayMs, type BatchOutcome } from "./scan-batches.js";
-import { failureCauseForCoordinator, findingsForCoordinator, inventoryUnitFromLedger } from "./scan-serve-ledger.js";
+import { encodeRemoteFindings, type RemoteFinding } from "./scan-remote-findings.js";
+import { failureCauseForCoordinator, inventoryUnitFromLedger } from "./scan-serve-ledger.js";
 
 /** The coordinator refuses a cost above this many times the share (its default); the worker never reports more. */
 const COST_OVERRUN_FACTOR = 2;
-/** The coordinator keeps at most this many findings per result. */
-const MAX_RESULT_FINDINGS = 500;
 const MAX_UNITS_PER_CLAIM = 10_000;
 
 export class LedgerHttpError extends Error {
@@ -40,7 +40,8 @@ export type RemoteResult = {
   notOpenedUnitIds?: readonly string[];
   failureCause?: string;
   permanent?: boolean;
-  findings: unknown[];
+  /** The batch thread's findings as records: the coordinator cannot read this machine's database. */
+  findings: RemoteFinding[];
 };
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: "manual"; signal?: AbortSignal }) => Promise<{ status: number; ok: boolean; text(): Promise<string> }>;
@@ -263,6 +264,8 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
     if (!outcome.reviewed && !retryable) finished.add(claim.batch);
 
     const cause = failureCauseForCoordinator(outcome);
+    // Only a reviewed batch's findings count on the coordinator, as for a local batch.
+    const findings = outcome.reviewed ? encodeRemoteFindings(outcome.evidence?.records, text => input.log?.(`${label}: ${text}`)) : [];
     let accepted = "unsent";
     let sends = 0;
     try {
@@ -275,7 +278,7 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
         ...(outcome.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: outcome.notOpenedUnitIds } : {}),
         ...(cause !== undefined ? { failureCause: cause } : {}),
         ...(permanent ? { permanent: true } : {}),
-        findings: findingsForCoordinator(outcome).slice(0, MAX_RESULT_FINDINGS),
+        findings,
       }).finally(() => { sends++; }));
       accepted = answer.accepted;
     } catch (error) {
@@ -285,7 +288,7 @@ export async function joinLedger(input: JoinLedgerInput): Promise<JoinLedgerResu
       else input.log?.(`${label}: the coordinator did not take the result: ${error instanceof Error ? error.message : String(error)}`);
     }
     batches.push({ batch: claim.batch, reviewed: outcome.reviewed, costUsd, accepted, ...(cause ? { failure: cause } : {}) });
-    input.log?.(`${label}: ${outcome.reviewed ? "reviewed" : `not reviewed (${cause ?? "failed"})`}, $${costUsd.toFixed(4)}${accepted === "late" ? "; the lease had lapsed, so the coordinator kept the findings without marking units twice" : ""}`);
+    input.log?.(`${label}: ${outcome.reviewed ? "reviewed" : `not reviewed (${cause ?? "failed"})`}, $${costUsd.toFixed(4)}${accepted === "late" ? "; the lease had lapsed, so the coordinator kept its findings only if it reviewed units no other worker had" : ""}`);
     if (outcome.interrupted) return result({ interrupted: true });
   }
 }

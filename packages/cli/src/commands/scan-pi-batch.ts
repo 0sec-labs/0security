@@ -295,7 +295,7 @@ export async function runPinnedSourceBatch(input: {
     threadId: reserved.runId, durable: "settled", reviewed, failed, costUsd: cost, interrupted,
     budgetExhausted: result.budgetExhausted === true, timedOut, batchTimedOut,
     ...(result.error ? { error: result.error } : {}), ...(failed && result.failure ? { failure: result.failure } : {}),
-    evidence: unitEvidence({ stored: { findings }, done: { usage } }),
+    evidence: { ...unitEvidence({ stored: { findings }, done: { usage } }), records: findings },
   };
   const completedAt = deps.now().toISOString();
   const report = toScanReport({

@@ -46,6 +46,7 @@ export function batchRunner(input: {
     stats.threadIds.push(pass.threadId);
     stats.costUsd = stats.costUsd === null || pass.costUsd === undefined ? null : stats.costUsd + pass.costUsd;
     ran.set(pass.threadId, pass);
-    return batchOutcomeFromPass(pass, batch, coverageRounds(options) > 0, unitEvidence(pass));
+    // The full findings go with the evidence so a --join worker can send them to its coordinator.
+    return batchOutcomeFromPass(pass, batch, coverageRounds(options) > 0, { ...unitEvidence(pass), records: pass.stored.findings });
   };
 }
