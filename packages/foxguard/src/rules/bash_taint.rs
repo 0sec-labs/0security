@@ -672,7 +672,8 @@ fn printf_uses_percent_q(cmd: Node<'_>, source: &str) -> bool {
             continue;
         }
         let unquoted = raw.trim_matches(|c| c == '\'' || c == '"');
-        return unquoted.contains("%q");
+        let specifiers = unquoted.replace("%%", "");
+        return specifiers.contains("%q") && !specifiers.replace("%q", "").contains('%');
     }
     false
 }
