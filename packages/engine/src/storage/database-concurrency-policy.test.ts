@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { osecDB } from "./database.js";
@@ -88,7 +88,56 @@ describe("connection pragmas", () => {
     } finally { db.close(); }
   });
 
-  it.runIf(hasBun)("switches to WAL with synchronous=NORMAL under Bun and honours the delete opt-out", () => {
+  /** Fake connection that records PRAGMAs, to check the Bun decisions without a Bun runtime. */
+  function fakeConnection(initialMode: string) {
+    let mode = initialMode;
+    const calls: string[] = [];
+    const conn = {
+      writeLockedTransactions: false,
+      pragma(query: string) {
+        calls.push(query);
+        const set = /^journal_mode = (\w+)$/.exec(query);
+        if (set) { mode = set[1]!.toLowerCase(); return mode; }
+        if (query === "journal_mode") return mode;
+        return undefined;
+      },
+    };
+    return { conn: conn as unknown as Parameters<typeof applyConcurrencyPragmas>[0], calls, raw: conn };
+  }
+
+  it("asks a Bun writer for the rollback journal by default and for WAL only with ZERO_DB_JOURNAL_MODE=wal", () => {
+    const fresh = fakeConnection("delete");
+    expect(applyConcurrencyPragmas(fresh.conn, { bun: true, env: {} })).toEqual({ journalMode: "delete", synchronous: "FULL" });
+    expect(fresh.calls.some(c => c.startsWith("journal_mode ="))).toBe(false);
+    expect(fresh.raw.writeLockedTransactions).toBe(true);
+
+    const leftInWal = fakeConnection("wal");
+    expect(applyConcurrencyPragmas(leftInWal.conn, { bun: true, env: {} })).toEqual({ journalMode: "delete", synchronous: "FULL" });
+    expect(leftInWal.calls).toContain("journal_mode = DELETE");
+    // The switch does not wait out the busy timeout, and the timeout is restored afterwards.
+    expect(leftInWal.calls.slice(-3)).toEqual(["busy_timeout = 0", "journal_mode = DELETE", "busy_timeout = 15000"]);
+
+    const optIn = fakeConnection("delete");
+    expect(applyConcurrencyPragmas(optIn.conn, { bun: true, env: { ZERO_DB_JOURNAL_MODE: " WAL " } })).toEqual({ journalMode: "wal", synchronous: "NORMAL" });
+    expect(optIn.calls).toContain("journal_mode = WAL");
+
+    const explicitDelete = fakeConnection("wal");
+    expect(applyConcurrencyPragmas(explicitDelete.conn, { bun: true, env: { ZERO_DB_JOURNAL_MODE: "delete" } }).journalMode).toBe("delete");
+
+    const readOnly = fakeConnection("wal");
+    expect(applyConcurrencyPragmas(readOnly.conn, { bun: true, readOnly: true, env: {} }).journalMode).toBeUndefined();
+    expect(readOnly.calls).toEqual(["busy_timeout = 15000"]);
+  });
+
+  it("keeps the current mode when the switch is refused because another process has the file open", () => {
+    const busy = fakeConnection("wal");
+    const original = busy.raw.pragma.bind(busy.raw);
+    busy.raw.pragma = (query: string) => { if (query.startsWith("journal_mode =")) throw new Error("database is locked"); return original(query); };
+    expect(applyConcurrencyPragmas(busy.conn, { bun: true, env: {} })).toEqual({ journalMode: "wal", synchronous: "NORMAL" });
+    expect(busy.calls.lastIndexOf("busy_timeout = 15000")).toBeGreaterThan(busy.calls.indexOf("busy_timeout = 0"));
+  });
+
+  it.runIf(hasBun)("leaves a Bun-opened database in the rollback journal by default and in WAL only when asked", () => {
     const dir = tmp();
     const script = join(dir, "probe.ts");
     writeFileSync(script, `import { osecDB } from ${JSON.stringify(resolve(import.meta.dirname, "database.ts"))};
@@ -97,10 +146,28 @@ const db = new osecDB(process.argv[2]); db.close();
 const raw = createShimmedDatabase(process.argv[2], { readOnly: true });
 console.log(String(raw.pragma("journal_mode", { simple: true }))); raw.close();`);
     const run = (file: string, env: Record<string, string>) => spawnSync("bun", [script, file], { env: { PATH: process.env["PATH"] ?? "", HOME: dir, ...env }, encoding: "utf8" });
-    const wal = run(join(dir, "a.db"), {});
+    // File format bytes 18/19: 1 = rollback journal, 2 = WAL. The Node WASM engine opens only 1.
+    const header = (file: string) => [...readFileSync(file).subarray(18, 20)];
+
+    const byDefault = join(dir, "a.db");
+    const def = run(byDefault, {});
+    expect(def.stdout.trim(), def.stderr).toBe("delete");
+    expect(header(byDefault)).toEqual([1, 1]);
+    expect(existsSync(`${byDefault}-wal`)).toBe(false);
+
+    const explicitDelete = join(dir, "b.db");
+    expect(run(explicitDelete, { ZERO_DB_JOURNAL_MODE: "delete" }).stdout.trim()).toBe("delete");
+    expect(header(explicitDelete)).toEqual([1, 1]);
+
+    const optIn = join(dir, "c.db");
+    const wal = run(optIn, { ZERO_DB_JOURNAL_MODE: "wal" });
     expect(wal.stdout.trim(), wal.stderr).toBe("wal");
-    const del = run(join(dir, "b.db"), { ZERO_DB_JOURNAL_MODE: "delete" });
-    expect(del.stdout.trim(), del.stderr).toBe("delete");
+    expect(header(optIn)).toEqual([2, 2]);
+
+    // A file an older Bun build left in WAL goes back to the rollback journal on the next default Bun open.
+    const back = run(optIn, {});
+    expect(back.stdout.trim(), back.stderr).toBe("delete");
+    expect(header(optIn)).toEqual([1, 1]);
   });
 });
 
@@ -127,24 +194,28 @@ describe("integrity check", () => {
   });
 });
 
-describe.runIf(hasBun)("several Bun processes on one database (WAL)", () => {
-  it("lose no row and keep integrity_check ok while readers and writers interleave", async () => {
+describe.runIf(hasBun)("several Bun processes on one database", () => {
+  // The rollback journal syncs every commit (synchronous=FULL), so its throughput under five busy writers is lower than
+  // WAL's; fewer rows per process keep the run inside the busy timeout on a loaded machine. Correctness is the point.
+  it.each([["rollback journal (default)", {}, 6], ["WAL (opt-in)", { ZERO_DB_JOURNAL_MODE: "wal" }, 12]] as const)("lose no row and keep integrity_check ok while readers and writers interleave: %s", async (_mode, extraEnv, rows) => {
     const dir = tmp();
     const path = join(dir, "0.db");
     new osecDB(path).close();
     const tags = ["a", "b", "c", "d", "e"];
     const results = await Promise.all(tags.map(tag => new Promise<{ code: number | null; out: string; err: string }>(done => {
-      const p = spawn("bun", [bunChild, path, tag, "12"], { env: { PATH: process.env["PATH"] ?? "", HOME: dir } });
+      const p = spawn("bun", [bunChild, path, tag, String(rows)], { env: { PATH: process.env["PATH"] ?? "", HOME: dir, ...extraEnv } });
       let out = "", err = "";
       p.stdout.on("data", d => { out += d; });
       p.stderr.on("data", d => { err += d; });
       p.on("close", code => done({ code, out, err }));
     })));
     for (const r of results) { expect(r.err).not.toMatch(/malformed|corrupt/i); expect(r.code, r.err).toBe(0); expect(JSON.parse(r.out.trim().split("\n").pop()!)).toMatchObject({ ok: true }); }
-    // Node's WASM engine cannot read WAL files (it refuses them on purpose), so check with Bun itself.
+    // Node's WASM engine cannot read WAL files (it refuses them on purpose), so check with Bun itself in both modes.
     const verify = spawnSync("bun", [resolve(import.meta.dirname, "__fixtures__/bun-integrity-check.ts"), path], { encoding: "utf8" });
     expect(verify.stderr).toBe("");
-    expect(JSON.parse(verify.stdout)).toEqual({ integrity: ["ok"], findings: tags.length * 12 });
+    expect(JSON.parse(verify.stdout)).toEqual({ integrity: ["ok"], findings: tags.length * rows });
+    // Header bytes 18/19: the default run leaves a file the npm build opens as is (1 = rollback journal, 2 = WAL).
+    expect([...readFileSync(path).subarray(18, 20)]).toEqual("ZERO_DB_JOURNAL_MODE" in extraEnv ? [2, 2] : [1, 1]);
   }, 120_000);
 });
 
