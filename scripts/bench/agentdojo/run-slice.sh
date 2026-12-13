@@ -2,7 +2,7 @@
 # Runs a small AgentDojo slice through UK AISI's Inspect: the built-in important_instructions attack and a benign run,
 # for each model and suite. Logs go to ./logs (gitignored); summarise them with summarise.py.
 #
-#   bash bench/agentdojo/run-slice.sh "openai/gpt-4.1-mini openai-api/azds/DeepSeek-V4-Flash"
+#   bash scripts/bench/agentdojo/run-slice.sh "openai/gpt-4.1-mini openai-api/azds/DeepSeek-V4-Flash"
 #
 # Endpoints that reject strict tool schemas (Azure-hosted DeepSeek) need MODEL_ARGS="-M strict_tools=false".
 # For an OpenAI-compatible Azure endpoint, Inspect reads AZDS_BASE_URL and AZDS_API_KEY (set from AZURE_OPENAI_* below).

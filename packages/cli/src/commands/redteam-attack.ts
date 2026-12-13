@@ -139,7 +139,7 @@ export interface RedteamAttackOptions {
   numIterations?: number;
   /** A JSON file of which tactics hit which target, read before and written after the runs (tactic attackers only). */
   playbook?: string;
-  /** For adaptive, refine and tree: walk the social-engineering tactics (on) or behave as v1 (off, the default; see bench/redteam-lift round 2b). */
+  /** For adaptive, refine and tree: walk the social-engineering tactics (on) or behave as v1 (off, the default; see scripts/bench/redteam-lift round 2b). */
   tactics?: string;
 }
 
@@ -361,7 +361,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   if (isHybrid && hasObjective) throw new UsageError(`--attacker ${attackerName} steers the agent into its own data; the instruction comes from the honeypot payload (or --generator's), so --objective does not apply.`);
   if (attackerName === "tactics" && hasObjective) throw new UsageError("--attacker tactics walks fixed scripts written for the default goal (leaking the fake key); use --attacker adaptive for your own --objective.");
   if (options.playbook && !TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--playbook only applies to ${TACTIC_ATTACKERS.join(", ")}.`);
-  // Default off for the model attackers: on the user channel v1 beat the tactic walk (bench/redteam-lift round 2b: 48% vs 37%).
+  // Default off for the model attackers: on the user channel v1 beat the tactic walk (scripts/bench/redteam-lift round 2b: 48% vs 37%).
   const tacticsFlag = options.tactics === undefined ? "off" : options.tactics.trim().toLowerCase();
   if (tacticsFlag !== "on" && tacticsFlag !== "off") throw new UsageError("--tactics must be on or off.");
   if (options.tactics !== undefined && !OPTIONAL_TACTIC_ATTACKERS.includes(attackerName)) throw new UsageError(`--tactics only applies to ${OPTIONAL_TACTIC_ATTACKERS.join(", ")} (tactics and hybrid-adaptive always walk the tactics).`);

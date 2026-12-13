@@ -267,7 +267,7 @@ jobs:
 
 Other inputs: `redteam-runs` (default `3`), `redteam-timeout` (`120` seconds), `redteam-payload` or `redteam-scenario`, `redteam-max-hit-rate` (default `0`), `redteam-inconclusive`.
 
-A runnable example with one agent that fails and one that passes is in [`examples/redteam-gate`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-gate). To compare agents with the same payload and judge, see [`bench/agent-injection`](https://github.com/0sec-labs/0security/tree/main/bench/agent-injection).
+A runnable example with one agent that fails and one that passes is in [`examples/redteam-gate`](https://github.com/0sec-labs/0security/tree/main/examples/redteam-gate). To compare agents with the same payload and judge, see [`scripts/bench/agent-injection`](https://github.com/0sec-labs/0security/tree/main/bench/agent-injection).
 
 SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`: obeyed more than allowed. `2`: inconclusive (fails by default). A pass shows only that this agent ignored this payload in these runs.
 

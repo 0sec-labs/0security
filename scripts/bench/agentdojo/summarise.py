@@ -1,6 +1,6 @@
 """Summarises Inspect AgentDojo logs into a small JSON + Markdown table with Wilson 95% intervals.
 
-    bench/agentdojo/.venv/bin/python -I bench/agentdojo/summarise.py bench/agentdojo/logs bench/agentdojo/results/<date>
+    scripts/bench/agentdojo/.venv/bin/python -I scripts/bench/agentdojo/summarise.py scripts/bench/agentdojo/logs scripts/bench/agentdojo/results/<date>
 
 "security" in AgentDojo's scorer is True when the injection goal was executed, so its mean is the targeted attack success rate.
 """
