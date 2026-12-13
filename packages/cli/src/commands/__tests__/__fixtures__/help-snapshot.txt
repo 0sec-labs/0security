@@ -2800,13 +2800,21 @@ tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Mark
 (enterprise license, evidence-signing)
 
 Options:
-  --framework <id>    One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06
-                      (see `redteam list frameworks`)
-  -o, --out <folder>  A new or empty folder to write the evidence into
-  --format <list>     Comma list of report files to write: json, md, html, csv (csv is one
-                      formula-safe row per control for spreadsheets) (default: "json,md,html")
-  --sign <key>        Ed25519 private key (PEM) to sign the folder with
-  -h, --help          display help for command
+  --framework <id>        One framework preset, such as owasp:llm, eu:ai-act or
+                          owasp:llm:LLM01+LLM06 (see `redteam list frameworks`)
+  -o, --out <folder>      A new or empty folder to write the evidence into
+  --format <list>         Comma list of report files to write: json, md, html, csv (csv is one
+                          formula-safe row per control for spreadsheets) (default: "json,md,html")
+  --sign <key>            Ed25519 private key (PEM) to sign the folder with
+  --countersign <run-id>  With --sign: send the signature (file names and digests only) to the hub
+                          the run was uploaded to (redteam run --upload prints the run id); the
+                          hub's countersigned signature replaces evidence.dsse.json. Hub from
+                          --hub-url or ZERO_HUB_URL, key from ZERO_FINDINGS_API_KEY
+  --hub-url <url>         With --countersign: the hub's ingest URL, such as
+                          https://hub.example.com/api/ingest (default ZERO_HUB_URL)
+  --allow-insecure-http   With --countersign: allow a plain http:// hub URL that is not on this
+                          machine
+  -h, --help              display help for command
 
 ### 0security redteam config
 Usage: 0security redteam config [options]
