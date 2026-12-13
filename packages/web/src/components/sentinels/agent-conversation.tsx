@@ -105,9 +105,9 @@ export function AgentConversation({ sentinel, readOnly }: { sentinel: Sentinel; 
       : !snapshot ? (workspace.error ? <div role="alert" className="p-6 text-sm text-destructive">{workspace.error}</div> : <ConversationSkeleton />)
       : <AgentTurnsContext value={byNonce}>
         <div className="relative flex min-h-0 flex-1 flex-col">
-        <Conversation workspace={workspace} worker={undefined} sendBehavior="queue" composerPlaceholder={agentComposerPlaceholder(sentinel.name)}
+        <Conversation workspace={workspace} sendBehavior="queue" composerPlaceholder={agentComposerPlaceholder(sentinel.name)}
           emptyState={<div className="max-w-xs space-y-2 text-center"><SentinelAvatar sentinel={sentinel} size="lg" className="mx-auto" /><h2 className="text-lg font-medium tracking-tight">{sentinel.name}</h2><p className="text-sm leading-6 text-muted-foreground">{sentinel.mission || "Tell it what to watch and what to do."}</p></div>}
-          onSubmitRoot={send} onSubmit={send} onStopRoot={stop} onStop={stop}
+          onSubmit={send} onStop={stop}
           onResolve={(id, response) => void workspace.perform(() => api.resolveConsoleDecision(snapshot.session.id, id, response))}
           resumeCap={() => void workspace.send({ text: "Continue from where you stopped.", mode: "send" })}
           onSelectWorker={setWorkerId} />

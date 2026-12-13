@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { agentBadge, agentRow, agentSubtitle, folderMonogram, folderName, resolveListMode, sortAgents, threadShelf, threadSubline } from "../src/lib/sidebar-rows";
+import { agentBadge, agentRow, agentSubtitle, folderMonogram, folderName, sortAgents, threadShelf, threadSubline } from "../src/lib/sidebar-rows";
 import { formatRelativeAge } from "../src/lib/relative-time";
 import type { Sentinel } from "../src/sentinels/model";
 
@@ -14,16 +14,6 @@ describe("age", () => {
     expect(formatRelativeAge(now - 2 * 86400_000, now)).toBe("2d");
     expect(formatRelativeAge(now - 9 * 86400_000, now)).toBe("1w");
     expect(formatRelativeAge(Number.NaN, now)).toBe("");
-  });
-});
-
-describe("list mode", () => {
-  test("defaults and stored choice", () => {
-    expect(resolveListMode(null, 0, true)).toBe("threads");
-    expect(resolveListMode(null, 2, true)).toBe("agents");
-    expect(resolveListMode("threads", 2, true)).toBe("threads");
-    expect(resolveListMode("agents", 0, true)).toBe("agents");
-    expect(resolveListMode("agents", 2, false)).toBe("threads");
   });
 });
 

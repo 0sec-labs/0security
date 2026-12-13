@@ -83,9 +83,9 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
           </div>
         </>}
         {!redteam && <>
-        <Row label="Budget per run (USD)"><Input aria-label="Trigger run budget in USD" type="number" min="0.01" max="100" step="0.01" placeholder="Use Sentinel cap" value={runBudget} onChange={event => setRunBudget(event.target.value)} /></Row>
+        <Row label="Budget per run (USD)"><Input aria-label="Trigger run budget in USD" type="number" min="0.01" max="100" step="0.01" placeholder="Use agent cap" value={runBudget} onChange={event => setRunBudget(event.target.value)} /></Row>
         <ModelRow enabled={open} value={runModel} onChange={setRunModel} />
-        <p className="text-xs text-muted-foreground-1">The lower of the Sentinel and trigger caps applies. A model override runs in a separate mission. New triggers stay off until reviewed.</p>
+        <p className="text-xs text-muted-foreground-1">The lower of the agent and trigger caps applies. A model override runs in a separate mission. New triggers stay off until reviewed.</p>
         </>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>

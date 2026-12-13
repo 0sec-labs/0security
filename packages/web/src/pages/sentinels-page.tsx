@@ -46,16 +46,18 @@ export function SentinelsPage() {
   if (workflowId) return <><AutomationEditor workflowId={workflowId} onClose={() => setSearch(previous => { const next = new URLSearchParams(previous); next.delete("workflow"); return next; })} /></>;
   return <>
     <div className="flex justify-end"><Button variant="ghost" render={<Link to="/metrics" />}>Run metrics</Button></div>
-    <PageHeader title={v("{Sentinels}")} actions={!readOnly && rows.length > 0 ? <><Button type="button" variant="ghost" onClick={() => setNewAutomation(true)}>New automation</Button><Button type="button" variant="secondary" onClick={() => openNewAgent()}><CapyAgentIcon aria-hidden="true" />{v("New {sentinel}")}</Button></> : undefined} />
-    {rows.length === 0 ? <EmptyState icon={<CapyAgentIcon />} title={v("No {sentinels} yet")} body={v("A {sentinel} is a standing job. It wakes on a schedule or when a pull request opens, then works in its own thread.")} action={readOnly ? undefined : <Button type="button" variant="secondary" onClick={() => openNewAgent()}>{v("Create {a sentinel}")}</Button>} />
-      : <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <PageHeader title="Automations" actions={!readOnly && rows.length > 0 ? <><Button type="button" variant="ghost" onClick={() => setNewAutomation(true)}>New automation</Button><Button type="button" variant="secondary" onClick={() => openNewAgent()}><CapyAgentIcon aria-hidden="true" />{v("New {sentinel}")}</Button></> : undefined} />
+    {rows.length === 0 ? <EmptyState icon={<CapyAgentIcon />} title="Automate a review" body="Create an agent to review pull requests or run scheduled checks. You choose when it runs." action={readOnly ? undefined : <Button type="button" variant="secondary" onClick={() => openNewAgent()}>{v("Create {a sentinel}")}</Button>} />
+      : <section className="space-y-2" aria-label="Agents">
+        <h2 className="text-sm font-medium">Agents</h2>
+        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {rows.map(sentinel => <li key={sentinel.id} className="min-w-0"><Link to={sentinelHref(sentinel.id)} className="flex h-full min-w-0 flex-col gap-3 rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card p-4 outline-none ui-row-hover focus-visible:outline-ring-inset">
           <span className="flex items-center gap-3"><SentinelAvatar sentinel={sentinel} size="sm" /><span className="min-w-0 flex-1 truncate text-sm font-medium">{sentinel.name}</span><SentinelStatusBadge sentinel={sentinel} /></span>
           <span className="line-clamp-2 text-xs text-muted-foreground-1">{sentinel.mission || "No thread yet."}</span>
         </Link></li>)}
-      </ul>}
-    {automations.rows.length > 0 && <section aria-label="Automations" className="space-y-2">
-      <h2 className="text-sm font-medium">Automations</h2>
+        </ul></section>}
+    {automations.rows.length > 0 && <section aria-label="Configured automations" className="space-y-2">
+      <h2 className="text-sm font-medium">Configured automations</h2>
       <ul className="divide-y-[0.5px] divide-border-1 rounded-(--radius-card) border-[0.5px] border-[var(--card-hairline)] bg-card">
         {automations.rows.map(item => { const owner = owners.get(item.id); return <li key={item.id}><Link to={hrefFor(item.id)} className="flex items-center gap-3 px-4 py-3 text-sm outline-none ui-row-hover focus-visible:outline-ring-inset"><span className="min-w-0 flex-1 truncate">{item.name}</span><span className="hidden truncate text-xs text-muted-foreground-1 sm:block">{owner ? nameOf.get(owner) : ""}</span><span className="hidden w-40 truncate text-xs text-muted-foreground-1 md:block">{item.trigger}</span></Link></li>; })}
       </ul>

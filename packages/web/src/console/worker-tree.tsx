@@ -6,35 +6,10 @@ import { Link } from "react-router-dom";
 import { Check, Circle, CirclePause } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { ConsoleWorker } from "@0/engine/shared";
+import { isWorkerActive as active, workerSubtitle as workerProgress } from "./panel/views/agents-model";
 
-export const isCancellation = (text?: string) =>
-  Boolean(
-    text &&
-    /^(?:This operation was aborted\.?|The operation was aborted\.?|AbortError(?::.*)?|Workbench cancelled.*|Turn cancelled by operator.*)$/i.test(
-      text.trim(),
-    ),
-  );
-const active = (worker: ConsoleWorker) => ["running", "queued"].includes(worker.status);
-export function workerProgress(worker: ConsoleWorker): string {
-  if (isCancellation(worker.error)) return "Stopped";
-  if (worker.error) return worker.error;
-  for (const turn of [...worker.transcript].reverse()) {
-    const tool = turn.tools?.findLast((tool) => tool.running);
-    if (worker.status === "running" && tool) return `Using ${tool.call.name.replaceAll("_", " ")}`;
-    if (turn.assistant?.trim() && !isCancellation(turn.assistant)) return turn.assistant.trim().split("\n")[0]!;
-  }
-  return worker.status === "running"
-    ? "Thinking…"
-    : worker.status === "completed"
-      ? "Complete"
-      : worker.status === "parked"
-        ? "Available"
-        : worker.status === "queued"
-          ? "Starting…"
-          : worker.status === "stopped"
-            ? "Stopped"
-            : "Needs attention";
-}
+export { isCancellationText as isCancellation, workerSubtitle as workerProgress } from "./panel/views/agents-model";
+
 export function duration(seconds: number) {
   const value = Math.max(0, Math.floor(seconds));
   return value >= 60 ? `${Math.floor(value / 60)}m ${value % 60}s` : `${value}s`;

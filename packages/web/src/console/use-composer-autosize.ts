@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 
 /** Let supported browsers size text directly, avoiding a forced layout per key. */
-export function useComposerAutosize(textarea: RefObject<HTMLTextAreaElement | null>, text: string, visible = true): CSSProperties {
+export function useComposerAutosize(textarea: RefObject<HTMLTextAreaElement | null>, text: string, visible = true, minHeight = 64): CSSProperties {
   const native = typeof CSS !== "undefined" && CSS.supports("field-sizing", "content");
   const resize = useRef<(() => void) | undefined>(undefined);
   useLayoutEffect(() => {
@@ -10,7 +10,7 @@ export function useComposerAutosize(textarea: RefObject<HTMLTextAreaElement | nu
     const measure = () => {
       node.style.height = "0px";
       const height = node.scrollHeight;
-      node.style.height = `${Math.max(64, Math.min(height, 224))}px`;
+      node.style.height = `${Math.max(minHeight, Math.min(height, 224))}px`;
       node.style.overflowY = height > 224 ? "auto" : "hidden";
     };
     resize.current = measure;
@@ -21,7 +21,7 @@ export function useComposerAutosize(textarea: RefObject<HTMLTextAreaElement | nu
     });
     observer.observe(node);
     return () => { observer.disconnect(); resize.current = undefined; };
-  }, [native, textarea, visible]);
+  }, [native, textarea, visible, minHeight]);
   useLayoutEffect(() => { resize.current?.(); }, [text]);
-  return { ...(native ? { fieldSizing: "content" } : {}), minHeight: 64, maxHeight: 224, overflowY: native ? "auto" : undefined };
+  return { ...(native ? { fieldSizing: "content" } : {}), minHeight, maxHeight: 224, overflowY: native ? "auto" : undefined };
 }

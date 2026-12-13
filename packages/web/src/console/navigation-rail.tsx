@@ -1,3 +1,4 @@
+import { BookOpen, CalendarClock, FileChartColumn } from "lucide-react";
 import { queryKeys } from "@/queries";
 import { v } from "@/lib/vocabulary";
 import { useEffect } from "react";
@@ -12,12 +13,9 @@ import { openAppSearch } from "@/components/search-events";
 import { BrandMark } from "@/components/brand-mark";
 import { Button } from "@/components/ui/button";
 import {
-  SidebarFooter,
-  SidebarGroup,
-  SidebarHeader,
-  SidebarKbd,
-  SidebarLabel,
   sidebarItemClasses,
+  SidebarFooter,
+  SidebarHeader,
 } from "@/ui/components/sidebar";
 import { matchShortcut, shortcutAria, shortcutHint } from "@/lib/shortcuts";
 import { useBackendApi } from "@/api";
@@ -26,8 +24,6 @@ import { backendRouteHref } from "./chat-host";
 import { matchesPreset } from "@/components/findings/findings-model";
 import { SidebarCards } from "./sidebar-cards";
 import { SentinelSidebarSection } from "@/components/sentinels/sentinel-sidebar-section";
-import { useSidebarListMode } from "@/components/sidebar/use-sidebar-list";
-import { cn } from "@/lib/utils";
 
 /** ⌘B (or ⇧⌘S) toggles the sidebar from anywhere except formatted editors, where ⌘B is bold. */
 export function useSidebarShortcut(toggle: () => void) {
@@ -101,10 +97,9 @@ export function ConsoleNavigationRail({
     refetchOnWindowFocus: true,
   });
   const findingCount = dashboard.data?.groups.filter(group => matchesPreset(group, "review")).length ?? 0; // findings waiting on a person
-  // No overflow menu: New thread, Findings, Red team, Skills, Computers, Extensions. A "run" is just a mission, so there is no Runs destination.
   const destinations = SIDEBAR_DESTINATIONS.flatMap((to) => WORKSPACE_DESTINATIONS.filter((item) => item.to === to));
   const active = (to: string) => isSidebarDestinationActive(to, currentPath);
-  const list = useSidebarListMode();
+  const iconLink = "relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground-1 outline-none hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset data-[active]:bg-secondary data-[active]:text-foreground [&_svg]:size-4";
 
   return (
     <nav aria-label="Command Center navigation" className="flex h-full min-h-0 w-full flex-col pt-2">
@@ -115,7 +110,7 @@ export function ConsoleNavigationRail({
             aria-label={v("0security new {mission}")}
             className="-ml-1 flex h-(--h-control-sm) shrink-0 items-center justify-center rounded-(--radius-button) px-1 outline-none transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
           >
-            <BrandMark className="h-auto w-28" />
+            <BrandMark compact className="size-6" />
           </a>
         </Tooltip>
         <div className="ml-auto flex items-center">
@@ -130,6 +125,11 @@ export function ConsoleNavigationRail({
             >
               <Search />
             </Button>
+          </Tooltip>
+          <Tooltip content={v("New {mission}")} shortcut="⇧⌘O" side="bottom">
+            <a href={newChatHref} aria-label={v("New {mission}")} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={iconLink}>
+              <SquarePen aria-hidden="true" />
+            </a>
           </Tooltip>
           <Tooltip content="Close sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom">
             <Button
@@ -146,40 +146,41 @@ export function ConsoleNavigationRail({
           </Tooltip>
         </div>
       </SidebarHeader>
-      <SidebarGroup aria-label="Primary destinations">
-        <a
-          href={newChatHref}
-          aria-keyshortcuts="Meta+Shift+O Control+Shift+O"
-          data-active={newChatActive || undefined}
-          className={sidebarItemClasses}
-        >
-          <SquarePen aria-hidden="true" />
-          <SidebarLabel>{v("New {mission}")}</SidebarLabel>
-          <SidebarKbd aria-hidden="true">⇧⌘O</SidebarKbd>
-        </a>
-        {destinations.map(({ to, label, icon: Icon }) => (
-          <NavLink key={to} to={to} data-active={active(to) || undefined} className={sidebarItemClasses}>
-            <Icon aria-hidden="true" />
-            <SidebarLabel>{label}</SidebarLabel>
-            {label === "Findings" && findingCount > 0 && (
-              <span
-                aria-label={`${findingCount} to review`}
-                className="ml-auto inline-flex h-3.5 min-w-4.5 shrink-0 items-center justify-center translate-y-px rounded-full border-[0.5px] border-[color-mix(in_oklch,var(--primary)_80%,black)] bg-primary px-1 text-[11px] leading-none font-bold tabular-nums text-primary-foreground shadow-[inset_0_1px_oklch(1_0_0/.12),var(--sh-plate)]"
-              >
-                {findingCount > 99 ? "99+" : findingCount}
-              </span>
-            )}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
+        <div className="mx-2 my-1 space-y-0.5">
+          <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
+            <BookOpen aria-hidden="true" />Repositories
           </NavLink>
-        ))}
-      </SidebarGroup>
-      {/* Both lists stay mounted: the Threads source keeps its queries and polling while Sentinels is shown. */}
-      {list.mode === "agents" && <SentinelSidebarSection />}
-      <div id="navigation-chat-history" className={cn("flex min-h-0 flex-1 flex-col", list.mode === "agents" && "hidden")}>
-        <div ref={onHistorySlot} className="flex h-full min-h-0 flex-col" />
+          {destinations.filter(item => item.to === "/findings").map(({ to, label, icon: Icon }) => (
+            <NavLink key={to} to={to} data-active={active(to) || undefined} className={sidebarItemClasses}>
+              <Icon aria-hidden="true" />{label}
+              {findingCount > 0 && <span aria-label={`${findingCount} to review`} className="ml-auto text-xs tabular-nums">{findingCount > 99 ? "99+" : findingCount}</span>}
+            </NavLink>
+          ))}
+          <NavLink className={sidebarItemClasses} to="/sentinels">
+            <CalendarClock aria-hidden="true" />Automations
+          </NavLink>
+          <NavLink className={sidebarItemClasses} to="/redteam">
+            <FileChartColumn aria-hidden="true" />Evals &amp; red team
+          </NavLink>
+        </div>
+        <SentinelSidebarSection />
+        <div id="navigation-chat-history" className="flex min-h-32 flex-1 flex-col">
+          <div ref={onHistorySlot} className="flex min-h-0 flex-1 flex-col" />
+        </div>
       </div>
       <SidebarCards />
-      <SidebarFooter>
-        <AccountMenu settingsHref={settingsHref} />
+      <SidebarFooter className="flex-row items-center justify-between gap-1">
+        <AccountMenu compact settingsHref={settingsHref} />
+        <div role="group" aria-label="Workspace tools" className="flex flex-1 items-center justify-evenly">
+          {destinations.filter(item => item.to !== "/findings" && item.to !== "/redteam").map(({ to, label, icon: Icon }) => (
+            <Tooltip key={to} content={label} side="top">
+              <NavLink to={to} aria-label={label} data-active={active(to) || undefined} className={iconLink}>
+                <Icon aria-hidden="true" />
+              </NavLink>
+            </Tooltip>
+          ))}
+        </div>
       </SidebarFooter>
     </nav>
   );

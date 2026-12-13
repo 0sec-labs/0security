@@ -104,7 +104,7 @@ const menuSeparator = <MenuPrimitive.Separator className="-mx-1 my-1 h-px bg-bor
  * Capy-style footer account button and its upward menu. Shared by the main and settings sidebars.
  * Local mode shows "Local / This computer"; team mode shows the signed-in user and workspace.
  */
-export function AccountMenu({ settingsHref = "/settings" }: { settingsHref?: string }) {
+export function AccountMenu({ settingsHref = "/settings", compact = false }: { settingsHref?: string; compact?: boolean }) {
   const team = useTeamAccess();
   const navigate = useNavigate();
   const openWhatsNew = useOpenWhatsNew();
@@ -125,10 +125,15 @@ export function AccountMenu({ settingsHref = "/settings" }: { settingsHref?: str
   const subtitle = user ? team.workspace?.name ?? "Team" : "This computer";
   const initial = (user ? user.displayName.trim().charAt(0) : "L").toUpperCase() || "?";
   return <MenuPrimitive.Root>
-    <MenuPrimitive.Trigger aria-label={`Account: ${name}`} className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md p-1.5 text-left outline-none select-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:outline-ring-inset">
+    <MenuPrimitive.Trigger aria-label={`Account: ${name}`} title={compact ? name : undefined} className={cn("flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md p-1.5 text-left outline-none select-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:outline-ring-inset", compact && "w-auto shrink-0 p-1")}>
       <span aria-hidden="true" className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-secondary text-[10px] font-medium text-foreground">{initial}</span>
-      <span className="flex min-w-0 flex-1 flex-col"><span className="truncate text-xs leading-[1.3] font-medium text-foreground">{name}</span><span className="truncate text-2xs leading-[1.3] font-normal text-muted-foreground-2">{subtitle}</span></span>
-      <ChevronUp aria-hidden="true" className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground-3" />
+      {!compact && <>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-xs leading-[1.3] font-medium text-foreground">{name}</span>
+          <span className="truncate text-2xs leading-[1.3] font-normal text-muted-foreground-2">{subtitle}</span>
+        </span>
+        <ChevronUp aria-hidden="true" className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground-3" />
+      </>}
     </MenuPrimitive.Trigger>
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner side="top" align="start" sideOffset={4} alignOffset={4} className="z-[60] outline-none">

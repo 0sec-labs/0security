@@ -34,7 +34,6 @@ export function ReasoningPicker({
 }) {
   const api = useBackendApi();
   const [draft, setDraft] = useState(reasoning?.effort ?? "medium");
-  const [open, setOpen] = useState(false);
   useEffect(() => {
     setDraft(reasoning?.effort ?? "medium");
   }, [reasoning?.effort, sessionId]);

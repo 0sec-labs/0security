@@ -43,7 +43,6 @@ export function WorkersPage() {
   const managed = useQuery({ queryKey: queryKeys.managedWorkers(), queryFn: ({ signal }) => workerControlJson<{ workers: { backendId: string }[] }>("/api/workers/managed", { signal }), refetchInterval: 15000 });
   const [stopCandidate, setStopCandidate] = useState<BackendDescriptor | null>(null);
   const availableHosts = backends.data?.backends ?? connection?.backends ?? [];
-  const remoteHosts = availableHosts.filter(backend => backend.id !== "local");
   const [removeCandidate, setRemoveCandidate] = useState<BackendDescriptor | null>(null);
   const [ssh, setSsh] = useState("");
   const [targetGit, setTargetGit] = useState("");

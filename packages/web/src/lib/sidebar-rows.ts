@@ -3,16 +3,9 @@ import { presentStatus, sentinelHref, type Sentinel } from "@/sentinels/model";
 
 /** Row view-models for the sidebar lists. Pure: components only lay them out. */
 
-export type SidebarListMode = "agents" | "threads";
 export type SidebarDensity = "comfortable" | "compact";
 export type AgentSort = "recent" | "name";
 export type AgentBadge = "running" | "needs-you" | "failed" | "paused" | "idle";
-
-/** The stored choice wins; with none, Sentinels when there are any, else Threads. Servers without Sentinels always show Threads. */
-export function resolveListMode(stored: SidebarListMode | null, agentCount: number, supported: boolean): SidebarListMode {
-  if (!supported) return "threads";
-  return stored ?? (agentCount > 0 ? "agents" : "threads");
-}
 
 /** Badge priority: waiting on the operator, then failed, then working, then paused, else idle. Only working, waiting and failed draw a glyph. */
 export function agentBadge(sentinel: Pick<Sentinel, "status" | "attention"> & { thread?: Sentinel["thread"] }, running = sentinel.thread?.status === "working"): AgentBadge {

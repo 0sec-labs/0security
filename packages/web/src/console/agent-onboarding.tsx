@@ -3,7 +3,7 @@ import { toast } from "@/ui/components/toast";
 import { useEffect, useState } from "react";
 import { Check, TerminalSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ProviderIcon } from "@/components/provider-icon";
+
 
 export const setupPrompt = `Help me use 0security for my task from this coding agent. Use the CLI directly when shell access is available.
 
@@ -16,8 +16,6 @@ Choose local execution or a registered remote engine. Preserve client integratio
 Discover definitions with 0 sentinels list --help; inspect 0 sentinels run --help only when execution is requested. Use 0 threads --help and 0 scan --help for inspection, results, continuation, and cancellation. Setup and discovery do not authorize assessments, automation runs, live-target requests, or patch application. Before authorized execution, resolve and show the target, workspace or scope file, model connection, and limits; live automations also need the host project's scope extension. Inspect exit status and retained evidence before claiming success.
 
 Summarize readiness, any remaining sign-in or authorization, and the next command for my task.`;
-
-const AGENTS = ["claude", "codex", "cursor", "opencode"] as const;
 
 export function AgentOnboarding() {
   const [copied, setCopied] = useState(false);
@@ -45,32 +43,13 @@ export function AgentOnboarding() {
         variant="chip"
         size="sm"
         onClick={copyPrompt}
-        className="max-w-full !px-2.5"
+        title="Copy setup instructions for your coding agent" className="w-full !px-2.5"
         aria-label={
           copied ? "Copied prompt. Paste into your agent." : "Set up your coding agent: copy CLI setup prompt"
         }
       >
-        <span className="grid min-w-0 text-left">
-          <span
-            className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 transition-[opacity,transform] duration-[var(--ui-duration-standard)] motion-reduce:transition-none ${copied ? "translate-y-1 opacity-0" : "translate-y-0 opacity-100"}`}
-            aria-hidden={copied}
-          >
-            <TerminalSquare aria-hidden="true" strokeWidth={1} className="shrink-0 text-icon-muted" />
-            <span>Set up your coding agent</span>
-            <span className="flex gap-1.5 text-icon-muted opacity-80" aria-hidden="true">
-              {AGENTS.map((id) => (
-                <ProviderIcon key={id} providerId={id} className="size-3.5" />
-              ))}
-            </span>
-          </span>
-          <span
-            className={`col-start-1 row-start-1 inline-flex items-center gap-1.5 transition-[opacity,transform] duration-[var(--ui-duration-standard)] motion-reduce:transition-none ${copied ? "translate-y-0 opacity-100" : "-translate-y-1 opacity-0"}`}
-            aria-hidden={!copied}
-          >
-            <Check aria-hidden="true" strokeWidth={1} className="shrink-0 text-icon-muted" />
-            <span>Copied prompt · Paste into your agent</span>
-          </span>
-        </span>
+        {copied ? <Check aria-hidden="true" /> : <TerminalSquare aria-hidden="true" />}
+        <span className="truncate">{copied ? "Copied" : "Agent setup"}</span>
       </Button>
       <span role="status" className="sr-only">
         {copied ? "Copied prompt. Paste into your agent." : ""}

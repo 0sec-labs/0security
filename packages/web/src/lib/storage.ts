@@ -31,7 +31,6 @@ export const STORAGE_KEYS = {
   sentinelPane: "0-sentinel-pane",
   sidebarWidth: "0-sidebar-width",
   sidebarSort: "host-sidebar-sort",
-  sidebarListMode: "0-sidebar-list-mode",
   sidebarDensity: "0-sidebar-density",
   sidebarAgentSort: "0-sidebar-agent-sort",
   findingsView: "0:findings:view",

@@ -3,7 +3,7 @@ import type { DockviewApi } from "dockview-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { PanelRightIcon } from "@/ui/icons/panel";
-import { isViewPanelId, listViewPanels, restoreViewPanels, snapshotViewPanels, viewIdOfPanel, type DockApiLike, type PersistedPanelViews } from "./dock-views";
+import { PICKER_PREFIX, isViewPanelId, listViewPanels, restoreViewPanels, snapshotViewPanels, viewIdOfPanel, type DockApiLike, type PersistedPanelViews } from "./dock-views";
 import { useOpenViewIds, usePanelViews } from "./panel-view-host";
 import { usePanelViewPersistence } from "./use-panel-views";
 import { agentTitle } from "./registry";
@@ -35,7 +35,11 @@ export function usePanelToggle() {
     const open = listViewPanels(like);
     if (open.length) {
       closedViews.set(dock, snapshotViewPanels(like));
-      for (const panel of [...open]) panel.api.close();
+      const viewGroups = new Set(open.map(panel => panel.group.id));
+      for (const panel of dock.panels) {
+        if (panel.id.startsWith(PICKER_PREFIX) && viewGroups.has(panel.group.id)) panel.api.close();
+      }
+      for (const panel of open) panel.api.close();
       return false;
     }
     const saved = closedViews.get(dock);
@@ -73,7 +77,7 @@ export function PanelViewBridge({ ready, onControls, onVisibleAgent }: { ready: 
   const closeAll = useRef<() => void>(() => {});
   useEffect(() => {
     if (!api) return;
-    closeAll.current = () => { for (const panel of [...api.panels]) if (isViewPanelId(panel.id)) panel.api.close(); };
+    closeAll.current = () => { for (const panel of [...api.panels]) if (isViewPanelId(panel.id) || panel.id.startsWith(PICKER_PREFIX)) panel.api.close(); };
     return () => closeAll.current();
   }, [api, sessionId]);
 
