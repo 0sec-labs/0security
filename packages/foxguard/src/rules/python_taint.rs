@@ -1194,6 +1194,13 @@ fn expression_taint(expr: Node<'_>, ctx: &PyCtx<'_>, state: &TaintState) -> Opti
         });
     }
 
+    // Keyword argument wrapper (`f(arg=tainted)`): inspect the value expression.
+    if expr.kind() == "keyword_argument" {
+        return expr
+            .child_by_field_name("value")
+            .and_then(|val| expression_taint(val, ctx, state));
+    }
+
     // Tainted identifier reference: inherit the origin's stored range.
     if expr.kind() == "identifier" {
         let name = node_text(expr, ctx.source);
@@ -3129,5 +3136,35 @@ def handler():
         let f = run(src);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].sink_description, "pickle.loads");
+    }
+
+    #[test]
+    fn keyword_argument_propagates_taint() {
+        let src = r#"
+import os
+from flask import request
+
+def handler():
+    cmd = request.args["c"]
+    os.system(command=cmd)
+"#;
+        // The shared test spec only knows `pickle.loads`; add the sink here.
+        let mut spec = spec_pickle_from_request();
+        spec.sinks.push(NodeMatcher::Call {
+            canonical: "os.system".into(),
+            description: "os.system".into(),
+        });
+        let f = run_with(src, &spec);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].sink_description, "os.system");
+
+        // An untainted keyword value next to the sink stays clean.
+        let clean = r#"
+import os
+
+def handler():
+    os.system(command="ls")
+"#;
+        assert!(run_with(clean, &spec).is_empty());
     }
 }

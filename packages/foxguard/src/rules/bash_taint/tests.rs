@@ -530,3 +530,44 @@ fn a_resolved_path_prefix_never_clears_command_execution_or_ssrf() {
         "f() {\n  p=$(realpath -- \"$1\")\n  [[ \"$p\" == /safe/* ]] || exit 1\n  curl \"$p\"\n}\n";
     assert_eq!(run(url, &ssrf_spec()).len(), 1);
 }
+
+#[test]
+fn printf_sanitizes_only_single_percent_q_for_command_injection() {
+    assert_eq!(
+        run(
+            "x=$(printf '%q' \"$1\"); eval \"$x\"",
+            &command_injection_spec()
+        )
+        .len(),
+        0
+    );
+    assert_eq!(
+        run(
+            "x=$(printf '%s' \"$1\"); eval \"$x\"",
+            &command_injection_spec()
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        run(
+            "x=$(printf '%q %s' \"ok\" \"$1\"); eval \"$x\"",
+            &command_injection_spec()
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        run(
+            "x=$(printf '%q' \"ok\"; echo \"$1\"); eval \"$x\"",
+            &command_injection_spec()
+        )
+        .len(),
+        1
+    );
+    assert_eq!(
+        run("x=$(printf '%q' \"$1\"); curl \"$x\"", &ssrf_spec()).len(),
+        1
+    );
+    assert_eq!(path_findings("x=$(printf '%q' \"$1\"); cat \"$x\""), 1);
+}

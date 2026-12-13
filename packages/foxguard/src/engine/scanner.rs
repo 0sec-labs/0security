@@ -919,19 +919,14 @@ fn is_noise_path(path: &Path, scan_root: &Path) -> bool {
 }
 
 const MIN_SIZE_FOR_MINIFY_CHECK: usize = 2000;
-const MAX_FIRST_LINE_LEN: usize = 1000;
 const MAX_AVG_LINE_LEN: usize = 300;
 
 fn is_minified(source: &str) -> bool {
     if source.len() < MIN_SIZE_FOR_MINIFY_CHECK {
         return false;
     }
-    if let Some(first_newline) = source.find('\n') {
-        if first_newline > MAX_FIRST_LINE_LEN {
-            return true;
-        }
-    } else {
-        return source.len() > MIN_SIZE_FOR_MINIFY_CHECK;
+    if !source.contains('\n') {
+        return true;
     }
     let line_count = source.bytes().filter(|b| *b == b'\n').count().max(1);
     let avg_line_len = source.len() / line_count;
@@ -3902,5 +3897,15 @@ mod tests {
             notices.iter().any(|notice| notice.contains("parse error")),
             "expected parse warning, got {notices:?}"
         );
+    }
+
+    #[test]
+    fn is_minified_does_not_skip_normal_file_with_long_first_line() {
+        let banner = format!("// {}\n", "a".repeat(1200));
+        let body = "const x = 1;\n".repeat(100);
+        let src = format!("{banner}{body}");
+        assert!(src.len() >= 2000);
+        assert!(!is_minified(&src));
+        assert!(is_minified(&"a".repeat(2500)));
     }
 }
