@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "0-redteam": {
-      "command": "0security",
-      "args": ["redteam", "mcp"]
-    }
-  }
-}

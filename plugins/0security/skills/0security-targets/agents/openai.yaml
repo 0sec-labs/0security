@@ -1,7 +1,0 @@
-interface:
-  display_name: '0security Targets'
-  short_description: 'Connect the app under test as a target'
-  default_prompt: 'Use $0security-targets to add my app as a target in redteam.yaml and send it one test request.'
-
-policy:
-  allow_implicit_invocation: true

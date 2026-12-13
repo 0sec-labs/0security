@@ -337,4 +337,11 @@ describe("dynamic scanner output", () => {
       expect(() => parseNucleiJsonl(lines)).toThrow(/more than/);
     });
   });
+
+  describe("repoRelativePath Windows file URIs", () => {
+    it("resolves file:///C:/... URIs inside Windows root paths (#1369)", () => {
+      expect(repoRelativePath("file:///C:/repo/src/app.ts", ["C:\\repo"])).toBe("src/app.ts");
+      expect(repoRelativePath("file://localhost/C:/repo/src/app.ts", ["C:\\repo\\"])).toBe("src/app.ts");
+    });
+  });
 });

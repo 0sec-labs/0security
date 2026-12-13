@@ -130,8 +130,9 @@ export function parseNpmLock(source: string): Component[] {
 /** `name@1.2.3`, `@scope/name@1.2.3(peer@2)`, `/name@1.2.3`, or the older `/name/1.2.3`. */
 function pnpmKey(raw: string): { name: string; version: string } | undefined {
   let key = cutAt(raw.replace(/^\//, ""), "(");
-  const underscore = key.indexOf("_");
-  if (underscore !== -1 && key.includes("@", underscore)) key = key.slice(0, underscore);
+  // v5 peer suffix (`1.2.3_peer@2`): only an underscore that follows the version, since npm names may contain one (`string_decoder`).
+  const peer = /[@/]\d[^/@_]*_/.exec(key);
+  if (peer && key.includes("@", peer.index + peer[0].length)) key = key.slice(0, peer.index + peer[0].length - 1);
   const at = key.lastIndexOf("@");
   if (at > 0) return { name: key.slice(0, at), version: key.slice(at + 1) };
   const slash = key.lastIndexOf("/");
@@ -270,7 +271,18 @@ function parsePackageTables(source: string): PackageTable[] {
   return tables.filter(table => table.fields.name && table.fields.version);
 }
 
-/** Cargo.lock: registry crates only. Each `dependencies` entry is `name`, `name version` or `name version (source)`; `checksum` is the SHA-256 of the .crate file. */
+/** The crates.io index, as Cargo.lock records it for the git and the sparse protocol. */
+const CRATES_IO_SOURCES = new Set(["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"]);
+/** `local` for a Cargo.lock `source`: a git dependency, or a registry other than crates.io. */
+function cargoLocalOf(source: string): Component["local"] {
+  if (CRATES_IO_SOURCES.has(source)) return undefined;
+  return source.startsWith("git+") ? "workspace" : "private-registry";
+}
+/**
+ * Cargo.lock: crates with a `source` (the workspace's own crates have none). Each `dependencies` entry is `name`,
+ * `name version` or `name version (source)`; `checksum` is the SHA-256 of the .crate file. A git crate or one from
+ * another registry is marked `local`.
+ */
 export function parseCargoLock(source: string): Component[] {
   const tables = parsePackageTables(source);
   const crates = tables.filter(table => !!table.fields.source);
@@ -285,7 +297,8 @@ export function parseCargoLock(source: string): Component[] {
       if (candidates.length === 1) dependsOn.set(`${name}@${candidates[0]!.fields.version}`, { name: name!, version: candidates[0]!.fields.version! });
     }
     const hashes = hexHash("SHA-256", table.fields.checksum);
-    return { ecosystem: "cargo" as const, name: table.fields.name!, version: table.fields.version!, ...(hashes.length ? { hashes } : {}), dependsOn: [...dependsOn.values()] };
+    const local = cargoLocalOf(table.fields.source!);
+    return { ecosystem: "cargo" as const, name: table.fields.name!, version: table.fields.version!, ...(local ? { local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn: [...dependsOn.values()] };
   });
 }
 /**
@@ -363,17 +376,21 @@ export function parseRequirements(source: string): Component[] {
 /**
  * Gemfile.lock: the `specs:` lists, where each gem is `    name (1.2.3)` (four spaces) and its dependencies follow at six.
  * Hashes come from the `CHECKSUMS` section (Bundler 2.5+) and only for a gem with a single platform variant, since each
- * platform build has its own checksum.
+ * platform build has its own checksum. Gems from a `GIT` or `PATH` source, and from a `GEM` source whose remote is not
+ * rubygems.org, are marked `local` like the other ecosystems' non-registry packages.
  */
 export function parseGemfileLock(source: string): Component[] {
   const specLine = /^ {4}([A-Za-z0-9_.-]+) \((\d[\w.]*?)(?:-(?:x86|x64|arm|aarch|java|ruby|mingw|mswin|universal|darwin|linux|musl)[\w.-]*)?\)$/;
-  const gems = new Map<string, { name: string; version: string; deps: Set<string> }>();
+  const gems = new Map<string, { name: string; version: string; deps: Set<string>; local?: Component["local"] }>();
   const order: string[] = [];
   let current: { deps: Set<string> } | undefined;
   let section = "";
+  let remote = "";
   const checksums = new Map<string, string[]>();
   for (const line of source.split(/\r?\n/)) {
-    if (/^[A-Z]/.test(line)) { section = line.trim(); current = undefined; continue; }
+    if (/^[A-Z]/.test(line)) { section = line.trim(); remote = ""; current = undefined; continue; }
+    const remoteLine = /^ {2}remote: (\S+)$/.exec(line);
+    if (remoteLine) { remote = remoteLine[1]!; continue; }
     if (section === "CHECKSUMS") {
       const match = /^ {2}([A-Za-z0-9_.-]+) \((\d[\w.]*?)(?:-[\w.-]+)?\)(?: sha256=([0-9a-f]{64}))?$/.exec(line);
       if (match) checksums.set(`${match[1]}@${match[2]}`, [...(checksums.get(`${match[1]}@${match[2]}`) ?? []), match[3] ?? ""]);
@@ -382,7 +399,8 @@ export function parseGemfileLock(source: string): Component[] {
     const spec = specLine.exec(line);
     if (spec) {
       const key = `${spec[1]}@${spec[2]}`;
-      if (!gems.has(key)) { gems.set(key, { name: spec[1]!, version: spec[2]!, deps: new Set() }); order.push(key); }
+      const local = section === "GIT" || section === "PATH" ? "workspace" as const : section === "GEM" && remote && !isPublicUrl(remote, ["rubygems.org"]) ? "private-registry" as const : undefined;
+      if (!gems.has(key)) { gems.set(key, { name: spec[1]!, version: spec[2]!, deps: new Set(), ...(local ? { local } : {}) }); order.push(key); }
       current = gems.get(key); continue;
     }
     const dep = /^ {6}([A-Za-z0-9_.-]+)(?: \(.*\))?$/.exec(line);
@@ -396,7 +414,7 @@ export function parseGemfileLock(source: string): Component[] {
     const dependsOn = [...gem.deps].flatMap(name => { const candidates = byName.get(name) ?? []; return candidates.length === 1 ? [{ name, version: candidates[0]!.version }] : []; });
     const sums = checksums.get(key);
     const hashes = sums && sums.length === 1 && sums[0] ? hexHash("SHA-256", sums[0]) : [];
-    return { ecosystem: "gem" as const, name: gem.name, version: gem.version, ...(hashes.length ? { hashes } : {}), dependsOn };
+    return { ecosystem: "gem" as const, name: gem.name, version: gem.version, ...(gem.local ? { local: gem.local } : {}), ...(hashes.length ? { hashes } : {}), dependsOn };
   });
 }
 

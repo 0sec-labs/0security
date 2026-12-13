@@ -2,7 +2,7 @@
  * Local dependencies of `0 scan` that touch the machine (the headless console child and the findings databases).
  * Kept apart from scan.ts so the command file stays within its size cap.
  */
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
@@ -58,6 +58,10 @@ export async function startHeadlessConsole(dbPath?: string): Promise<(() => void
   const tail = () => { try { return readFileSync(logPath, "utf8").trim().split("\n").slice(-6).join(" | ").slice(0, 600); } catch { return ""; } };
   child.on("error", error => { failure = `it could not be started (${error.message})`; });
   child.on("exit", (code, signal) => { failure = `it exited with ${signal ?? `code ${code}`}${tail() ? `: ${tail()}` : ""}`; });
-  const stop = () => { stopTree(child); try { closeSync(log); } catch { /* already closed */ } };
+  const stop = () => {
+    stopTree(child);
+    try { closeSync(log); } catch { /* already closed */ }
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* ignore cleanup errors */ }
+  };
   return Object.assign(stop, { failure: () => failure });
 }
