@@ -29,8 +29,8 @@ export function readJournal(file: string): string[] {
 export interface SweepItem { journal: string; paths: string[] }
 
 /**
- * PowerShell arguments that finish the cleanup a killed launcher left: remove the profile's SID from each journaled
- * path, delete the profile, then the journal. A journal stays when any step fails, so the next sweep retries it.
+ * PowerShell arguments that finish the cleanup a killed launcher left: end any process still in the run's Job Object,
+ * remove the profile's SID from each journaled path, delete the profile, then the journal. A journal stays when any step fails, so the next sweep retries it.
  */
 export function windowsSweepArgs(items: readonly SweepItem[]): string[] {
   const ps = [
@@ -47,6 +47,7 @@ export function windowsSweepArgs(items: readonly SweepItem[]): string[] {
     "    $name = [System.IO.Path]::GetFileNameWithoutExtension($journal)",
     "    $clean = $true",
     "    try {",
+    "      if ([ZeroProfile]::EndJob($name) -lt 0) { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: could not end the processes of ' + $name) }",
     "      $sid = New-Object System.Security.Principal.SecurityIdentifier([ZeroProfile]::SidOf($name))",
     "      foreach ($p in $item.paths) {",
     "        if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }",

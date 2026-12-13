@@ -595,8 +595,13 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
     expect(profileExists(name)).toBe(true);
     host.kill();
     await exited;
-    // The Job Object is kill-on-close: the host's death closes its handle, and Windows ends the sandboxed child with it.
-    await waitFor(`the sandboxed child (pid ${childPid}) to end with its killed host`, () => !alive(childPid), 15_000);
+    // Whether the run's Job Object outlived its killed host, for the failure message below.
+    const jobQuery = [
+      "Add-Type -Namespace Z -Name J -MemberDefinition '[DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode)] public static extern IntPtr OpenJobObjectW(uint a, bool i, string n);'",
+      `if ([Z.J]::OpenJobObjectW(4, $false, 'Local\\${name}') -ne [IntPtr]::Zero) { 'open' } else { 'gone' }`,
+    ].join("\n");
+    const jobAfterKill = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", jobQuery], { encoding: "utf8" });
+    const childAfterKill = alive(childPid) ? "running" : "ended";
     // What a timeout or abort leaves: the launcher's own cleanup never ran.
     expect(SID.test(aclOf(ext))).toBe(true);
     // The parent's cleanup finishes it, as the next run's startup sweep would. The sweep is also run here directly, with its stderr
@@ -615,5 +620,8 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
       await new Promise(r => setTimeout(r, 1000));
     }
     expect(left(), `still present after the sweep\n${sweeps.join("\n")}`).toEqual([]);
+    // The Job Object is kill-on-close, and the sweep also ends a job that is still open: no sandboxed process outlives the cleanup.
+    const state = `right after the kill the child was ${childAfterKill} and the job was ${jobAfterKill.stdout.trim() || jobAfterKill.stderr.trim()}\n${sweeps.join("\n")}`;
+    await waitFor(`the sandboxed child (pid ${childPid}) to end; ${state}`, () => !alive(childPid), 15_000);
   }, 3 * LIVE_TIMEOUT_MS + 30_000);
 });
