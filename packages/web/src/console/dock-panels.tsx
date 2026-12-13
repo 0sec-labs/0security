@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { IDockviewHeaderActionsProps, IDockviewPanelHeaderProps, IDockviewPanelProps } from "dockview-react";
-import { MessageSquare, X } from "lucide-react";
+import { MessageSquare, Plus, X } from "lucide-react";
 import { isBlankMissionTitle } from "@/lib/vocabulary";
 import { Tooltip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { ConnectedViewMenu, ViewMenuHeaderAction, isViewPanelId, viewDefinition, viewIdOfPanel } from "./panel";
+import { PICKER_PREFIX, ViewMenuContent, useOpenViewIds, usePanelViews, viewDefinition, viewIdOfPanel } from "./panel";
 
 export const Slots = createContext<Record<string, ReactNode>>({ chat: null });
 export function Slot({ api }: IDockviewPanelProps) {
@@ -15,22 +15,46 @@ export function Slot({ api }: IDockviewPanelProps) {
     </div>
   );
 }
-export function HeaderActions(props: IDockviewHeaderActionsProps) {
+export function AddTab({ containerApi, group, activePanel }: IDockviewHeaderActionsProps) {
+  const add = () => {
+    const existing = group.panels.find(panel => panel.id.startsWith(PICKER_PREFIX));
+    if (existing) return existing.api.setActive();
+    containerApi.addPanel({
+      id: PICKER_PREFIX + crypto.randomUUID(),
+      title: "New tab",
+      component: "picker",
+      tabComponent: "tab",
+      params: { source: activePanel?.id },
+      position: { referenceGroup: group.id, direction: "within" },
+    });
+  };
+  return <div className="console-dock-actions">
+    <Tooltip content="New tab">
+      <Button aria-label="New tab" variant="ghost" size="icon-sm" onClick={add}><Plus /></Button>
+    </Tooltip>
+  </div>;
+}
+
+export function ViewPicker({ api, containerApi }: IDockviewPanelProps) {
+  const { counts, agents, openView } = usePanelViews();
+  const open = useOpenViewIds(containerApi);
+  const close = useContext(ClosePanel);
+  const dismiss = () => close?.(api);
+  return <ViewMenuContent counts={counts} agents={agents} openViews={open} onDismiss={dismiss}
+    onSelect={id => {
+      dismiss();
+      openView(id);
+    }}
+  />;
+}
+
+export function HeaderActions({ activePanel, group }: IDockviewHeaderActionsProps) {
   const slots = useContext(Slots);
-  const { activePanel, group } = props;
-  if (!activePanel) return null;
-  const hasViews = group.panels.some((panel) => isViewPanelId(panel.id));
-  // Chat groups carry the `+` too, so the first view can be opened from an empty right side.
-  return (
-    <div className="console-dock-actions">
-      {hasViews ? (
-        <ViewMenuHeaderAction containerApi={props.containerApi} group={group} />
-      ) : activePanel.id.startsWith("chat") ? (
-        <ConnectedViewMenu />
-      ) : null}
-      {slots[`actions:${activePanel.id}`]}
-    </div>
-  );
+  const source = activePanel?.id.startsWith(PICKER_PREFIX) ? activePanel.params?.source : activePanel?.id;
+  // A compact group can share its header with a view. Never guess between multiple threads.
+  const chats = group.panels.filter(panel => panel.id.startsWith("chat"));
+  const owner = source?.startsWith("chat") ? source : chats.length === 1 ? chats[0].id : undefined;
+  return <div className="console-dock-actions">{owner && slots[`actions:${owner}`]}</div>;
 }
 export const ClosePanel = createContext<((api: IDockviewPanelHeaderProps["api"]) => void) | undefined>(undefined);
 export const ClosePrimary = createContext<(() => void) | undefined>(undefined);
@@ -43,7 +67,7 @@ export function Tab({ api, params, containerApi }: IDockviewPanelHeaderProps) {
     const listener = api.onDidTitleChange((event) => setTitle(event.title));
     return () => listener.dispose();
   }, [api]);
-  // A group whose only visible tab is a chat shows a quiet title header instead of a pill.
+  // A lone draft hides the tab strip until the thread has a title.
   const [solo, setSolo] = useState(false);
   useEffect(() => {
     const update = () => {
@@ -73,10 +97,11 @@ export function Tab({ api, params, containerApi }: IDockviewPanelHeaderProps) {
   const owner = typeof params?.backendId === "string" ? params.backendId : undefined;
   const emptyPlaceholder = api.id === "chat" && !closable && Object.keys(slots).some((key) => key.startsWith("chat:"));
   const draft = solo && api.id === "chat" && isBlankMissionTitle(label);
-  const Icon = viewId ? viewDefinition(viewId).icon : MessageSquare;
+  const Icon = api.id.startsWith(PICKER_PREFIX) ? Plus : viewId ? viewDefinition(viewId).icon : MessageSquare;
   return (
     <div
       className="console-dock-tab"
+      data-picker={api.id.startsWith(PICKER_PREFIX) || undefined}
       data-solo={solo || undefined}
       data-draft={draft || undefined}
       data-empty-placeholder={emptyPlaceholder || undefined}

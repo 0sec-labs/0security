@@ -39,7 +39,6 @@ interface HostHistoryProps {
   selectedBackendId?: string;
   onSelect?: () => void;
   onPendingChatChange?: (selection: PendingChatSelection | null) => void;
-  isPendingChatCurrent?: (selection: PendingChatSelection) => boolean;
   onOpenDockChat?: (id: string, title: string, backendId: string) => void;
   onCreate?: (backendId: string) => void;
   sort?: "updated" | "name";
@@ -95,7 +94,6 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
   useLayoutEffect(() => { actions.current = props; }, [props]);
   const select = useCallback(() => actions.current.onSelect?.(), []);
   const pendingChatChange = useCallback((pending: PendingChatSelection | null) => actions.current.onPendingChatChange?.(pending), []);
-  const pendingChatCurrent = useCallback((pending: PendingChatSelection) => actions.current.isPendingChatCurrent?.(pending) ?? true, []);
   const openDockChat = useCallback((id: string, title: string, backendId: string) => actions.current.onOpenDockChat?.(id, title, backendId), []);
   const publish = useCallback((slice: HostSlice) => setSlices(previous => previous[slice.host.id] === slice ? previous : { ...previous, [slice.host.id]: slice }), []);
   const hosts = selection?.backends ?? [];
@@ -160,13 +158,13 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
   </div>;
         };
   return <div className="flex h-full min-h-0 flex-col">
-    <SidebarListHeader title={v("{Missions}")} newLabel={v("New {mission}")} onNew={() => props.onCreate ? props.onCreate(hostId) : navigate(backendRouteHref(hostId, "/chats?new=1"))} sortLabel="Sort by" sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {missions}")} onSearch={trigger => openAppSearch("chats", trigger)} />
-    {hosts.map(host => <HostChatSource key={host.id} host={host} publish={publish} navigationVersion={navigationVersion} selectedId={props.selectedId} selectedBackendId={hostId} onSelect={select} onPendingChatChange={pendingChatChange} isPendingChatCurrent={pendingChatCurrent} onOpenDockChat={props.onOpenDockChat ? openDockChat : undefined} sort={sort} filter="" />)}
+    <SidebarListHeader title={v("{Missions}")} newLabel={v("New {mission}")} onNew={() => props.onCreate ? props.onCreate(hostId) : navigate(backendRouteHref(hostId, "/chats?new=1"))} sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {missions}")} onSearch={trigger => openAppSearch("chats", trigger)} />
+    {hosts.map(host => <HostChatSource key={host.id} host={host} publish={publish} navigationVersion={navigationVersion} selectedId={props.selectedId} selectedBackendId={hostId} onSelect={select} onPendingChatChange={pendingChatChange} onOpenDockChat={props.onOpenDockChat ? openDockChat : undefined} sort={sort} filter="" />)}
     {error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     <div onKeyDown={rowNavigation} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {loading ? <ChatHistorySkeleton /> : <div role="list" aria-label={v("{Missions}")} className="relative isolate flex flex-col">
         {main.map(renderRow)}
-        <ThreadShelfList label="Settled" rows={settled} render={renderRow} />
+        <ThreadShelfList label={v("Older {missions}")} rows={settled} render={renderRow} />
         <ThreadShelfList label="Automations" rows={automations} render={renderRow} />
         {!items.length && failedHosts.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{published.some(slice => slice.offline) ? "Can\u2019t reach this computer. Your threads are safe and will show again once it reconnects." : v("No {missions} yet.")}</p>}
         {failedHosts.map(slice => <Button key={slice.host.id} size="xs" variant="ghost" className="justify-start text-muted-foreground" onClick={slice.actions.retry}>{multiHost ? `Retry loading ${VOCAB.mission.plural} from ${slice.host.name}` : v("Retry loading {missions}")}</Button>)}
@@ -191,7 +189,7 @@ function ThreadShelfList({ label, rows, render }: { label: string; rows: MergedR
 type SourceProps = HostHistoryProps & { host: BackendDescriptor; navigationVersion: RefObject<number>; publish: (slice: HostSlice) => void };
 
 /** Headless per-host data source: queries, cache and mutations for one host, published to the merged list. */
-const HostChatSource = memo(function HostChatSource({ host, publish, navigationVersion, onSelect, onPendingChatChange, isPendingChatCurrent, onOpenDockChat, selectedId, selectedBackendId, sort = "updated", filter = "" }: SourceProps) {
+const HostChatSource = memo(function HostChatSource({ host, publish, navigationVersion, onSelect, onPendingChatChange, onOpenDockChat, selectedId, selectedBackendId, sort = "updated", filter = "" }: SourceProps) {
   const navigate = useNavigate();
   const currentApi = useBackendApi();
   const cache = useQueryClient();
@@ -236,7 +234,6 @@ const HostChatSource = memo(function HostChatSource({ host, publish, navigationV
     refetch: () => sharedHost ? Promise.all([sharedSessions.refetch(), sharedSaved.refetch()]) : remote.refetch(),
   };
   const invalidateHistory = () => sharedHost ? Promise.all([cache.invalidateQueries({ queryKey: queryKeys.consoleSessions() }), cache.invalidateQueries({ queryKey: queryKeys.consoleSaved() })]) : cache.invalidateQueries({ queryKey: key });
-  const suppressClickUntil = useRef(0);
   const prefetchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (prefetchTimer.current) clearTimeout(prefetchTimer.current); }, []);
   const [busy, setBusy] = useState(false);

@@ -3,7 +3,7 @@ import { v } from "@/lib/vocabulary";
 import { chatDropPosition } from "./dock-drop-position";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DockviewReact, themeDark, type DockviewApi, type DockviewReadyEvent } from "dockview-react";
-import { ClosePanel, ClosePrimary, HeaderActions, Slot, Slots, Tab } from "./dock-panels";
+import { AddTab, ViewPicker, ClosePanel, ClosePrimary, HeaderActions, Slot, Slots, Tab } from "./dock-panels";
 import { installDockMotion, lifecycleApi } from "./dock-motion";
 import { createDockLifecycle } from "./dock-lifecycle";
 import { parseDockChatDrag } from "./dock-chat-drag";
@@ -48,7 +48,7 @@ const dockChatKey = (chat: DockChat, backendId: string) =>
   chatResourceKey({ backendId: chat.backendId ?? backendId, id: chat.id });
 const chatPanelId = (id: string) => `chat:${id}`;
 // Stable component identities are essential: streaming updates must not recreate panels.
-const components = { slot: Slot, [PANEL_VIEW_COMPONENT]: PanelViewHost };
+const components = { slot: Slot, picker: ViewPicker, [PANEL_VIEW_COMPONENT]: PanelViewHost };
 const tabComponents = { tab: Tab };
 
 /** Dockview owns pane geometry; React owns all content and conversation state. */
@@ -646,6 +646,7 @@ export function DockWorkspace({
                 <DockviewReact
                   components={components}
                   tabComponents={tabComponents}
+                  leftHeaderActionsComponent={AddTab}
                   rightHeaderActionsComponent={HeaderActions}
                   onReady={ready}
                   theme={themeDark}

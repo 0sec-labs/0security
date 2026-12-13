@@ -13,10 +13,6 @@ import { ArtifactCard } from "./artifact-card";
 import { clampDisabled, failedCallCount, formatElapsed, messageLink, retryLabel, turnArtifacts, workedLabel } from "./transcript-actions";
 import type { ReducedTurn } from "./transcript";
 
-const hairline =
-  "h-px min-w-4 flex-1 bg-border-2 scale-x-0 opacity-0 transition-[transform,opacity] duration-[120ms] ease-[var(--ease-out-quint,cubic-bezier(.23,1,.32,1))] motion-reduce:scale-x-100 motion-reduce:transition-none group-hover/work-head:scale-x-100 group-hover/work-head:opacity-100 group-focus-within/work-head:scale-x-100 group-focus-within/work-head:opacity-100 group-data-[open]/work-head:scale-x-100 group-data-[open]/work-head:opacity-100";
-
-/** Centered "Worked for 12s" disclosure flanked by hairlines; it owns the turn's collapsible work log. */
 function TurnWork({ turn, subagents, shimmer, children }: { turn: ReducedTurn; subagents: number; shimmer: boolean; children: ReactNode }) {
   const [manual, setManual] = useState<boolean | undefined>(undefined);
   const id = useId();
@@ -39,8 +35,7 @@ function TurnWork({ turn, subagents, shimmer, children }: { turn: ReducedTurn; s
   });
   return (
     <section aria-label="Turn work" className="min-w-0">
-      <div data-open={open || undefined} className="group/work-head flex min-h-7 items-center gap-3">
-        <span aria-hidden="true" className={cn(hairline, "origin-right")} />
+      <div data-open={open || undefined} className="group/work-head flex min-h-7 items-center">
         <button
           type="button"
           data-turn-work-status
@@ -54,13 +49,8 @@ function TurnWork({ turn, subagents, shimmer, children }: { turn: ReducedTurn; s
             {turn.isWorking && !turn.retry && time && <span className="ml-1 tabular-nums">{time}</span>}
             {label.includes(",") ? label.slice(label.indexOf(",")) : ""}
           </span>
-          {/* Out of flow so the label, not label plus arrow, is what centres between the hairlines (and under the day stamp). */}
-          <ChevronRight
-            aria-hidden="true"
-            className="absolute top-1/2 left-full ml-1 size-3 flex-none -translate-y-1/2 opacity-0 transition-[transform,opacity] motion-reduce:transition-none group-hover/work-head:opacity-100 group-focus-within/work-head:opacity-100 group-data-[open]/work-head:rotate-90 [@media(hover:none)]:opacity-100"
-          />
+          <ChevronRight aria-hidden="true" className="ml-1 size-3 flex-none transition-transform motion-reduce:transition-none group-data-[open]/work-head:rotate-90" />
         </button>
-        <span aria-hidden="true" className={cn(hairline, "origin-left")} />
       </div>
       <div
         id={`${id}-work`}

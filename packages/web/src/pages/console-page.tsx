@@ -4,6 +4,7 @@ import { findBlankSession, withCreateLock } from "@/console/blank-session";
 import { runOnBackendHost } from "@/console/run-on-host";
 import { useChatVisibility } from "@/console/use-chat-visibility";
 import { useOwnedNavigate } from "@/console/use-owned-navigate";
+import { useConsoleDialogs } from "@/console/use-console-dialogs";
 import { usePendingChat } from "@/console/use-pending-chat";
 import { useSessionAliases } from "@/console/use-session-aliases";
 import { useStaleSessionRecovery } from "@/console/use-stale-session-recovery";
@@ -18,7 +19,6 @@ import {
   isMissingSession, staleSessionRecovery,
   useResolvedSessionId
 } from "@/console/session-recovery";
-import { Textarea } from "@/components/ui/textarea";
 import { createPortal } from "react-dom";
 import { useSidebarHistory } from "@/components/sidebar-history";
 import { openAppSearch } from "@/components/search-events";
@@ -29,22 +29,16 @@ import {
   useSearchParams
 } from "react-router-dom";
 import { useQuery, useQueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { findCommand, getCommandByName, SLASH_COMMANDS } from "@0/engine/shared/slash-commands";
+import { findCommand, getCommandByName } from "@0/engine/shared/slash-commands";
 import { scanPrompt } from "@0/engine/shared/scan-prompt";
 import { startingModelChoice } from "@/lib/last-model-choice";
 import type {
   ConsoleSessionSnapshot,
-  ConsolePublicExport,
   DesktopConsoleSession,
   ConsoleCreateSessionInput,
 } from "@0/engine/shared";
-import { Download, Menu, Trash2, Pencil, Eraser } from "lucide-react";
-import {
-  CapyCopyIcon as Copy,
-  CapyMoreIcon as MoreHorizontal,
-  CapyCloseIcon as X,
-  CapySparkleIcon as Sparkles,
-} from "@/ui/icons/capy";
+import { Menu } from "lucide-react";
+import { ThreadActions } from "@/console/thread-actions";
 import { createBackendApi, useBackendApi } from "@/api";
 import { BackendApiContext, BackendSelectionContext, useBackendSelection } from "@/backend-context";
 import { ChatBackendScope, ChatHostSelectionScope } from "@/chat-backend-scope";
@@ -54,14 +48,10 @@ import { HostSidebarChatHistory } from "@/components/host-sidebar-chat-history";
 import { useTeamAccess } from "@/components/team-access";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { Disclosure } from "@/components/ui/disclosure";
-import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/ui/components/toast";
 import { useMobileSidebar } from "@/ui/components/sidebar";
 import { usePersistentState } from "@/lib/use-persistent-state";
-import { markMissionsDeleting } from "@/lib/deleting-missions";
 import { ComposerPlaceholder, ConversationSkeleton } from "@/console/loading-state";
 import { ChatLoadError, pendingHomeSnapshot } from "@/console/pending-home";
 import { chatPaneState, HOME_LOAD_TIMEOUT_MS, MISSION_LOAD_TIMEOUT_MS, useLoadTimeout } from "@/console/pane-state";
@@ -100,16 +90,6 @@ import { LIST_STALE_MS } from "@/console/workspace-events";
 import type { SettingsResponse } from "@/components/console-control/contracts";
 import { errorText, isMissingMissionText, MISSING_MISSION_MESSAGE } from "@/lib/api-error";
 import { STORAGE_KEYS } from "@/lib/storage";
-
-interface FeedbackResult {
-  saved: boolean;
-  path?: string;
-  submitted: boolean;
-  previewId?: string;
-  preview?: { url: string; body: unknown; headers: unknown; warnings: string[] };
-  error?: string;
-}
-type ConfirmAction = { kind: "close" | "clear" | "delete" | "delete-live" | "drain"; id: string; title: string };
 
 type EmbeddedDockView = { actions: ReactNode; views: DockViews };
 interface ConsolePageProps {
@@ -159,7 +139,6 @@ export function ConsolePage(props: ConsolePageProps = {}) {
 function ConsolePageContent({
   savedSessionId,
   embeddedSessionId,
-  embeddedBackendId,
   panelWorkerId,
   onOpenView,
   onOpenDockChat,
@@ -172,12 +151,7 @@ function ConsolePageContent({
   const {
     client,
     teamClient,
-    archiveConsoleSession,
-    closeConsoleSession,
     controlConsoleSession,
-    deleteConsoleSession,
-    deleteSavedConsoleSession,
-    exportConsoleSession,
     resolveConsoleDecision,
     resumeConsoleSession,
     stopConsoleWorker,
@@ -260,7 +234,7 @@ function ConsolePageContent({
   });
   const [hostRosters, setHostRosters] = useState<Record<string, DesktopConsoleSession[]>>({});
   const pendingResolved = Boolean(workspace.snapshot) || Boolean(workspace.error);
-  const { pendingChatSelection, pendingChatRef, showPendingChat, isPendingChatCurrent } = usePendingChat({
+  const { pendingChatSelection, pendingChatRef, showPendingChat } = usePendingChat({
     activeChatId,
     sessionId,
     backendId: client.backendId,
@@ -559,13 +533,12 @@ function ConsolePageContent({
   const worker = snapshot?.workers.find((item) => item.id === workerId);
   const canExport = Boolean(snapshot?.messages.some((message) => message.content.length > 0));
   const panelData = usePanelData(snapshot ?? undefined, sessionId);
-  const [activeSession, setActiveSession] = usePersistentState<string | null>(STORAGE_KEYS.activeSession, null);
+  const [, setActiveSession] = usePersistentState<string | null>(STORAGE_KEYS.activeSession, null);
   const creatingSession = useRef(false);
   const homeSessionId = useRef<string | undefined>(undefined);
   const [homeFailure, setHomeFailure] = useState<string | null>(null);
   const [queuedSend, setQueuedSend] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const sessionRailElement = useRef<HTMLElement>(null);
   const openingInitialChat = useRef(false);
   const requestedNewSession = useRef(false);
   const mobileSidebar = useMobileSidebar();
@@ -598,22 +571,8 @@ function ConsolePageContent({
     next.delete("worker");
     setSearch(next, { replace: true });
   }, [deepLinkedWorker, panelControls, snapshot?.session.id, snapshot?.workers.length]);
-  const observedPlans = useRef(new Set<string>());
-  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1536px)").matches);
-  const [helpOpen, setHelpOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [mode, setMode] = useState<"queue" | "steer">("queue");
-  const [rename, setRename] = useState<DesktopConsoleSession | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
-  const [exported, setExported] = useState<ConsolePublicExport | null>(null);
-  const [exportKind, setExportKind] = useState<"root" | "worker">("root");
-  const [copyStatus, setCopyStatus] = useState("");
-  const [capOpen, setCapOpen] = useState(false);
-  const [continuation, setContinuation] = useState(
-    v("Continue the remaining task from the preserved {mission} and plan. Do not repeat completed work."),
-  );
-  const [feedback, setFeedback] = useState<FeedbackResult | null>(null);
   const staged = useRef(new Set<string>());
   const focused = useRef<string | null>(null);
   const findingId = embedded ? null : search.get("finding");
@@ -622,6 +581,23 @@ function ConsolePageContent({
     ? `?session=${encodeURIComponent(sessionId)}&return=${encodeURIComponent(`/chats/${routeSessionId ?? sessionId}`)}`
     : "?return=/chats";
   const active = snapshot && ["working", "waiting", "cancelling"].includes(snapshot.session.status);
+  const { dialogs, openRename, openExport, setConfirm, setHelpOpen, setCapOpen, handleFeedback } = useConsoleDialogs({
+    workspace,
+    sessionId,
+    active: Boolean(active),
+    setNotice,
+    onDeleted: ({ kind, id }) => {
+      if (kind === "delete" && (!savedMode || sessionId !== id)) return;
+      workspace.forgetDrafts(id);
+      if (sessionId !== id) return;
+      if (kind === "delete-live" && embedded) {
+        onCloseDockChat?.(chatResourceKey({ backendId: client.backendId, id }));
+        return;
+      }
+      if (kind === "delete-live") setActiveSession(null);
+      navigate("/chats", { replace: true });
+    },
+  });
   const visibleError =
     !recoveringSession &&
     workspace.error &&
@@ -660,23 +636,6 @@ function ConsolePageContent({
           ? { id: `console:${sessionId}`, message: notice, kind: "status", onDismiss: () => setNotice("") }
           : null,
   );
-  const dialogError = workspace.error && (
-    <p
-      role="alert"
-      className="rounded-[var(--radius-control)] border border-destructive/30 bg-destructive/5 p-3 text-xs leading-5 text-destructive"
-    >
-      {workspace.error}
-    </p>
-  );
-
-  useEffect(() => {
-    if (!snapshot?.todos?.todos.length || !wide) return;
-    const key = snapshot.session.id;
-    if (!observedPlans.current.has(key)) {
-      observedPlans.current.add(key);
-    }
-  }, [snapshot?.session.id, snapshot?.todos, wide]);
-
   useEffect(() => {
     if (settingsQuery.data) publishDisplaySettings(settingsQuery.data.settings);
   }, [settingsQuery.data]);
@@ -684,12 +643,6 @@ function ConsolePageContent({
     const busyMode = settingsQuery.data?.settings.busyInputMode;
     if (busyMode === "queue" || busyMode === "steer") setMode(busyMode);
   }, [settingsQuery.data?.settings.busyInputMode]);
-  useEffect(() => {
-    const query = window.matchMedia("(min-width: 1536px)");
-    const update = () => setWide(query.matches);
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
   // An ID the host no longer has (stale URL or storage): forget it and land on a fresh Home.
   const missingSession = isMissingSession({
     sessionId,
@@ -852,33 +805,6 @@ function ConsolePageContent({
     if (!workspace.readDraft()) workspace.setDraft(snapshot.stagedPrompt);
   }, [snapshot?.session.id, snapshot?.stagedPrompt, workerId]);
 
-  const openExport = async (id: string, saved = false, copy = false, addressedWorker?: string) => {
-    const result = await workspace.perform(() => exportConsoleSession(id, saved, addressedWorker), id);
-    if (!result) return;
-    setExported(result);
-    setExportKind(addressedWorker ? "worker" : "root");
-    setCopyStatus("");
-    if (copy) {
-      try {
-        await navigator.clipboard.writeText(result.text);
-        setCopyStatus("Copied");
-      } catch {
-        setCopyStatus("Couldn't copy. Select the text below or download it.");
-      }
-    }
-  };
-  const download = (format: "json" | "txt") => {
-    if (!exported) return;
-    const blob = new Blob([format === "json" ? JSON.stringify(exported.messages, null, 2) : exported.text], {
-      type: format === "json" ? "application/json" : "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `0-${VOCAB.mission.singular}-${sessionId ?? "saved"}.${format}`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
   const submit = async (forceRoot = false) => {
     const messageWorkerId = forceRoot ? null : workerId;
     const messageWorkspace = forceRoot
@@ -981,45 +907,7 @@ function ConsolePageContent({
         setNotice(`Mode set to ${appearance}.`);
         return;
       }
-      if (name === "feedback") {
-        if (command.args === "cancel") {
-          const result = await messageWorkspace.perform(() =>
-            webFetchJson<FeedbackResult>("/api/console/feedback", {
-              method: "POST",
-              body: JSON.stringify({ action: "cancel" }),
-            }),
-          );
-          if (result) {
-            setFeedback(null);
-            messageWorkspace.setDraft("");
-            setNotice("Feedback cancelled.");
-          }
-          return;
-        }
-        if (command.args === "send") {
-          if (!feedback?.previewId) setNotice("Use /feedback submit <message> first.");
-          else setNotice("Review your feedback in the dialog, then send it.");
-          return;
-        }
-        const submitFeedback = command.args.startsWith("submit ");
-        const message = submitFeedback ? command.args.slice(7).trim() : command.args;
-        if (!message) {
-          setNotice("Use /feedback <message> to save it, or /feedback submit <message> to send it.");
-          return;
-        }
-        const result = await messageWorkspace.perform(() =>
-          webFetchJson<FeedbackResult>("/api/console/feedback", {
-            method: "POST",
-            body: JSON.stringify({ message, submit: submitFeedback }),
-          }),
-        );
-        if (result) {
-          messageWorkspace.setDraft("");
-          if (result.previewId) setFeedback(result);
-          else setNotice(result.error ?? `Feedback saved${result.path ? ` to ${result.path}` : ""}. Nothing was sent.`);
-        }
-        return;
-      }
+      if (name === "feedback") return handleFeedback(command.args, messageWorkspace.setDraft);
       if (name === "scan") {
         if (!command.args.trim()) {
           setNotice("Use /scan <folder>.");
@@ -1087,7 +975,6 @@ function ConsolePageContent({
       selectedId={pendingChatSelection?.id ?? activeResource?.id ?? sessionId}
       selectedBackendId={pendingChatSelection?.backendId ?? activeResource?.backendId ?? client.backendId}
       onPendingChatChange={showPendingChat}
-      isPendingChatCurrent={isPendingChatCurrent}
       onOpenDockChat={replaceChatInPlace}
       onCreate={(backendId) => void createChatOnHost(backendId)}
     />
@@ -1111,76 +998,24 @@ function ConsolePageContent({
       )}
       {snapshot && <CostButton snapshot={snapshot} />}
       {snapshot && (
-        <DropdownMenu>
-          <Tooltip content={v("{Mission} menu")}>
-            <DropdownMenu.Trigger
-              aria-label={v("{Mission} menu")}
-              className="flex size-7 items-center justify-center rounded-[var(--radius-control)] hover:bg-muted focus-visible:outline-ring-inset"
-            >
-              <Button type="button" variant="ghost" size="icon-sm">
-                <MoreHorizontal className="size-4" />
-              </Button>
-            </DropdownMenu.Trigger>
-          </Tooltip>
-          <DropdownMenu.Content align="end">
-            {!savedMode && <DropdownMenu.Item
-              icon={<Pencil className="size-4" />}
-              onClick={() => {
-                setRename(snapshot.session);
-                setRenameValue(snapshot.title);
-              }}
-            >
-              {v("Rename {mission}")}
-            </DropdownMenu.Item>}
-            {!savedMode && <DropdownMenu.Item
-              disabled={!canExport || workspace.busy}
-              icon={<Sparkles className="size-4" />}
-              onClick={() =>
-                void workspace
-                  .perform(() => controlConsoleSession(snapshot.session.id, "title/regenerate"), snapshot.session.id)
-                  .then((result) => {
-                    if (result?.source === "fallback") setNotice("Couldn't generate a new title.");
-                  })
-              }
-            >
-              Regenerate title
-            </DropdownMenu.Item>}
-            <DropdownMenu.Item
-              disabled={!canExport}
-              icon={<Copy className="size-4" />}
-              onClick={() => void openExport(snapshot.session.id, savedMode, true)}
-            >
-              {v("Copy {mission}")}
-            </DropdownMenu.Item>
-            <DropdownMenu.Item
-              disabled={!canExport}
-              icon={<Download className="size-4" />}
-              onClick={() => void openExport(snapshot.session.id, savedMode, false)}
-            >
-              Export
-            </DropdownMenu.Item>
-            {!savedMode && <DropdownMenu.Item
-              disabled={!canExport}
-              icon={<Eraser className="size-4" />}
-              onClick={() => setConfirm({ kind: "clear", id: snapshot.session.id, title: snapshot.title })}
-            >
-              {v("Clear {mission}")}
-            </DropdownMenu.Item>}
-            {!savedMode && <DropdownMenu.Item
-              icon={<X className="size-4" />}
-              onClick={() => setConfirm({ kind: "close", id: snapshot.session.id, title: snapshot.title })}
-            >
-              {v("Close {mission}")}
-            </DropdownMenu.Item>}
-            <DropdownMenu.Item
-              variant="danger"
-              icon={<Trash2 className="size-4" />}
-              onClick={() => setConfirm({ kind: savedMode ? "delete" : "delete-live", id: snapshot.session.id, title: snapshot.title })}
-            >
-              {v("Delete {mission}")}
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu>
+        <ThreadActions
+          backendId={client.backendId}
+          sessionId={snapshot.session.id}
+          saved={savedMode}
+          readOnly={readOnlyTeam}
+          busy={workspace.busy}
+          canExport={canExport}
+          onRename={() => openRename(snapshot.session.id, snapshot.title)}
+          onRegenerate={() =>
+            void workspace
+              .perform(() => controlConsoleSession(snapshot.session.id, "title/regenerate"), snapshot.session.id)
+              .then((result) => {
+                if (result?.source === "fallback") setNotice("Couldn't generate a new title.");
+              })
+          }
+          onExport={(copy) => void openExport(snapshot.session.id, savedMode, copy)}
+          onConfirm={(kind) => setConfirm({ kind, id: snapshot.session.id, title: snapshot.title })}
+        />
       )}
       {snapshot && <RightPanelToggle />}
     </div>
@@ -1294,14 +1129,9 @@ function ConsolePageContent({
         <>
           <Conversation
             pending={pane === "home"}
-            onSubmitRoot={() => (pane === "home" ? submitPending() : void submit(true))}
-            onStopRoot={() => void (snapshot && workspace.perform(() => controlConsoleSession(snapshot.session.id, "cancel")))}
-            onDrainAgents={() => snapshot && setConfirm({ kind: "drain", id: snapshot.session.id, title: snapshot.title })}
-            onOpenDetails={() => openPanelView("overview")}
             onSelectWorker={selectWorker}
             sendBehavior={mode}
             workspace={pane === "home" ? { ...workspace, snapshot: pendingHome, busy: queuedSend } : workspace}
-            worker={undefined}
             onSubmit={() => (pane === "home" ? submitPending() : void submit(true))}
             onStop={() => void (snapshot && workspace.perform(() => controlConsoleSession(snapshot.session.id, "cancel")))}
             onResolve={(id, response) =>
@@ -1420,7 +1250,7 @@ function ConsolePageContent({
           {historySlot ? (
             createPortal(rail, historySlot)
           ) : (
-            <aside ref={sessionRailElement} className="hidden w-64 shrink-0 lg:block">
+            <aside className="hidden w-64 shrink-0 lg:block">
               {rail}
             </aside>
           )}
@@ -1517,284 +1347,7 @@ function ConsolePageContent({
           />
         </div>
       )}
-      <Dialog
-        open={Boolean(rename)}
-        onOpenChange={(open) => {
-          if (!open) setRename(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{v("Rename {mission}")}</DialogTitle>
-            <DialogDescription className="sr-only">Choose a new name.</DialogDescription>
-            {dialogError}
-          </DialogHeader>
-          <form
-            className="space-y-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!rename || !renameValue.trim()) return;
-              // The dialog closes at once; a failed save restores the old title and shows the error.
-              void workspace.rename(rename.id, renameValue.trim());
-              setRename(null);
-            }}
-          >
-            <Input
-              autoFocus
-              value={renameValue}
-              onFocus={(event) => event.currentTarget.select()}
-              onChange={(event) => setRenameValue(event.target.value)}
-              maxLength={200}
-              aria-invalid={!renameValue.trim() || undefined}
-              aria-label={v("{Mission} name")}
-            />
-            {!renameValue.trim() && (
-              <p role="alert" className="text-xs text-destructive">
-                Enter a name to save.
-              </p>
-            )}
-            <Button disabled={!renameValue.trim() || workspace.busy}>Save</Button>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={Boolean(confirm)}
-        onOpenChange={(open) => {
-          if (!open) setConfirm(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {confirm?.kind === "delete-live" || confirm?.kind === "delete"
-                ? v("Delete {mission}?")
-                  : confirm?.kind === "clear"
-                    ? v("Clear this {mission}?")
-                    : confirm?.kind === "drain"
-                      ? "Stop all sub-agents?"
-                      : v("Close {mission}?")}
-            </DialogTitle>
-            <DialogDescription>
-              {confirm?.kind === "delete-live" || confirm?.kind === "delete"
-                ? "This can't be undone."
-                  : confirm?.kind === "clear"
-                    ? "0 forgets the messages so far."
-                    : confirm?.kind === "drain"
-                      ? v("The {mission} stays open.")
-                      : "Running work stops. Resume it later from history."}
-            </DialogDescription>
-            {dialogError}
-          </DialogHeader>
-          <p className="text-sm font-medium">{confirm?.title}</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setConfirm(null)}>
-              Cancel
-            </Button>
-            <Button
-              variant={confirm?.kind === "delete" || confirm?.kind === "delete-live" ? "destructive" : "default"}
-              disabled={workspace.busy}
-              onClick={() => {
-                if (!confirm) return;
-                const action = confirm;
-                if (action.kind === "delete" || action.kind === "delete-live")
-                  markMissionsDeleting(action.id, workspace.sessions.find((item) => item.id === action.id)?.savedId);
-                void workspace
-                  .perform(async () => {
-                    if (action.kind === "delete-live") return deleteConsoleSession(action.id);
-                    if (action.kind === "delete") return deleteSavedConsoleSession(action.id);
-                    if (action.kind === "close") return closeConsoleSession(action.id);
-                    return controlConsoleSession(action.id, action.kind === "drain" ? "workers/stop" : "clear");
-                  }, action.id, undefined, action.kind === "delete" || action.kind === "delete-live")
-                  .then((result) => {
-                    if (!result) return;
-                    setConfirm(null);
-                    if (action.kind === "clear") workspace.setRootDraft("");
-                    if (action.kind === "delete" && savedMode && sessionId === action.id) {
-                      workspace.forgetDrafts(action.id);
-                      navigate("/chats", { replace: true });
-                    }
-                    if (action.kind === "delete-live") {
-                      workspace.forgetDrafts(action.id);
-                      if (sessionId === action.id) {
-                        if (embedded)
-                          onCloseDockChat?.(chatResourceKey({ backendId: client.backendId, id: action.id }));
-                        else {
-                          setActiveSession(null);
-                          navigate("/chats", { replace: true });
-                        }
-                      }
-                    }
-                  });
-              }}
-            >
-              {confirm?.kind === "delete-live" || confirm?.kind === "delete"
-                ? "Delete"
-                : confirm?.kind === "clear"
-                  ? "Clear"
-                  : confirm?.kind === "drain"
-                    ? "Stop"
-                    : v("Close {mission}")}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(exported)}
-        onOpenChange={(open) => {
-          if (!open) setExported(null);
-        }}
-      >
-        <DialogContent className="max-h-[90dvh] sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>
-              {exportKind === "worker" ? v("Export sub-agent {mission}") : v("Export {mission}")}
-            </DialogTitle>
-            <DialogDescription>May contain sensitive data. Check before sharing.</DialogDescription>
-            {dialogError}
-          </DialogHeader>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              onClick={() => {
-                if (!exported) return;
-                void navigator.clipboard.writeText(exported.text).then(
-                  () => setCopyStatus("Copied"),
-                  () => setCopyStatus("Couldn't copy. Select the text below or download it."),
-                );
-              }}
-            >
-              <Copy className="size-3" />
-              Copy
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => download("json")}>
-              <Download className="size-3" />
-              JSON
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => download("txt")}>
-              <Download className="size-3" />
-              Text
-            </Button>
-          </div>
-          {copyStatus && (
-            <p role="status" className="text-xs text-muted-foreground">
-              {copyStatus}
-            </p>
-          )}
-          <Textarea
-            className="h-[45dvh] w-full resize-none rounded-[var(--radius-control)] border border-border bg-muted/20 p-3 font-mono text-xs leading-5"
-            readOnly
-            value={exported?.text ?? ""}
-            aria-label={v("{Mission} text")}
-          />
-        </DialogContent>
-      </Dialog>
-      <Dialog open={capOpen} onOpenChange={setCapOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Keep going</DialogTitle>
-            <DialogDescription>0 hit its output limit. Tell it what's left to do.</DialogDescription>
-            {dialogError}
-          </DialogHeader>
-          <Textarea
-            className="min-h-28 rounded-[var(--radius-control)] border border-border bg-background p-3 text-sm"
-            value={continuation}
-            onChange={(event) => setContinuation(event.target.value)}
-            aria-label="What's left to do"
-          />
-          <Button
-            disabled={workspace.busy || !continuation.trim() || Boolean(active)}
-            onClick={() => {
-              if (!sessionId) return;
-              void workspace
-                .perform(() =>
-                  webFetchJson<{ session: DesktopConsoleSession }>(
-                    `/api/console/sessions/${encodeURIComponent(sessionId)}/continue`,
-                    { method: "POST", body: JSON.stringify({ text: continuation.trim() }) },
-                  ),
-                )
-                .then((result) => {
-                  if (result) setCapOpen(false);
-                });
-            }}
-          >
-            Continue
-          </Button>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={Boolean(feedback?.previewId)}
-        onOpenChange={(open) => {
-          if (!open) {
-            void workspace.perform(() =>
-              webFetchJson<FeedbackResult>("/api/console/feedback", {
-                method: "POST",
-                body: JSON.stringify({ action: "cancel" }),
-              }),
-            );
-            setFeedback(null);
-          }
-        }}
-      >
-        <DialogContent className="max-h-[90dvh] overflow-auto">
-          <DialogHeader>
-            <DialogTitle>Send feedback?</DialogTitle>
-            <DialogDescription>Nothing has been sent yet. This is exactly what will be sent.</DialogDescription>
-            {dialogError}
-          </DialogHeader>
-          <pre className="max-h-[45dvh] overflow-auto whitespace-pre-wrap break-words text-xs">
-            {JSON.stringify(feedback?.preview, null, 2)}
-          </pre>
-          <Button
-            disabled={workspace.busy}
-            onClick={() => {
-              if (!feedback?.previewId) return;
-              void workspace
-                .perform(() =>
-                  webFetchJson<FeedbackResult>("/api/console/feedback", {
-                    method: "POST",
-                    body: JSON.stringify({ action: "send", previewId: feedback.previewId }),
-                  }),
-                )
-                .then((result) => {
-                  if (result) {
-                    setFeedback(null);
-                    setNotice(
-                      result.error ?? (result.submitted ? "Feedback sent. Thank you!" : "Feedback wasn't sent."),
-                    );
-                  }
-                });
-            }}
-          >
-            Send feedback
-          </Button>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={helpOpen} onOpenChange={setHelpOpen}>
-        <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-2xl">
-          <DialogHeader>
-            <DialogTitle>Commands</DialogTitle>
-            {dialogError}
-          </DialogHeader>
-          <div className="space-y-2">
-            {SLASH_COMMANDS.map((command) => (
-              <Button
-                variant="outline"
-                key={command.name}
-                className="h-auto w-full flex-col items-start whitespace-normal p-3 text-left"
-                onClick={() => {
-                  workspace.setDraft(`/${command.name}${command.usage && /[<\[]/.test(command.usage) ? " " : ""}`);
-                  setHelpOpen(false);
-                }}
-              >
-                <span className="font-mono text-xs">/{command.name}</span>
-                <span className="mt-1 text-xs leading-5 text-muted-foreground">{v(command.description)}</span>
-                {command.cli && <span className="font-mono text-[11px] text-muted-foreground">0 {command.cli}</span>}
-              </Button>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+      {dialogs}
     </ChatHostSelectionScope>
   );
 }

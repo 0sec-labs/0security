@@ -31,7 +31,8 @@ describe("grouping and caps", () => {
     expect(filterAppSearch(many("Findings", 20), "", "findings")).toHaveLength(20);
   });
   it("restricts a tab to its groups", () => {
-    const rows = [item("Plugins", "A"), item("Skills", "B"), item("Findings", "C")];
+    const rows = [item("Settings", "A"), item("Skills", "B"), item("Findings", "C")];
+    expect(filterAppSearch(rows, "", "skills")).toEqual([rows[1]]);
   });
   it("trusts prefiltered rows and server-matched threads", () => {
     const rows = [item("Settings", "Theme", "", [], { prefiltered: true }), item(RECENT_GROUP, "Unrelated title")];

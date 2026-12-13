@@ -34,7 +34,7 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
   }
   switch (root) {
     case "findings": return list("Findings", "/findings", "Finding");
-    case "sentinels": return list(VOCAB.sentinel.Plural, "/sentinels", VOCAB.sentinel.Singular);
+    case "sentinels": return list("Automations", "/sentinels", VOCAB.sentinel.Singular);
     case "skills":
       if (second === "catalog") return [{ label: "Skills", to: "/skills" }, { label: "Browse", to: "/skills?tab=browse" }, { label: label ?? "Skill" }];
       {
@@ -45,6 +45,7 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
     case "redteam":
+      if (second === "reports") return [{ label: "Evaluations", to: "/redteam" }, ...list("Local reports", "/redteam/reports")];
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
       if (second === "models") return path.split("/").length > 3 ? [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans" }];
       return list("Evaluations", "/redteam", "Run");

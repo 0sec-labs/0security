@@ -25,7 +25,7 @@ export interface AgentDraft {
 export const AGENT_COLORS = ["#4f6bed", "#ef4444", "#3b82f6", "#f59e0b", "#6366f1", "#8b5cf6", "#22c55e", "#14b8a6", "#f97316", "#06b6d4", "#ec4899"] as const;
 export const BLANK_AGENT_AVATAR: AgentAvatar = { color: AGENT_COLORS[0], icon: "agent" };
 export const THIS_COMPUTER = "local";
-export const NAME_PLACEHOLDER = "Sentinel";
+export const NAME_PLACEHOLDER = "Agent";
 export const BLANK_PRESET = "";
 
 export function newAgentDraft(defaults: { folder?: string } = {}): AgentDraft {

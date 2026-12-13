@@ -28,11 +28,6 @@ export function usePendingChat({
     },
     [activeChatId],
   );
-  const isPendingChatCurrent = useCallback(
-    (selection: PendingChatSelection) =>
-      pendingChatRef.current?.id === selection.id && pendingChatRef.current?.backendId === selection.backendId,
-    [],
-  );
   const settledSession = useRef(`${backendId}:${sessionId}`);
   useEffect(() => {
     const key = `${backendId}:${sessionId}`;
@@ -48,5 +43,5 @@ export function usePendingChat({
     pendingChatRef.current = null;
     setPendingChatSelection(null);
   }, [sessionId, backendId, pendingResolved, pendingChatSelection]);
-  return { pendingChatSelection, pendingChatRef, showPendingChat, isPendingChatCurrent };
+  return { pendingChatSelection, pendingChatRef, showPendingChat };
 }

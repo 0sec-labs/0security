@@ -49,7 +49,6 @@ export function createSentinelClient(webFetch: Fetch) {
     thread: (sentinelId: string) => call<{ missionId: string; sentinel: Sentinel }>(`sentinels/${id(sentinelId)}/thread`, body("POST", {})),
     turns: (sentinelId: string, signal?: AbortSignal) => call<{ turns: AgentTurn[] }>(`sentinels/${id(sentinelId)}/turns?limit=100`, { signal }).then(data => data.turns),
     run: (sentinelId: string, version: number, task?: string) => call<{ missionId?: string; activation: SentinelActivation; sentinel: Sentinel }>(`sentinels/${id(sentinelId)}/run`, body("POST", { approval: SENTINEL_RUN_APPROVAL, version, ...(task?.trim() ? { task: task.trim() } : {}) })),
-    activations: (sentinelId: string, signal?: AbortSignal) => call<{ activations: SentinelActivation[] }>(`sentinels/${id(sentinelId)}/activations?limit=50`, { signal }).then(data => data.activations),
     acknowledge: (sentinelId: string, version: number) => call<{ sentinel: Sentinel }>(`sentinels/${id(sentinelId)}/acknowledge`, body("POST", { version })).then(data => data.sentinel),
     triggers: (sentinelId: string, signal?: AbortSignal) => call<{ triggers: SentinelTrigger[] }>(`sentinels/${id(sentinelId)}/triggers`, { signal }),
     /** Creating enabled needs the review approval; the default is disabled. */
@@ -124,7 +123,7 @@ export function useSentinelMutations() {
     create: useMutation({ mutationFn: (input: Record<string, unknown>) => client.create(input), onSuccess: refresh }),
     update: useMutation({ mutationFn: (input: { id: string; version: number; fields: Record<string, unknown> }) => client.update(input.id, input.version, input.fields), onSuccess: refresh }),
     remove: useMutation({ mutationFn: (input: { id: string; version: number }) => client.remove(input.id, input.version), onSuccess: (_result, input) => {
-      for (const part of ["one", "files", "file", "activations", "turns", "automations", "triggers"]) cache.removeQueries({ queryKey: queryKeys.sentinels(backendId, part, input.id) });
+      for (const part of ["one", "files", "file", "turns", "automations", "triggers"]) cache.removeQueries({ queryKey: queryKeys.sentinels(backendId, part, input.id) });
       void cache.invalidateQueries({ queryKey: queryKeys.sentinels(backendId, "list") });
     } }),
     setPaused: useMutation({ mutationFn: (input: { id: string; paused: boolean; version: number }) => client.setPaused(input.id, input.paused, input.version), onSuccess: refresh }),

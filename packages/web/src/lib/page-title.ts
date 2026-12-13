@@ -8,7 +8,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/metrics(?:\/|$)/, "Run metrics"],
   [/^\/chats(?:\/|$)/, "Home"],
   [/^\/findings(?:\/|$)/, "Findings"],
-  [/^\/sentinels(?:\/|$)/, "Sentinels"],
+  [/^\/sentinels(?:\/|$)/, "Automations"],
   [/^\/skills(?:\/|$)/, "Skills"],
   [/^\/extensions(?:\/|$)/, "Extensions"],
   [/^\/(?:settings|project)(?:\/|$)/, "Settings"],
@@ -18,7 +18,8 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/api-access(?:\/|$)/, "API access"],
   [/^\/team(?:\/|$)/, "Team"],
   [/^\/computers(?:\/|$)/, "Computers"],
-  [/^\/redteam\/setup(?:\/|$)/, "Evaluation setup"],
+  [/^\/redteam\/reports(?:\/|$)/, "Local reports"],
+  [/^\/redteam\/setup(?:\/|$)/, "Red team setup"],
   [/^\/redteam\/models(?:\/|$)/, "Model scans"],
   [/^\/redteam(?:\/|$)/, "Evaluations"],
 ];

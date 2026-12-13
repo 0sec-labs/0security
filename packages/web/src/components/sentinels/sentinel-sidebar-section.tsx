@@ -16,23 +16,27 @@ const SORTS: ReadonlyArray<{ value: AgentSort; label: string }> = [{ value: "rec
 
 /** The Sentinels list: header, then 52px rows (avatar with status badge, title and age, last activity or job line). */
 export function SentinelSidebarSection() {
-  const { supported, sentinels, isLoading } = useSentinels();
+  const { supported, sentinels, isError, refetch } = useSentinels();
   const location = useLocation();
   const [sort, setSort] = useAgentSort();
   const [density, setDensity] = useSidebarDensity();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  if (!supported) return null;
+  if (!supported || (!sentinels.length && !isError)) return null;
   const now = Date.now();
-  const items = sortAgents(orderSentinels(sentinels), sort).map(sentinel => ({ sentinel, row: agentRow(sentinel, now) })).filter(({ row, sentinel }) => !searching || !query.trim() || `${row.name} ${sentinel.mission}`.toLowerCase().includes(query.trim().toLowerCase()));
+  const filter = query.trim().toLowerCase();
+  const items = sortAgents(orderSentinels(sentinels), sort)
+    .filter(sentinel => !filter || `${sentinel.name} ${sentinel.mission}`.toLowerCase().includes(filter))
+    .map(sentinel => ({ sentinel, row: agentRow(sentinel, now) }));
   const compact = density === "compact";
-  return <>
-    <SidebarListHeader title={v("{Sentinels}")} newLabel={v("New {sentinel}")} onNew={openNewAgent} sortLabel="Sort by" sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {sentinels}")} searchActive={searching} onSearch={() => { setSearching(!searching); setQuery(""); }} />
+  return <section className={searching ? "flex max-h-[55%] min-h-32 shrink-0 flex-col" : "flex max-h-[55%] min-h-24 shrink-0 flex-col"}>
+    <SidebarListHeader title={v("{Sentinels}")} newLabel={v("New {sentinel}")} onNew={openNewAgent} sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {sentinels}")} searchActive={searching} onSearch={() => { setSearching(!searching); setQuery(""); }} />
     {searching && <div className="shrink-0 px-2 pb-1"><input autoFocus aria-label={v("Search {sentinels}")} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { setSearching(false); setQuery(""); } }} placeholder="Filter by name" className="h-7 w-full rounded-md bg-secondary px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground-1 focus-visible:outline-ring-inset" /></div>}
-    {/* Loading rule: nothing is drawn while the first list is in flight. */}
-    <SidebarScroll id="navigation-agents" onKeyDown={rowNavigation}>
+    <SidebarScroll id="navigation-agents" className="flex-auto" onKeyDown={rowNavigation}>
     <SidebarGroup aria-label={v("{Sentinels}")} className="gap-0 px-0.5 py-0">
-      {!isLoading && items.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{v("No {sentinels} yet.")}</p>}
+      {items.length === 0 && (isError ?
+        <button type="button" onClick={() => void refetch()} className="px-2 py-2 text-left text-xs text-muted-foreground hover:text-foreground">Couldn’t load agents. Retry</button> :
+        <p className="px-2 py-2 text-xs text-muted-foreground">No matches</p>)}
       {items.map(({ sentinel, row }) => {
         const active = location.pathname.endsWith(`/sentinels/${encodeURIComponent(row.id)}`);
         return <NavLink key={row.id} to={row.href} data-sidebar-row data-active={active || undefined} aria-label={`${row.name}, ${row.badgeLabel}`} className={sidebarRowClasses(density)}>
@@ -45,5 +49,5 @@ export function SentinelSidebarSection() {
       })}
     </SidebarGroup>
     </SidebarScroll>
-  </>;
+  </section>;
 }

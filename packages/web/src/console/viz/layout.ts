@@ -95,7 +95,6 @@ export function layoutGraph(spec: Pick<GraphSpec, "nodes" | "edges" | "direction
   const size = (id: string) => ({ width: nodeWidth(labels.get(id)!), height: NODE_HEIGHT });
   // Cross-axis extent of each column, then centre columns on the widest one.
   const crossExtent = columns.map((column) => column.reduce((sum, id) => sum + (horizontal ? NODE_HEIGHT : size(id).width) + NODE_GAP, -NODE_GAP));
-  const maxCross = Math.max(0, ...crossExtent);
   const layerExtent = columns.map((column) => Math.max(0, ...column.map((id) => (horizontal ? size(id).width : NODE_HEIGHT))));
   // Long chains wrap into bands (rows when horizontal, columns when TB) so the canvas stays near a readable aspect ratio.
   const place = (perBand: number) => {

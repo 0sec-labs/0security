@@ -880,10 +880,12 @@ describe("verify run metrics", () => {
   it("records counts and finding ids once per run, and nothing for a dry run", async () => {
     const h = harness([cand("a"), cand("b", { path: "src/b.ts" })], m => block({ finding: idIn(m), verdict: "true-positive", reasoning: "Attack built through a.ts:3." }));
     const rows: unknown[] = [];
-    const deps = { ...h.deps, metrics: (row: unknown) => { rows.push(row); } };
+    const deps = { ...h.deps, gitRemote: async (folder: string) => folder === "/work" ? "https://github.com/owner/example.git" : undefined, metrics: (row: unknown) => { rows.push(row); } };
     await runVerify([], options({ model: "m1" }), deps);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ command: "verify", model: "m1", budgetUsd: 2, findingsAttempted: 2, findingsProposed: 2, findingsConfirmed: 2, checksPassed: null, status: "ok", findingIds: ["a", "b"] });
+    expect(rows[0]).toHaveProperty("repositoryId", expect.stringMatching(/^[a-f0-9]{64}$/));
+    expect(JSON.stringify(rows[0])).not.toContain("owner/example");
     expect(JSON.stringify(rows[0])).not.toContain("Title a");
     await runVerify([], options({ dryRun: true, force: true }), deps);
     expect(rows).toHaveLength(1);
@@ -892,7 +894,10 @@ describe("verify run metrics", () => {
   it("counts only true-positive verdicts as confirmed", async () => {
     const h = harness([cand("a"), cand("b", { path: "src/b.ts" })], m => block({ finding: idIn(m), verdict: idIn(m) === "a" ? "true-positive" : "false-positive", reasoning: "Checked a.ts:3." }));
     const rows: unknown[] = [];
-    await runVerify([], options({ model: "m1" }), { ...h.deps, metrics: (row: unknown) => { rows.push(row); } });
+    await runVerify([], options({ model: "m1" }), {
+      ...h.deps, gitRemote: async () => { throw new Error("missing origin"); }, metrics: (row: unknown) => { rows.push(row); },
+    });
+    expect(rows[0]).not.toHaveProperty("repositoryId");
     expect(rows[0]).toMatchObject({ findingsProposed: 2, findingsConfirmed: 1 });
   });
 

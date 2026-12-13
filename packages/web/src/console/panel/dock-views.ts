@@ -3,6 +3,7 @@ import { viewTitle } from "./registry";
 
 /** Dockview component key WP6 registers `PanelViewHost` under. */
 export const PANEL_VIEW_COMPONENT = "panel-view";
+export const PICKER_PREFIX = "picker:";
 export const VIEW_PANEL_PREFIX = "view:";
 /** Capy default: chat 62%, right panel group 38%. */
 export const RIGHT_GROUP_RATIO = 0.38;

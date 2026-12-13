@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentThreadHref, choosePreset, createRequest, newAgentDraft } from "@/lib/agent-create-model";
-import { isNewAgentOpen, openNewAgent, setNewAgentOpen } from "@/lib/new-agent";
+import { isNewAgentOpen, newAgentPreset, openNewAgent, openPrReviewSetup, setNewAgentOpen } from "@/lib/new-agent";
 import { createSentinelClient } from "./api";
 import { sentinelHref } from "./model";
 
@@ -27,6 +27,17 @@ describe("after creating", () => {
   it("lands in the sentinel's own thread; the detail page is a view of it", () => {
     expect(agentThreadHref("a1")).toBe("/sentinels/a1");
     expect(sentinelHref("a1")).toBe("/sentinels/a1");
+  });
+  it("preselects PR review only for the requested dialog", () => {
+    openPrReviewSetup();
+    expect(isNewAgentOpen()).toBe(true);
+    setNewAgentOpen(true);
+    expect(newAgentPreset()).toBe("pr-security-reviewer");
+    setNewAgentOpen(false);
+    expect(newAgentPreset()).toBeNull();
+    openNewAgent();
+    expect(newAgentPreset()).toBe("");
+    setNewAgentOpen(false);
   });
   it("every entry point opens one shared dialog state", () => {
     expect(isNewAgentOpen()).toBe(false);

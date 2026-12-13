@@ -152,7 +152,7 @@ export const TranscriptTurns = memo(function TranscriptTurns({
                       onReply={canWrite ? onReference : undefined}
                       link={href ? messageLink(href, turn.id) : undefined}
                     />
-                    <div className="min-w-0 max-w-full rounded-[var(--radius-card,8px)] bg-secondary px-3 py-2 text-sm text-foreground wrap-anywhere">
+                    <div className="min-w-0 max-w-full rounded-[var(--radius-card,8px)] bg-secondary px-3 py-2 text-sm leading-5 text-foreground wrap-anywhere">
                       {turn.user.author && (
                         <p className="mb-1 text-xs text-muted-foreground">{turn.user.author.displayName}</p>
                       )}
