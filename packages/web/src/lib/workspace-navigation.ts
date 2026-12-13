@@ -6,7 +6,7 @@ import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, Ca
 export const WORKSPACE_DESTINATIONS = [
   { to: "/chats", label: VOCAB.mission.Plural, icon: CapyThreadListIcon },
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
-  { to: "/redteam", label: "Red team", icon: CapyShieldIcon },
+  { to: "/redteam", label: "Evals & red team", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Sentinels", icon: CapyAgentIcon },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Computers", icon: CapyDevicesIcon },
@@ -84,6 +84,7 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/findings/:fingerprint", variant: "full" },
   { path: "/redteam", variant: "full" },
   { path: "/redteam/runs/:id", variant: "full" },
+  { path: "/redteam/reports", variant: "list" },
   { path: "/redteam/setup", variant: "form" },
   { path: "/redteam/prompts", variant: "list" },
   { path: "/redteam/prompts/:hash", variant: "list" },

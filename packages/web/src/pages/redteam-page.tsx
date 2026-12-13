@@ -13,7 +13,7 @@ import { StatusBadge } from "@/ui/components/status-badge";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
-import { RedteamFrame, TextBlock, TrendChart } from "@/redteam/components";
+import { RedteamFrame, TrendChart } from "@/redteam/components";
 import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
 import { filterRuns, NO_FILTERS, percent, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
@@ -37,33 +37,33 @@ export function RedteamRunsPage() {
   const loading = usePendingGate(query.isLoading);
   const setupHref = withConfig("/redteam/setup", config);
   const actions = <>
-    <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompts</Button>
-    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
-    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
-    <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
     <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} />
   </>;
   return <RedteamFrame>
-    <PageHeader title="Red team" actions={actions} />
+    <PageHeader title="Evals &amp; red team" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
+      <nav aria-label="Evaluation resources" className="flex flex-wrap items-center gap-1 border-b border-border-1 pb-2">
+        <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} aria-current="page" />}>Project runs</Button>
+        <Button variant="ghost" size="sm" render={<Link to="/redteam/reports" />}>Local reports</Button>
+        <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompt files</Button>
+        <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
+        <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
+        <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
+      </nav>
       <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
-        : query.data.runs.length === 0 ? <FirstRun data={query.data} setupHref={setupHref} config={config} />
+        : query.data.runs.length === 0 ? <FirstRun data={query.data} />
         : <RunsBody data={query.data} config={config} />}
     </div>
   </RedteamFrame>;
 }
 
-function FirstRun({ data, setupHref, config }: { data: RunsResponse; setupHref: string; config: string | undefined }) {
-  const configName = data.configPath || "redteam.yaml";
+function FirstRun({ data }: { data: RunsResponse }) {
   return <>
-    <EmptyState icon={<CapyShieldIcon />} title="No red team runs yet"
-      action={data.configExists ? <RunButton config={config} size="default" /> : <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up {configName.split(/[\\/]/).at(-1)}</Button>} />
-    <Card className="gap-3 p-5">
-      <p className="text-sm font-medium">Make a first run</p>
-      <TextBlock>{`0security redteam run --config ${data.configExists ? configName : "redteam.yaml"}`}</TextBlock>
-    </Card>
+    <EmptyState icon={<CapyShieldIcon />} title="No project runs yet"
+      body="Import a run to track results here, or review a report privately in your browser."
+      action={<Button variant="secondary" size="sm" render={<Link to="/redteam/reports" />}>Open local reports</Button>} />
     <Skipped data={data} />
   </>;
 }

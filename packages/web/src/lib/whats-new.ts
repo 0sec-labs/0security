@@ -16,12 +16,6 @@ export function showWhatsNewCard(latest: string, seen: string): boolean {
   return compareVersions(latest, seen || "0") > 0;
 }
 
-/** The modal opens by itself once per version, and never on top of the first-run setup card. */
-export function shouldAutoOpenWhatsNew(input: { latest: string; seen: string; autoOpened: string; setupCardVisible: boolean }): boolean {
-  if (input.setupCardVisible) return false;
-  return showWhatsNewCard(input.latest, input.seen) && compareVersions(input.latest, input.autoOpened || "0") > 0;
-}
-
 export function releaseIndex(version: string, releases: readonly Release[] = RELEASES): number {
   const index = releases.findIndex(release => release.version === version);
   return index < 0 ? 0 : index;
