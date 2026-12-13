@@ -539,7 +539,7 @@ In CI, prefer `0security findings push`: it reads `ZERO_FINDINGS_URL` and `ZERO_
 
 The server accepts SARIF 2.1.0, `scan --format json` output or a `findings rollup --export` file, up to 20 MB and 5,000 findings per upload. Re-uploads add only new findings. Suppressing needs a reason of at least 8 characters; every status change is kept in an uneditable history.
 
-A write key only sends; a read key only reads. After license grace, new uploads stop; stored findings stay readable.
+A write key only sends, a read key only reads, and an admin key only deletes. After license grace, new uploads stop; stored findings stay readable.
 
 Before anything is stored, the server runs the engine's secret redactor over each finding's title, description, location and evidence. Known key and token shapes, credential assignments, passwords in connection strings, auth headers and secret-looking URL parameters are replaced, so a key that a scanner quoted is not kept.
 
@@ -551,14 +551,16 @@ ZERO_FINDINGS_RETENTION_DAYS=180 0security --host 0.0.0.0 --server-mode
 
 The server checks at startup and then every hour. A finding that a later upload reports again counts as seen then. The server also removes upload records that no remaining finding refers to.
 
-The workspace owner (the `settings.write` permission) can delete findings. Deleting still works after the license expires:
+The workspace owner (the `settings.write` permission) can delete findings. In the console, open **Findings**, then **Org**: each finding has a **Delete** action, and with a repository selected, **Delete all findings** removes everything from it. Both ask you to confirm and name what will go. The Org view also shows the retention period. Other roles do not see these actions. Deleting still works after the license expires.
+
+For automation, the owner creates an `admin:findings` key (`0security findings keys create cleanup --scope admin`, or the **Findings API** page in the account menu with access **Delete findings**). It can only delete: it cannot read or send findings, and read and write keys cannot delete. It is not limited to some repositories.
 
 ```bash
-curl -X DELETE https://findings.example.com/api/findings/<finding id>      # one finding
-curl -X DELETE "https://findings.example.com/api/findings?repo=acme/api"   # everything from one repository
+curl -X DELETE -H "Authorization: Bearer <admin key>" https://findings.example.com/api/v1/findings/<finding id>      # one finding
+curl -X DELETE -H "Authorization: Bearer <admin key>" "https://findings.example.com/api/v1/findings?repo=acme/api"   # everything from one repository
 ```
 
-These are browser-session routes, so call them from a signed-in session. API keys cannot delete. Each delete and each retention run that removes something writes an audit log entry. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
+A signed-in browser session uses the same routes without `/v1` (`/api/findings/<finding id>` and `/api/findings?repo=`). Each delete writes a `findings.delete` audit log entry naming the account or the key, and so does each retention run that removes something. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
 
 Limits: one server, one SQLite database. Every signed-in user sees every repository. A finding missing from a later upload is not marked fixed. Results from several computers are not merged.
 

@@ -8,9 +8,11 @@ import { EmptyState, LoadingState } from "@/components/state-panel";
 import { SeverityIcon } from "./finding-icons";
 import { normalizeSeverity, SEVERITY_LABELS } from "./findings-model";
 import {
-  ageLabel, describeHistory, historyPath, overviewPath, repoFilter, severityShares, sortOrgFindings, triageLabel,
-  type OrgFinding, type OrgHistoryRow, type OrgOverview,
+  ageLabel, canDeleteOrgFindings, describeHistory, historyPath, overviewPath, repoFilter, retentionLabel, severityShares, sortOrgFindings, triageLabel,
+  type DeleteTarget, type OrgFinding, type OrgHistoryRow, type OrgOverview,
 } from "./findings-org-model";
+import { useTeamAccess } from "@/components/team-access";
+import { DeleteFindingsDialog } from "./findings-delete-dialog";
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await localControlFetch(path, { signal });
@@ -83,6 +85,7 @@ function SeverityBar({ bySeverity }: { bySeverity: Record<string, number> }) {
 }
 
 const th = "px-3 py-2 text-left text-xs font-medium text-muted-foreground-1";
+const deleteButton = "rounded-md px-1.5 text-xs text-destructive outline-none hover:underline focus-visible:outline-ring-inset";
 const td = "px-3 py-2 text-sm";
 
 function HistoryPanel({ finding, onClose }: { finding: OrgFinding; onClose: () => void }) {
@@ -122,6 +125,8 @@ export function FindingsOrg() {
   const requested = params.get("repo");
   const overview = useOrgOverview(requested);
   const [openFingerprint, setOpenFingerprint] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<DeleteTarget | null>(null);
+  const canDelete = canDeleteOrgFindings(useTeamAccess());
   const data = overview.data;
   const repos = data?.available ? data.repos : [];
   const repo = repoFilter(requested, repos);
@@ -146,7 +151,9 @@ export function FindingsOrg() {
             </select>
           </label>
           <span className="text-xs text-muted-foreground-2">{summary.total} finding{summary.total === 1 ? "" : "s"}{repo ? ` in ${repo}` : summary.total ? ` in ${summary.byRepo.length} ${summary.byRepo.length === 1 ? "repository" : "repositories"}` : ""}</span>
+          {canDelete && repo && (summary.total > 0 || data.uploads?.length) ? <button type="button" onClick={() => setPendingDelete({ kind: "repo", repo, findings: summary.total })} className={cn(deleteButton, "ml-auto")}>Delete all findings for this repository</button> : null}
         </div>
+        <p className="px-3 text-xs text-muted-foreground-2" data-testid="org-retention">{retentionLabel(data.retentionDays)}</p>
         <div className="grid gap-3 sm:grid-cols-4" data-testid="org-tiles">
           <Tile label="Open" value={summary.open} hint="Not suppressed" />
           <Tile label="Suppressed" value={summary.byStatus.suppressed ?? 0} />
@@ -191,7 +198,7 @@ export function FindingsOrg() {
             <h2 id="org-findings" className="px-3 pb-1 text-xs font-medium text-muted-foreground-1">Findings{data.truncated ? " (first 500)" : ""}</h2>
             <div className="overflow-x-auto rounded-[var(--radius-panel,12px)] border-[0.5px] border-border-1">
               <table className="w-full min-w-[40rem] border-collapse" data-testid="org-findings">
-                <thead><tr className="border-b-[0.5px] border-border-1"><th className={th}>Finding</th><th className={th}>Repository</th><th className={th}>Source</th><th className={th}>Status</th><th className={th}>Last seen</th></tr></thead>
+                <thead><tr className="border-b-[0.5px] border-border-1"><th className={th}>Finding</th><th className={th}>Repository</th><th className={th}>Source</th><th className={th}>Status</th><th className={th}>Last seen</th>{canDelete ? <th className={th}><span className="sr-only">Actions</span></th> : null}</tr></thead>
                 <tbody>
                   {rows.map(row => (
                     <tr key={row.fingerprint} data-selected={row.fingerprint === openFingerprint ? "" : undefined} className="border-b-[0.5px] border-border-1 last:border-b-0 data-[selected]:bg-secondary">
@@ -204,9 +211,10 @@ export function FindingsOrg() {
                       <td className={cn(td, "text-muted-foreground-1")}>{row.source ?? "—"}</td>
                       <td className={td}>{triageLabel(row.triageStatus)}</td>
                       <td className={cn(td, "whitespace-nowrap text-muted-foreground-1")}>{ageLabel(row.lastSeen)}</td>
+                      {canDelete ? <td className={cn(td, "text-right")}><button type="button" aria-label={`Delete ${row.title}`} onClick={() => setPendingDelete({ kind: "finding", id: row.id, fingerprint: row.fingerprint, title: row.title, repo: row.repo })} className={deleteButton}>Delete</button></td> : null}
                     </tr>
                   ))}
-                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={5}>{repo ? "No findings in this repository." : "No findings have been uploaded."}</td></tr> : null}
+                  {rows.length === 0 ? <tr><td className={cn(td, "text-muted-foreground-2")} colSpan={canDelete ? 6 : 5}>{repo ? "No findings in this repository." : "No findings have been uploaded."}</td></tr> : null}
                 </tbody>
               </table>
             </div>
@@ -235,6 +243,14 @@ export function FindingsOrg() {
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="findings-org">
       <FindingsViewTabs current="org" />
       <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <DeleteFindingsDialog
+        target={pendingDelete}
+        onClose={() => setPendingDelete(null)}
+        onDeleted={target => {
+          if (target.kind === "repo") chooseRepo(null);
+          else if (target.fingerprint === openFingerprint) setOpenFingerprint(null);
+        }}
+      />
     </div>
   );
 }

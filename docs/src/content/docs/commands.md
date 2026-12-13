@@ -242,6 +242,9 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
 | `--concurrency <n>` | — | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). Default: 4 for a scan of more than 10 batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--serve-ledger` | — | Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database |
+| `--join <url>` | — | Work for another scan's coordinator: claim its batches over HTTP, run them here and send back the results (token in ZERO_LEDGER_TOKEN, or found for a console on this machine). Needs --scan-id and the same git commit |
+| `--scan-id <id>` | — | With --join: the coordinator's scan id (from its first line, scan &lt;id&gt;) |
+| `--allow-insecure-http` | — | With --join: allow a plain http:// coordinator on another machine |
 | `--workers <n>` | — | In-process claim workers (1 to 16); implies --serve-ledger. Default without the flag: runBatches |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); pinned scans require the original git HEAD |
 | `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
@@ -3765,6 +3768,10 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--policy-bundle-key <key>` | — | Ed25519 public key as inline text (PEM, base64 or hex; never a path) allowed to sign policy bundles; repeat for several. Also ZERO_POLICY_BUNDLE_KEY |
 | `--policy-bundle-key-file <path>` | — | File holding an Ed25519 public key allowed to sign policy bundles: an absolute path, not a symlink, outside the current folder and every repository being fixed (--repo); repeat for several. Also ZERO_POLICY_BUNDLE_KEY_FILE |
 | `--ticket <key>` | — | Ticket key such as SEC-123 for the {ticket} placeholder in your policy's pull request settings |
+| `--reviewer <name>` | — | Ask this person or team to review the pull request (Bitbucket Cloud: the account UUID in braces); repeat or separate with commas. Adds to the policy's reviewers |
+| `--codeowners` | — | Also ask the CODEOWNERS owners of the changed file, read from the base branch (.github/, the root, docs/ or .bitbucket/) |
+| `--draft` | — | Always open the pull request as a draft, even when every check passed |
+| `--link-issue <key>` | — | Issue key such as SEC-123 to link: it goes in front of the title and in the body, where Jira's code host integrations find it, and fills {ticket} |
 | `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
 | `--no-variants` | — | Do not rescan the recorded variants or hunt for the same bug at other sites after the fix |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant thread, in USD |
@@ -4568,7 +4575,7 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 
 #### findings keys
 
-Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
+Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. An admin key deletes findings from a shared findings server and does nothing else. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
 
 ```text
 0security findings keys
@@ -4600,7 +4607,7 @@ List keys with their expiry and status. Secrets are never shown.
 
 #### findings keys create
 
-Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings and needs an enterprise license. Default expiry is 90 days.
+Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings, or `--scope admin`, which makes a key that only deletes findings. Both need an enterprise license. No scope includes another. Default expiry is 90 days.
 
 ```text
 0security findings keys create [options] <name>
@@ -4616,7 +4623,7 @@ Create a key. It reads findings unless you pass `--scope write`, which makes a k
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server and needs an enterprise license |
+| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server; admin deletes findings from it (write and admin need an enterprise license) |
 | `--expires-in <days>` | — | Days until the key expires (default 90) |
 | `--db-path <path>` | — | Path to SQLite database |
 | `--json` | — | Print JSON |

@@ -306,6 +306,28 @@ Workers speed up a scan only until the provider's quota is reached. Workers on o
 
 Figures change and depend on your tier, so this page gives none. Raise `--workers` only while no batch fails on a rate limit.
 
+### Workers in other processes or on other machines (`--join`)
+
+A scan run with `--serve-ledger` (or `--workers <n>`) is the coordinator: it owns the ledger and its console serves the claim, lease and result routes. Another process or machine joins it with a checkout of the same commit:
+
+```bash
+# on the coordinator
+0security scan ./repo --batches on --serve-ledger --budget 20
+# scan scan-1a2b3c4d: ...
+
+# on each worker, at the coordinator's commit
+export ZERO_LEDGER_TOKEN=<the coordinator console's control token>
+0security scan ./repo --join http://127.0.0.1:4000 --scan-id scan-1a2b3c4d
+```
+
+- A worker claims one batch at a time, runs it with the same batch runner as the coordinator, renews its lease every 60 seconds and sends back the outcome, cost and the ids and paths of what it found. It never opens the coordinator's database.
+- The coordinator owns the budget: each claim carries a share of what is left of the coordinator's `--budget`, after the shares in flight. A worker's own `--budget` does not add money. A worker stops when the coordinator says the money is used up or nothing is left to claim.
+- A worker that dies stops renewing. Its lease lapses (17 minutes after the last renewal: the default batch time limit of 900 seconds plus 120) and the batch goes back to pending for the next claim; the lapse counts as a failed attempt of its units.
+- A worker on a different git `HEAD` is refused before it claims anything (exit 2). Uncommitted changes are reviewed as they are on disk, with a warning.
+- The token: `ZERO_LEDGER_TOKEN`, or, for a console on the same machine at the `--join` address, found without it. Plain `http://` to another machine needs `--allow-insecure-http`.
+- `--join` cannot be combined with `--serve-ledger`, `--workers`, `--resume`, `--rescan`, `--passes`, `--diff`, `--engine-url` or `--computer`. Exit 3 when a claimed batch was not reviewed or the worker stopped on time, budget or an interrupt.
+- Limit: the coordinator's report reads each thread's findings from its own console. A worker on the same machine that uses the same console shares them. A worker on another machine sends only finding ids and paths, so read its full findings on its own console (or `findings upload` them) until the coordinator merges uploaded findings.
+
 The console and workers a scan starts belong to it, in their own process groups. On SIGINT, SIGTERM or SIGHUP, or on exit, the scan sends SIGTERM, then SIGKILL after 3 seconds, and waits up to 10 seconds for the groups to empty. A batched scan cancels its threads, writes the partial report as `interrupted` and prints the `--resume` command. A second signal sends SIGKILL at once. A console you started yourself is not touched.
 
 One scan runs in one process. To split an audit across machines, scan one folder per machine, each with its own `HOME` (so no two processes share a findings database), and read the reports separately; each states its own coverage and no report covers the whole codebase. Never run two processes with `--resume` on one scan. A shared ledger across machines is not built; see the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).

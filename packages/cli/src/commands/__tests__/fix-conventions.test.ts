@@ -4,7 +4,7 @@ import { parseFixPolicyDocument, type LoadedFixPolicy } from "../fix-policy.js";
 import { codeownersFor, reviewersFromCodeowners } from "../fix-codeowners.js";
 import {
   needsTicket, parseTicket, renderBodyTemplate, resolveBranchPrefix,
-  commitSubject, footerText, isDraft, isReviewerName, MAX_RENDERED_CHARS, parsePullRequestConventions, pullRequestTitle, renderTemplate,
+  commitSubject, footerText, isDraft, isReviewerName, linkedTitle, MAX_RENDERED_CHARS, withCliConventions, parsePullRequestConventions, pullRequestTitle, renderTemplate,
   type PullRequestConventions,
 } from "../fix-conventions.js";
 
@@ -76,7 +76,7 @@ describe("pull request conventions: rendering", () => {
   });
 });
 
-function harness(conventions: PullRequestConventions | undefined, extra: { fromRepo?: boolean; failReviewers?: boolean; labelsInRepo?: string; codeowners?: string } = {}) {
+function harness(conventions: PullRequestConventions | undefined, extra: { fromRepo?: boolean; failReviewers?: boolean; labelsInRepo?: string; codeowners?: string; codeownersPath?: string } = {}) {
   const calls: string[] = [];
   const warnings: string[] = [];
   const bodies: string[] = [];
@@ -93,7 +93,7 @@ function harness(conventions: PullRequestConventions | undefined, extra: { fromR
       if (args[0] === "remote" && args[1] === "get-url") return "https://github.com/o/r.git\n";
       if (args[0] === "symbolic-ref") return "origin/main\n";
       if (args[0] === "status") return " M src/db.ts\n";
-      if (args[0] === "show") { if (extra.codeowners !== undefined && args[1] === "origin/main:.github/CODEOWNERS") return extra.codeowners; throw new Error("fatal: path does not exist"); }
+      if (args[0] === "show") { if (extra.codeowners !== undefined && args[1] === `origin/main:${extra.codeownersPath ?? ".github/CODEOWNERS"}`) return extra.codeowners; throw new Error("fatal: path does not exist"); }
       return "";
     },
     gh: async (_cwd, args) => {
@@ -266,5 +266,51 @@ describe("pull request conventions: ticket key, body template and CODEOWNERS rev
     const h = harness({ reviewers: ["alice"] }, { codeowners: "* @x\n" });
     await runFix("f-1", options(), h.deps);
     expect(h.calls.some(c => c.startsWith("git show"))).toBe(false);
+  });
+});
+
+describe("fix pull request options on the command line", () => {
+  const uuid = "{0f8b6a52-3c1d-4e2a-9b7c-1d2e3f4a5b6c}";
+
+  it("adds --reviewer, --codeowners and --draft to the policy, and leaves it alone without them", () => {
+    const policy: PullRequestConventions = { reviewers: ["alice"], labels: ["security"], draft: "never" };
+    expect(withCliConventions(policy, {})).toBe(policy);
+    expect(withCliConventions(undefined, {})).toBeUndefined();
+    expect(withCliConventions(policy, { reviewer: ["bob, @carol", uuid, "alice"], codeowners: true, draft: true }))
+      .toEqual({ reviewers: ["alice", "bob", "carol", uuid], labels: ["security"], draft: "always", reviewersFromCodeowners: true });
+    expect(() => withCliConventions(undefined, { draft: true, ready: true })).toThrow("--draft or --ready");
+    expect(() => withCliConventions(undefined, { reviewer: ["bad name"] })).toThrow("--reviewer 'bad name'");
+    expect(() => withCliConventions(undefined, { reviewer: [Array.from({ length: 11 }, (_, i) => `u${i}`).join(",")] })).toThrow("At most 10");
+  });
+
+  it("puts the linked issue in front of the title once", () => {
+    expect(linkedTitle("fix: SQL injection", "SEC-42")).toBe("SEC-42 fix: SQL injection");
+    expect(linkedTitle("SEC-42 high: SQL injection", "SEC-42")).toBe("SEC-42 high: SQL injection");
+    expect(linkedTitle("fix: x", undefined)).toBe("fix: x");
+  });
+
+  it("reads Bitbucket's .bitbucket/CODEOWNERS and Cloud account owners", () => {
+    expect(isReviewerName(uuid)).toBe(true);
+    expect(reviewersFromCodeowners(`/src/ @${uuid} @@backend-group @dana ops@example.com\n`, "src/db.ts")).toEqual([uuid, "dana"]);
+  });
+
+  it("opens a linked draft with the named and CODEOWNERS reviewers, without a policy file", async () => {
+    const h = harness(undefined, { codeowners: "/src/ @dana\n", codeownersPath: ".bitbucket/CODEOWNERS" });
+    const outcome = await runFix("f-1", options({ test: ["pnpm test"], reviewer: ["bob,carol"], codeowners: true, draft: true, linkIssue: "sec-42" }), h.deps);
+    expect(outcome).toMatchObject({ pullRequest: { created: true, draft: true } });
+    const create = h.calls.find(c => c.startsWith("gh pr create"))!;
+    expect(create).toContain("--title SEC-42 fix: SQL injection in search");
+    expect(create).toContain("--draft");
+    expect(h.bodies.at(-1)!.trimEnd().endsWith("Issue: SEC-42")).toBe(true);
+    expect(h.calls).toContain("git show origin/main:.bitbucket/CODEOWNERS");
+    expect(h.calls).toContain("gh pr edit 7 --add-reviewer=bob --add-reviewer=carol --add-reviewer=dana --repo github.com/o/r");
+  });
+
+  it("refuses a --link-issue that is not a key or disagrees with --ticket, before any change", async () => {
+    const h = harness(undefined);
+    await expect(runFix("f-1", options({ linkIssue: "not a key" }), h.deps)).rejects.toThrow("--link-issue must look like SEC-123");
+    await expect(runFix("f-1", options({ linkIssue: "SEC-1", ticket: "SEC-2" }), h.deps)).rejects.toThrow("different keys");
+    await expect(runFix("f-1", options({ draft: true, ready: true }), h.deps)).rejects.toThrow("--draft or --ready");
+    expect(h.calls.some(c => c.startsWith("git worktree add") || c.startsWith("git push"))).toBe(false);
   });
 });

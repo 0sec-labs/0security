@@ -16,7 +16,7 @@ export type OrgSummary = {
 };
 export type OrgOverview =
   | { available: false; canWrite: false; message: string }
-  | { available: true; canWrite: boolean; repos: string[]; summary: OrgSummary; findings: OrgFinding[]; truncated: boolean; uploads?: Array<{ id: string; repo: string; importedAt: string; coverageScope: string | null }> };
+  | { available: true; canWrite: boolean; retentionDays?: number | null; repos: string[]; summary: OrgSummary; findings: OrgFinding[]; truncated: boolean; uploads?: Array<{ id: string; repo: string; importedAt: string; coverageScope: string | null }> };
 export type OrgHistoryRow = { id: string; ts: string; actor: string; action: string; reason: string | null; expiresAt: string | null; prevState: string | null; newState: string | null; repo: string | null; source: string | null };
 
 export const OVERVIEW_PATH = "/api/findings-server/overview";
@@ -62,3 +62,46 @@ export function ageLabel(timestamp: number, now = Date.now()): string {
 
 /** The repository name that a filter value can take, or null for "all repositories". */
 export const repoFilter = (value: string | null | undefined, repos: readonly string[]): string | null => value && repos.includes(value) ? value : null;
+
+/** Days of retention as a sentence for the Org view. Null or absent: the server keeps findings until someone deletes them. */
+export function retentionLabel(days: number | null | undefined): string {
+  if (!days) return "Findings are kept until deleted.";
+  return `Findings not reported for ${days} day${days === 1 ? "" : "s"} are removed automatically.`;
+}
+
+/**
+ * Whether this account may delete findings from the findings server: the owner (the settings.write permission), or anyone
+ * in the single-user console without team sign-in. The server checks the same rule; this only hides the actions.
+ */
+export function canDeleteOrgFindings(team: { enabled: boolean; user?: { role: string; permissions?: string[] } | null }): boolean {
+  if (!team.enabled) return true;
+  const user = team.user;
+  if (!user) return false;
+  return user.permissions ? user.permissions.includes("settings.write") : user.role === "owner";
+}
+
+/** What a delete removes: one finding (by its row id), or every finding of a repository. */
+export type DeleteTarget =
+  | { kind: "finding"; id: string; fingerprint: string; title: string; repo: string }
+  | { kind: "repo"; repo: string; findings: number };
+
+export const deletePath = (target: DeleteTarget): string =>
+  target.kind === "finding" ? `/api/findings/${encodeURIComponent(target.id)}` : `/api/findings?repo=${encodeURIComponent(target.repo)}`;
+
+/** The confirm dialog's words, naming exactly what goes and what stays. */
+export function deleteConfirmCopy(target: DeleteTarget): { title: string; body: string; confirm: string } {
+  const kept = "The triage history (who changed a status, and suppression reasons) is kept. This cannot be undone.";
+  if (target.kind === "finding") {
+    return {
+      title: `Delete “${target.title}”?`,
+      body: `This removes the finding from ${target.repo}, with every earlier report of it, its evidence and verdicts. A later upload that reports it again adds it back. ${kept}`,
+      confirm: "Delete finding",
+    };
+  }
+  const count = `${target.findings} finding${target.findings === 1 ? "" : "s"}`;
+  return {
+    title: `Delete all findings for ${target.repo}?`,
+    body: `This removes ${count} and every upload record from ${target.repo}, with their evidence and verdicts. ${kept}`,
+    confirm: `Delete ${count}`,
+  };
+}

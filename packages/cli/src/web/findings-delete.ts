@@ -1,7 +1,8 @@
-// Delete routes of the shared findings server, for the browser console:
+// Delete routes of the shared findings server:
 //   DELETE /api/findings/<id>              one ingested finding (its whole family in that repository)
 //   DELETE /api/findings?repo=owner/name   every finding and upload record the server holds for one repository
-// Only the owner (the settings.write permission) may delete, and every delete writes an audit row. An account limited to some
+// The browser console uses these; only the owner (the settings.write permission) may. Automation uses the same two routes
+// under /api/v1/findings with an `admin:findings` API key, which an owner creates. Every delete writes an audit row. An account limited to some
 // repositories gets 404 for a finding or repository outside its scope, the same answer as for one that does not exist.
 // Deleting stays possible after a license expires (stored data is the customer's); without any license there is nothing to delete.
 import { FindingsAccessError } from "./findings-access-tokens.js";
@@ -16,18 +17,22 @@ const REPO = /^[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){1,2}$/;
 
 export type FindingsDeleteRoute = { kind: "finding"; id: string } | { kind: "repo" };
 
-/** The delete route this request names, or null. Only DELETE is matched; other methods keep their existing routes. */
-export function parseFindingsDeletePath(method: string, pathname: string): FindingsDeleteRoute | null {
+/**
+ * The delete route this request names, or null. Only DELETE is matched; other methods keep their existing routes.
+ * `prefix` is `/api/findings` for the browser console and `/api/v1/findings` for an `admin:findings` API key.
+ */
+export function parseFindingsDeletePath(method: string, pathname: string, prefix: "/api/findings" | "/api/v1/findings" = "/api/findings"): FindingsDeleteRoute | null {
   if (method !== "DELETE") return null;
-  if (pathname === "/api/findings") return { kind: "repo" };
-  const match = /^\/api\/findings\/([^/]+)$/.exec(pathname);
+  if (pathname === prefix) return { kind: "repo" };
+  if (!pathname.startsWith(`${prefix}/`)) return null;
+  const match = /^([^/]+)$/.exec(pathname.slice(prefix.length + 1));
   if (!match || match[1] === "export") return null;
   try { return { kind: "finding", id: decodeURIComponent(match[1]!) }; } catch { return { kind: "finding", id: "" }; }
 }
 
 export interface FindingsDeleteContext {
   dbPath: string | undefined;
-  /** The signed-in account, or null for the single-user console without team sign-in. */
+  /** The signed-in account, or null for the single-user console without team sign-in and for an `admin:findings` API key. */
   account: TeamIdentity | null;
   /** Who to name in the audit row. */
   actor: string;
@@ -61,6 +66,18 @@ export async function handleFindingsDeleteRequest(url: URL, route: FindingsDelet
   if (removed.findings === 0 && removed.uploads === 0) throw new FindingsAccessError("Repository not found.", 404);
   audit({ actor: context.actor, action: "findings.delete", subject: repo, outcome: "ok", detail: { kind: "repo", repo, count: removed.findings } });
   return { status: 200, data: { deleted: { kind: "repo", repo, ...removed } } };
+}
+
+/**
+ * The delete routes for an `admin:findings` API key (`DELETE /api/v1/findings/<id>` and `DELETE /api/v1/findings?repo=`), or
+ * undefined when the request is not one. `authenticate()` already refused these routes to read and write keys, and other routes
+ * to this key. The rules are the owner's in the console: a key is the workspace's, so it is not limited to some repositories.
+ */
+export async function handleFindingsApiDelete(method: string, url: URL, credential: { name: string; scopes: readonly string[] }, dbPath: string | undefined): Promise<{ status: number; data: unknown } | undefined> {
+  if (credential.scopes[0] !== "admin:findings") return undefined;
+  const route = parseFindingsDeletePath(method, url.pathname, "/api/v1/findings");
+  if (!route) return undefined;
+  return handleFindingsDeleteRequest(url, route, { dbPath, account: null, actor: `findings API key ${credential.name}` });
 }
 
 /** Run the retention job once: remove ingested findings last seen before the cutoff. Writes an audit row when it removed anything. */

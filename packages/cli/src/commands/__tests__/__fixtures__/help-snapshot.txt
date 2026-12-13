@@ -1476,6 +1476,16 @@ Options:
                                     several. Also ZERO_POLICY_BUNDLE_KEY_FILE
   --ticket <key>                    Ticket key such as SEC-123 for the {ticket} placeholder in your
                                     policy's pull request settings
+  --reviewer <name>                 Ask this person or team to review the pull request (Bitbucket
+                                    Cloud: the account UUID in braces); repeat or separate with
+                                    commas. Adds to the policy's reviewers
+  --codeowners                      Also ask the CODEOWNERS owners of the changed file, read from
+                                    the base branch (.github/, the root, docs/ or .bitbucket/)
+  --draft                           Always open the pull request as a draft, even when every check
+                                    passed
+  --link-issue <key>                Issue key such as SEC-123 to link: it goes in front of the title
+                                    and in the body, where Jira's code host integrations find it,
+                                    and fills {ticket}
   --repo-policy                     Also read fix-policy.* or .zero/fix-policy.* from the repository
                                     being fixed (untrusted content; off by default)
   --no-variants                     Do not rescan the recorded variants or hunt for the same bug at
@@ -1552,7 +1562,8 @@ Options:
 ### 0security findings keys (hidden)
 Usage: 0security findings keys [options] [command]
 
-Manage API access keys for the findings API (read, or write for the shared findings server)
+Manage API access keys for the findings API (read, or write and admin for the shared findings
+server)
 
 Options:
   -h, --help               display help for command
@@ -1570,7 +1581,8 @@ Create an API access key; the secret is printed once
 
 Options:
   --scope <scope>      read (default) lists and reads findings; write sends findings to the shared
-                       findings server and needs an enterprise license (default: "read")
+                       findings server; admin deletes findings from it (write and admin need an
+                       enterprise license) (default: "read")
   --expires-in <days>  Days until the key expires (default 90)
   --db-path <path>     Path to SQLite database
   --format <format>    Output: text or json (choices: "text", "json")
@@ -4202,6 +4214,13 @@ Options:
                                default 5)
   --serve-ledger               Own the coverage ledger for multi-worker batches
                                (claim/lease/result); workers never open the database
+  --join <url>                 Work for another scan's coordinator: claim its batches over HTTP, run
+                               them here and send back the results (token in ZERO_LEDGER_TOKEN, or
+                               found for a console on this machine). Needs --scan-id and the same
+                               git commit
+  --scan-id <id>               With --join: the coordinator's scan id (from its first line, scan
+                               <id>)
+  --allow-insecure-http        With --join: allow a plain http:// coordinator on another machine
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
                                without the flag: runBatches
   --resume <scan>              Continue the units an earlier batched scan of this folder did not

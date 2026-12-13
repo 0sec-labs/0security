@@ -49,7 +49,8 @@ export interface Host {
   preflight?(): Promise<void>;
   findOpenPullRequest(branch: string, base?: string): Promise<PullRequest | undefined>;
   /** Returns the new pull request's URL. */
-  createPullRequest(input: { base: string; head: string; title: string; bodyFile: string; draft: boolean }): Promise<string>;
+  /** `reviewers` is a hint: a host that can name them when opening the pull request does; the rest is done by editPullRequest. */
+  createPullRequest(input: { base: string; head: string; title: string; bodyFile: string; draft: boolean; reviewers?: string[] }): Promise<string>;
   updatePullRequestBody(number: number, bodyFile: string): Promise<void>;
   /** Mark ready for review, or back to draft. */
   setPullRequestReady(number: number, ready: boolean): Promise<void>;

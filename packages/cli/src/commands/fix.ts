@@ -39,7 +39,7 @@ import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import type { Host, VerifiedFixPush } from "../host/index.js";
 import type { FindingRecord } from "./burndown.js";
 import { selectFixHost } from "../host/fix-host.js";
-import { MAX_REVIEWERS, commitSubject, footerText, isDraft, needsTicket, parseTicket, pullRequestTitle, renderBodyTemplate, resolveBranchPrefix, type PullRequestConventions } from "./fix-conventions.js";
+import { MAX_REVIEWERS, commitSubject, footerText, isDraft, linkedTitle, needsTicket, parseTicket, pullRequestTitle, TICKET_PATTERN, renderBodyTemplate, resolveBranchPrefix, withCliConventions, type PullRequestConventions } from "./fix-conventions.js";
 import { CODEOWNERS_PATHS, reviewersFromCodeowners } from "./fix-codeowners.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applySandboxProfile, validateMavenSettingsFile, isPinnedImage, makeSandboxCache, NETWORK_CANARY, runInSandbox, sandboxLabel, validateSandboxImage, type SandboxSpec } from "./fix-sandbox.js";
@@ -351,6 +351,7 @@ export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string; centralPolicyDigest?: string; attachedPolicyEnvelope?: string;
   retryPublication?: boolean; pi?: boolean; engineWorkspace?: string; engineReceipt?: string; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
+  reviewer?: string[]; codeowners?: boolean; draft?: boolean; linkIssue?: string;
 }
 
 export interface FixPublicationReceipt {
@@ -526,8 +527,12 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const loaded: LoadedFixPolicy | undefined = bundle
       ? { ...parseFixPolicyDocument(bundle.policyText, "the policy bundle"), source: `signed policy bundle ${bundle.source} (version ${bundle.version})`, fromRepo: false }
       : deps.loadPolicy(repo, options);
-    const conventions: PullRequestConventions | undefined = loaded && !loaded.fromRepo ? loaded.conventions : undefined;
-    const ticket = parseTicket(options.ticket);
+    const policyConventions: PullRequestConventions | undefined = loaded && !loaded.fromRepo ? loaded.conventions : undefined;
+    const conventions = withCliConventions(policyConventions, options);
+    if (options.linkIssue && options.ticket && options.linkIssue.toUpperCase() !== options.ticket.toUpperCase()) throw new UsageError("--link-issue and --ticket name different keys; pass one key.");
+    if (options.linkIssue !== undefined && !TICKET_PATTERN.test(options.linkIssue)) throw new UsageError("--link-issue must look like SEC-123: letters, a dash and digits.");
+    const ticket = parseTicket(options.ticket ?? options.linkIssue);
+    const linkIssue = options.linkIssue !== undefined ? ticket : undefined;
     if (needsTicket(conventions) && !ticket) throw new UsageError("The pull request settings in your policy use {ticket}. Pass --ticket with a key such as SEC-123.");
     const prefix = resolveBranchPrefix(conventions?.branchPrefix ?? BRANCH_PREFIX, ticket);
     const named = { ...finding, ...(ticket ? { ticket } : {}) };
@@ -546,18 +551,16 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       options.signal?.throwIfAborted();
       const bodyFile = join(temp!, "body.md");
       deps.writeFile(bodyFile, body);
+      const reviewers = conventions ? await chooseReviewers(deps, repo, base.ref, conventions, finding.path) : [];
       let url: string;
       if (existing) {
         url = existing.url;
         await host.updatePullRequestBody(existing.number, bodyFile);
         if (existing.isDraft !== draft) await host.setPullRequestReady(existing.number, !draft);
       } else {
-        url = await host.createPullRequest({ base: base.name, head: branch, title: pullRequestTitle(named, conventions), bodyFile, draft });
+        url = await host.createPullRequest({ base: base.name, head: branch, title: linkedTitle(pullRequestTitle(named, conventions), linkIssue), bodyFile, draft, ...(reviewers.length ? { reviewers } : {}) });
       }
-      if (conventions) {
-        const reviewers = await chooseReviewers(deps, repo, base.ref, conventions, finding.path);
-        if (conventions.labels?.length || reviewers.length) await decoratePullRequest(host, url, { ...conventions, reviewers }, deps.err);
-      }
+      if (conventions && (conventions.labels?.length || reviewers.length)) await decoratePullRequest(host, url, { ...conventions, reviewers }, deps.err);
       return { url, created: !existing, draft };
     };
 
@@ -926,7 +929,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       await deps.record?.({ repo, fingerprint: finding.fingerprint, outcome: pendingPublication });
     }
     const draft = isDraft(verified, conventions, !checks.length && !options.ready);
-    const body = pullRequestBody(finding, thread.reply, checks, footerText(conventions), draft && verified && !checks.length,
+    const footer = [footerText(conventions), linkIssue ? `Issue: ${linkIssue}` : undefined].filter(Boolean).join("\n\n") || undefined;
+    const body = pullRequestBody(finding, thread.reply, checks, footer, draft && verified && !checks.length,
       conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes);
     let pullRequest: NonNullable<FixOutcome["pullRequest"]>;
     try { pullRequest = await publish(body, draft, push); }
@@ -1117,6 +1121,10 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--policy-bundle-key <key>", "Ed25519 public key as inline text (PEM, base64 or hex; never a path) allowed to sign policy bundles; repeat for several. Also ZERO_POLICY_BUNDLE_KEY", collect)
     .option("--policy-bundle-key-file <path>", "File holding an Ed25519 public key allowed to sign policy bundles: an absolute path, not a symlink, outside the current folder and every repository being fixed (--repo); repeat for several. Also ZERO_POLICY_BUNDLE_KEY_FILE", collect)
     .option("--ticket <key>", "Ticket key such as SEC-123 for the {ticket} placeholder in your policy's pull request settings")
+    .option("--reviewer <name>", "Ask this person or team to review the pull request (Bitbucket Cloud: the account UUID in braces); repeat or separate with commas. Adds to the policy's reviewers", collect)
+    .option("--codeowners", "Also ask the CODEOWNERS owners of the changed file, read from the base branch (.github/, the root, docs/ or .bitbucket/)")
+    .option("--draft", "Always open the pull request as a draft, even when every check passed")
+    .option("--link-issue <key>", "Issue key such as SEC-123 to link: it goes in front of the title and in the body, where Jira's code host integrations find it, and fills {ticket}")
     .option("--repo-policy", "Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default)")
     .option("--no-variants", "Do not rescan the recorded variants or hunt for the same bug at other sites after the fix")
     .option("--variant-budget <usd>", "Spend cap for each variant thread, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
@@ -1132,7 +1140,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--timeout <seconds>", "Maximum seconds to wait for the fix", String(DEFAULT_TIMEOUT_SECONDS))
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"]))
     )
-    .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nIn the macOS workbench, --test commands run in an offline SmolVM snapshot. Otherwise, without --sandbox they run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
+    .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nIn the macOS workbench, --test commands run in an offline SmolVM snapshot. Otherwise, without --sandbox they run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case, --draft always opens a draft.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
     .action(async (finding: string, options: FixOptions, command: Command) => {
       const cancellation = new AbortController();
       const interrupt = trapInterrupts(undefined, () => cancellation.abort());

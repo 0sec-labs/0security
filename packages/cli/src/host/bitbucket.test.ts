@@ -214,3 +214,52 @@ describe("bitbucket-native is re-checked before every write of a fix pull reques
     expect(calls.length).toBeGreaterThan(1);
   });
 });
+
+describe("fix pull request reviewers, draft and rate limits", () => {
+  const uuid = "{0f8b6a52-3c1d-4e2a-9b7c-1d2e3f4a5b6c}";
+  const instant = { sleep: async () => undefined, random: () => 0 };
+  function stub(platform: "bitbucket-cloud" | "bitbucket-dc", answer: (method: string, body: Record<string, any>, count: number) => Response) {
+    const calls: Array<{ method: string; url: string; body: Record<string, any> }> = [];
+    const host = new BitbucketHost({
+      platform, owner: "PRJ", repo: "repo", token: "secret-token", git: async () => "", rateLimit: instant,
+      ...(platform === "bitbucket-dc" ? { baseUrl: "https://code.example" } : {}),
+      fetch: async (input, init) => {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        calls.push({ method: String(init?.method), url: String(input), body });
+        return answer(String(init?.method), body, calls.length);
+      },
+    });
+    return { host, calls };
+  }
+  const created = (body: Record<string, any>) => Response.json({ ...body, id: 9, version: 0 }, { status: 201 });
+
+  it.each([["bitbucket-cloud", uuid, { uuid }], ["bitbucket-dc", "jane.doe", { user: { name: "jane.doe" } }]] as const)("puts reviewers and the draft state in the %s create payload", async (platform, reviewer, entry) => {
+    const { host, calls } = stub(platform, (_method, body) => created(body));
+    await host.createPullRequest({ base: "main", head: "0/fix-a", title: "SEC-1 fix: x", bodyFile: devNull, draft: true, reviewers: [reviewer, "org/team"] });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body).toMatchObject({ draft: true, title: "SEC-1 fix: x", reviewers: [entry] });
+  });
+
+  it("opens the pull request without reviewers when Bitbucket refuses one, then asks again and the reason is the warning", async () => {
+    const { host, calls } = stub("bitbucket-cloud", (method, body) => method === "POST" && body.reviewers ? Response.json({ error: { message: "reviewers: not a valid reviewer" } }, { status: 400 }) : created(body));
+    expect(await host.createPullRequest({ base: "main", head: "0/fix-a", title: "t", bodyFile: devNull, draft: false, reviewers: [uuid] })).toMatch(/pull-requests\/9$/);
+    expect(calls.map(call => [call.method, Boolean(call.body.reviewers)])).toEqual([["POST", true], ["POST", false]]);
+  });
+
+  it("does not rewrite reviewers that are already on the pull request", async () => {
+    const { host, calls } = stub("bitbucket-cloud", () => Response.json({ id: 9, reviewers: [{ uuid: uuid.toUpperCase() }] }));
+    await host.editPullRequest(9, { addReviewers: [uuid] });
+    expect(calls.map(call => call.method)).toEqual(["GET"]);
+  });
+
+  it("retries a create refused with 429 and opens exactly one pull request", async () => {
+    const { host, calls } = stub("bitbucket-cloud", (method, body, count) => method === "POST" && count < 3 ? new Response("{}", { status: 429, headers: { "Retry-After": "1" } }) : created(body));
+    await host.createPullRequest({ base: "main", head: "0/fix-a", title: "t", bodyFile: devNull, draft: true });
+    expect(calls.map(call => call.method)).toEqual(["POST", "POST", "POST"]);
+  });
+
+  it("names the rate limit when the 429s do not stop", async () => {
+    const { host } = stub("bitbucket-dc", () => new Response("{}", { status: 429, headers: { "Retry-After": "1" } }));
+    await expect(host.findOpenPullRequest("0/fix-a")).rejects.toThrow(/429 \(rate limited\)/);
+  });
+});
