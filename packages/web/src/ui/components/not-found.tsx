@@ -8,8 +8,8 @@ import { cn } from "../lib/utils.js"
 /** Where a missing entity sends people back to: its section's list page. */
 export const NOT_FOUND_SECTIONS = {
   findings: { to: "/findings", label: "Back to findings", noun: "finding" },
-  sentinels: { to: "/sentinels", label: "Back to sentinels", noun: "sentinel" },
-  automations: { to: "/sentinels", label: "Back to sentinels", noun: "automation" },
+  sentinels: { to: "/sentinels", label: "Back to automations", noun: "agent" },
+  automations: { to: "/sentinels", label: "Back to automations", noun: "automation" },
   redteam: { to: "/redteam", label: "Back to red team runs", noun: "red team run" },
 } as const
 

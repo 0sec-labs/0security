@@ -43,7 +43,7 @@ export function useIntegrationPicker({
   caret: number;
   onSelect: (item: MentionItem, replacement: IntegrationMentionReplacement) => void;
 }) {
-  const { webFetchJson, client, getDashboard, listConsoleSessions } = useBackendApi();
+  const { client, getDashboard, listConsoleSessions } = useBackendApi();
   const id = useId();
   const mention = integrationMentionAt(draft, caret);
   const key = mention ? `${mention.start}:${mention.end}:${mention.query}` : "";

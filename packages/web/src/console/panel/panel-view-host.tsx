@@ -1,9 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { DockviewApi, IDockviewHeaderActionsProps, IDockviewPanelProps } from "dockview-react";
+import type { DockviewApi, IDockviewPanelProps } from "dockview-react";
 import type { ConsoleSessionSnapshot } from "@0/engine/shared";
 import { agentTitle, viewDefinition, viewTitle } from "./registry";
-import { closeViewPanel, isViewPanelId, listViewPanels, openViewPanel, viewIdOfPanel, type DockApiLike, type ViewPanelParams } from "./dock-views";
-import { ViewMenu } from "./view-menu";
+import { closeViewPanel, listViewPanels, openViewPanel, viewIdOfPanel, type DockApiLike, type ViewPanelParams } from "./dock-views";
 import { panelViewKind, type OpenViewOptions, type PanelAgentSummary, type PanelViewComponent, type PanelViewId, type PanelViewKind } from "./types";
 import type { PanelViewCounts } from "./view-menu-model";
 
@@ -95,23 +94,4 @@ export function PanelViewHost({ params }: IDockviewPanelProps<ViewPanelParams>) 
       ? <View viewId={viewId} snapshot={context.snapshot} sessionId={context.sessionId} backendId={context.backendId} busy={context.busy} openView={context.openView} closeView={context.closeView} />
       : <PanelViewPlaceholder viewId={viewId} />}
   </div>;
-}
-
-/**
- * Dockview `rightHeaderActionsComponent` content: the `+` menu, shown only in groups that hold views.
- * Compose it inside the workspace's existing header actions.
- */
-export function ViewMenuHeaderAction({ containerApi, group }: Pick<IDockviewHeaderActionsProps, "containerApi" | "group">) {
-  const open = useOpenViewIds(containerApi);
-  const [, bump] = useState(0);
-  useEffect(() => { const sub = group.api.onDidActivePanelChange(() => bump(value => value + 1)); return () => sub.dispose(); }, [group]);
-  if (!group.panels.some(panel => isViewPanelId(panel.id))) return null;
-  return <ConnectedViewMenu open={open} />;
-}
-
-/** The `+` button wired to the provider: opens the chosen view in the right group. */
-export function ConnectedViewMenu({ open }: { open?: readonly PanelViewId[] }) {
-  const context = usePanelViews();
-  const own = useOpenViewIds(open ? undefined : context.api);
-  return <ViewMenu title={context.title} counts={context.counts} agents={context.agents} openViews={open ?? own} onSelect={id => context.openView(id)} />;
 }

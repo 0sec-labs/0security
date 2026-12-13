@@ -8,7 +8,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/metrics(?:\/|$)/, "Run metrics"],
   [/^\/chats(?:\/|$)/, "Home"],
   [/^\/findings(?:\/|$)/, "Findings"],
-  [/^\/sentinels(?:\/|$)/, "Sentinels"],
+  [/^\/sentinels(?:\/|$)/, "Automations"],
   [/^\/skills(?:\/|$)/, "Skills"],
   [/^\/extensions(?:\/|$)/, "Extensions"],
   [/^\/(?:settings|project)(?:\/|$)/, "Settings"],

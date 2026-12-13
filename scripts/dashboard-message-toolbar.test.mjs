@@ -9,10 +9,10 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/web/package.json"));
 let chromium;
-try { ({ chromium } = require(process.env.PLAYWRIGHT_CORE ?? "playwright-core")); } catch { /* optional dependency */ }
+try { ({ chromium } = require(process.env.PLAYWRIGHT_CORE ?? "playwright")); } catch { /* optional dependency */ }
 const port = 48000 + (process.pid % 900);
 
-test("message toolbar geometry", { skip: !chromium && "playwright-core is not installed" }, async (t) => {
+test("message toolbar geometry", { skip: !chromium && "Playwright is not installed" }, async (t) => {
   const vite = spawn("npx", ["vite", "--port", String(port), "--strictPort", "--host", "127.0.0.1"], { cwd: join(root, "packages/web"), stdio: "ignore" });
   t.after(() => vite.kill());
   let browser;

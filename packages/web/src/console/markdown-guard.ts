@@ -35,7 +35,7 @@ export function prepareMarkdown(input: string): PreparedMarkdown {
     if ((prefix.match(/>|[-*+](?=[ \t])|\d[.)]/g)?.length ?? 0) > MARKDOWN_LIMITS.lineNesting) return { text, plain: true };
   }
   const run = MARKDOWN_LIMITS.delimiterRun;
-  clamped = clamped.replace(/([*_~`=#|\-+])\1{32,}/g, (m, c: string) => c.repeat(run));
+  clamped = clamped.replace(/([*_~`=#|\-+])\1{32,}/g, (_, c: string) => c.repeat(run));
   // Interleaved delimiters ("*_*_*_...") evade single-character runs.
   if (/(?:[*_~][*_~]?){200,}/.test(clamped)) return { text: clamped, plain: true };
   return { text: clamped, plain: false };

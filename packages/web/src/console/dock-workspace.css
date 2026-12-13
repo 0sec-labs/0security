@@ -17,9 +17,9 @@
   --dv-group-view-background-color: transparent;
   --dv-tabs-and-actions-container-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-background-color: var(--surface-selected);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--background);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-selected);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--background);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--foreground);
   --dv-activegroup-hiddenpanel-tab-color: var(--muted-foreground);
   --dv-inactivegroup-visiblepanel-tab-color: var(--foreground);
@@ -126,15 +126,8 @@
 @media (max-width: 800px) {
   .console-dock-workspace .dv-tab:not(:has(.console-dock-tab[data-solo])) .console-dock-tab-label { max-width: 120px; }
 }
-/* Sole chat in a group: quiet title header, no pill, no icon, no close button. Same 28px/44px geometry. */
-.console-dock-workspace .dv-tab:has(.console-dock-tab[data-solo]),
-.console-dock-workspace .dv-tab.dv-active-tab:has(.console-dock-tab[data-solo]),
-.console-dock-workspace .dv-tab:not(.dv-active-tab):has(.console-dock-tab[data-solo]):hover { height: 28px; background: transparent; color: var(--muted-foreground-1); font-size: 14px; font-weight: 500; transition-property: color; }
-.console-dock-workspace .dv-tab:has(.console-dock-tab[data-solo]):hover { color: var(--foreground); }
-.console-dock-workspace .dv-tab.dv-active-tab:has(.console-dock-tab[data-solo]) { color: var(--foreground); }
-.console-dock-tab[data-solo] { padding-inline: 8px; }
-.console-dock-tab[data-solo] .console-dock-tab-icon { display: none; }
-.console-dock-tab[data-solo] .console-dock-tab-label { max-width: min(480px, 60vw); }
+/* Leave space for the panel actions on narrow screens. */
+.console-dock-tab[data-solo] .console-dock-tab-label { max-width: min(240px, 44vw); }
 /* Close affordance: hidden until the tab is hovered, focused or active. */
 .console-dock-tab button { flex-shrink: 0; opacity: 0; color: var(--muted-foreground-1); }
 .dv-tab:is(:hover, :focus-within) .console-dock-tab button,
@@ -189,3 +182,12 @@
 
 /* A brand-new, empty chat has no header strip (Capy's new-thread screen shows none). */
 .console-dock-workspace .dv-tabs-and-actions-container:has(.console-dock-tab[data-draft]) { display: none; }
+
+/* Reserve the close button when the picker shares a narrow strip with a thread. */
+@media (max-width: 600px) {
+  .console-dock-workspace .dv-tabs-and-actions-container:has(.dv-active-tab [data-picker]) .dv-left-actions-container,
+  .console-dock-workspace .console-dock-tab[data-picker] .console-dock-tab-icon { display: none; }
+  .console-dock-workspace .dv-tabs-and-actions-container:has([data-picker]) .dv-tab:not(.dv-active-tab) .console-dock-tab-label {
+    max-width: clamp(32px, 100vw - 322px, 120px);
+  }
+}

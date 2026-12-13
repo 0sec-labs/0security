@@ -1,9 +1,7 @@
 import type { ConsoleSessionSnapshot, ConsoleWorker } from "@0/engine/shared";
 import type { FindingGroup } from "@/types";
 import { consoleErrorMessage } from "../../provider-error";
-
-/** Same pattern as worker-tree.tsx isCancellation (not imported: that module pulls in React components). */
-const isCancellation = (text?: string) => Boolean(text && /^(?:This operation was aborted\.?|The operation was aborted\.?|AbortError(?::.*)?|Workbench cancelled.*|Turn cancelled by operator.*)$/i.test(text.trim()));
+import { isCancellationText as isCancellation, workerCostUsd } from "./agents-model";
 
 /** Pure view-model builders for the Overview view and the cost popover. No React, no I/O. */
 
@@ -75,12 +73,6 @@ export function planSummary(snapshot: ConsoleSessionSnapshot): { done: number; t
   if (!todos?.todos.length) return undefined;
   const active = ["working", "waiting", "cancelling"].includes(snapshot.session.status);
   return { done: todos.done, total: todos.total, active, stale: !active && todos.todos.some(todo => !["completed", "cancelled"].includes(todo.status)) };
-}
-
-/** Only the engine-reported per-worker cost; telemetry is an untyped record so accept finite numbers only. */
-export function workerCostUsd(worker: ConsoleWorker): number | undefined {
-  const value = worker.telemetry?.costUsd;
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 export type CostRow = { id: string; label: string; costUsd: number; share: number };

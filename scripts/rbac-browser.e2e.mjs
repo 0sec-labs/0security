@@ -85,8 +85,6 @@ try {
     await page.getByLabel('Account').fill(user);
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in' }).click();
-    // A first-run release-notes dialog can cover the page; close it.
-    await page.getByRole('button', { name: 'Got it' }).click({ timeout: 8000 }).catch(() => {});
     try { await page.getByRole('button', { name: /^Account:/ }).waitFor({ timeout: 30000 }); }
     catch (error) { if (shots) await page.screenshot({ path: join(shots, `failed-sign-in-${user}.png`) }); console.error(`403s seen for ${user}: ${refused.join(', ')}`); throw error; }
     return { page, context, refused };
