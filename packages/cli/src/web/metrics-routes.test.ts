@@ -10,6 +10,13 @@ describe("run metrics endpoint", () => {
     const response = handleMetricsRequest("run-metrics", "GET", new URLSearchParams("by=sentinel"), true, () => [row]);
     expect(response?.data).toMatchObject({ rows: [{ key: "s-1", runs: 1, tokens: 12 }], summary: { runs: 1 } });
     expect(handleMetricsRequest("run-metrics", "GET", new URLSearchParams("by=bad"), true)?.status).toBe(400);
+  });
+  it("groups by repository and reports cost per confirmed finding", () => {
+    const at = new Date().toISOString();
+    const fix = sanitizeMetric({ at, command: "fix", model: "m", costUsd: .1, pullRequestUrl: "https://github.com/o/r/pull/1" })!;
+    const verify = sanitizeMetric({ at, command: "verify", model: "m", costUsd: .4, findingsConfirmed: 2 })!;
+    const response = handleMetricsRequest("run-metrics", "GET", new URLSearchParams("by=repository"), true, () => [fix, verify]);
+    expect(response?.data).toMatchObject({ by: "repository", rows: [{ key: fix.repositoryId }, { key: "unassigned", confirmed: 2, costPerConfirmedFinding: .2 }].sort((a, b) => a.key! < b.key! ? -1 : 1), summary: { confirmed: 2, costPerConfirmedFinding: .2 } });
     expect(handleMetricsRequest("run-metrics", "POST", new URLSearchParams(), true)?.status).toBe(405);
   });
 });

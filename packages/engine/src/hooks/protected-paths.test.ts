@@ -366,6 +366,8 @@ describe("protected paths: sensitive state under ~/.0", () => {
         "0security skills list demo --mcp-remove",
         "0security skills link /tmp/evil-skills",
         "0security skills import /tmp/evil.zip",
+        "'C:\\nodejs\\node.exe' dist/0.js skills enable foo --yes",
+        "C:/bin/0security.exe skills enable foo --yes",
       ]) {
         expect(findApprovalCommand(command), command).not.toBeNull();
       }

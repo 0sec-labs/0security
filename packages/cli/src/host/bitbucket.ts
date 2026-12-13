@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { isSafeGitRef } from "@0/engine/shared";
 import { checkServerUrl } from "../bitbucket/client.js";
+import { withRateLimit, type RateLimitOptions } from "../bitbucket/rate-limit.js";
 import type { VerifiedFixPush, Host, IssueTracker, PullRequest, PullRequestState } from "./index.js";
 
 export interface BitbucketHostOptions {
@@ -16,8 +17,12 @@ export interface BitbucketHostOptions {
   fetch?: typeof fetch;
   /** Checked before every write (push, create or update a pull request). A string refuses the write with that text; license-agnostic. */
   pausedReason?: () => string | null;
+  /** Pacing and 429 retries, shared with every other Bitbucket client of the workspace. */
+  rateLimit?: RateLimitOptions;
 }
 type Json = Record<string, any>;
+const CLOUD_REVIEWER = /^\{[a-f0-9-]{36}\}$/i;
+const DC_REVIEWER = /^(?!-)[A-Za-z0-9_.@-]{1,100}$/;
 const slug = /^(?!\.{1,2}$)[A-Za-z0-9._~-]{1,200}$/;
 const id = (value: number): number => { if (!Number.isSafeInteger(value) || value < 1) throw new Error("Invalid pull request number."); return value; };
 const unsupported = (): never => { throw new Error("This operation is not supported by the Bitbucket fix host."); };
@@ -35,6 +40,7 @@ async function failure(method: string, response: Response, host: string): Promis
   const more = detail ? ` Server said: ${detail}` : "";
   if (status === 401) return `${host} rejected the access token (401). It may be expired, revoked or for another workspace; set BITBUCKET_TOKEN to a current token.${more}`;
   if (status === 403) return `${host} refused ${method} (403): the token lacks a permission this needs (read the repository, read and write pull requests).${more}`;
+  if (status === 429) return `${host} kept answering 429 (rate limited) after the retries. Run again later, or lower ZERO_BITBUCKET_MAX_RPS.${more}`;
   if (status === 404) return `${host} found no such repository or pull request (404), or this token cannot see it. Check the origin and that BITBUCKET_TOKEN belongs to this repository.${more}`;
   return `${host} ${method} failed (${status}); check access rights and server version.${more}`;
 }
@@ -69,8 +75,8 @@ export class BitbucketHost implements Host {
     const url = new URL(path, `${this.root}/`);
     if (url.origin !== new URL(this.root).origin || !url.pathname.startsWith(`${new URL(this.root).pathname}/`)) throw new Error("Refusing a Bitbucket request outside this repository.");
     try {
-      const response = await this.request(url.toString(), { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${this.options.token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-      if (!response.ok) throw new Error(await failure(method, response, new URL(this.root).host));
+      const response = await withRateLimit(url.toString(), () => this.request(url.toString(), { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${this.options.token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), this.options.rateLimit);
+      if (!response.ok) throw Object.assign(new Error(await failure(method, response, new URL(this.root).host)), { status: response.status });
       const text = await response.text();
       if (text.length > 8 * 1024 * 1024) throw new Error("Bitbucket response exceeds 8 MB.");
       const value: unknown = text ? JSON.parse(text) : {};
@@ -80,7 +86,8 @@ export class BitbucketHost implements Host {
       const cause = error instanceof Error ? error.message : "request failed";
       // A rejected fetch (no route, DNS, TLS, timeout) has no HTTP status; say so and name the host to check.
       const message = error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) ? `Could not reach ${new URL(this.root).host} (${cause}). Check the network, any proxy and the Bitbucket URL.` : cause;
-      throw new Error(message.split(this.options.token).join("***"));
+      const status = (error as { status?: unknown }).status;
+      throw Object.assign(new Error(message.split(this.options.token).join("***")), typeof status === "number" ? { status } : {});
     }
   }
   private url(number: number): string {
@@ -108,13 +115,26 @@ export class BitbucketHost implements Host {
     }
     throw new Error("Too many Bitbucket pull request pages; refusing to create a possible duplicate.");
   }
-  async createPullRequest(input: { base: string; head: string; title: string; bodyFile: string; draft: boolean }): Promise<string> {
+  /** Reviewers in the shape the pull request payload takes. Cloud takes account UUIDs in braces, Data Center user names; anything else is left out. */
+  private reviewerEntries(names: string[] | undefined): Json[] {
+    const cloud = this.options.platform === "bitbucket-cloud";
+    return [...new Set(names ?? [])].filter(name => cloud ? CLOUD_REVIEWER.test(name) : DC_REVIEWER.test(name)).map(name => cloud ? { uuid: name } : { user: { name } });
+  }
+  async createPullRequest(input: { base: string; head: string; title: string; bodyFile: string; draft: boolean; reviewers?: string[] }): Promise<string> {
     branch(input.base); branch(input.head);
     if (input.base === input.head) throw new Error("Refusing a pull request to the fix branch itself.");
     const repository = { slug: this.options.repo, project: { key: this.options.owner } };
+    const reviewers = this.reviewerEntries(input.reviewers);
     const body = { title: input.title, description: readFileSync(input.bodyFile, "utf8"), draft: input.draft,
       ...(this.options.platform === "bitbucket-cloud" ? { source: { branch: { name: input.head } }, destination: { branch: { name: input.base } }, close_source_branch: false } : { fromRef: { id: `refs/heads/${input.head}`, repository }, toRef: { id: `refs/heads/${input.base}`, repository } }) };
-    const result = await this.json("POST", this.prPath(), body);
+    let result: Json;
+    try { result = await this.json("POST", this.prPath(), reviewers.length ? { ...body, reviewers } : body); }
+    catch (error) {
+      // A reviewer Bitbucket does not know (or who cannot review) refuses the whole pull request with 400. Open it
+      // without them; the reviewer step after creation asks again and reports the server's reason as a warning.
+      if (!reviewers.length || (error as { status?: unknown }).status !== 400) throw error;
+      result = await this.json("POST", this.prPath(), body);
+    }
     if (result.draft !== input.draft) throw new Error("Bitbucket did not preserve the requested draft state; inspect the created pull request before proceeding.");
     return this.url(id(result.id));
   }
@@ -134,12 +154,18 @@ export class BitbucketHost implements Host {
     if (!change.addReviewers?.length) return;
     const current = await this.json("GET", this.prPath(number));
     const reviewers = Array.isArray(current.reviewers) ? current.reviewers : [];
+    const before = reviewers.length;
     for (const reviewer of change.addReviewers) {
       if (this.options.platform === "bitbucket-cloud") {
-        if (!/^\{[a-f0-9-]{36}\}$/i.test(reviewer)) throw new Error("Bitbucket Cloud reviewers must be account UUIDs in braces.");
-        if (!reviewers.some((item: Json) => item.uuid === reviewer)) reviewers.push({ uuid: reviewer });
-      } else if (!reviewers.some((item: Json) => item.user?.name === reviewer)) reviewers.push({ user: { name: reviewer } });
+        if (!CLOUD_REVIEWER.test(reviewer)) throw new Error("Bitbucket Cloud reviewers must be account UUIDs in braces.");
+        if (!reviewers.some((item: Json) => String(item.uuid ?? "").toLowerCase() === reviewer.toLowerCase())) reviewers.push({ uuid: reviewer });
+      } else {
+        if (!DC_REVIEWER.test(reviewer)) throw new Error(`Bitbucket Data Center reviewers must be user names; '${reviewer.slice(0, 40)}' is not.`);
+        if (!reviewers.some((item: Json) => item.user?.name === reviewer)) reviewers.push({ user: { name: reviewer } });
+      }
     }
+    // Already on the pull request (set when it was opened): nothing to write.
+    if (reviewers.length === before) return;
     await this.update(number, { reviewers });
   }
   async pullRequestState(url: string): Promise<PullRequestState> {

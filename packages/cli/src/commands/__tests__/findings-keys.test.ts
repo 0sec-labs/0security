@@ -49,8 +49,15 @@ describe("findings keys --scope", () => {
     expect(out).toEqual([]);
   });
 
+  it("asks for an enterprise license before it makes an admin (delete) key", async () => {
+    await run("create", "cleanup", "--scope", "admin");
+    expect(err.join("\n")).toMatch(/needs an enterprise license/);
+    expect(process.exitCode).not.toBe(0);
+    expect(out).toEqual([]);
+  });
+
   it("refuses an unknown scope", async () => {
-    await run("create", "ci", "--scope", "admin");
-    expect(err.join("\n")).toMatch(/--scope must be read or write/);
+    await run("create", "ci", "--scope", "delete");
+    expect(err.join("\n")).toMatch(/--scope must be read, write or admin/);
   });
 });

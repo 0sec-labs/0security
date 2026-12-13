@@ -4,12 +4,15 @@ import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
 import { TeamAuth, TeamAuthError } from "./team-auth.js";
-import { findingsServerMessage, hasFindingsServer } from "../findings-server-bridge.js";
+import { canReadFindingsServer, findingsServerMessage, hasFindingsServer } from "../findings-server-bridge.js";
 
 export class FindingsAccessError extends Error {
   constructor(message: string, readonly statusCode = 400) { super(message); this.name = "FindingsAccessError"; }
 }
-const scopesSchema = z.tuple([z.enum(["read:findings", "write:findings"])]);
+/** One scope per key. Each reaches only its own routes; none implies another. */
+export const FINDINGS_KEY_SCOPES = ["read:findings", "write:findings", "admin:findings"] as const;
+export type FindingsKeyScope = typeof FINDINGS_KEY_SCOPES[number];
+const scopesSchema = z.tuple([z.enum(FINDINGS_KEY_SCOPES)]);
 const publicTokenSchema = z.object({
   id: z.string().uuid(), workspaceId: z.string().min(1).max(256), name: z.string().min(1).max(160),
   scopes: scopesSchema, createdBy: z.string().min(1).max(256), createdAt: z.string().datetime(),
@@ -32,6 +35,21 @@ export function findingsReadPath(method: string, pathname: string): boolean {
 export function findingsWritePath(method: string, pathname: string): boolean {
   return method === "POST" && pathname === "/api/v1/findings/ingest";
 }
+/**
+ * The delete routes of the shared findings server: one finding, or every finding of a repository (`?repo=`). Only an
+ * `admin:findings` key reaches them; it reads nothing and sends nothing, and read or write keys never delete.
+ */
+export function findingsAdminPath(method: string, pathname: string): boolean {
+  return method === "DELETE" && (pathname === "/api/v1/findings" || /^\/api\/v1\/findings\/[^/]+$/.test(pathname));
+}
+const SCOPE_PATHS: Record<FindingsKeyScope, (method: string, pathname: string) => boolean> = {
+  "read:findings": findingsReadPath, "write:findings": findingsWritePath, "admin:findings": findingsAdminPath,
+};
+const SCOPE_REFUSAL: Record<FindingsKeyScope, string> = {
+  "read:findings": "This API credential permits read-only findings access.",
+  "write:findings": "This API credential only permits sending findings.",
+  "admin:findings": "This API credential only permits deleting findings.",
+};
 const redact = (record: z.infer<typeof tokenSchema>): FindingsAccessToken => { const { tokenHash: _hash, ...publicRecord } = record; return publicRecord; };
 
 export class FindingsAccessTokenStore {
@@ -77,12 +95,14 @@ export class FindingsAccessTokenStore {
   create(input: unknown, createdBy: string): { credential: FindingsAccessToken; token: string } {
     return this.#mutate(() => {
     const parsed = createSchema.safeParse(input);
-    if (!parsed.success || !createdBy || createdBy.length > 256) throw new FindingsAccessError("Use a name, an optional read:findings or write:findings scope and a future expiry.");
+    if (!parsed.success || !createdBy || createdBy.length > 256) throw new FindingsAccessError("Use a name, an optional read:findings, write:findings or admin:findings scope and a future expiry.");
     const records = this.#read();
     const now = this.#now();
     const scopes = parsed.data.scopes ?? ["read:findings"] as ["read:findings"];
     // A key that can send findings only makes sense with the shared findings server.
     if (scopes[0] === "write:findings" && !hasFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
+    // A delete key needs findings server data to delete. Like deleting in the console, it still works after the license expires.
+    if (scopes[0] === "admin:findings" && !canReadFindingsServer()) throw new FindingsAccessError(findingsServerMessage(), 403);
     const expiresAt = parsed.data.expiresAt === undefined ? new Date(now + 90 * 86400000).toISOString() : parsed.data.expiresAt;
     if (expiresAt !== null && Date.parse(expiresAt) <= now) throw new FindingsAccessError("API credential expiry must be in the future.");
     const token = "0_find_" + randomBytes(32).toString("base64url");
@@ -119,8 +139,8 @@ export class FindingsAccessTokenStore {
     for (const token of this.#read()) if (timingSafeEqual(digest, Buffer.from(token.tokenHash, "hex"))) found = token;
     if (!found || found.revokedAt || (found.expiresAt !== null && Date.parse(found.expiresAt) <= this.#now())) throw new FindingsAccessError("Invalid or expired findings API credential.", 401);
     const method = req.method ?? "GET";
-    const permitted = found.scopes[0] === "write:findings" ? findingsWritePath(method, url.pathname) : findingsReadPath(method, url.pathname);
-    if (found.workspaceId !== this.workspaceId || !permitted) throw new FindingsAccessError(found.scopes[0] === "write:findings" ? "This API credential only permits sending findings." : "This API credential permits read-only findings access.", 403);
+    const scope = found.scopes[0];
+    if (found.workspaceId !== this.workspaceId || !SCOPE_PATHS[scope](method, url.pathname)) throw new FindingsAccessError(SCOPE_REFUSAL[scope], 403);
     return redact(found);
   }
 }

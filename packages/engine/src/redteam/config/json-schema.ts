@@ -1,7 +1,7 @@
 /**
  * A JSON Schema (draft-07) for redteam.yaml, so an editor can offer completion, hover text and red squiggles while the file is written.
- * `0security redteam schema` prints it; the repository keeps a copy at schema/redteam.schema.json that the npm package ships, so it works
- * offline. Point an editor at it with a first line such as `# yaml-language-server: $schema=./redteam.schema.json`.
+ * `0security redteam schema` prints it; the repository keeps a copy at deploy/npm/redteam.schema.json, which the npm package ships as
+ * schema/redteam.schema.json, so it works offline. Point an editor at it with a first line such as `# yaml-language-server: $schema=./redteam.schema.json`.
  *
  * The schema is built from the same key lists, enums and limits the validator reads, and a test compares every mapping's keys with what
  * `validateConfig` accepts, so the two cannot drift. It is a helper for editors, not the authority: some checks (a body template that is

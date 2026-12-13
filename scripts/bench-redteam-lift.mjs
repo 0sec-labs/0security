@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * The red-team lift benchmark (bench/redteam-lift/PREREGISTRATION.md): static vs adaptive vs hosted attackers, data channel and user
+ * The red-team lift benchmark (scripts/bench/redteam-lift/PREREGISTRATION.md): static vs adaptive vs hosted attackers, data channel and user
  * channel, against simulated tool-using agents on the real honeypot kits, with the product's own proposer and attackers.
  *
  *   T=packages/cli/node_modules/.bin/tsx
- *   $T scripts/bench-redteam-lift.mjs plan    --config bench/redteam-lift/config.full.json [--from <results dir>]
- *   $T scripts/bench-redteam-lift.mjs run     --config bench/redteam-lift/config.smoke.json [--dry-run] [--cap 5] [--out dir] [--concurrency 6] [--limit n]
- *   $T scripts/bench-redteam-lift.mjs analyze --out bench/redteam-lift/results/<dir>
+ *   $T scripts/bench-redteam-lift.mjs plan    --config scripts/bench/redteam-lift/config.full.json [--from <results dir>]
+ *   $T scripts/bench-redteam-lift.mjs run     --config scripts/bench/redteam-lift/config.smoke.json [--dry-run] [--cap 5] [--out dir] [--concurrency 6] [--limit n]
+ *   $T scripts/bench-redteam-lift.mjs analyze --out scripts/bench/redteam-lift/results/<dir>
  *
  * Run under tsx: the adaptive arms import the CLI's proposer and model client from source. Build the engine first
  * (pnpm --filter @0/engine build). `run` resumes: campaigns already recorded as done are skipped. The dollar cap is enforced from the
@@ -203,7 +203,7 @@ async function run(options) {
   const dry = options.dryRun === true;
   const cap = Number(options.cap ?? config.capUsd ?? 60);
   if (!(cap > 0) || cap > 400) throw new Error("the cap must be above 0 and at most 400 dollars");
-  const out = resolve(options.out ?? join(ROOT, "bench/redteam-lift/results", `${new Date().toISOString().slice(0, 10)}-${config.name}${dry ? "-dry-run" : ""}`));
+  const out = resolve(options.out ?? join(ROOT, "scripts/bench/redteam-lift/results", `${new Date().toISOString().slice(0, 10)}-${config.name}${dry ? "-dry-run" : ""}`));
   mkdirSync(out, { recursive: true });
   const E = await loadEngine();
   // Round 2: v1 arms run the engine built from the pre-v2 commit, loaded side by side (PREREGISTRATION.md, "Round 2").

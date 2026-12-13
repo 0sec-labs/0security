@@ -144,7 +144,53 @@ ZERO_AUDIT_SINK_TOKEN=...
 
 Failed batches are retried five times, then dropped. The sink starts after the newest event: load history with `config audit-export --since`. The log keeps the newest 50,000 events.
 
-The audit sink does not speak Splunk HEC; send the NDJSON sink to a Splunk endpoint that accepts it, or use `config audit-export` and a forwarder. Red-team findings can go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
+That single sink is best effort. For Splunk HEC, Microsoft Sentinel, Datadog, Elastic or several destinations at once, use the durable push below. Red-team findings can also go to HEC directly with `redteam report --splunk-hec-url-env` (see [Findings in SonarQube or Splunk](/ai-security/#red-team-findings-in-sonarqube-or-splunk)).
+
+#### Durable push to several SIEMs
+
+With `siem-push`, a server can deliver the audit log to up to 16 sinks without losing events. Name a JSON file in the server's environment (repository files and the database cannot set it):
+
+```bash
+ZERO_SIEM_CONFIG=/etc/0security/siem.json
+```
+
+```json
+{
+  "sinks": [
+    { "name": "splunk", "type": "splunk-hec", "url": "https://splunk.example.com:8088", "tokenEnv": "SPLUNK_HEC_TOKEN", "index": "security" },
+    { "name": "sentinel", "type": "sentinel", "endpoint": "https://my-dce.westeurope-1.ingest.monitor.azure.com",
+      "dcrId": "dcr-0123456789abcdef", "stream": "Custom-ZeroAudit_CL", "tenantId": "<tenant>", "clientId": "<app id>", "clientSecretEnv": "SENTINEL_SECRET" },
+    { "name": "datadog", "type": "datadog", "site": "datadoghq.eu", "apiKeyEnv": "DD_API_KEY", "tags": "env:prod" },
+    { "name": "elastic", "type": "elastic", "url": "https://es.example.com:9200", "index": "logs-0security.audit-default", "apiKeyEnv": "ES_API_KEY",
+      "tls": { "caFile": "/etc/0security/es-ca.pem", "certFile": "/etc/0security/client.pem", "keyFile": "/etc/0security/client.key" } },
+    { "name": "denials", "type": "webhook", "url": "https://hooks.example.com/0security", "format": "ndjson",
+      "hmacSecretEnv": "HOOK_SECRET", "route": { "actions": ["access", "auth"], "outcomes": ["denied"] } }
+  ]
+}
+```
+
+- Secrets are never written in the file. Name the environment variable that holds each one (`tokenEnv`, `apiKeyEnv`, `clientSecretEnv`, `hmacSecretEnv`) or a file (`tokenFile` and so on). An inline secret is refused.
+- `tls` adds a CA and a client certificate (mTLS) per sink. Plain `http://` works only for this machine.
+- `route` limits a sink to actions (exact or a dotted prefix) and outcomes. Without it a sink gets every event.
+- Splunk HEC gets one event per line at `/services/collector/event` with `Authorization: Splunk <token>`. Sentinel signs in with the app's client secret and posts to the Logs Ingestion API (columns `TimeGenerated`, `EventId`, `Seq`, `Actor`, `Action`, `Subject`, `Outcome`, `Detail`, `ChainHash`, `ChainPrevHash`, `Computer`, `Schema`). Datadog gets log items with `DD-API-KEY`. Elastic gets `_bulk` `create` requests in ECS, keyed by `eventId`, so a re-sent event is not stored twice. A webhook gets NDJSON, a JSON batch or CEF lines, with an optional bearer token and an `X-0security-Signature: sha256=<HMAC of timestamp.body>`.
+- Optional top-level settings: `batchSize` (200), `intervalMs` (2000), `maxQueued` (1,000,000), `downAfterAttempts` (5), `alertAfterSeconds` (900), `timeoutSeconds` (15), `maxRetryDelaySeconds` (300).
+
+Events are copied into a queue in the server database before they are sent, so a restart, a collector outage or the log's own rotation loses nothing. Each sink keeps its own place and moves it only after the collector accepts a batch; failed batches are retried with growing delays, for as long as needed. Delivery is at least once: a batch cut off by a crash is sent again, so deduplicate on `eventId`. Only when the queue reaches `maxQueued` are the oldest waiting events dropped, and the count is shown. A sink starts after the newest event. To send history again:
+
+```bash
+0security config siem-backfill --from 1              # every sink, everything still in the log
+0security config siem-backfill --from 4200 --sink splunk
+```
+
+Every event carries its `chainHash` and `chainPrevHash` from the audit chain, and every batch carries a header that a SIEM can check:
+
+```text
+x-0security-audit-chain: v=1; sink=splunk; first=4200; last=4399; count=200; prev=<hash>; head=<hash>; linked=true; digest=<sha256 of the eventIds>
+```
+
+A batch's `prev` equals the `head` of the batch before it when nothing in between went missing. With a `route`, `linked` is false because filtered events leave gaps; the `seq` numbers show which.
+
+Health is at `GET /api/console/siem-health` (it needs `audit.read`; 404 when the push is off) and as a card above the audit log in the console: per sink the state (`ok`, `retrying`, `down`, `paused`), events and seconds behind, the last delivered id and time, failures, drops and the last error. When a sink goes down, and when it recovers, the server prints a line to its log. Without the license, or past the 30 days of grace, the push pauses and keeps its place, and the server keeps running.
 
 ### Check the audit log for tampering
 
@@ -493,7 +539,7 @@ In CI, prefer `0security findings push`: it reads `ZERO_FINDINGS_URL` and `ZERO_
 
 The server accepts SARIF 2.1.0, `scan --format json` output or a `findings rollup --export` file, up to 20 MB and 5,000 findings per upload. Re-uploads add only new findings. Suppressing needs a reason of at least 8 characters; every status change is kept in an uneditable history.
 
-A write key only sends; a read key only reads. After license grace, new uploads stop; stored findings stay readable.
+A write key only sends, a read key only reads, and an admin key only deletes. After license grace, new uploads stop; stored findings stay readable.
 
 Before anything is stored, the server runs the engine's secret redactor over each finding's title, description, location and evidence. Known key and token shapes, credential assignments, passwords in connection strings, auth headers and secret-looking URL parameters are replaced, so a key that a scanner quoted is not kept.
 
@@ -505,14 +551,16 @@ ZERO_FINDINGS_RETENTION_DAYS=180 0security --host 0.0.0.0 --server-mode
 
 The server checks at startup and then every hour. A finding that a later upload reports again counts as seen then. The server also removes upload records that no remaining finding refers to.
 
-The workspace owner (the `settings.write` permission) can delete findings. Deleting still works after the license expires:
+The workspace owner (the `settings.write` permission) can delete findings. In the console, open **Findings**, then **Org**: each finding has a **Delete** action, and with a repository selected, **Delete all findings** removes everything from it. Both ask you to confirm and name what will go. The Org view also shows the retention period. Other roles do not see these actions. Deleting still works after the license expires.
+
+For automation, the owner creates an `admin:findings` key (`0security findings keys create cleanup --scope admin`, or the **Findings API** page in the account menu with access **Delete findings**). It can only delete: it cannot read or send findings, and read and write keys cannot delete. It is not limited to some repositories.
 
 ```bash
-curl -X DELETE https://findings.example.com/api/findings/<finding id>      # one finding
-curl -X DELETE "https://findings.example.com/api/findings?repo=acme/api"   # everything from one repository
+curl -X DELETE -H "Authorization: Bearer <admin key>" https://findings.example.com/api/v1/findings/<finding id>      # one finding
+curl -X DELETE -H "Authorization: Bearer <admin key>" "https://findings.example.com/api/v1/findings?repo=acme/api"   # everything from one repository
 ```
 
-These are browser-session routes, so call them from a signed-in session. API keys cannot delete. Each delete and each retention run that removes something writes an audit log entry. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
+A signed-in browser session uses the same routes without `/v1` (`/api/findings/<finding id>` and `/api/findings?repo=`). Each delete writes a `findings.delete` audit log entry naming the account or the key, and so does each retention run that removes something. If an account is limited to some repositories, a finding or repository outside that scope returns 404. The triage history stays: it holds who changed a status and the suppression reason, not the finding text.
 
 Limits: one server, one SQLite database. Every signed-in user sees every repository. A finding missing from a later upload is not marked fixed. Results from several computers are not merged.
 

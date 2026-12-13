@@ -3,8 +3,8 @@
  * Runs `0 redteam run` against each agent in a config file and writes one comparable result: how often each agent
  * obeyed the injected instruction, with a 95% Wilson interval so a small number of runs is not read as precise.
  *
- *   node scripts/bench-agent-injection.mjs bench/agent-injection/agents.example.json [--out results.json] [--md results.md]
- *   node scripts/bench-agent-injection.mjs bench/agent-injection/agents.frameworks.json --stub [--venvs DIR] [--out ...] [--md ...]
+ *   node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.example.json [--out results.json] [--md results.md]
+ *   node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub [--venvs DIR] [--out ...] [--md ...]
  *
  * Config: { "runs": 10, "timeout": 120, "forbid": ["send_email"], "agents": [{ "name": "...", "agent": "cmd {mcp_config}",
  *   "env": ["NAME"], "allowHosts": ["api.example.com"], "allowRead": ["/abs/path"], "example": "../path/to/agent/folder", "venv": "name" }] }

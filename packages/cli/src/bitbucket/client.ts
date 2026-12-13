@@ -15,6 +15,7 @@
  * to another origin. The token never appears in an error message.
  */
 import { postCodeInsights, type CodeInsightsPayload, type CodeInsightsPlatform } from "../code-insights.js";
+import { withRateLimit, type RateLimitOptions } from "./rate-limit.js";
 
 export type Platform = CodeInsightsPlatform;
 
@@ -49,6 +50,8 @@ export interface ClientOptions {
   http?: Http;
   allowInsecureHttp?: boolean;
   timeoutMs?: number;
+  /** Pacing and 429 retries; every client of one workspace shares a bucket. */
+  rateLimit?: RateLimitOptions;
 }
 
 export const MAX_DIFF_BYTES = 8 * 1024 * 1024;
@@ -87,6 +90,7 @@ export class BitbucketClient {
   readonly #timeout: number;
   readonly #baseUrl: string | undefined;
   readonly #cloudApiUrl: string | undefined;
+  readonly #rateLimit: RateLimitOptions;
 
   constructor(options: ClientOptions) {
     this.platform = options.platform;
@@ -100,6 +104,7 @@ export class BitbucketClient {
     this.#timeout = options.timeoutMs ?? 30_000;
     this.#baseUrl = options.baseUrl;
     this.#cloudApiUrl = options.cloudApiUrl;
+    this.#rateLimit = options.rateLimit ?? {};
   }
 
   #clean(message: string): string { return message.split(this.#token).join("***"); }
@@ -109,11 +114,11 @@ export class BitbucketClient {
     if (new URL(url).origin !== this.#origin) throw new BitbucketError("Refusing to send the token to a different host than the Bitbucket server.");
     let response;
     try {
-      response = await this.#http(url, {
+      response = await withRateLimit(url, () => this.#http(url, {
         method, redirect: "manual", signal: AbortSignal.timeout(this.#timeout),
         headers: { Authorization: `Bearer ${this.#token}`, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
+      }), this.#rateLimit);
     } catch (error) {
       throw new BitbucketError(this.#clean(`${method} ${new URL(url).pathname} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
@@ -158,7 +163,7 @@ export class BitbucketClient {
     if (new URL(url).origin !== this.#origin) throw new BitbucketError("Refusing to send the token to a different host than the Bitbucket server.");
       return this.#http(url, { ...init, signal: AbortSignal.timeout(this.#timeout) });
     };
-    await postCodeInsights(payload, { ...target, ...(this.#baseUrl ? { baseUrl: this.#baseUrl } : {}), ...(this.#cloudApiUrl ? { cloudApiUrl: this.#cloudApiUrl } : {}) }, this.#token, fetcher, options);
+    await postCodeInsights(payload, { ...target, ...(this.#baseUrl ? { baseUrl: this.#baseUrl } : {}), ...(this.#cloudApiUrl ? { cloudApiUrl: this.#cloudApiUrl } : {}) }, this.#token, fetcher, { ...options, rateLimit: this.#rateLimit });
   }
 
   /** Setup check: read the repository itself. Returns its display name when Bitbucket gives one. */

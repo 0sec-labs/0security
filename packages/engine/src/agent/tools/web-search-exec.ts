@@ -2,7 +2,7 @@ import type { ToolContext, ToolResult, ToolResultMeta } from "../types.js";
 import { fetchScoped } from "../../http.js";
 import { features as featureFlags } from "../../config/features.js";
 import { searchParallel } from "./web-search-parallel.js";
-import { searchKeenable, selectedWebSearchProvider } from "./web-search-keenable.js";
+import { activeProviderSupportsObjective, cleanObjective, searchKeenable, selectedWebSearchProvider } from "./web-search-keenable.js";
 import { parseDuckDuckGoResults, readWebSearchResponse } from "./web-search-response.js";
 
 /** The per-call execution context `ToolExecutor` carries in its AsyncLocalStorage. */
@@ -54,7 +54,9 @@ export async function webSearch(args: Record<string, unknown>, ctx: ToolContext,
     let primary: Awaited<ReturnType<typeof searchParallel>>;
     const primaryName = useKeenable ? "Keenable" : "Parallel";
     const primaryHost = useKeenable ? "api.keenable.ai" : "mcp.parallel.ai";
-    const search = useKeenable ? searchKeenable : searchParallel;
+    // Only a provider that declares supportsObjective receives it; the argument is ignored otherwise.
+    const objective = activeProviderSupportsObjective() ? cleanObjective(args.objective) : undefined;
+    const search: typeof searchParallel = useKeenable ? (q, options) => searchKeenable(q, { ...options, objective }) : searchParallel;
     try {
       primary = await search(query, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),

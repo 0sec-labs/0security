@@ -21,13 +21,16 @@ export interface FakeBitbucket {
   diff: string;
   /** Answer this many comment pages with a `next` link before the last one (Cloud), or page size one (Data Center). */
   smallPages: boolean;
+  /** Answer this many of the next requests with 429 Too Many Requests (and `retryAfter` as Retry-After when set). */
+  throttle: number;
+  retryAfter?: string;
   close(): Promise<void>;
 }
 
 export async function startFakeBitbucket(platform: Platform, token = "fake-token-value"): Promise<FakeBitbucket> {
   const cloud = platform === "bitbucket-cloud";
   let nextId = 100;
-  const state: FakeBitbucket = { url: "", token, requests: [], comments: [], report: undefined, pullRequests: [], diff: "", smallPages: false, close: async () => undefined };
+  const state: FakeBitbucket = { url: "", token, requests: [], comments: [], report: undefined, pullRequests: [], diff: "", smallPages: false, throttle: 0, close: async () => undefined };
   const base = cloud ? "/2.0/repositories/ws/app" : "/rest/api/latest/projects/PRJ/repos/app";
   const insights = "/rest/insights/latest/projects/PRJ/repos/app";
 
@@ -44,6 +47,7 @@ export async function startFakeBitbucket(platform: Platform, token = "fake-token
         response.writeHead(status, { "Content-Type": type, ...headers });
         response.end(value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value));
       };
+      if (state.throttle > 0) { state.throttle--; return send(429, { type: "error", error: { message: "Rate limit for this resource has been exceeded" } }, state.retryAfter !== undefined ? { "Retry-After": state.retryAfter } : {}); }
       if (request.headers.authorization !== `Bearer ${token}`) return send(401, { error: { message: "bad token" } });
       const path = url.pathname;
       const method = request.method;

@@ -1,7 +1,7 @@
 import { readWebSearchResponse, type WebSearchResult } from "./web-search-response.js";
 
 // Opt-in web_search backend. Selected only with ZERO_WEB_SEARCH_PROVIDER=keenable.
-// The request carries the model-written query and nothing else. KEENABLE_API_KEY
+// The request carries the model-written query and, when the model wrote one, its objective. KEENABLE_API_KEY
 // (process environment only) switches to the keyed endpoint for a higher rate limit.
 export const KEENABLE_HOST = "api.keenable.ai";
 export const KEENABLE_PUBLIC_ENDPOINT = `https://${KEENABLE_HOST}/v1/search/public`;
@@ -9,6 +9,30 @@ export const KEENABLE_KEYED_ENDPOINT = `https://${KEENABLE_HOST}/v1/search`;
 type SearchResult = { ok: true; results: WebSearchResult[] } | { ok: false; error: string };
 
 export type WebSearchProvider = "parallel" | "keenable";
+
+/**
+ * What each provider accepts beyond the query. `supportsObjective` shows the optional `objective` argument of
+ * web_search to the model and sends it with the request. A provider that does not declare it sees no change.
+ */
+export const WEB_SEARCH_PROVIDER_CAPABILITIES: Record<WebSearchProvider, { supportsObjective: boolean }> = {
+  parallel: { supportsObjective: false },
+  keenable: { supportsObjective: true },
+};
+
+export const MAX_OBJECTIVE_CHARS = 1000;
+
+/** Whether the provider chosen by ZERO_WEB_SEARCH_PROVIDER declares `supportsObjective`. An invalid choice declares nothing. */
+export function activeProviderSupportsObjective(env: NodeJS.ProcessEnv = process.env): boolean {
+  const selection = selectedWebSearchProvider(env);
+  return "provider" in selection && WEB_SEARCH_PROVIDER_CAPABILITIES[selection.provider].supportsObjective;
+}
+
+/** The model-written objective, trimmed and capped; undefined when missing, not a string or blank. */
+export function cleanObjective(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = Array.from(value.trim()).slice(0, MAX_OBJECTIVE_CHARS).join("");
+  return text || undefined;
+}
 
 /** Unset or "parallel" keeps the default. Any other value is an error, never a silent choice. */
 export function selectedWebSearchProvider(env: NodeJS.ProcessEnv = process.env): { provider: WebSearchProvider } | { error: string } {
@@ -47,10 +71,11 @@ function normalize(payload: unknown): SearchResult {
 }
 
 /** One POST. The caller supplies the scoped, authority-checked transport and the deadline. */
-export async function searchKeenable(query: string, options: { signal: AbortSignal; fetchImpl: typeof fetch; env?: NodeJS.ProcessEnv }): Promise<SearchResult> {
+export async function searchKeenable(query: string, options: { signal: AbortSignal; fetchImpl: typeof fetch; env?: NodeJS.ProcessEnv; objective?: string }): Promise<SearchResult> {
   const { signal, fetchImpl } = options;
   const env = options.env ?? process.env;
   const apiKey = env["KEENABLE_API_KEY"]?.trim();
+  const objective = cleanObjective(options.objective);
   try {
     signal.throwIfAborted();
     const response = await fetchImpl(apiKey ? KEENABLE_KEYED_ENDPOINT : KEENABLE_PUBLIC_ENDPOINT, {
@@ -59,7 +84,7 @@ export async function searchKeenable(query: string, options: { signal: AbortSign
         "Content-Type": "application/json", Accept: "application/json", "X-Keenable-Title": "0security",
         ...(apiKey ? { "X-API-Key": apiKey } : {}),
       },
-      body: JSON.stringify({ query, max_results: 5 }),
+      body: JSON.stringify({ query, max_results: 5, ...(objective ? { objective } : {}) }),
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

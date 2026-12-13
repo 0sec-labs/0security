@@ -116,7 +116,7 @@ export class osecDB {
 
 
   private openDatabase(path: string): void {
-    assertDatabaseEngineCompatibility(path);
+    // WAL-mode files are converted (or explained) by createShimmedDatabase; see wal-conversion.ts.
     try {
       this.initializeDatabase(path);
     } catch (error) {
@@ -131,7 +131,7 @@ export class osecDB {
     this.sqlite = createShimmedDatabase(path);
     this.sqlite.pragma("foreign_keys = ON");
     // Several 0 processes (scan, chat, automation runs, the CLI the agent runs) share one database:
-    // wait for another writer, and under Bun use WAL (the Node WASM VFS has none). See database-concurrency-policy.ts.
+    // wait for another writer and keep the rollback journal both builds can open. See database-concurrency-policy.ts.
     applyConcurrencyPragmas(this.sqlite);
     ensureDatabaseHealthy(this.sqlite);
     this.db = createDrizzleFromShim(this.sqlite, { schema });

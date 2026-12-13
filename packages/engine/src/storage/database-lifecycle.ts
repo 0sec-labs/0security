@@ -3,8 +3,9 @@ import { isBunRuntime, type ShimmedDatabase } from "./wasm-shim.js";
 import { homeStateDir } from "../shared/index.js";
 import { ensureDatabaseDirectory } from "./db-directory.js";
 import { join } from "node:path";
-import { closeSync, existsSync, lstatSync, openSync, readSync, renameSync, rmSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, renameSync, rmSync, type Stats } from "node:fs";
 import { acquireDatabaseMaintenance, type DatabaseOwnershipDeps } from "./database-ownership.js";
+import { isWalModeDatabase, unsupportedWalMessage } from "./wal-conversion.js";
 
 
 export const DEFAULT_DB_DIR = homeStateDir();
@@ -142,26 +143,12 @@ export function ensureDatabaseHealthy(sqlite: ShimmedDatabase): void {
 }
 
 
-/** Reject unsupported WAL files without editing their header or sidecars.
- * A WAL can contain committed data missing from the main file. Conversion must
- * be performed by a native SQLite connection after all other users stop.
+/** Reject unsupported WAL files without editing their header or sidecars (read-only and pre-open checks).
+ * Writable opens convert a safe WAL file instead; see wal-conversion.ts.
  */
 export function assertDatabaseEngineCompatibility(path: string): void {
-  if (isBunRuntime() || path === ":memory:" || !existsSync(path)) return;
-  const header = Buffer.alloc(20);
-  const fd = openSync(path, "r");
-  let bytesRead: number;
-  try { bytesRead = readSync(fd, header, 0, header.length, 0); }
-  finally { closeSync(fd); }
-  if (bytesRead < header.length || header.subarray(0, 16).toString("ascii") !== "SQLite format 3\0") return;
-  if (header[18] !== 2 && header[19] !== 2) return;
-  throw new Error(
-    `Cannot open WAL-mode database at ${path} with the Node WASM SQLite engine. ` +
-    "The database and WAL/SHM files have been preserved. Stop all database users, " +
-    "back up the database together with its sidecars, then use a native SQLite " +
-    "connection to checkpoint the WAL and set PRAGMA journal_mode=DELETE. " +
-    "Do not delete WAL/SHM files or rewrite the database header. Alternatively, use the Bun native SQLite runtime.",
-  );
+  if (isBunRuntime() || path === ":memory:") return;
+  if (isWalModeDatabase(path)) throw new Error(unsupportedWalMessage(path));
 }
 
 

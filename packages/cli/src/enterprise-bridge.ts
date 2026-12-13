@@ -2,6 +2,38 @@
 import { readFileSync } from "node:fs";
 import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, auditAnchorRefusal as enterpriseAuditAnchorRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, buildComplianceReport, renderComplianceHtml, renderComplianceMarkdown, FrameworkPackError, readFrameworkPackFile, type FrameworkPack, type ComplianceFrameworkInput, type ComplianceReport, type ComplianceResultInput, type ComplianceRunInput, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
+import { SIEM_CONFIG_ENV, SiemConfigError, createSiemPush, loadSiemConfig, requestSiemBackfill, type SiemEvent, type SiemHealth, type SiemPush, type SiemQueue, type SiemSource } from "@0/enterprise";
+
+export { SIEM_CONFIG_ENV, SiemConfigError };
+export type { SiemEvent, SiemHealth, SiemPush, SiemQueue, SiemSource };
+
+/**
+ * The durable SIEM push (siem-push), from the file named by ZERO_SIEM_CONFIG. Null when the variable is unset, or when
+ * the license does not allow the push (the reason goes to onStatus; the server keeps starting). The license is asked
+ * before the file is read, so an unlicensed server never stops on a bad file. On a licensed install a refused config
+ * throws SiemConfigError, so a feed the operator believes is on is never silently off. The enterprise code checks the
+ * license again itself, now and before every poll.
+ */
+export function startSiemPush(options: { queue: () => SiemQueue; source: SiemSource; host: string; version?: string; onStatus: (line: string) => void; env?: NodeJS.ProcessEnv }): SiemPush | null {
+  const env = options.env ?? process.env;
+  if (!env[SIEM_CONFIG_ENV]?.trim()) return null;
+  const refusal = enterpriseSiemPushRefusal(process.env, new Date());
+  if (refusal) { options.onStatus(`0: ${SIEM_CONFIG_ENV} is set but the SIEM push is not running. ${refusal}`); return null; }
+  const config = loadSiemConfig(env);
+  if (!config) return null;
+  return createSiemPush({ config, queue: options.queue(), source: options.source, context: { host: options.host, ...(options.version ? { version: options.version } : {}) }, onStatus: options.onStatus });
+}
+
+/** Stores a backfill request for the running SIEM push. Null when stored, else the message to show (license or input). */
+export function siemBackfill(queue: SiemQueue, fromId: number, sink?: string): string | null {
+  return requestSiemBackfill(queue, fromId, sink, process.env, new Date());
+}
+
+/** The sink names in the SIEM config file, to check a --sink value. Throws SiemConfigError for a refused config. */
+export function siemSinkNames(env: NodeJS.ProcessEnv = process.env): string[] | null {
+  return loadSiemConfig(env)?.sinks.map(sink => sink.name) ?? null;
+}
+
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
 // Licenses are checked against the public keys compiled into @0/enterprise and no others. Nothing in the

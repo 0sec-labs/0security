@@ -402,7 +402,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each(["source", "excerpt"
           items: [{ result: "failed", reason: "Verification cancelled." }] });
         expect(requests).toHaveLength(2);
       }
-      // The standalone runtime may leave this fixture in WAL mode. Read it without changing its journal mode.
+      // Read the fixture without changing its journal mode (a standalone runtime with ZERO_DB_JOURNAL_MODE=wal leaves WAL).
       const stored = new DatabaseSync(dbPath, { readOnly: true });
       try {
         const row = stored.prepare("SELECT modelVerification FROM findings WHERE id = ?").get("fixture-finding");

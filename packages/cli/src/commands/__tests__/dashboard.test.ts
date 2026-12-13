@@ -132,7 +132,7 @@ vi.mock("../../web/findings-access-tokens.js", async importOriginal => {
       if (!req.headers.authorization?.startsWith("Bearer 0_find_")) return null;
       if (req.headers.authorization !== `Bearer ${scopedApi.token}` || scopedApi.revoked) throw new original.FindingsAccessError("Invalid API key.", 401);
       if (!original.findingsReadPath(req.method ?? "GET", url.pathname)) throw new original.FindingsAccessError("Findings keys are read-only.", 403);
-      return { workspaceId: this.workspaceId };
+      return { workspaceId: this.workspaceId, name: "Reporting", scopes: ["read:findings"] };
     }
   } };
 });
@@ -453,6 +453,7 @@ vi.mock("@0/engine/storage", () => {
     // Identity persistence is covered by the real registry suite; this fake DB
     // never creates on-disk state, including adjacent engine identity files.
     closeAuditLog: (): void => {},
+    closeSiemQueue: (): void => {},
     recordAudit: (): void => {},
     listAudit: () => ({ events: [], nextBefore: null }),
     resolveOsecDbPath: (dbPath?: string) => dbPath ?? ":memory:",

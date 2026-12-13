@@ -1,12 +1,13 @@
 /**
  * Reviewers from a CODEOWNERS file, for fix pull requests. The file is read from the base branch as committed
  * (never the working tree), and only when the operator's policy turns it on. Owners must look like a user name or
- * an org/team; e-mail addresses and anything else are ignored. Nothing here is evaluated.
+ * an org/team (or, for Bitbucket Cloud, `@{account-uuid}`); e-mail addresses, `@@group` and anything else are ignored.
+ * Nothing here is evaluated.
  */
 import { isReviewerName, MAX_REVIEWERS } from "./fix-conventions.js";
 
-/** Where GitHub looks for the file, in its order of precedence. */
-export const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] as const;
+/** Where GitHub looks for the file, in its order of precedence, then where Bitbucket Data Center keeps it. */
+export const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS", ".bitbucket/CODEOWNERS"] as const;
 const MAX_LINES = 5000;
 const MAX_PATTERN_CHARS = 300;
 

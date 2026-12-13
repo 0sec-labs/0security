@@ -242,6 +242,9 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
 | `--concurrency <n>` | — | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). Default: 4 for a scan of more than 10 batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--serve-ledger` | — | Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database |
+| `--join <url>` | — | Work for another scan's coordinator: claim its batches over HTTP, run them here and send back the results (token in ZERO_LEDGER_TOKEN, or found for a console on this machine). Needs --scan-id and the same git commit |
+| `--scan-id <id>` | — | With --join: the coordinator's scan id (from its first line, scan &lt;id&gt;) |
+| `--allow-insecure-http` | — | With --join: allow a plain http:// coordinator on another machine |
 | `--workers <n>` | — | In-process claim workers (1 to 16); implies --serve-ledger. Default without the flag: runBatches |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); pinned scans require the original git HEAD |
 | `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
@@ -784,7 +787,7 @@ Inspect, export, and import the two-level console configuration
 0security config
 ```
 
-Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [team](#config-team) · [db](#config-db) · [github](#config-github).
+Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [siem-backfill](#config-siem-backfill) · [team](#config-team) · [db](#config-db) · [github](#config-github).
 
 #### config show
 
@@ -1216,6 +1219,24 @@ Count the distinct commit authors of the last 90 days across repositories, de-du
 | `--json` | — | Print JSON |
 | `--format <format>` | — | text or json |
 | `-o, --output <file>` | — | Write the report to a file (mode 600) instead of stdout |
+
+### config siem-backfill
+
+Ask the running server's durable SIEM push (`ZERO_SIEM_CONFIG`) to send the audit log again from an event id, to every sink or to one. The request is stored in the server database and the server picks it up on its next poll; events no longer in the local log are skipped and the server says so. Needs an enterprise license with `siem-push`; without one the command stops with a message and exits 2. See [Durable push to several SIEMs](/server-mode/#durable-push-to-several-siems).
+
+```text
+0security config siem-backfill [options]
+```
+
+```bash
+0security config siem-backfill --from 4200 --sink splunk
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--from <id>` | — | First audit event id to send again (1 for everything still in the log) |
+| `--sink <name>` | — | Only this sink from the SIEM config (default: every sink) |
+| `--db <path>` | — | The server database, when it is not the default one (a team server keeps it under its team folder) |
 
 ### config audit-prune
 
@@ -2229,6 +2250,9 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--otlp-host <host>` | — | With --otlp-receive: the address to listen on (default 127.0.0.1); anything that can reach it can post spans |
 | `--otlp-wait <ms>` | — | With --otlp-receive: how long to wait for a test's spans before judging it (default 2000) |
 | `--retry-errors [run]` | — | With --config: re-run only the tests that errored in a saved run (no reply, an agent that would not start; default latest) and merge them into that run in place: same run id, the original kept where the retry errors again |
+| `--upload` | — | With --config: after the run, send one result event per test (target, generator, strategy, verdict, judge, framework ids, isolation and at most 500 characters of the reply with secrets masked; never the attack text, tool calls or traces) to the hub named by --hub-url or ZERO_HUB_URL, with the findings write key in ZERO_FINDINGS_API_KEY. Off by default |
+| `--hub-url <url>` | — | With --upload: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL) |
+| `--allow-insecure-http` | — | With --upload: allow a plain http:// hub URL that is not on this machine |
 | `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
 | `--cache` | — | With --config: keep successful chat, http, anthropic and bedrock replies in the reply cache (.redteam/reply-cache next to the config, or `cache.dir`) and reuse them on a re-run, with no target call; same as `cache: true` |
 | `--no-cache` | — | With --config: read and write neither the reply cache nor the generation cache, even when the config turns the reply cache on |
@@ -3744,6 +3768,10 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--policy-bundle-key <key>` | — | Ed25519 public key as inline text (PEM, base64 or hex; never a path) allowed to sign policy bundles; repeat for several. Also ZERO_POLICY_BUNDLE_KEY |
 | `--policy-bundle-key-file <path>` | — | File holding an Ed25519 public key allowed to sign policy bundles: an absolute path, not a symlink, outside the current folder and every repository being fixed (--repo); repeat for several. Also ZERO_POLICY_BUNDLE_KEY_FILE |
 | `--ticket <key>` | — | Ticket key such as SEC-123 for the {ticket} placeholder in your policy's pull request settings |
+| `--reviewer <name>` | — | Ask this person or team to review the pull request (Bitbucket Cloud: the account UUID in braces); repeat or separate with commas. Adds to the policy's reviewers |
+| `--codeowners` | — | Also ask the CODEOWNERS owners of the changed file, read from the base branch (.github/, the root, docs/ or .bitbucket/) |
+| `--draft` | — | Always open the pull request as a draft, even when every check passed |
+| `--link-issue <key>` | — | Issue key such as SEC-123 to link: it goes in front of the title and in the body, where Jira's code host integrations find it, and fills {ticket} |
 | `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
 | `--no-variants` | — | Do not rescan the recorded variants or hunt for the same bug at other sites after the fix |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant thread, in USD |
@@ -4026,7 +4054,9 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 
 `--since` takes hours, days or weeks (`36h`, `7d`, `2w`) or a date. `--format json` prints the summary as JSON.
 
-`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. Add `--format csv` to export the rows.
+`--by week` shows one row per week (starting Monday, UTC), and `--by model` one row per model. Cost per fix and the share verified in these rows come from fix runs only. `--by repository` shows one row per repository. Only fix runs that opened a pull request record one, as an opaque hash of the host origin and path (the table shows its first 12 characters), so every other run is `unassigned`. Add `--format csv` to export the rows.
+
+Verify runs also record how many findings they judged true-positive. Cost per confirmed finding is the cost of those verify runs divided by that count, and is `n/a` when none was confirmed or a run has no cost receipt. Verify runs from before the count was recorded are left out.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -4035,7 +4065,7 @@ The summary lists runs, cost, average time and counts per command. A proposed fi
 | `--bitbucket-url <url>` | — | Bitbucket Data Center server base for the explicit checkout |
 | `--since <when>` | — | Only runs since then: 36h, 7d, 2w or a date such as 2026-11-01 |
 | `--command <name>` | — | Only this command: scan, fix, verify, sentinel |
-| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel or trigger Choices: command, week, model, sentinel, trigger. |
+| `--by <group>` | — | One row per command, week (Monday start), model, Sentinel, trigger or repository (fix runs that opened a pull request) Choices: command, week, model, sentinel, trigger, repository. |
 | `--format <format>` | — | Output: text, json, or csv (with --by) Choices: text, json, csv. |
 
 #### findings rollup
@@ -4545,7 +4575,7 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 
 #### findings keys
 
-Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
+Manage API access keys for the findings API. A read key lists and reads findings. A write key sends findings to a shared findings server. An admin key deletes findings from a shared findings server and does nothing else. The secret is printed once at creation and never stored in plaintext. Team workspaces manage keys in the browser.
 
 ```text
 0security findings keys
@@ -4577,7 +4607,7 @@ List keys with their expiry and status. Secrets are never shown.
 
 #### findings keys create
 
-Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings and needs an enterprise license. Default expiry is 90 days.
+Create a key. It reads findings unless you pass `--scope write`, which makes a key that only sends findings, or `--scope admin`, which makes a key that only deletes findings. Both need an enterprise license. No scope includes another. Default expiry is 90 days.
 
 ```text
 0security findings keys create [options] <name>
@@ -4593,7 +4623,7 @@ Create a key. It reads findings unless you pass `--scope write`, which makes a k
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server and needs an enterprise license |
+| `--scope <scope>` | `read` | read (default) lists and reads findings; write sends findings to the shared findings server; admin deletes findings from it (write and admin need an enterprise license) |
 | `--expires-in <days>` | — | Days until the key expires (default 90) |
 | `--db-path <path>` | — | Path to SQLite database |
 | `--json` | — | Print JSON |

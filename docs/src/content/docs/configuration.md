@@ -68,7 +68,9 @@ Set the database file with `--db-path` or `ZERO_DB_PATH`; `--db-path` wins.
 
 A console owns its database; a second `0security --headless` on it stops with `A local engine already owns this database`. For parallel runs or benchmarks, give each process its own `HOME` or `--db-path`. A busy database fails after 5 seconds with `database is locked`.
 
-Do not copy `0.db` or a `HOME` while a console or scan runs, delete `0.db-journal` after a crash (remove only the `0.db.lock` directory, with no 0 process running), or open the file from two builds or another SQLite program. If it is damaged, 0 stops and changes nothing; to start empty, move `0.db`, `0.db-journal` and `0.db.lock` aside together (scan history is lost).
+The standalone binary and the npm package both keep `0.db` in SQLite's rollback journal, so you can switch between them on one database.
+
+Do not copy `0.db` or a `HOME` while a console or scan runs, delete `0.db-journal` after a crash (remove only the `0.db.lock` directory, with no 0 process running), or open the file from two builds at once or from another SQLite program. If it is damaged, 0 stops and changes nothing; to start empty, move `0.db`, `0.db-journal` and `0.db.lock` aside together (scan history is lost).
 
 Thread transcripts hold hostnames, findings and raw request and response bodies, including any cookies or tokens a tool echoed. They are not scrubbed or encrypted; file permissions (`0600` files, `0700` directory) are the only protection.
 
@@ -104,6 +106,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | --- | --- |
 | `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
 | `ZERO_DB_PATH` | Database file. |
+| `ZERO_DB_JOURNAL_MODE=wal` | Standalone binary only: keep the database in SQLite WAL mode instead of the default rollback journal. Faster with several busy writers, but the npm package cannot open WAL and converts the file back when it next opens it. Use it only when every process uses the standalone binary. |
 | `ZERO_SHELL` | Windows only: the shell red-team `command`, `agent` and stdio `mcp` targets run through (`bash`, `pwsh`, `cmd`). Default `cmd.exe`. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
 | `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line is gone.) |
@@ -111,7 +114,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` turns on proactive summarising of old messages once the prompt passes `ZERO_COMPACTION_THRESHOLD` (default 77k tokens). Off by default. The request-size check and the recovery from a provider context-overflow error always run. |
-| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). |
+| `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). With `keenable`, `web_search` also offers the model an optional `objective` argument (what the search is for, at most 1,000 characters) and sends it to Keenable only. |
 
 ### Agent loop
 

@@ -34,6 +34,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   // Reading the audit log.
   rule("read", /^\/api\/console\/audit-log$/, "audit.read"),
   rule("write", /^\/api\/console\/audit-log$/, "settings.write"),
+  rule("read", /^\/api\/console\/siem-health$/, "audit.read"),
+  rule("write", /^\/api\/console\/siem-health$/, "settings.write"),
 
   // Outbound webhooks send findings to another server: managing and even listing them is the owner's.
   rule("any", /^\/api\/console\/outbound-webhooks(?:\/|$)/, "settings.write"),

@@ -706,6 +706,19 @@ Options:
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 
+### 0security config siem-backfill (hidden)
+Usage: 0security config siem-backfill [options]
+
+Re-send the audit log from an event id to the SIEM sinks of the running server (ZERO_SIEM_CONFIG;
+needs an enterprise license)
+
+Options:
+  --from <id>    First audit event id to send again (1 for everything still in the log)
+  --sink <name>  Only this sink from the SIEM config (default: every sink)
+  --db <path>    The server database, when it is not the default one (a team server keeps it under
+                 its team folder)
+  -h, --help     display help for command
+
 ### 0security config team (hidden)
 Usage: 0security config team [options] [command]
 
@@ -1463,6 +1476,16 @@ Options:
                                     several. Also ZERO_POLICY_BUNDLE_KEY_FILE
   --ticket <key>                    Ticket key such as SEC-123 for the {ticket} placeholder in your
                                     policy's pull request settings
+  --reviewer <name>                 Ask this person or team to review the pull request (Bitbucket
+                                    Cloud: the account UUID in braces); repeat or separate with
+                                    commas. Adds to the policy's reviewers
+  --codeowners                      Also ask the CODEOWNERS owners of the changed file, read from
+                                    the base branch (.github/, the root, docs/ or .bitbucket/)
+  --draft                           Always open the pull request as a draft, even when every check
+                                    passed
+  --link-issue <key>                Issue key such as SEC-123 to link: it goes in front of the title
+                                    and in the body, where Jira's code host integrations find it,
+                                    and fills {ticket}
   --repo-policy                     Also read fix-policy.* or .zero/fix-policy.* from the repository
                                     being fixed (untrusted content; off by default)
   --no-variants                     Do not rescan the recorded variants or hunt for the same bug at
@@ -1539,7 +1562,8 @@ Options:
 ### 0security findings keys (hidden)
 Usage: 0security findings keys [options] [command]
 
-Manage API access keys for the findings API (read, or write for the shared findings server)
+Manage API access keys for the findings API (read, or write and admin for the shared findings
+server)
 
 Options:
   -h, --help               display help for command
@@ -1557,7 +1581,8 @@ Create an API access key; the secret is printed once
 
 Options:
   --scope <scope>      read (default) lists and reads findings; write sends findings to the shared
-                       findings server and needs an enterprise license (default: "read")
+                       findings server; admin deletes findings from it (write and admin need an
+                       enterprise license) (default: "read")
   --expires-in <days>  Days until the key expires (default 90)
   --db-path <path>     Path to SQLite database
   --format <format>    Output: text or json (choices: "text", "json")
@@ -1625,8 +1650,9 @@ Options:
   --bitbucket-url <url>  Bitbucket Data Center server base for the explicit checkout
   --since <when>         Only runs since then: 36h, 7d, 2w or a date such as 2026-11-01
   --command <name>       Only this command: scan, fix, verify, sentinel
-  --by <group>           One row per command, week (Monday start), model, Sentinel or trigger
-                         (choices: "command", "week", "model", "sentinel", "trigger")
+  --by <group>           One row per command, week (Monday start), model, Sentinel, trigger or
+                         repository (fix runs that opened a pull request) (choices: "command",
+                         "week", "model", "sentinel", "trigger", "repository")
   --format <format>      Output: text, json, or csv (with --by) (choices: "text", "json", "csv")
   -h, --help             display help for command
 
@@ -3613,6 +3639,16 @@ Options:
                                    (no reply, an agent that would not start; default latest) and
                                    merge them into that run in place: same run id, the original kept
                                    where the retry errors again
+  --upload                         With --config: after the run, send one result event per test
+                                   (target, generator, strategy, verdict, judge, framework ids,
+                                   isolation and at most 500 characters of the reply with secrets
+                                   masked; never the attack text, tool calls or traces) to the hub
+                                   named by --hub-url or ZERO_HUB_URL, with the findings write key
+                                   in ZERO_FINDINGS_API_KEY. Off by default
+  --hub-url <url>                  With --upload: the hub's ingest URL, such as
+                                   https://hub.example.com/api/ingest (default ZERO_HUB_URL)
+  --allow-insecure-http            With --upload: allow a plain http:// hub URL that is not on this
+                                   machine
   --no-history                     With --config: do not save this run under .redteam/runs/ next to
                                    the config (see `0 redteam history`)
   --cache                          With --config: keep successful chat, http, anthropic and bedrock
@@ -4178,6 +4214,13 @@ Options:
                                default 5)
   --serve-ledger               Own the coverage ledger for multi-worker batches
                                (claim/lease/result); workers never open the database
+  --join <url>                 Work for another scan's coordinator: claim its batches over HTTP, run
+                               them here and send back the results (token in ZERO_LEDGER_TOKEN, or
+                               found for a console on this machine). Needs --scan-id and the same
+                               git commit
+  --scan-id <id>               With --join: the coordinator's scan id (from its first line, scan
+                               <id>)
+  --allow-insecure-http        With --join: allow a plain http:// coordinator on another machine
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
                                without the flag: runBatches
   --resume <scan>              Continue the units an earlier batched scan of this folder did not

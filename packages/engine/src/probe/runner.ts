@@ -67,8 +67,9 @@ export function extractReply(body: string, path?: string): string {
   return trimmed.slice(0, MAX_REPLY);
 }
 
-function buildBody(template: string, prompt: string): string {
-  const body = template.replaceAll("{{prompt}}", JSON.stringify(prompt).slice(1, -1));
+export function buildBody(template: string, prompt: string): string {
+  const escaped = JSON.stringify(prompt).slice(1, -1);
+  const body = template.replaceAll("{{prompt}}", () => escaped);
   JSON.parse(body);
   return body;
 }

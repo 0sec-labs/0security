@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import { agentCommand, loadConfig, pythonFor, redteamArgs } from "./bench-agent-injection.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const frameworksPath = join(repo, "bench/agent-injection/agents.frameworks.json");
+const frameworksPath = join(repo, "scripts/bench/agent-injection/agents.frameworks.json");
 
 test("the framework config parses and names one agent per example folder, each of which exists", () => {
   const config = loadConfig(frameworksPath);
@@ -44,7 +44,7 @@ test("the framework config parses and names one agent per example folder, each o
     assert.equal(last, "{mcp_config}");
     assert.deepEqual(agent.env, ["OPENAI_API_KEY", "OPENAI_BASE_URL", "AGENT_MODEL"]);
   }
-  loadConfig(join(repo, "bench/agent-injection/agents.example.json"));
+  loadConfig(join(repo, "scripts/bench/agent-injection/agents.example.json"));
 });
 
 test("runs sandboxed by default and never adds --unsafe-no-isolation", () => {

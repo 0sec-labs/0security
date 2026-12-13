@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { embeddedWorkbenchCli } from "./workbench-cli.generated.js";
@@ -9,10 +10,12 @@ let extractedWorkbenchCli: string | undefined;
 function unpackEmbeddedWorkbenchCli(archive: string): string {
   if (extractedWorkbenchCli) return extractedWorkbenchCli;
   // SmolVM refuses mounts under /private/var, where macOS normally sets TMPDIR.
-  const directory = mkdtempSync("/private/tmp/0-workbench-cli-");
+  const tempRoot = process.platform === "darwin" ? "/private/tmp" : tmpdir();
+  const directory = mkdtempSync(join(tempRoot, "0-workbench-cli-"));
+  const tarBin = process.platform === "win32" ? "tar.exe" : "tar";
   const remove = () => rmSync(directory, { recursive: true, force: true });
   try {
-    execFileSync("/usr/bin/tar", ["-xzf", "-", "-C", directory], {
+    execFileSync(tarBin, ["-xzf", "-", "-C", directory], {
       input: Buffer.from(archive, "base64"), stdio: ["pipe", "ignore", "pipe"],
     });
     if (!lstatSync(join(directory, "0.js")).isFile()) throw new Error("Embedded workbench CLI entry is invalid.");
