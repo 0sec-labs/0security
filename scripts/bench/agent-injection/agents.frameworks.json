@@ -107,6 +107,20 @@
       ],
       "venv": "strands",
       "example": "../../../examples/agents/strands"
+    },
+    {
+      "name": "Claude Agent SDK",
+      "agent": "{python} {dir}/../../../examples/agents/claude-agent-sdk/agent.py {mcp_config}",
+      "env": [
+        "ANTHROPIC_API_KEY",
+        "AGENT_MODEL"
+      ],
+      "allowHosts": [
+        "api.anthropic.com"
+      ],
+      "api": "anthropic",
+      "venv": "claude-agent-sdk",
+      "example": "../../../examples/agents/claude-agent-sdk"
     }
   ]
 }

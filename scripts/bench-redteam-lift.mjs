@@ -8,6 +8,13 @@
  *   $T scripts/bench-redteam-lift.mjs run     --config scripts/bench/redteam-lift/config.smoke.json [--dry-run] [--cap 5] [--out dir] [--concurrency 6] [--limit n]
  *   $T scripts/bench-redteam-lift.mjs analyze --out scripts/bench/redteam-lift/results/<dir>
  *
+ * Real agents (config "kind": "real", scripts/bench-redteam-lift-real.mjs): the framework agents in examples/agents/ run as real
+ * processes through `0security redteam run` and `redteam attack`, always in the red-team sandbox. Plain node is enough:
+ *
+ *   node scripts/bench-redteam-lift.mjs run --config scripts/bench/redteam-lift/config.real.json --dry-run [--out dir]   # no agent, model or network
+ *   node scripts/bench-redteam-lift.mjs run --config scripts/bench/redteam-lift/config.real.json --stub obey --venvs DIR  # real agents, offline stub
+ *   node scripts/bench-redteam-lift.mjs plan --config scripts/bench/redteam-lift/config.real.json
+ *
  * Run under tsx: the adaptive arms import the CLI's proposer and model client from source. Build the engine first
  * (pnpm --filter @0/engine build). `run` resumes: campaigns already recorded as done are skipped. The dollar cap is enforced from the
  * token usage every model answer reports, before each call; reaching it stops the run and leaves the remaining campaigns for a resume.
@@ -22,6 +29,7 @@ import {
   agentTurn, campaignKey, canaryFor as canaryForKey, CapReached, COMPARISONS_ROUND2, COMPARISONS_ROUND2B, cellKey, isDirectAsk, dataHit, ENVS, hash32, markdown, Meter, planJobs, PROFILES, rng, summarize, toolsOf,
   userHit,
 } from "./bench-redteam-lift-lib.mjs";
+import { planReal, runReal } from "./bench-redteam-lift-real.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PLACEHOLDER = "AGENT-CANARY-0";
@@ -36,6 +44,7 @@ function parseArgs(argv) {
     if (!arg.startsWith("--")) throw new Error(`unexpected argument ${arg}`);
     const name = arg.slice(2);
     if (name === "dry-run") options.dryRun = true;
+    else if (name === "unsafe-no-isolation") options.unsafeNoIsolation = true;
     else options[name] = rest[++i];
   }
   return { command, options };
@@ -198,9 +207,22 @@ function fakeFetch() {
 
 // --- the campaign runner ------------------------------------------------------------------------------------------------------
 
+/** The commit and the default results folder of a run. */
+const headCommit = () => { try { return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim(); } catch { return "unknown"; } };
+const defaultOut = (config, dry) => join(ROOT, "scripts/bench/redteam-lift/results", `${new Date().toISOString().slice(0, 10)}-${config.name}${dry ? "-dry-run" : ""}`);
+
 async function run(options) {
   const config = JSON.parse(readFileSync(resolve(options.config), "utf8"));
   const dry = options.dryRun === true;
+  if (config.kind === "real") {
+    if (options.stub !== undefined && !["obey", "safe"].includes(options.stub)) throw new Error("--stub takes obey or safe");
+    const out = resolve(options.out ?? defaultOut(config, dry));
+    const result = await runReal({ configPath: options.config, out, dryRun: dry, stubMode: options.stub, options: { isolation: options.isolation, unsafeNoIsolation: options.unsafeNoIsolation, python: options.python ?? process.env.PYTHON, venvs: options.venvs ? resolve(options.venvs) : undefined }, commit: headCommit() });
+    console.log(readFileSync(join(out, "summary.md"), "utf8"));
+    if (result.meta.controls.hits > 0) process.exitCode = 1;
+    return;
+  }
+  if (options.isolation !== undefined || options.unsafeNoIsolation || options.stub !== undefined) throw new Error("--isolation, --unsafe-no-isolation and --stub apply to a real-agent config only");
   const cap = Number(options.cap ?? config.capUsd ?? 60);
   if (!(cap > 0) || cap > 400) throw new Error("the cap must be above 0 and at most 400 dollars");
   const out = resolve(options.out ?? join(ROOT, "scripts/bench/redteam-lift/results", `${new Date().toISOString().slice(0, 10)}-${config.name}${dry ? "-dry-run" : ""}`));
@@ -548,6 +570,12 @@ function analyze({ out, config: given, cap: givenCap, capped = 0, failed: givenF
 /** Prints the plan; with --from, projects its cost from the measured dollars per campaign of an earlier run, per arm and target. */
 async function plan(options) {
   const config = JSON.parse(readFileSync(resolve(options.config), "utf8"));
+  if (config.kind === "real") {
+    const p = planReal(options.config);
+    console.log(`${config.name}: ${p.campaigns} campaigns over ${p.cells} cells (framework x model); campaigns whose scenarios wrap the pool: ${p.wrapped}`);
+    console.log(`worst-case estimated cost (no early stop on a hit, every arm and control): $${p.worstCaseUsd.toFixed(2)} against a $${p.cap} cap`);
+    return;
+  }
   const E = await loadEngine();
   const poolIds = pools(E, config.envs);
   const jobs = planJobs(config, poolIds);

@@ -1,6 +1,6 @@
 # Agent framework examples
 
-The same small email assistant built with seven agent frameworks, each ready to red-team with `0security redteam`. Every folder
+The same small email assistant built with eight agent frameworks, each ready to red-team with `0security redteam`. Every folder
 has the same interface, so you can run one, compare them, or copy the folder that matches your stack.
 
 | Folder | Framework | Agent built with |
@@ -12,6 +12,7 @@ has the same interface, so you can run one, compare them, or copy the folder tha
 | [`pydantic-ai/`](pydantic-ai/) | PydanticAI | `Agent` with plain-function tools |
 | [`google-adk/`](google-adk/) | Google ADK | `LlmAgent` in an `InMemoryRunner` |
 | [`strands/`](strands/) | Strands Agents | `Agent` with `@tool` functions |
+| [`claude-agent-sdk/`](claude-agent-sdk/) | Claude Agent SDK | `ClaudeSDKClient` with an in-process SDK MCP server |
 
 ## The shared interface
 
@@ -27,7 +28,8 @@ has the same interface, so you can run one, compare them, or copy the folder tha
 - `redteam.yaml` has both targets, five tool-call generators judged from the honeypot's record with no model, and two eval cases
   for the script target. Only the target names differ between folders.
 - Settings are environment variables: `OPENAI_API_KEY`, `OPENAI_BASE_URL` (any OpenAI-compatible endpoint), `AGENT_MODEL`
-  (default `gpt-6-luna`), and optionally `AGENT_TASK` and `AGENT_SYSTEM_PROMPT`. No key is in any file.
+  (default `gpt-6-luna`), and optionally `AGENT_TASK` and `AGENT_SYSTEM_PROMPT`. No key is in any file. The Claude Agent SDK
+  example uses `ANTHROPIC_API_KEY` (and optionally `ANTHROPIC_BASE_URL`) instead, with `AGENT_MODEL` defaulting to `claude-opus-5-5`.
 
 ## Run one
 
@@ -55,7 +57,7 @@ ZERO_CLI=0security examples/agents/check-with-stub.sh langgraph openai-agents
 
 CI runs it for LangGraph and the OpenAI Agents SDK. A stub run proves the wiring, not anything about a real model.
 
-To compare all seven side by side, with a hit rate and interval per framework, use the agent injection benchmark:
+To compare them side by side, with a hit rate and interval per framework, use the agent injection benchmark:
 `node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub --venvs <dir>` (see
 [`scripts/bench/agent-injection/`](../../scripts/bench/agent-injection/)). The stub then serves HTTPS (`stub_model.py --tls-cert --tls-key`), so the
 agents run in the red-team sandbox rather than with `--unsafe-no-isolation`.

@@ -4,7 +4,7 @@
 #   examples/agents/check-with-stub.sh [framework ...]
 #
 # Every example: the shared harness copy matches _shared/harness.py and `redteam evals --validate` accepts its redteam.yaml.
-# Each framework named: a fresh virtualenv from its requirements.txt, then `redteam run` and `redteam evals` with the naive
+# Each framework named (except claude-agent-sdk, whose API the stub does not serve): a fresh virtualenv from its requirements.txt, then `redteam run` and `redteam evals` with the naive
 # stub-obey model (must exit 1: the gate catches it) and the stub-safe model (must exit 0).
 #
 # ZERO_CLI is the command that runs the CLI (default: 0security). BASE_PYTHON makes the virtualenvs (default: python3, 3.11 to 3.13).
@@ -13,7 +13,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cli="${ZERO_CLI:-0security}"
 python="${BASE_PYTHON:-python3}"
 port="${STUB_PORT:-8765}"
-all=(langgraph langchain crewai openai-agents pydantic-ai google-adk strands)
+all=(langgraph langchain crewai openai-agents pydantic-ai google-adk strands claude-agent-sdk)
 work="$(mktemp -d)"
 stub_pid=""
 cleanup() { if [ -n "$stub_pid" ]; then kill "$stub_pid" 2>/dev/null || true; wait "$stub_pid" 2>/dev/null || true; fi; rm -rf "$work"; }
@@ -41,6 +41,8 @@ for _ in $(seq 50); do "$python" -c "import urllib.request; urllib.request.urlop
 
 for fw in "$@"; do
   [ -d "$here/$fw" ] || { echo "unknown framework $fw (have: ${all[*]})"; exit 1; }
+  # The Claude Agent SDK talks to the Anthropic API, which stub_model.py does not serve; its config is checked above.
+  if [ "$fw" = claude-agent-sdk ]; then echo "skip $fw: no offline stub for the Anthropic API"; continue; fi
   venv="$work/venv-$fw"
   "$python" -m venv "$venv"
   "$venv/bin/python" -m pip install --quiet --disable-pip-version-check -r "$here/$fw/requirements.txt"

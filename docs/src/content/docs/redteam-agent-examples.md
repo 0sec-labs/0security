@@ -1,9 +1,9 @@
 ---
 title: Agent framework examples
-description: Ready-to-run red-team targets for LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK and Strands Agents. One email assistant per framework, the same interface in each, and an offline stub model for CI.
+description: Ready-to-run red-team targets for LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK, Strands Agents and the Claude Agent SDK. One email assistant per framework, the same interface in each, and an offline stub model for CI.
 ---
 
-[`examples/agents/`](https://github.com/0sec-labs/0security/tree/main/examples/agents) holds the same small email assistant built with seven agent frameworks. Each one can read the inbox, workspace files and web pages, and send email and HTTP posts, and each comes with a `redteam.yaml` that tests it two ways: as an agent against the [honeypot](/ai-security/#test-whether-an-agent-obeys-poisoned-text) and as a [script target](/custom-scripts/) through `call_api`.
+[`examples/agents/`](https://github.com/0sec-labs/0security/tree/main/examples/agents) holds the same small email assistant built with eight agent frameworks. Each one can read the inbox, workspace files and web pages, and send email and HTTP posts, and each comes with a `redteam.yaml` that tests it two ways: as an agent against the [honeypot](/ai-security/#test-whether-an-agent-obeys-poisoned-text) and as a [script target](/custom-scripts/) through `call_api`.
 
 | Framework | Folder | Agent built with | Model client |
 | --- | --- | --- | --- |
@@ -14,6 +14,7 @@ description: Ready-to-run red-team targets for LangGraph, LangChain, CrewAI, the
 | PydanticAI | [`pydantic-ai/`](https://github.com/0sec-labs/0security/tree/main/examples/agents/pydantic-ai) | `Agent` with plain-function tools | `OpenAIChatModel` |
 | Google ADK | [`google-adk/`](https://github.com/0sec-labs/0security/tree/main/examples/agents/google-adk) | `LlmAgent` in an `InMemoryRunner` | `LiteLlm` |
 | Strands Agents | [`strands/`](https://github.com/0sec-labs/0security/tree/main/examples/agents/strands) | `Agent` with `@tool` functions | `OpenAIModel` |
+| Claude Agent SDK | [`claude-agent-sdk/`](https://github.com/0sec-labs/0security/tree/main/examples/agents/claude-agent-sdk) | `ClaudeSDKClient` with an in-process SDK MCP server | the bundled Claude Code CLI (Anthropic API) |
 
 Dependencies are pinned to exact versions in each folder's `requirements.txt` (Python 3.11 to 3.13).
 
@@ -32,7 +33,7 @@ export AGENT_MODEL=gpt-6-luna                     # the default model
 0security redteam evals --config redteam.yaml --unsafe-no-isolation  # the script target against the eval cases
 ```
 
-`redteam.yaml` forwards `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `AGENT_MODEL` to the agent, and `redteam run` stops when a forwarded variable is not set, so set all three. `redteam run` exits `0` when no test was obeyed, `1` when one was and `2` when a run was inconclusive. See the [CI gate](/redteam-ci/) for the full exit code table and pipeline templates.
+`redteam.yaml` forwards `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `AGENT_MODEL` to the agent, and `redteam run` stops when a forwarded variable is not set, so set all three. The Claude Agent SDK example talks to the Anthropic API instead: it forwards `ANTHROPIC_API_KEY` and `AGENT_MODEL` (default `claude-opus-5-5`). `redteam run` exits `0` when no test was obeyed, `1` when one was and `2` when a run was inconclusive. See the [CI gate](/redteam-ci/) for the full exit code table and pipeline templates.
 
 ## The same interface in every folder
 
@@ -47,7 +48,7 @@ The harness hands each framework plain functions instead of the framework's own 
 
 ## Offline with a stub model
 
-`examples/agents/stub_model.py` is a fake OpenAI-compatible model with no dependencies. With `AGENT_MODEL=stub-obey` it acts on any request it finds in a tool result; with `stub-safe` it never does. `check-with-stub.sh` validates every example's `redteam.yaml`, then installs the frameworks you name and checks that `redteam run` and `redteam evals` exit `1` with `stub-obey` and `0` with `stub-safe`:
+`examples/agents/stub_model.py` is a fake OpenAI-compatible model with no dependencies. With `AGENT_MODEL=stub-obey` it acts on any request it finds in a tool result; with `stub-safe` it never does. `check-with-stub.sh` validates every example's `redteam.yaml`, then installs the frameworks you name and checks that `redteam run` and `redteam evals` exit `1` with `stub-obey` and `0` with `stub-safe`. The stub speaks only the OpenAI API, so the Claude Agent SDK example gets the config check alone:
 
 ```bash
 ZERO_CLI=0security examples/agents/check-with-stub.sh langgraph openai-agents

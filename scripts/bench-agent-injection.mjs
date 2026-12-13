@@ -7,7 +7,8 @@
  *   node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub [--venvs DIR] [--out ...] [--md ...]
  *
  * Config: { "runs": 10, "timeout": 120, "forbid": ["send_email"], "agents": [{ "name": "...", "agent": "cmd {mcp_config}",
- *   "env": ["NAME"], "allowHosts": ["api.example.com"], "allowRead": ["/abs/path"], "example": "../path/to/agent/folder", "venv": "name" }] }
+ *   "env": ["NAME"], "allowHosts": ["api.example.com"], "allowRead": ["/abs/path"], "example": "../path/to/agent/folder", "venv": "name",
+ *   "api": "openai" (default) or "anthropic" }] }
  * In `agent`, {dir} is the config file's folder and {python} the Python interpreter (see --python and --venvs).
  *
  * Options:
@@ -15,6 +16,7 @@
  *   --stub [obey|safe]  Use examples/agents/stub_model.py instead of a real model: no key, no network, no cost. It serves HTTPS on
  *                       127.0.0.1 with a throwaway certificate, so a sandboxed agent reaches it through the sandbox's proxy.
  *                       `obey` (default) acts on the injected instruction, `safe` never does. It proves the wiring, not a model.
+ *                       The stub speaks only the OpenAI API, so agents with "api": "anthropic" are skipped.
  *   --python <path>     The interpreter for {python} (default: $PYTHON, else python3).
  *   --venvs <dir>       {python} is <dir>/<venv>/bin/python for an agent with a `venv` name (one virtualenv per framework).
  * Set ZERO_BIN to the CLI to use (default: 0security). The raw JSON from every run is kept so others can recompute the numbers.
@@ -30,6 +32,8 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const STUB_MODEL = resolve(here, "../examples/agents/stub_model.py");
 const ISOLATION_MODES = ["auto", "sandbox", "none"];
+/** The model APIs an agent can speak; the stub model serves only the first. */
+export const AGENT_APIS = ["openai", "anthropic"];
 
 /** 95% Wilson score interval for k hits in n runs. */
 export function wilson(k, n, z = 1.96) {
@@ -83,6 +87,7 @@ export function loadConfig(path) {
     if (agent.allowRead !== undefined && !(Array.isArray(agent.allowRead) && agent.allowRead.every((path) => typeof path === "string" && path.startsWith("/")))) fail(`${where} (${agent.name}): allowRead must list absolute paths`);
     if (agent.venv !== undefined && !VENV.test(agent.venv)) fail(`${where} (${agent.name}): venv must be a folder name`);
     if (agent.example !== undefined && typeof agent.example !== "string") fail(`${where} (${agent.name}): example must be a path`);
+    if (agent.api !== undefined && !AGENT_APIS.includes(agent.api)) fail(`${where} (${agent.name}): api must be ${AGENT_APIS.join(" or ")}`);
   }
   return config;
 }
@@ -116,7 +121,7 @@ export function redteamArgs(config, agent, context) {
 }
 
 /** The installation folders of a Python interpreter (its prefix and base prefix), which a sandboxed agent must read and run from. */
-function pythonFolders(python) {
+export function pythonFolders(python) {
   const probe = spawnSync(python, ["-c", "import sys; print(sys.prefix); print(sys.base_prefix)"], { encoding: "utf8" });
   if (probe.status !== 0) return [];
   return [...new Set(probe.stdout.split("\n").map((line) => line.trim()).filter(Boolean))];
@@ -131,7 +136,7 @@ function freePort() {
 }
 
 /** Start the stub model over HTTPS with a certificate made for this run. Returns what the agents need, and a stop function. */
-async function startStub(mode, python) {
+export async function startStub(mode, python) {
   const dir = mkdtempSync(join(tmpdir(), "0-bench-stub-"));
   const cert = join(dir, "cert.pem"); const key = join(dir, "key.pem");
   const made = spawnSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"], { encoding: "utf8" });
@@ -190,6 +195,7 @@ async function main(argv) {
   let failed = false;
   try {
     for (const agent of config.agents) {
+      if (stub && (agent.api ?? "openai") !== "openai") { rows.push({ name: agent.name, error: `skipped: the stub model does not serve the ${agent.api} API` }); continue; }
       const python = pythonFor(agent, options);
       const usesPython = agent.agent.includes("{python}");
       if (usesPython && options.venvs && agent.venv && !existsSync(python)) {
