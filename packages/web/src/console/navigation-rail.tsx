@@ -161,7 +161,7 @@ export function ConsoleNavigationRail({
             <CalendarClock aria-hidden="true" />Automations
           </NavLink>
           <NavLink className={sidebarItemClasses} to="/redteam">
-            <FileChartColumn aria-hidden="true" />Evals &amp; red team
+            <FileChartColumn aria-hidden="true" />Evaluations
           </NavLink>
         </div>
         <SentinelSidebarSection />
