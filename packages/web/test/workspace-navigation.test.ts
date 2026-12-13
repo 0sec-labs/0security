@@ -24,7 +24,7 @@ test("compatibility paths preserve resource identities and only replace whole ro
 test("the sidebar lists six destinations after New thread, in order, with no overflow menu", () => {
   expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/redteam", "/skills", "/computers", "/extensions"]);
   const labels = SIDEBAR_DESTINATIONS.map(to => WORKSPACE_DESTINATIONS.find(item => item.to === to)?.label);
-  expect(labels).toEqual(["Findings", "Red team", "Skills", "Computers", "Extensions"]);
+  expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Computers", "Extensions"]);
 });
 
 test("sidebar active state: Skills owns /skills*, Extensions owns /extensions", () => {

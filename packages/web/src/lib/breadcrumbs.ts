@@ -45,10 +45,10 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
     case "redteam":
-      if (second === "setup") return [{ label: "Red team", to: "/redteam" }, { label: "Setup" }];
-      if (second === "models") return path.split("/").length > 3 ? [{ label: "Red team", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Red team", to: "/redteam" }, { label: "Model scans" }];
-      return list("Red team", "/redteam", "Run");
-    case "prompts": return second ? [{ label: "Red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Red team", to: "/redteam" }, { label: "Prompts" }];
+      if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
+      if (second === "models") return path.split("/").length > 3 ? [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans" }];
+      return list("Evaluations", "/redteam", "Run");
+    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;

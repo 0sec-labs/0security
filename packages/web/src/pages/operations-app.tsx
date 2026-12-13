@@ -92,7 +92,7 @@ export function OperationsApp() {
         <RouteErrorBoundary resetKey={location.pathname}>
         <Suspense fallback={<PageFallback />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/chats" replace />} />
+          <Route path="/" element={<Navigate to="/redteam" replace />} />
           <Route element={<RoutedPageShell />}>
             <Route path="/chats" element={<Suspense fallback={null}><ConsolePage /></Suspense>} />
             <Route path="/chats/:sessionId" element={<Suspense fallback={<ConversationSkeleton />}><ConsolePage /></Suspense>} />
@@ -111,7 +111,7 @@ export function OperationsApp() {
                 <Route path="/findings" element={findings} />
             <Route path="/computers" element={<WorkersPage />} />
             <Route path="/redteam" element={<RedteamRunsPage />} />
-            <Route path="/redteam/setup" element={<RedteamSetupPage />} />
+            <Route path="/redteam/setup" element={<RedteamSetupPage key={location.search} />} />
             <Route path="/redteam/runs/:id" element={<RedteamRunPage />} />
             <Route path="/redteam/prompts" element={<RedteamPromptsPage />} />
             <Route path="/redteam/prompts/:hash" element={<RedteamPromptPage />} />

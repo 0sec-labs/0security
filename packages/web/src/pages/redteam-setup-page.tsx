@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -19,6 +19,8 @@ import { AppStep } from "@/redteam/setup/app-step";
 import { Field } from "@/redteam/setup/fields";
 import { GeneratorsStep } from "@/redteam/setup/generators-step";
 import { GuardrailSection } from "@/redteam/setup/guardrail-section";
+import { EvalsEditor } from "@/redteam/setup/evals-editor";
+import { evaluationForm } from "@/redteam/evaluation";
 import { emptyForm, isUntouched, localWarnings, STEPS, withDefaults, type StepId } from "@/redteam/setup/model";
 import { ReviewStep } from "@/redteam/setup/review-step";
 import { RunStep } from "@/redteam/setup/run-step";
@@ -34,6 +36,11 @@ import type { ExampleOption, SetupFormState } from "@/redteam/setup/types";
 export function RedteamSetupPage() {
   const config = useRedteamConfig();
   const initialOutput = useRedteamOutput();
+  const [search] = useSearchParams();
+  const evaluation = search.get("mode") === "eval" && Boolean(initialOutput);
+  const steps: readonly { id: StepId; label: string }[] = evaluation
+    ? [{ id: "run", label: "Test cases" }, { id: "targets", label: "Targets" }, { id: "review", label: "Review" }]
+    : STEPS;
   const options = useBuilderOptions();
   // A new file named by ?output= starts empty; otherwise the form opens ?config= or the default redteam.yaml.
   const loaded = useLoadedConfig(config, Boolean(config) || !initialOutput);
@@ -41,9 +48,10 @@ export function RedteamSetupPage() {
   const preview = useBuilderPreview();
   const navigate = useNavigate();
   const job = useStartJob();
-  const [form, setForm] = useState<SetupFormState>(emptyForm);
+  const location = useLocation();
+  const [form, setForm] = useState<SetupFormState>(() => evaluation ? evaluationForm(location.state?.cases) : emptyForm());
   const [output, setOutput] = useState(initialOutput ?? "redteam.yaml");
-  const [step, setStep] = useState<StepId>("targets");
+  const [step, setStep] = useState<StepId>(evaluation ? "run" : "targets");
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [andRun, setAndRun] = useState(false);
   const [saved, setSaved] = useState<{ path: string; yaml: string; output: string } | null>(null);
@@ -69,7 +77,7 @@ export function RedteamSetupPage() {
       onSuccess: result => {
         setConfirmReplace(false); setSaved({ ...result, output: target });
         // Save and run: start the new config, then watch it on the runs page.
-        if (run) void job.run(target, "run").then(started => { if (started) navigate(withConfig("/redteam", target)); });
+        if (run) void job.run(target, form.evals ? "evals" : "run").then(started => { if (started) navigate(withConfig("/redteam", target)); });
       },
       onError: error => { if (error instanceof ApiError && error.status === 409) setConfirmReplace(true); },
     });
@@ -81,12 +89,13 @@ export function RedteamSetupPage() {
 
   if (options.isLoading || loaded.isLoading) return <LoadingState label="Loading setup" variant="form" />;
   if (options.error || !options.data) return options.error ? <ErrorState error={options.error} onRetry={() => void options.refetch()} /> : null;
+  if (evaluation && config && !loaded.data?.form.evals) return <p role="alert">Could not load evaluation cases. <Link className="underline" to={withConfig("/redteam", config)}>Back to runs</Link></p>;
   const data = options.data;
-  const index = STEPS.findIndex(item => item.id === step);
-  const runCommand = saved ? `0security redteam run --config ${saved.output}` : "";
+  const index = steps.findIndex(item => item.id === step);
+  const runCommand = saved ? `0security redteam ${form.evals ? "evals" : "run"} --config ${saved.output}` : "";
 
   return <>
-    <PageHeader title="Red team setup" actions={data.examples?.length ? <DropdownMenu>
+    <PageHeader title={evaluation ? config ? "Edit evaluation" : "New evaluation" : "Red teaming setup"} summary={evaluation ? "Define prompts, expected responses and the targets to compare." : undefined} actions={!evaluation && data.examples?.length ? <DropdownMenu>
       <DropdownMenu.Trigger render={<Button variant="outline" size="sm" />}>Load example</DropdownMenu.Trigger>
       <DropdownMenu.Content align="end">{data.examples.map(example => <DropdownMenu.Item key={example.name} onClick={() => chooseExample(example)}>
         <span className="flex flex-col"><span>{example.title}</span><span className="max-w-72 text-xs text-muted-foreground-2">{example.description}</span></span>
@@ -96,7 +105,7 @@ export function RedteamSetupPage() {
     <form onSubmit={onSubmit} className="flex flex-col gap-6" noValidate>
       <Tabs value={step} onValueChange={value => go(value as StepId)}>
         <TabsList variant="line" className="flex-wrap">
-          {STEPS.map((item, i) => <TabsTrigger key={item.id} value={item.id}><span className="tabular-nums text-muted-foreground-2">{i + 1}</span>{item.label}</TabsTrigger>)}
+          {steps.map((item, i) => <TabsTrigger key={item.id} value={item.id}><span className="tabular-nums text-muted-foreground-2">{i + 1}</span>{item.label}</TabsTrigger>)}
         </TabsList>
         <Card className="mt-2 gap-4 p-5">
           <TabsContent value="targets" className="flex flex-col gap-6">
@@ -106,15 +115,23 @@ export function RedteamSetupPage() {
           <TabsContent value="app"><AppStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="generators"><GeneratorsStep form={form} options={data} set={set} /></TabsContent>
           <TabsContent value="strategies"><StrategiesStep form={form} options={data} set={set} /></TabsContent>
-          <TabsContent value="run"><RunStep form={form} options={data} set={set} /></TabsContent>
-          <TabsContent value="review"><ReviewStep preview={preview.data} pending={preview.isPending} error={preview.error} warnings={warnings} form={form} options={data} /></TabsContent>
+          <TabsContent value="run">{evaluation && form.evals ? <EvalsEditor evals={form.evals} assertionTypes={data.assertionTypes} onChange={next => set("evals", next)} /> : <RunStep form={form} options={data} set={set} />}</TabsContent>
+          <TabsContent value="review">{evaluation && form.evals ? <div className="space-y-4 text-sm">
+            <h2 className="font-medium">Evaluation summary</h2>
+            <p>Prompts {form.evals.prompts.length} · Case definitions {form.evals.cases.length} · Targets {form.targets.length}</p>
+
+            {preview.isPending && <p>Validating configuration…</p>}
+            {preview.error && <p role="alert">{errorText(preview.error, "Could not validate cases.")}</p>}
+            {preview.data?.yaml && <TextBlock>{preview.data.yaml}</TextBlock>}
+          </div> : <ReviewStep preview={preview.data} pending={preview.isPending} error={preview.error} warnings={warnings} form={form} options={data} />}</TabsContent>
         </Card>
       </Tabs>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={index === 0} onClick={() => go(STEPS[index - 1]!.id)}>Back</Button>
-        <Button type="button" variant="outline" size="sm" disabled={index === STEPS.length - 1} onClick={() => go(STEPS[index + 1]!.id)}>Next</Button>
+        <Button type="button" variant="outline" size="sm" disabled={index === 0} onClick={() => go(steps[index - 1]!.id)}>Back</Button>
+        <Button type="button" variant="outline" size="sm" disabled={index === steps.length - 1} onClick={() => go(steps[index + 1]!.id)}>Next</Button>
         {warnings.length ? <span className="text-xs tabular-nums text-muted-foreground-1">{warnings.length} {warnings.length === 1 ? "warning" : "warnings"}</span> : null}
       </div>
+      {form.evals && form.targets.some(t => t.kind === "echo") && <p className="text-sm text-muted-foreground-1">Echo repeats the prompt locally. A check for a different answer will fail. Choose a model in Targets to evaluate real responses.</p>}
       {failure ? <div role="alert" className="rounded-(--radius-control) border-[0.5px] border-destructive/40 bg-destructive/5 p-3 text-sm whitespace-pre-wrap break-words text-destructive">{errorText(failure, "Could not save the config.")}</div> : null}
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Output file" className="w-72">{id => <Input id={id} className="font-mono" value={output} onChange={event => setOutput(event.target.value)} />}</Field>

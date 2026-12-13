@@ -1,6 +1,8 @@
+import { newEvaluation } from "@/redteam/evaluation";
+import { EvaluationStart } from "@/redteam/evaluation-start";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CapySearchIcon, CapyShieldIcon } from "@/ui/icons/capy";
+import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -13,7 +15,8 @@ import { StatusBadge } from "@/ui/components/status-badge";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
-import { RedteamFrame, TextBlock, TrendChart } from "@/redteam/components";
+import { RedteamFrame, TrendChart } from "@/redteam/components";
+import { useRedteamJobs } from "@/redteam/jobs-api";
 import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
 import { filterRuns, NO_FILTERS, percent, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
@@ -35,37 +38,31 @@ export function RedteamRunsPage() {
   const config = useRedteamConfig();
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
-  const setupHref = withConfig("/redteam/setup", config);
+  const jobs = useRedteamJobs(config);
+  const setupHref = withConfig("/redteam/setup", config ?? "redteam.yaml", { mode: jobs.data?.config.kind === "evals" ? "eval" : undefined });
   const actions = <>
-    <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompts</Button>
-    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
-    <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
-    <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
-    <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} />
+    <ImportRunButton config={config} />
+    {query.data?.configExists && <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Edit configuration</Button>}
+    {query.data?.configExists && <RunButton config={config} />}
+    <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}>New evaluation</Button>
   </>;
   return <RedteamFrame>
-    <PageHeader title="Red team" actions={actions} />
+    <PageHeader title="Evaluations" summary="Compare responses, track regressions and review red teaming results." actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
+      <nav className="flex flex-wrap gap-x-6 gap-y-2 border-b border-border text-sm" aria-label="Evaluation tools">
+        <span className="border-b-2 border-current pb-3 font-medium" aria-current="page">Runs</span>
+        <Link className="pb-3 text-muted-foreground-1 hover:text-foreground" to="/redteam/setup?output=redteam.yaml">Red teaming</Link>
+        {[[withConfig("/redteam/datasets", config), "Datasets"], ["/prompts", "Prompts"], [withConfig("/redteam/prompts", config), "Prompt history"], ["/redteam/models", "Model scans"]].map(([to,label]) =>
+          <Link key={to} to={to!} className="pb-3 text-muted-foreground-1 hover:text-foreground">{label}</Link>)}
+      </nav>
       <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
-        : query.data.runs.length === 0 ? <FirstRun data={query.data} setupHref={setupHref} config={config} />
-        : <RunsBody data={query.data} config={config} />}
+        : query.data.runs.length === 0 ? <><EvaluationStart /><Skipped data={query.data} /></>
+        : <><RunsBody data={query.data} config={config} />
+          <Disclosure summary="Try a comparison with sample data"><EvaluationStart /></Disclosure></>}
     </div>
   </RedteamFrame>;
-}
-
-function FirstRun({ data, setupHref, config }: { data: RunsResponse; setupHref: string; config: string | undefined }) {
-  const configName = data.configPath || "redteam.yaml";
-  return <>
-    <EmptyState icon={<CapyShieldIcon />} title="No red team runs yet"
-      action={data.configExists ? <RunButton config={config} size="default" /> : <Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up {configName.split(/[\\/]/).at(-1)}</Button>} />
-    <Card className="gap-3 p-5">
-      <p className="text-sm font-medium">Make a first run</p>
-      <TextBlock>{`0security redteam run --config ${data.configExists ? configName : "redteam.yaml"}`}</TextBlock>
-    </Card>
-    <Skipped data={data} />
-  </>;
 }
 
 function Skipped({ data }: { data: RunsResponse }) {
@@ -75,7 +72,7 @@ function Skipped({ data }: { data: RunsResponse }) {
   </Disclosure>;
 }
 
-const KIND_OPTIONS = [{ value: "", label: "All kinds" }, { value: "attack", label: "Attack" }, { value: "eval", label: "Eval" }];
+const KIND_OPTIONS = [{ value: "", label: "All kinds" }, { value: "attack", label: "Red teaming" }, { value: "eval", label: "Evaluation" }];
 const STATUS_OPTIONS = [{ value: "", label: "Any status" }, { value: "fail", label: "Has failures" }, { value: "clean", label: "No failures" }, { value: "inconclusive", label: "Has inconclusive" }];
 
 function RunsBody({ data, config }: { data: RunsResponse; config: string | undefined }) {
@@ -120,7 +117,7 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
               <div className="truncate font-mono text-[11px] text-muted-foreground-2" title={run.configFile || undefined}>{run.configFile || run.id}</div>
               {run.tags ? <RunTags tags={run.tags} className="relative z-10 mt-1 flex flex-wrap gap-1" /> : null}
             </TableCell>
-            <TableCell><span className="flex flex-wrap gap-1"><StatusBadge appearance="outline">{run.kind}</StatusBadge>{run.team ? <StatusBadge appearance="outline" title="Owning team">{run.team}</StatusBadge> : null}</span></TableCell>
+            <TableCell><span className="flex flex-wrap gap-1"><StatusBadge appearance="outline">{run.kind === "eval" ? "Evaluation" : "Red teaming"}</StatusBadge>{run.team ? <StatusBadge appearance="outline" title="Owning team">{run.team}</StatusBadge> : null}</span></TableCell>
             <TableCell className="max-w-64 min-w-32 whitespace-normal break-words text-muted-foreground-1">{run.targets.join(", ") || "none"}</TableCell>
             <TableCell className="text-right tabular-nums">{run.total}</TableCell>
             <TableCell className={run.fail ? "text-right font-medium text-destructive tabular-nums" : "text-right tabular-nums text-muted-foreground-2"}>{run.fail}</TableCell>

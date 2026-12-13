@@ -171,7 +171,7 @@ function ConnectedBackendShell() {
   const select = (backendId: string) => {
     if (backendId === route.backendId) return;
     // Resource navigation never carries another engine's session/run IDs.
-    window.history.pushState(null, "", `/b/${encodeURIComponent(backendId)}/chats`);
+    window.history.pushState(null, "", `/b/${encodeURIComponent(backendId)}/redteam`);
     setSelected(null); setError("");setConnectionStatus("connecting");
     setRoute({ backendId, basename: `/b/${backendId}` });
   };

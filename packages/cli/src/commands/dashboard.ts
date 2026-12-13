@@ -94,7 +94,7 @@ type DashboardOptions = {
   // Commander 12 maps `--no-open` to `opts.open = false` (not `opts.noOpen = true`).
   // See: https://github.com/tj/commander.js/blob/master/Readme.md#other-option-types-negatable-boolean-and-booleanvalue
   open?: boolean;
-  /** Internal (`redteam serve`, `redteam setup`): the console page to open or print instead of /chats. */
+  /** Internal (`redteam serve`, `redteam setup`): the console page to open or print instead of /redteam. */
   openPath?: string;
 };
 
@@ -132,10 +132,10 @@ export function registerDashboardCommand(program: Command): void {
     .option("--ready-json", "Emit the bound console URL as machine-readable JSON")
     .option("--no-open", "Do not auto-open a browser")
     .option("--headless", "Serve the API only: no browser, and no web app files needed (use with `0security threads`)")
-    .addOption(new Option("--open-path <path>", "Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`)").hideHelp())
+    .addOption(new Option("--open-path <path>", "Console page to open or print instead of /redteam (used by `redteam serve` and `redteam setup`)").hideHelp())
     .action(async (opts: DashboardOptions) => {
       if (opts.headless) opts.open = false;
-      const page = opts.openPath ?? "/chats";
+      const page = opts.openPath ?? "/redteam";
       if (!page.startsWith("/") || page.startsWith("//") || /[\s\\]/.test(page)) throw new Error("--open-path must be a path on the console, starting with /.");
       const serverMode = opts.serverMode === true || process.env.ZERO_SERVER_MODE === "1";
       const host = opts.host?.trim() || "127.0.0.1";
