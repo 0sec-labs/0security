@@ -230,7 +230,6 @@ export default defineConfig({
             { label: "Red team from a notebook", slug: "redteam-notebook" },
             { label: "Red-team checks from n8n", slug: "redteam-n8n" },
             { label: "Red teaming from a coding agent", slug: "redteam-mcp" },
-            { label: "Claude Code and Codex plugin", slug: "agent-plugin" },
             { label: "Agent framework examples", slug: "redteam-agent-examples" },
             { label: "Agent isolation and what a pass means", slug: "redteam-isolation" },
             { label: "Run Inspect benchmarks", slug: "inspect-benchmarks" },

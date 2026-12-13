@@ -1,7 +1,0 @@
-interface:
-  display_name: '0security Triage'
-  short_description: 'Triage a red-team or eval run'
-  default_prompt: 'Use $0security-triage to read the last run, fix what failed and re-run only the failures.'
-
-policy:
-  allow_implicit_invocation: true
