@@ -3148,8 +3148,23 @@ def handler():
     cmd = request.args["c"]
     os.system(command=cmd)
 "#;
-        let f = run(src);
+        // The shared test spec only knows `pickle.loads`; add the sink here.
+        let mut spec = spec_pickle_from_request();
+        spec.sinks.push(NodeMatcher::Call {
+            canonical: "os.system".into(),
+            description: "os.system".into(),
+        });
+        let f = run_with(src, &spec);
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].sink_description, "os.system");
+
+        // An untainted keyword value next to the sink stays clean.
+        let clean = r#"
+import os
+
+def handler():
+    os.system(command="ls")
+"#;
+        assert!(run_with(clean, &spec).is_empty());
     }
 }

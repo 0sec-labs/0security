@@ -618,7 +618,10 @@ fn expansion_taint(node: Node<'_>, source: &str, state: &TaintState) -> Option<(
 /// If `subst` is a `command_substitution` whose relevant command name matches a
 /// source `Call` matcher, return the source description.
 fn command_substitution_source(subst: Node<'_>, source: &str, spec: &TaintSpec) -> Option<String> {
-    let names = substitution_command_names(subst, source);
+    let names: Vec<String> = substitution_commands(subst)
+        .into_iter()
+        .filter_map(|cmd| command_name(cmd, source))
+        .collect();
     for matcher in &spec.sources {
         if let NodeMatcher::Call {
             canonical,
