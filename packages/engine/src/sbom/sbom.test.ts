@@ -28,6 +28,13 @@ describe("lockfile parsers", () => {
     expect(parsePnpmLock(lock).find(component => component.name === "react-dom")?.dev).toBe(true);
     expect(parsePnpmLock(": : :")).toEqual([]);
   });
+  it("pnpm: keeps packages whose names contain an underscore", () => {
+    const v9 = "lockfileVersion: '9.0'\npackages:\n  string_decoder@1.3.0:\n    resolution: {integrity: sha512-AAAA}\n  '@scope/snake_case@2.0.0':\n    resolution: {integrity: sha512-AAAA}\nsnapshots:\n  string_decoder@1.3.0:\n    dependencies:\n      '@scope/snake_case': 2.0.0\n  '@scope/snake_case@2.0.0(react@18.2.0)': {}\n";
+    expect(names(parsePnpmLock(v9))).toEqual(["@scope/snake_case@2.0.0", "string_decoder@1.3.0"]);
+    expect(parsePnpmLock(v9).find(component => component.name === "string_decoder")?.dependsOn).toEqual([{ name: "@scope/snake_case", version: "2.0.0" }]);
+    const v5 = "lockfileVersion: 5.4\npackages:\n  /string_decoder/1.1.1:\n    resolution: {integrity: sha512-AAAA}\n  /snake_case/2.0.0_react@18.2.0:\n    resolution: {integrity: sha512-AAAA}\n";
+    expect(names(parsePnpmLock(v5))).toEqual(["snake_case@2.0.0", "string_decoder@1.1.1"]);
+  });
   it("yarn: classic and berry headers, grouped specs", () => {
     const classic = '# yarn lockfile v1\n\n"@babel/code-frame@^7.0.0", "@babel/code-frame@^7.8.3":\n  version "7.12.13"\n  resolved "https://x"\n\nlodash@^4.17.0:\n  version "4.17.21"\n';
     expect(names(parseYarnLock(classic))).toEqual(["@babel/code-frame@7.12.13", "lodash@4.17.21"]);

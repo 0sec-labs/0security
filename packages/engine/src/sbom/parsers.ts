@@ -130,8 +130,9 @@ export function parseNpmLock(source: string): Component[] {
 /** `name@1.2.3`, `@scope/name@1.2.3(peer@2)`, `/name@1.2.3`, or the older `/name/1.2.3`. */
 function pnpmKey(raw: string): { name: string; version: string } | undefined {
   let key = cutAt(raw.replace(/^\//, ""), "(");
-  const underscore = key.indexOf("_");
-  if (underscore !== -1 && key.includes("@", underscore)) key = key.slice(0, underscore);
+  // v5 peer suffix (`1.2.3_peer@2`): only an underscore that follows the version, since npm names may contain one (`string_decoder`).
+  const peer = /[@/]\d[^/@_]*_/.exec(key);
+  if (peer && key.includes("@", peer.index + peer[0].length)) key = key.slice(0, peer.index + peer[0].length - 1);
   const at = key.lastIndexOf("@");
   if (at > 0) return { name: key.slice(0, at), version: key.slice(at + 1) };
   const slash = key.lastIndexOf("/");
