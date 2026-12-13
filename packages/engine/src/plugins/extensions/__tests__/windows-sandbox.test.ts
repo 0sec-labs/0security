@@ -502,8 +502,9 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
       `try{fs.writeFileSync(${JSON.stringify(path.join(ext, "own-write.txt"))},'x');r.extWrite=1}catch(e){r.extWriteDenied=e.code}`,
     ].join("")) });
     expect(res.out).toMatchObject({ scratch: "s", tmpWrite: "t", declared: 1 });
-    // TMPDIR still names the scratch folder. The 8.3 short form of a runner's profile folder (runner~1) can differ in text, so compare real paths.
-    expect(fs.realpathSync.native(String(res.out.tmpdirEnv)).toLowerCase()).toBe(fs.realpathSync.native(res.scratch).toLowerCase());
+    // TMPDIR still names the scratch folder: the child sees the planned value unchanged. Compare the text, since runPlanned has
+    // already removed the scratch folder, so it can no longer be resolved to a real path.
+    expect(String(res.out.tmpdirEnv).toLowerCase()).toBe(res.scratch.toLowerCase());
     // Windows replaces TEMP and TMP of an AppContainer process with the profile's own temp folder, so os.tmpdir() is not the scratch folder.
     // That folder belongs to the profile and is deleted with it when the run ends.
     const tmp = String(res.out.tmp);
