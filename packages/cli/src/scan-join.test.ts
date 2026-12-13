@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, osecDB } from "@0/engine/storage";
+import { mergeScanFindings } from "./scan-rescan.js";
+import { retainedScanSnapshot } from "./web/report-artifacts.js";
 import { handleScanLedgerRequest } from "./web/scan-ledger-routes.js";
 import { coordinatorUrl, HeadMismatchError, joinLedger, LedgerHttpClient, LedgerHttpError, parseClaimUnits } from "./scan-join.js";
 import { drainLedgerWithWorkers, parseWorkerCount, serveCoordinatorOptions } from "./scan-serve-ledger.js";
@@ -176,6 +178,95 @@ describe("scan --join workers against a --serve-ledger coordinator", () => {
     expect(c.ledger.units(c.scan.id, "claimed")).toHaveLength(0);
     expect(c.ledger.activeLeases(c.scan.id)).toHaveLength(0);
   }, 60_000);
+});
+
+/** What the coordinator's findings database holds for the scan's threads: id, fingerprint, severity and location. */
+function storedFindings(c: { ledger: CoverageLedger; dbPath: string }, scanId: string) {
+  const db = new osecDB(c.dbPath);
+  try { return c.ledger.getScan(scanId)!.threadIds.flatMap(id => db.getFindings(id)); } finally { db.close(); }
+}
+
+/** The coordinator's report: the findings of every thread the ledger lists, merged as the batched scan merges them. */
+async function coordinatorReport(c: { ledger: CoverageLedger; dbPath: string }, scanId: string) {
+  const errors: string[] = [];
+  const { merged } = await mergeScanFindings({ ledger: c.ledger, scan: c.ledger.getScan(scanId)!, known: new Map(), load: async id => retainedScanSnapshot(id, c.dbPath), roots: [], dedupe: true, err: text => { errors.push(text); } });
+  return { merged, errors };
+}
+
+describe("findings of --join workers on other machines", () => {
+  it("end up in the coordinator's report exactly once each, with severity, location and evidence", async () => {
+    const c = await coordinator({ batches: 6, budgetUsd: 1 });
+    // Every batch reports its own flaw, and both workers also report the same flaw in a shared helper.
+    const a = worker(c.url, c.scan.id, { JOIN_NAME: "a", JOIN_SHARED: "1" });
+    const b = worker(c.url, c.scan.id, { JOIN_NAME: "b", JOIN_SHARED: "1" });
+    const [doneA, doneB] = await Promise.all([a.done, b.done]);
+    expect(doneA.code, doneA.stderr).toBe(0);
+    expect(doneB.code, doneB.stderr).toBe(0);
+    expect(a.ran().length).toBeGreaterThan(0);
+    expect(b.ran().length).toBeGreaterThan(0);
+
+    // The ledger lists the coordinator's own thread per lease; the database holds 6 own flaws and the shared one once.
+    const threads = c.ledger.getScan(c.scan.id)!.threadIds;
+    expect(threads).toHaveLength(6);
+    expect(threads.every(id => id.startsWith("join-"))).toBe(true);
+    const rows = storedFindings(c, c.scan.id);
+    expect(rows).toHaveLength(7);
+    expect(new Set(rows.map(row => row.fingerprint)).size).toBe(7);
+
+    const { merged, errors } = await coordinatorReport(c, c.scan.id);
+    expect(errors).toEqual([]);
+    expect(merged).toHaveLength(7);
+    for (let batch = 0; batch < 6; batch++) {
+      const path = `src/f${batch * 2}.js`;
+      const own = merged.filter(finding => finding.reviewAnnotation?.path === path);
+      expect(own).toHaveLength(1);
+      expect(own[0]).toMatchObject({ severity: "high", category: "sql-injection", title: `SQL injection in ${path}`, reviewAnnotation: { path, startLine: batch + 1, endLine: batch + 2 } });
+      expect(own[0]!.evidence).toMatchObject({ request: `${path}:${batch + 1}`, analysis: "The id is concatenated into the query." });
+      expect(own[0]!.evidence.response).toContain("SELECT * FROM users");
+    }
+    const shared = merged.filter(finding => finding.reviewAnnotation?.path === "src/shared.js");
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).toMatchObject({ severity: "critical", reviewAnnotation: { path: "src/shared.js", startLine: 10 }, status: "discovered" });
+  }, 60_000);
+
+  it("refuses a malformed finding with 400 without losing the batch, and a duplicate or late result adds nothing", async () => {
+    const c = await coordinator({ batches: 2, budgetUsd: 1, leaseTtlMs: 400 });
+    const client = new LedgerHttpClient({ url: c.url, token: TOKEN, scanId: c.scan.id });
+    const record = (file: string, line: number) => ({ id: `f-${file}`, templateId: "source-review", title: `SQL injection in ${file}`, description: "Input reaches a query.", severity: "high" as const, category: "sql-injection" as const, file, line, evidence: { request: `${file}:${line}`, response: "db.query(sql + id)" } });
+
+    const first = (await client.claim({ gitHead: HEAD })).claim!;
+    const unitIds = first.units.map(unit => unit.unitId);
+    const sent = { leaseId: first.leaseId, reviewed: true, costUsd: 0.01, threadId: "remote-thread-0", unitIds };
+    for (const bad of [{ ...record("src/a.js", 3), severity: "urgent" }, { ...record("src/a.js", 3), file: "../../etc/passwd" }, { ...record("src/a.js", 3), line: 0 }, "not a finding"]) {
+      const error = await client.result(first.batch, { ...sent, findings: [record("src/ok.js", 1), bad] as never }).then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(LedgerHttpError);
+      expect((error as LedgerHttpError).status).toBe(400);
+    }
+    // Nothing was recorded: the lease is still live, so the corrected result completes the batch.
+    expect(c.ledger.units(c.scan.id).filter(unit => unit.batch === first.batch).every(unit => unit.status === "claimed")).toBe(true);
+    expect(c.ledger.batchFindings(c.scan.id)).toHaveLength(0);
+    expect(await client.result(first.batch, { ...sent, findings: [record("src/a.js", 3)] })).toEqual({ accepted: "complete", unitsMarkedReviewed: true });
+    expect(storedFindings(c, c.scan.id)).toHaveLength(1);
+    // The same result again is a duplicate.
+    const again = await client.result(first.batch, { ...sent, findings: [record("src/a.js", 3), record("src/b.js", 4)] }).then(() => undefined, (e: unknown) => e);
+    expect((again as LedgerHttpError).status).toBe(409);
+    expect(storedFindings(c, c.scan.id)).toHaveLength(1);
+
+    // A lease lapses, another worker reviews its batch, then the first result arrives late: no findings are added.
+    const slow = (await client.claim({ gitHead: HEAD })).claim!;
+    await new Promise(done => setTimeout(done, 600));
+    const fast = (await client.claim({ gitHead: HEAD })).claim!;
+    expect(fast.batch).toBe(slow.batch);
+    const fastUnits = fast.units.map(unit => unit.unitId);
+    expect(await client.result(fast.batch, { leaseId: fast.leaseId, reviewed: true, costUsd: 0.01, threadId: "remote-thread-1", unitIds: fastUnits, findings: [record("src/c.js", 5)] })).toEqual({ accepted: "complete", unitsMarkedReviewed: true });
+    expect(storedFindings(c, c.scan.id)).toHaveLength(2);
+    expect(await client.result(slow.batch, { leaseId: slow.leaseId, reviewed: true, costUsd: 0.01, threadId: "remote-thread-1-late", unitIds: fastUnits, findings: [record("src/c.js", 5), record("src/d.js", 6)] })).toEqual({ accepted: "late", unitsMarkedReviewed: false });
+    expect(storedFindings(c, c.scan.id).map(row => row.reviewAnnotation)).toHaveLength(2);
+
+    const { merged, errors } = await coordinatorReport(c, c.scan.id);
+    expect(errors).toEqual([]);
+    expect(merged.map(finding => `${finding.reviewAnnotation?.path}:${finding.reviewAnnotation?.startLine}`).sort()).toEqual(["src/a.js:3", "src/c.js:5"]);
+  }, 30_000);
 });
 
 describe("the --join client", () => {

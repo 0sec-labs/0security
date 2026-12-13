@@ -4,11 +4,14 @@
  *   POST /api/scans/<id>/batches/<n>/lease
  *   POST /api/scans/<id>/batches/<n>/result
  *
- * Workers never open the findings database; the coordinator process owns it.
+ * Workers never open the findings database; the coordinator process owns it. A worker on another machine sends its
+ * findings as records with the result; they are stored here under a thread of the coordinator's own for the lease
+ * (see `../scan-remote-findings.ts`), so the scan report and `findings list` include them.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { CoordinatorError, CoverageLedger, LedgerCoordinator, type LedgerCoordinatorOptions } from "@0/engine/storage";
 import { WebRequestError, json, readJsonObject, requireControlToken } from "./dashboard-http.js";
+import { importRemoteFindings, isLocalThread, parseRemoteFindings, RemoteFindingError, remoteThreadId, type RemoteImport, type RemoteFinding } from "../scan-remote-findings.js";
 
 /** A result body is refused above this size (findings alone are capped lower inside the coordinator). */
 const RESULT_BODY_MAX_BYTES = 1_500_000;
@@ -113,6 +116,16 @@ export async function handleScanLedgerRequest(
     }>(req, RESULT_BODY_MAX_BYTES);
     if (typeof body.leaseId !== "string" || !body.leaseId) throw new WebRequestError("leaseId is required.", 400);
     if (typeof body.reviewed !== "boolean") throw new WebRequestError("reviewed is required.", 400);
+    // Every finding is checked before anything is recorded: a malformed one refuses the result and leaves the lease as it was.
+    let findings: RemoteFinding[];
+    try { findings = parseRemoteFindings(body.findings); }
+    catch (error) { if (error instanceof RemoteFindingError) throw new WebRequestError(error.message, 400); throw error; }
+    if (body.threadId !== undefined && (typeof body.threadId !== "string" || body.threadId.length > 200)) throw new WebRequestError("threadId is invalid.", 400);
+    // The worker's thread lives in its own database. Unless it shares this one (a worker on this machine), the ledger
+    // records the coordinator's thread for the lease, which holds the imported findings.
+    const workerThreadId = body.threadId;
+    const remote = (workerThreadId !== undefined || findings.length > 0) && !(workerThreadId !== undefined && isLocalThread(ctx.dbPath, workerThreadId));
+    const threadId = remote ? remoteThreadId(body.leaseId) : workerThreadId;
     // Fields are passed through as sent: the coordinator rejects wrong types, non-finite or negative costs and oversize findings.
     const outcome = coordinator.result({
       scanId: route.scanId,
@@ -121,19 +134,30 @@ export async function handleScanLedgerRequest(
         leaseId: body.leaseId,
         reviewed: body.reviewed,
         ...(body.costUsd !== undefined ? { costUsd: body.costUsd } : {}),
-        ...(body.threadId !== undefined ? { threadId: body.threadId } : {}),
+        ...(threadId !== undefined ? { threadId } : {}),
         ...(body.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: body.notOpenedUnitIds } : {}),
         ...(body.unitIds !== undefined ? { unitIds: body.unitIds } : {}),
         ...(body.failureCause !== undefined ? { failureCause: body.failureCause } : {}),
         // A failure the worker knows will not pass on a retry (auth, refusal) parks the units at once.
         ...(body.permanent === true ? { permanent: true } : {}),
-        ...(body.findings !== undefined ? { findings: body.findings } : {}),
+        ...(body.findings !== undefined ? { findings } : {}),
       },
     });
+    // Findings count only for units this lease marked reviewed: a late result for a batch another worker finished adds none.
+    let imported: RemoteImport | undefined;
+    const scan = remote ? ledger.getScan(route.scanId) : undefined;
+    if (remote && scan && threadId !== undefined) {
+      imported = importRemoteFindings({
+        dbPath: ctx.dbPath, scan, threadId, batch: route.batch, leaseId: body.leaseId, reviewed: body.reviewed,
+        ...(workerThreadId !== undefined ? { workerThreadId } : {}),
+        findings: outcome.unitsMarkedReviewed ? findings : [],
+      });
+    }
     json(res, 200, {
       accepted: outcome.accepted,
       unitsMarkedReviewed: outcome.unitsMarkedReviewed,
       lease: outcome.lease,
+      ...(imported ? { findings: { threadId: imported.threadId, imported: imported.imported, duplicates: imported.duplicates } } : {}),
     });
     return true;
   } catch (error) {

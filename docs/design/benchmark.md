@@ -170,7 +170,7 @@ node bench/owasp-score.mjs --scan-file scan.json --owasp <checkout> --per-class 
 node bench/owasp-score.mjs --run --owasp <checkout> --per-class 3 --budget 1             # scans the sample; spends model money
 ```
 
-`--scan-file` takes a report from `0security scan --format json -o` of a folder holding exactly the sampled files (`--dry-run` stages that folder). Use the same `--per-class`, `--seed` and `--categories`, or `--all` for every case. The tests score a made-up checkout and a saved scan end to end. No scan-level OWASP result is recorded yet: it needs a BenchmarkJava checkout and a real model run.
+`--scan-file` takes a report from `0security scan --format json -o` of a folder holding exactly the sampled files (`--dry-run` stages that folder). Use the same `--per-class`, `--seed` and `--categories`, or `--all` for every case. The tests score a made-up checkout and a saved scan end to end. A scan-level OWASP result exists at sample scale only. On 2026-11-29/30, `0security scan` (CLI 0.47.0, `main` at `2a2ef2a29`, model `gpt-6-luna`) scored 23.7 ± 6.2 on 306 non-held-out BenchmarkJava cases over three repeats (30.6, 22.0 and 18.6), with TPR 28.9% and FPR 5.2%. It found almost nothing in the classes that need a rule rather than reasoning (weak random 0%, trust boundary 2%). The harness and the raw results of that run are in the private benchmark repository (moved there in #1099). Still open: a held-out OWASP result for the model tier and a real Vul4J result; both need funded model runs.
 
 ## CVE pre-fix commits
 

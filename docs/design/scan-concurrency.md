@@ -1,6 +1,6 @@
 # Scaling a batched audit: concurrency and several workers
 
-Tracking issue: #724 (part of #478, #456, #690). Status: the concurrency limit is configurable and rate limits slow every batch (built). The in-process multi-worker mode (`--serve-ledger`, `--workers`) is built (#984, #1006); the budget pool is per command. Workers in other processes or on other machines are built as a client (`scan --join <url> --scan-id <id>`, `packages/cli/src/scan-join.ts`) over the routes below; the coordinator does not yet merge the findings that a worker on another machine uploads (ids and paths only), and the 2 and 4 worker measurements are still to run.
+Tracking issue: #724 (part of #478, #456, #690). Status: the concurrency limit is configurable and rate limits slow every batch (built). The in-process multi-worker mode (`--serve-ledger`, `--workers`) is built (#984, #1006); the budget pool is per command. Workers in other processes or on other machines are built as a client (`scan --join <url> --scan-id <id>`, `packages/cli/src/scan-join.ts`) over the routes below; such a worker sends each finding in full (title, severity, category, file and line, description, evidence; at most 500 and 1 MB per batch), and the coordinator checks them and stores them in its own findings database under a thread of its own for the lease, skipping a flaw another thread of the scan already stored (same fingerprint), so the report and `findings list` include them (`packages/cli/src/scan-remote-findings.ts`). The 2 and 4 worker measurements are still to run.
 
 ## Why `--concurrency` was capped at 3
 
@@ -42,7 +42,7 @@ Both processes read the pending units of the same scan, plan the same batches an
 
 - The ledger is local SQLite, so the coordinator is a single point of failure and one machine. Running it on several machines needs the PostgreSQL work in `docs/design/ha-server.md`.
 - All workers must scan the same commit. The coordinator refuses a worker whose `git HEAD` differs, as `--resume` does today.
-- Findings merge: two workers can find one flaw from two batches. The merge that `--passes` and batches already do on the coordinator applies, but it has to run on uploaded findings, not on local threads.
+- Findings merge: two workers can find one flaw from two batches. Built: the coordinator stores an uploaded finding only when no thread of the scan holds one with the same fingerprint, and the report merges the threads as it merges local batches. Findings count only when the lease marked units reviewed, so a late result for a batch another worker finished adds none, and a malformed finding refuses the whole result with 400 before anything is recorded (the lease stays live for a corrected result).
 - A worker needs the code and the same model credentials. Credentials stay on the worker; the coordinator never sees them.
 - Provider limits bound the gain. Workers on one account share one quota; workers on separate accounts add quota.
 

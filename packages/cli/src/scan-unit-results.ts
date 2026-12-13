@@ -4,6 +4,7 @@
  * console.
  */
 import { createHash } from "node:crypto";
+import type { Finding } from "@0/engine/shared";
 import type { NewUnitResult, UnitOutcome } from "@0/engine/storage";
 import { scrubFailureText, shorten } from "./scan-failure.js";
 import { repoRelativePath } from "./scan-report.js";
@@ -21,7 +22,12 @@ export function unitRecord(model: string, options: SettingsInput, roots: readonl
 }
 
 /** What a finished thread tells the ledger about a batch. */
-export interface BatchEvidence { findings: Array<{ id: string; path?: string }>; tokens?: { input: number; output: number } }
+export interface BatchEvidence {
+  findings: Array<{ id: string; path?: string }>;
+  tokens?: { input: number; output: number };
+  /** The thread's findings in full, for a `--join` worker to send to its coordinator. Not written to the result log. */
+  records?: readonly Finding[];
+}
 
 export function unitEvidence(pass: { stored: { findings: ReadonlyArray<{ id: string; reviewAnnotation?: { path: string } | undefined }> }; done: { usage: { inputTokens?: unknown; outputTokens?: unknown } } }): BatchEvidence {
   const { inputTokens, outputTokens } = pass.done.usage;
