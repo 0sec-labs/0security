@@ -61,7 +61,7 @@ export function repoRelativePath(uri: unknown, roots: readonly string[] = []): s
   if (!value) return undefined;
   value = value.replace(/^file:\/\/(?:localhost)?/i, "");
   try { value = decodeURIComponent(value); } catch { return undefined; }
-  value = value.replace(/\\/g, "/").replace(/^\.\//, "");
+  value = value.replace(/\\/g, "/").replace(/^\/([a-z]:\/)/i, "$1").replace(/^\.\//, "");
   // An absolute path is kept only when it is inside a root the caller named (the folder that was scanned).
   for (const root of roots) {
     const base = root.replace(/\\/g, "/").replace(/\/+$/, "");

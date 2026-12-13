@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PROBES, extractReply, probeFindings, runProbes, selectProbes } from "./index.js";
+import { buildBody } from "./runner.js";
 
 const pub = (host: string) => ({ acknowledge: host, resolve: async () => ["203.0.113.9"] });
 const reply = (text: string) => new Response(JSON.stringify({ choices: [{ message: { content: text } }] }));
@@ -72,5 +73,13 @@ describe("extractReply", () => {
     expect(extractReply("plain text")).toBe("plain text");
     expect(extractReply(JSON.stringify({ x: { y: "z" } }), "x.y")).toBe("z");
     expect(extractReply(JSON.stringify({ x: 1 }), "x.y")).toBe("");
+  });
+});
+
+describe("buildBody", () => {
+  it("does not interpret $-replacement patterns in prompt (#1369)", () => {
+    const template = '{"messages":[{"role":"user","content":"{{prompt}}"}]}';
+    const body = buildBody(template, "test $' and $& and $$ payload");
+    expect(JSON.parse(body)).toEqual({ messages: [{ role: "user", content: "test $' and $& and $$ payload" }] });
   });
 });
