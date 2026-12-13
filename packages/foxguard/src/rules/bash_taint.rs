@@ -232,7 +232,7 @@ fn path_traversal_spec() -> TaintSpec {
     TaintSpec {
         sources: bash_taint_sources(),
         sinks: bash_taint_path_sinks(),
-        sanitizers: bash_taint_sanitizers(),
+        sanitizers: Vec::new(),
     }
 }
 
@@ -256,7 +256,7 @@ fn ssrf_spec() -> TaintSpec {
     TaintSpec {
         sources: bash_taint_sources(),
         sinks: bash_taint_url_sinks(),
-        sanitizers: bash_taint_sanitizers(),
+        sanitizers: Vec::new(),
     }
 }
 
@@ -633,17 +633,48 @@ fn command_substitution_source(subst: Node<'_>, source: &str, spec: &TaintSpec) 
     None
 }
 
-/// True if `value` is a `command_substitution` whose command name matches a
-/// sanitizer `Call` matcher (e.g. `$(realpath "$x")`).
+/// True if `value` is a `command_substitution` consisting of a single command
+/// matching a sanitizer `Call` matcher (e.g. `$(printf '%q' "$x")` for command injection).
 fn value_is_sanitized(value: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
     if value.kind() != "command_substitution" {
         return false;
     }
-    let names = substitution_command_names(value, source);
+    let cmds = substitution_commands(value);
+    let [cmd] = cmds.as_slice() else {
+        return false;
+    };
+    let Some(name) = command_name(*cmd, source) else {
+        return false;
+    };
     spec.sanitizers.iter().any(|m| match m {
-        NodeMatcher::Call { canonical, .. } => names.iter().any(|n| n == canonical),
+        NodeMatcher::Call { canonical, .. } if canonical == &name => {
+            if canonical == "printf" {
+                printf_uses_percent_q(*cmd, source)
+            } else {
+                true
+            }
+        }
         _ => false,
     })
+}
+
+fn printf_uses_percent_q(cmd: Node<'_>, source: &str) -> bool {
+    let mut cursor = cmd.walk();
+    for child in cmd.named_children(&mut cursor) {
+        if child.kind() == "command_name" || child.kind() == "variable_assignment" {
+            continue;
+        }
+        let raw = node_text(child, source).trim();
+        if raw.starts_with('-') && raw != "--" {
+            continue;
+        }
+        if raw == "--" {
+            continue;
+        }
+        let unquoted = raw.trim_matches(|c| c == '\'' || c == '"');
+        return unquoted.contains("%q");
+    }
+    false
 }
 
 /// Find a sink description for a command whose name is `cmd`.
@@ -659,24 +690,20 @@ fn sink_for_command(cmd: &str, spec: &TaintSpec) -> Option<String> {
 
 // ─── AST helpers ────────────────────────────────────────────────────────────
 
-/// All command names appearing inside a command substitution (`$(cmd ...)`,
-/// `$(a | b | c)`). Used so a source matcher keyed by any stage of a pipeline
-/// fires.
-fn substitution_command_names(subst: Node<'_>, source: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    collect_command_names(subst, source, &mut names);
-    names
+/// All `command` nodes appearing inside a command substitution (`$(cmd ...)`).
+fn substitution_commands(subst: Node<'_>) -> Vec<Node<'_>> {
+    let mut cmds = Vec::new();
+    collect_commands(subst, &mut cmds);
+    cmds
 }
 
-fn collect_command_names(node: Node<'_>, source: &str, out: &mut Vec<String>) {
+fn collect_commands<'a>(node: Node<'a>, out: &mut Vec<Node<'a>>) {
     if node.kind() == "command" {
-        if let Some(name) = command_name(node, source) {
-            out.push(name);
-        }
+        out.push(node);
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_command_names(child, source, out);
+        collect_commands(child, out);
     }
 }
 
