@@ -1,6 +1,8 @@
+import { newEvaluation } from "@/redteam/evaluation";
+import { EvaluationStart } from "@/redteam/evaluation-start";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { CapySearchIcon, CapyShieldIcon } from "@/ui/icons/capy";
+import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -37,10 +39,11 @@ export function RedteamRunsPage() {
   const loading = usePendingGate(query.isLoading);
   const setupHref = withConfig("/redteam/setup", config);
   const actions = <>
-    <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Set up a config</Button><RunButton config={config} />
+    <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Red teaming setup</Button>
+    <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}>New evaluation</Button><RunButton config={config} />
   </>;
   return <RedteamFrame>
-    <PageHeader title="Evals &amp; red team" actions={actions} />
+    <PageHeader title="Evaluations" actions={actions} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
       <nav aria-label="Evaluation resources" className="flex flex-wrap items-center gap-1 border-b border-border-1 pb-2">
         <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} aria-current="page" />}>Project runs</Button>
@@ -53,19 +56,11 @@ export function RedteamRunsPage() {
       <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
-        : query.data.runs.length === 0 ? <FirstRun data={query.data} />
-        : <RunsBody data={query.data} config={config} />}
+        : query.data.runs.length === 0 ? <><EvaluationStart /><Skipped data={query.data} /></>
+        : <><RunsBody data={query.data} config={config} />
+          <Disclosure summary="Try a comparison with sample data"><EvaluationStart /></Disclosure></>}
     </div>
   </RedteamFrame>;
-}
-
-function FirstRun({ data }: { data: RunsResponse }) {
-  return <>
-    <EmptyState icon={<CapyShieldIcon />} title="No project runs yet"
-      body="Import a run to track results here, or review a report privately in your browser."
-      action={<Button variant="secondary" size="sm" render={<Link to="/redteam/reports" />}>Open local reports</Button>} />
-    <Skipped data={data} />
-  </>;
 }
 
 function Skipped({ data }: { data: RunsResponse }) {

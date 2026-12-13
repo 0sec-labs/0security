@@ -106,8 +106,8 @@ export function ConsoleNavigationRail({
       <SidebarHeader>
         <Tooltip content="Home" side="bottom">
           <a
-            href={newChatHref}
-            aria-label={v("0security new {mission}")}
+            href={`${route.basename}/redteam`}
+            aria-label="0security home"
             className="-ml-1 flex h-(--h-control-sm) shrink-0 items-center justify-center rounded-(--radius-button) px-1 outline-none transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
           >
             <BrandMark compact className="size-6" />
@@ -161,7 +161,7 @@ export function ConsoleNavigationRail({
             <CalendarClock aria-hidden="true" />Automations
           </NavLink>
           <NavLink className={sidebarItemClasses} to="/redteam">
-            <FileChartColumn aria-hidden="true" />Evals &amp; red team
+            <FileChartColumn aria-hidden="true" />Evaluations
           </NavLink>
         </div>
         <SentinelSidebarSection />

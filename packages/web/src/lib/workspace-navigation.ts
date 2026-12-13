@@ -6,7 +6,7 @@ import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, Ca
 export const WORKSPACE_DESTINATIONS = [
   { to: "/chats", label: VOCAB.mission.Plural, icon: CapyThreadListIcon },
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
-  { to: "/redteam", label: "Evals & red team", icon: CapyShieldIcon },
+  { to: "/redteam", label: "Evaluations", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Automations", icon: CapyAgentIcon },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Computers", icon: CapyDevicesIcon },

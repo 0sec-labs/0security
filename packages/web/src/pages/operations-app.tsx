@@ -92,7 +92,7 @@ export function OperationsApp() {
         <RouteErrorBoundary resetKey={location.pathname}>
         <Suspense fallback={<PageFallback />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/chats" replace />} />
+          <Route path="/" element={<Navigate to="/redteam" replace />} />
           <Route element={<RoutedPageShell />}>
             <Route path="/chats" element={<Suspense fallback={null}><ConsolePage /></Suspense>} />
             <Route path="/chats/:sessionId" element={<Suspense fallback={<ConversationSkeleton />}><ConsolePage /></Suspense>} />

@@ -21,7 +21,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/redteam\/reports(?:\/|$)/, "Local reports"],
   [/^\/redteam\/setup(?:\/|$)/, "Red team setup"],
   [/^\/redteam\/models(?:\/|$)/, "Model scans"],
-  [/^\/redteam(?:\/|$)/, "Evals & red team"],
+  [/^\/redteam(?:\/|$)/, "Evaluations"],
 ];
 
 /** Paths that only redirect (see LEGACY_REDIRECTS) read as the app while the redirect lands. */

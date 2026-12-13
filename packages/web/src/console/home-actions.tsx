@@ -60,7 +60,7 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
         </>}
         <Tooltip content="Review evaluations and red-team results">
           <Button type="button" variant="chip" size="sm" className="w-full @2xl:w-fit" render={<Link to="/redteam" />}>
-            <FileChartColumn aria-hidden="true" />Evals & red team
+            <FileChartColumn aria-hidden="true" />Evaluations
           </Button>
         </Tooltip>
         <AgentOnboarding />
