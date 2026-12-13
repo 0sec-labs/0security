@@ -324,12 +324,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  api-bundle:
+    name: bundle the programmatic API
+    # `0security/api` and `0security/matchers` ship inside the 0security npm package (README, docs and
+    # examples/api promise them). Built once here, with no publish rights, and handed to the npm jobs as an
+    # artifact, so the job holding id-token never installs dependencies.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build the API's workspace dependencies and bundle it
+        run: |
+          pnpm --filter "@0/cli^..." build
+          node scripts/bundle-api.mjs --out dist-api
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Not 0-*: the binary jobs download only 0-* artifacts into dist-bin.
+          name: npm-api
+          path: dist-api
+          if-no-files-found: error
+          retention-days: 1
+
   stage-dry-run:
     name: stage assets (dry run)
     # A dry run publishes nothing, so this job exercises the staging step on the
     # freshly built binaries: both names, identical bytes, a checksums.txt that
     # lists all of them, and an install.sh run against the staged files.
-    needs: [build]
+    needs: [build, api-bundle]
     if: ${{ !((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -342,7 +375,17 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist-bin
+          pattern: "0-*"
           merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-api
+          path: dist-api
+      # The API example and the smoke import need the supported runtime.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Stage assets and verify checksums
         run: |
           bash scripts/stage-release-assets.sh dist-bin
@@ -364,12 +407,13 @@ jobs:
           "$home/bin/0security" --version
           "$home/bin/0" --version
       # The npm wrapper packages are generated from these same binaries. A dry run builds them, checks
-      # every binary against checksums.txt, runs `npm pack --dry-run` on each package and installs the
-      # linux-x64 set from tarballs to run `--version` through both package names. Nothing is published.
+      # every binary against checksums.txt, runs `npm pack --dry-run` on each package (0security must list
+      # api/index.js and the rest of the API) and installs the linux-x64 set from tarballs to run `--version`
+      # through both package names, import `0security/api` and run examples/api/evals-echo.mjs. Nothing is published.
       - name: Build and dry-pack the npm packages
         env:
           DO_NOT_TRACK: "1"
-        run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out --pack --smoke
+        run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out --api dist-api --pack --smoke
 
   # E2E license gate verification on compiled binary (test key only, never published)
   # This job builds a test-flavored binary with ZERO_E2E_TEST_LICENSE=1 and verifies
@@ -424,6 +468,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist-bin
+          pattern: "0-*"
           merge-multiple: true
       - name: Fetch the tagged source
         env:
@@ -538,7 +583,7 @@ jobs:
     # the only credential, no npm token exists anywhere (scripts/check-no-npm-publish.mjs enforces
     # this). It stays off until the repository variable NPM_PUBLISH_ENABLED is "true", which is set
     # after every package is registered with npm for this workflow.
-    needs: [release]
+    needs: [release, api-bundle]
     if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
     # Runs in the `npm-publish` deployment environment so a maintainer can add required reviewers
     # (and restrict it to tags) in the repository settings without changing this file.
@@ -593,12 +638,20 @@ jobs:
           reported="$(DO_NOT_TRACK=1 dist-bin/0-linux-x64 --version)"
           echo "0-linux-x64 --version: $reported"
           [ "$reported" = "${TAG#v}" ] || { echo "0-linux-x64 reports '$reported', expected '${TAG#v}'" >&2; exit 1; }
+      # The API bundle from the api-bundle job of this run (built from the same tagged source).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-api
+          path: dist-api
       - name: Build the packages
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          DO_NOT_TRACK: "1"
         # Checks every binary against the now-verified checksums.txt and the tag against package.json,
-        # then dry-packs. The dist-tag is `latest` only if the version is newer than the registry's
-        # latest; an older tag is published as backport-<version>. A first publish has no latest.
+        # then dry-packs (0security must list api/) and smoke-installs the linux-x64 set from the tarballs,
+        # importing `0security/api` and running examples/api/evals-echo.mjs, before anything is published.
+        # The dist-tag is `latest` only if the version is newer than the registry's latest; an older tag
+        # is published as backport-<version>. A first publish has no latest.
         run: |
           set -euo pipefail
           # Only "not found" (first publish) means no latest; any other npm failure aborts, so a
@@ -608,7 +661,7 @@ jobs:
             latest=""
           fi
           echo "registry latest for 0security: ${latest:-none}"
-          node scripts/npm-pack.mjs --dist dist-bin --out npm-out --version "${TAG#v}" --latest "${latest:-none}" --pack
+          node scripts/npm-pack.mjs --dist dist-bin --out npm-out --version "${TAG#v}" --latest "${latest:-none}" --api dist-api --pack --smoke
       - name: Publish, platform packages first
         run: |
           set -euo pipefail

@@ -159,6 +159,7 @@ test("without --api the main package exports nothing; with it, only ./api and ./
   assert.deepEqual(manifest.exports, {
     "./api": { types: "./api/index.d.ts", import: "./api/index.js" },
     "./matchers": { types: "./api/matchers.d.ts", import: "./api/matchers.js" },
+    "./bin/0.js": "./bin/0.js",
     "./package.json": "./package.json",
   });
   assert.ok(manifest.files.includes("api"));
@@ -219,6 +220,22 @@ test("npm pack --dry-run lists the binary and the launcher, and no node_modules"
   const { packages } = build();
   assert.ok(dryPack(packages[0]).includes("bin/0"));
   assert.ok(dryPack(packages.find((p) => p.kind === "main")).includes("bin/0.js"));
+});
+
+/** The main package built with a stub API bundle, as `--api` would build it. */
+function buildWithApi() {
+  const apiDir = mkdtempSync(join(tmpdir(), "npm-api-"));
+  for (const name of API_FILES) writeFileSync(join(apiDir, name), name.endsWith(".js") ? "export const API_VERSION = 1;\n" : "export declare const API_VERSION = 1;\n");
+  return buildPackages({ distDir: fakeDist(), outDir: mkdtempSync(join(tmpdir(), "npm-out-")), version: VERSION, apiDir });
+}
+
+test("with --api, npm pack --dry-run of 0security lists api/index.js and the rest of the API, and refuses a package that drops them", () => {
+  const main = buildWithApi().find((p) => p.kind === "main");
+  const files = dryPack(main);
+  for (const name of [...API_FILES, "package.json"]) assert.ok(files.includes(`api/${name}`), `api/${name} is not packed`);
+  const manifest = manifestOf(main);
+  writeFileSync(join(main.dir, "package.json"), JSON.stringify({ ...manifest, files: manifest.files.filter((entry) => entry !== "api") }));
+  assert.throws(() => dryPack(main), /exports the API but would not ship api\/index\.js/);
 });
 
 test("0security ships the redteam.yaml JSON Schema for offline editor checks", () => {
@@ -320,4 +337,17 @@ test("smoke: installs the packages from tarballs and runs --version through both
   const result = smoke(packages, { expectVersion: VERSION });
   assert.equal(result.ok, true);
   assert.deepEqual(result.outputs, [VERSION, VERSION]);
+});
+
+test("smoke: with --api, imports 0security/api and 0security/matchers from the installed package and runs the example", { skip: isWindows || !hostPlatform ? "no stub binary for this platform" : false }, () => {
+  const packages = buildWithApi();
+  const dir = mkdtempSync(join(tmpdir(), "npm-api-example-"));
+  const ok = join(dir, "ok.mjs");
+  writeFileSync(ok, 'import { API_VERSION } from "0security/api";\nif (API_VERSION !== 1) process.exit(3);\n');
+  const result = smoke(packages, { expectVersion: VERSION, apiExample: ok });
+  assert.equal(result.ok, true);
+  assert.equal(result.api, true);
+  const failing = join(dir, "fail.mjs");
+  writeFileSync(failing, 'import "0security/api";\nprocess.exit(1);\n');
+  assert.throws(() => smoke(packages, { expectVersion: VERSION, apiExample: failing }), /exited 1 against the installed package/);
 });
