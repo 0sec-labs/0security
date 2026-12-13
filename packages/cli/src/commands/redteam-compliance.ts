@@ -4,7 +4,9 @@
  * and where the gaps are, as JSON, Markdown, a self-contained HTML page and (with `--format csv`) a spreadsheet, with a copy of the
  * result file. With `--sign` the folder gets a DSSE
  * signature that the free `0 evidence verify` checks offline. Paid (evidence-signing entitlement); the free `redteam report` keeps its
- * own framework table. It claims no conformity with anything and makes no network call.
+ * own framework table. It claims no conformity with anything. It makes no network call unless `--countersign <run-id>` is given: then the
+ * signed envelope (file names and digests only) goes to the hub the run was uploaded to, and the hub's countersigned envelope replaces
+ * evidence.dsse.json, which `evidence verify` still checks offline with the customer key or the hub key.
  */
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -14,6 +16,7 @@ import { CATALOG, MAPPING_DISCLAIMER, coverageSummary, csvCell, parseFrameworkSp
 import { complianceReport, complianceReportRefusal, evidenceSigningRefusal, signEvidence, type ComplianceFrameworkInput, type ComplianceReport, type ComplianceResultInput, type DsseEnvelope } from "../enterprise-bridge.js";
 import { buildEvidenceStatement, EVIDENCE_SIGNATURE_FILE } from "./evidence-signature.js";
 import { UsageError } from "./output.js";
+import { countersignRedteamEvidence, resolveHubTarget, type HubTarget } from "./redteam-hub-upload.js";
 
 /** The only files this command writes. */
 export const COMPLIANCE_FILES = ["compliance.json", "compliance.md", "compliance.html", "compliance.csv", "results.json", EVIDENCE_SIGNATURE_FILE] as const;
@@ -23,7 +26,7 @@ export const COMPLIANCE_FORMATS = ["json", "md", "html", "csv"] as const;
 export type ComplianceFormat = (typeof COMPLIANCE_FORMATS)[number];
 const DEFAULT_FORMATS = "json,md,html";
 
-export interface ComplianceOptions { framework: string; out: string; sign?: string; format?: string }
+export interface ComplianceOptions { framework: string; out: string; sign?: string; format?: string; /** Run id the results were uploaded under (`redteam run --upload`). */ countersign?: string; hubUrl?: string; allowInsecureHttp?: boolean }
 
 /** Parses `--format json,csv`: a comma list of known formats, at least one. */
 export function parseComplianceFormats(text: string = DEFAULT_FORMATS): ComplianceFormat[] {
@@ -52,8 +55,25 @@ export interface ComplianceDeps {
   now(): Date;
   /** License gates and signing; tests replace them. */
   gate?: { refusal(): string | null; signRefusal(): string | null; sign(statementJson: string, keyPem: string): DsseEnvelope; build: typeof complianceReport };
+  /** For --countersign. */
+  env?: Record<string, string | undefined>;
+  fetch?(url: string, init: RequestInit): Promise<Response>;
 }
-const defaults: ComplianceDeps = { err: text => process.stderr.write(`${text}\n`), readText: path => readFileSync(path, "utf8"), now: () => new Date() };
+const defaults: ComplianceDeps = { err: text => process.stderr.write(`${text}\n`), readText: path => readFileSync(path, "utf8"), now: () => new Date(), env: process.env, fetch: (url, init) => fetch(url, init) };
+
+/** The run id rule of the hub ingest: 1 to 200 printable characters without spaces. */
+const RUN_ID = /^[\x21-\x7e]{1,200}$/;
+
+/** Checks --countersign before anything is written. Undefined without it. */
+export function countersignTarget(options: ComplianceOptions, env: Record<string, string | undefined>): HubTarget | undefined {
+  if (options.countersign === undefined) {
+    if (options.hubUrl !== undefined || options.allowInsecureHttp) throw new UsageError("--hub-url and --allow-insecure-http name where --countersign sends the signature; add --countersign <run-id>.");
+    return undefined;
+  }
+  if (!options.sign) throw new UsageError("--countersign needs --sign: the hub countersigns a folder you signed.");
+  if (!RUN_ID.test(options.countersign)) throw new UsageError("--countersign takes the run id the results were uploaded under (printed by redteam run --upload).");
+  return resolveHubTarget({ upload: true, ...(options.hubUrl !== undefined ? { hubUrl: options.hubUrl } : {}), ...(options.allowInsecureHttp ? { allowInsecureHttp: true } : {}) }, env);
+}
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
@@ -160,11 +180,23 @@ export function buildCompliance(resultsFile: string, options: ComplianceOptions,
   return { folder: target, report, files: files.map(file => ({ name: file.name, sha256: sha256(file.text) })), signed: Boolean(keyPem), warnings };
 }
 
-export function runCompliance(resultsFile: string, options: ComplianceOptions, deps: ComplianceDeps = defaults): number {
+export async function runCompliance(resultsFile: string, options: ComplianceOptions, deps: ComplianceDeps = defaults): Promise<number> {
+  const hub = countersignTarget(options, deps.env ?? {});
   const result = buildCompliance(resultsFile, options, deps);
   for (const warning of result.warnings) deps.err(`warning: ${warning}`);
   const s = result.report.summary;
   deps.err(`Wrote ${result.folder}: ${result.report.framework.name}, ${s.controls} controls (${s.fail} fail, ${s.pass} pass, ${s.inconclusive} inconclusive, ${s["not-run"]} not run, ${s.gap} gap)${result.signed ? ", signed" : ""}.`);
+  if (hub && options.countersign && result.signed) {
+    const path = join(result.folder, EVIDENCE_SIGNATURE_FILE);
+    const countersigned = deps.fetch ? await countersignRedteamEvidence(readFileSync(path, "utf8"), options.countersign, hub, { fetch: deps.fetch, err: deps.err }) : undefined;
+    if (!countersigned) {
+      deps.err(`The folder is signed but not countersigned. Check it offline with: 0security evidence verify ${result.folder} --pub <public key>`);
+      return 1;
+    }
+    writeFileSync(path, countersigned, { mode: 0o600 });
+    deps.err(`Countersigned by ${hub.countersign.host} for run ${options.countersign}. Check it offline with: 0security evidence verify ${result.folder} --pub <your public key or the hub public key>`);
+    return 0;
+  }
   if (result.signed) deps.err(`Check it offline with: 0security evidence verify ${result.folder} --pub <public key>`);
   return 0;
 }
@@ -176,5 +208,8 @@ export function registerRedteamComplianceCommand(redteam: Command, deps: Complia
     .requiredOption("-o, --out <folder>", "A new or empty folder to write the evidence into")
     .option("--format <list>", `Comma list of report files to write: ${COMPLIANCE_FORMATS.join(", ")} (csv is one formula-safe row per control for spreadsheets)`, DEFAULT_FORMATS)
     .option("--sign <key>", "Ed25519 private key (PEM) to sign the folder with")
-    .action((results: string, options: ComplianceOptions) => { process.exitCode = runCompliance(results, options, deps); });
+    .option("--countersign <run-id>", "With --sign: send the signature (file names and digests only) to the hub the run was uploaded to (redteam run --upload prints the run id); the hub's countersigned signature replaces evidence.dsse.json. Hub from --hub-url or ZERO_HUB_URL, key from ZERO_FINDINGS_API_KEY")
+    .option("--hub-url <url>", "With --countersign: the hub's ingest URL, such as https://hub.example.com/api/ingest (default ZERO_HUB_URL)")
+    .option("--allow-insecure-http", "With --countersign: allow a plain http:// hub URL that is not on this machine")
+    .action(async (results: string, options: ComplianceOptions) => { process.exitCode = await runCompliance(results, options, deps); });
 }

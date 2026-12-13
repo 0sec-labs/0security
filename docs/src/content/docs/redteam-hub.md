@@ -45,4 +45,17 @@ Never sent: the attack input, the conversation turns, tool calls and their argum
 - **Tickets.** An obeyed run opens a ticket in the hub's Jira or Linear connection; a later clear run closes it; obeyed again reopens it. A target that ran with `--isolation none` is labelled "not isolated" in the views and in the ticket title, since its result is weaker evidence.
 - **Deleting.** Deleting the workspace's fleet data on the hub removes its red-team results too.
 
+## A countersigned report
+
+The run's summary line ends with `Run id: <id>`. A signed compliance folder made from the same results can be countersigned by the hub for that run:
+
+```sh
+0security redteam compliance redteam-results.json --framework owasp:llm -o evidence-owasp --sign evidence-key.pem --countersign <run-id>
+```
+
+- Only `evidence.dsse.json` is sent: the signed statement (file names and SHA-256 digests) and your signature, with the run id. The report files, the results and the replies stay on the machine.
+- The hub needs the evidence countersign license feature and your public key registered for the workspace. It refuses a run id the workspace never uploaded, and countersigns one report per run.
+- The hub adds its signature over the same statement and a signed timestamp token naming the workspace, the run id and a digest of the run's results. The countersigned envelope replaces `evidence.dsse.json`; `0security evidence verify <folder> --pub <key>` still checks it offline with your public key or the hub's, with no license and no network.
+- When the hub refuses, the folder stays signed by you and the command exits 1.
+
 `redteam evals` and `redteam attack` do not upload yet.

@@ -12,7 +12,7 @@ export const HUB_URL_ENV = "ZERO_HUB_URL";
 const TIMEOUT_MS = 60_000;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export interface HubTarget { endpoint: URL; key: string }
+export interface HubTarget { endpoint: URL; key: string; /** <hub>/api/v1/redteam/countersign: the hub countersigns a signed report of an uploaded run. */ countersign: URL }
 export interface HubUploadOptions { upload?: boolean; hubUrl?: string; allowInsecureHttp?: boolean }
 
 /**
@@ -36,7 +36,7 @@ export function resolveHubTarget(options: HubUploadOptions, env: Record<string, 
   if (!FINDINGS_KEY_PATTERN.test(key)) throw new UsageError(`${FINDINGS_API_KEY_ENV} is not a findings API key.`);
   base.search = ""; base.hash = "";
   if (!base.pathname.endsWith("/")) base.pathname += "/";
-  return { endpoint: new URL("api/v1/redteam/ingest", base), key };
+  return { endpoint: new URL("api/v1/redteam/ingest", base), key, countersign: new URL("api/v1/redteam/countersign", base) };
 }
 
 export interface HubUploadDeps {
@@ -74,6 +74,49 @@ export async function uploadRedteamResults(results: RedteamResults, runId: strin
     }
     stored += Number(parsed.stored ?? 0); duplicates += Number(parsed.duplicates ?? 0); opened += Number(parsed.opened ?? 0); fixed += Number(parsed.fixed ?? 0);
   }
-  deps.err(`Uploaded ${events.length} result${events.length === 1 ? "" : "s"} to ${target.endpoint.host}: ${stored} new, ${duplicates} already there; ${opened} newly failing, ${fixed} now clear.`);
+  deps.err(`Uploaded ${events.length} result${events.length === 1 ? "" : "s"} to ${target.endpoint.host}: ${stored} new, ${duplicates} already there; ${opened} newly failing, ${fixed} now clear. Run id: ${runId}`);
   return true;
+}
+
+// eslint-disable-next-line no-control-regex
+const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").slice(0, 200);
+
+/**
+ * Sends the signed DSSE envelope of a red-team report folder (`redteam compliance --sign`, evidence.dsse.json) to the hub with the run id the
+ * results were uploaded under. The hub refuses a run it never received, countersigns the statement and adds its timestamp token. Only the
+ * envelope travels: the statement holds file names and SHA-256 digests, never the report, the results or a transcript. Returns the
+ * countersigned envelope as JSON text, or undefined when the hub refused (the reason is on stderr).
+ */
+export async function countersignRedteamEvidence(envelopeText: string, runId: string, target: HubTarget, deps: Pick<HubUploadDeps, "fetch" | "err">): Promise<string | undefined> {
+  const url = new URL(target.countersign);
+  url.searchParams.set("runId", runId);
+  let response: Response;
+  try {
+    response = await deps.fetch(url.toString(), {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: { Authorization: `Bearer ${target.key}`, "Content-Type": "application/json", Accept: "application/json" }, body: envelopeText,
+    });
+  } catch (error) {
+    deps.err(`countersign: could not reach ${target.countersign.host}: ${clean(error instanceof Error ? error.message : String(error))}`);
+    return undefined;
+  }
+  const raw = await response.text().catch(() => "");
+  let parsed: Record<string, unknown> = {};
+  try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { /* not JSON */ }
+  if (!response.ok) {
+    deps.err(`countersign: the hub refused (${response.status}): ${clean(typeof parsed.error === "string" ? parsed.error : `HTTP ${response.status}`)}`);
+    return undefined;
+  }
+  const bundle = parsed.bundle as { payload?: unknown; signatures?: unknown; timestamp?: unknown } | undefined;
+  if (!bundle || typeof bundle.payload !== "string" || !Array.isArray(bundle.signatures) || typeof bundle.timestamp !== "object") {
+    deps.err("countersign: the hub answered without a countersigned envelope.");
+    return undefined;
+  }
+  // The hub must countersign the very statement that was sent, not another one.
+  const sent = JSON.parse(envelopeText) as { payload?: unknown };
+  if (bundle.payload !== sent.payload) {
+    deps.err("countersign: the hub answered with a different statement; nothing was written.");
+    return undefined;
+  }
+  return `${JSON.stringify(bundle, null, 2)}\n`;
 }
