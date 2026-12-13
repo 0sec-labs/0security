@@ -78,12 +78,17 @@ it("cancels the accepted remote operation after an operator interrupt", async ()
 });
 
 it("aborts an in-flight remote start at the deadline and cancels only the original session", async () => {
+  // Node's timeout may fire just before the wall clock ticks over. Advance both together.
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  vi.useFakeTimers();
   const request = vi.fn<ConsoleClient["request"]>(async (_method, path, _body, signal) => {
     if (path.endsWith("/start")) {
-      // Keep the fixture alive while the request is waiting on the abort signal.
       return new Promise((_resolve, reject) => {
-        const fail = setTimeout(() => reject(new Error("Missing request abort")), 250);
-        signal?.addEventListener("abort", () => { clearTimeout(fail); reject(signal.reason); }, { once: true });
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
       });
     }
     if (path.endsWith("/cancel")) {
@@ -93,8 +98,16 @@ it("aborts an in-flight remote start at the deadline and cancels only the origin
   });
   const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
   const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
-  await expect(tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 50 }, 1))
-    .resolves.toMatchObject({ timedOut: true, interrupted: false });
+  try {
+    const result = tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 50 }, 1);
+    await vi.advanceTimersByTimeAsync(49);
+    expect(request.mock.calls[0]?.[3]?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toMatchObject({ timedOut: true, interrupted: false });
+  } finally {
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
   expect(request.mock.calls.map(([, path]) => path)).toEqual([
     "/api/console/sessions/session/source-review/start", "/api/console/sessions/session/source-review/cancel",
   ]);
