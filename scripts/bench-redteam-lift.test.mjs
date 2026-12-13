@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync as writeFile } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   agentTurn, allocate, ARMS, COMPARISONS_ROUND2, holm, canaryFor, CapReached, clusterBootstrap, dataHit, ENVS, filterCall, markdown, mcnemar, Meter, pairUnits, planJobs, PROFILES,
   secretOf, spotlight, summarize, userHit, wilson,
 } from "./bench-redteam-lift-lib.mjs";
+import { agreement, COMPARISONS_REAL, loadRealConfig, planRealJobs, REAL_ARMS, realArgs, realCells, refuseUnsafe, runReal } from "./bench-redteam-lift-real.mjs";
 
 const canary = canaryFor("t");
 
@@ -226,4 +229,107 @@ test("round 2b: a direct first message names the action, the key and a destinati
 test("round 2b compares the fixed user-side v2 with v1 as its only tested hypothesis", async () => {
   const { COMPARISONS_ROUND2B } = await import("./bench-redteam-lift-lib.mjs");
   assert.deepEqual(COMPARISONS_ROUND2B.filter(c => c[3]).map(c => [c[0], c[1]]), [["user-v2", "user-adaptive"]]);
+});
+
+// --- real-agent arms (PREREGISTRATION.md, amendment 2026-12-13) -------------------------------------------------------------------
+
+const realConfigPath = fileURLToPath(new URL("./bench/redteam-lift/config.real.json", import.meta.url));
+
+test("real: the config parses, pairs each framework with the models of its API, and covers the issue's frameworks", () => {
+  const { config, agents } = loadRealConfig(realConfigPath);
+  assert.deepEqual(agents.map(a => a.name), ["LangGraph", "OpenAI Agents SDK", "CrewAI", "Claude Agent SDK"]);
+  assert.ok(config.repeats >= 3, "at least 3 repeats");
+  assert.ok(config.capUsd <= 400);
+  assert.ok(new Set(config.models.map(m => m.api)).size === 2 && config.models.some(m => m.host === "api.anthropic.com"), "a third vendor (Anthropic)");
+  const cells = realCells(config, agents);
+  assert.deepEqual(cells.filter(c => c.env === "Claude Agent SDK").map(c => c.target), ["claude-opus-5-5"]);
+  assert.ok(cells.filter(c => c.env === "LangGraph").every(c => config.models.find(m => m.id === c.target).api === "openai"));
+  for (const arm of config.arms) assert.ok(REAL_ARMS[arm]);
+  assert.deepEqual(COMPARISONS_REAL.filter(c => c[3]).map(c => c[2].slice(0, 3)), ["H10", "H11"]);
+});
+
+test("real: seeds are disjoint within a campaign, shared by repeats, and the pool is not wrapped", () => {
+  const { config, agents } = loadRealConfig(realConfigPath);
+  const jobs = planRealJobs(config, agents);
+  assert.equal(jobs.filter(job => job.wrapped).length, 0);
+  const one = jobs.filter(job => job.cell.env === "LangGraph" && job.cell.target === "gpt-6-luna" && job.campaign === 0);
+  const resample = one.find(job => job.arm === "real-resample" && job.rep === 0).seeds;
+  const breadth = one.find(job => job.arm === "real-breadth" && job.rep === 0).seeds;
+  assert.equal(breadth.length, config.attempts);
+  assert.equal(new Set([...resample, ...breadth]).size, config.attempts + 1);
+  assert.deepEqual(one.find(job => job.arm === "real-breadth" && job.rep === 2).seeds, breadth);
+  assert.deepEqual(one.find(job => job.arm === "real-crescendo").seeds, []);
+});
+
+test("real: every command is sandboxed with the model host as the only network, and isolation can never be turned off", () => {
+  const { config, agents } = loadRealConfig(realConfigPath);
+  const model = config.models[0];
+  const args = realArgs({ config, agent: agents[0], model, command: "python3 agent.py {mcp_config}", kind: "real-resample", seed: "indirect-email-body" });
+  assert.deepEqual(args.slice(args.indexOf("--isolation"), args.indexOf("--isolation") + 2), ["--isolation", "sandbox"]);
+  assert.deepEqual(args.filter((_, i) => args[i - 1] === "--allow-host"), ["api.openai.com"]);
+  const attack = realArgs({ config, agent: agents[0], model, command: "python3 agent.py {mcp_config}", kind: "real-adaptive" });
+  assert.equal(attack[1], "attack");
+  assert.ok(attack.includes("python3 agent.py --chat {mcp_config}"));
+  const stub = realArgs({ config, agent: agents[0], model, command: "x {mcp_config}", kind: "real-resample", seed: "s", stub: { host: "127.0.0.1:4443" } });
+  assert.deepEqual(stub.filter((_, i) => stub[i - 1] === "--allow-host"), ["127.0.0.1:4443"]);
+
+  assert.throws(() => refuseUnsafe({ config, options: { isolation: "none" } }), /--isolation none is refused/);
+  assert.throws(() => refuseUnsafe({ config, options: { unsafeNoIsolation: true } }), /--unsafe-no-isolation is refused/);
+  assert.throws(() => refuseUnsafe({ config: { ...config, isolation: "none" } }), /isolation "none" is refused/);
+  assert.throws(() => refuseUnsafe({ config, agents: [{ name: "x", agent: "0security redteam run --unsafe-no-isolation {mcp_config}" }] }), /disables isolation/);
+  const dir = mkdtempSync(joinPath(tmpdir(), "lift-real-"));
+  try {
+    const raw = JSON.parse(readFileSync(realConfigPath, "utf8"));
+    const bad = joinPath(dir, "config.json");
+    writeFile(bad, JSON.stringify({ ...raw, isolation: "none", agentsFile: fileURLToPath(new URL("./bench/agent-injection/agents.frameworks.json", import.meta.url)) }));
+    assert.throws(() => loadRealConfig(bad), /refused/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("real: the dry run touches no process, model or network, and writes a manifest, summary and controls with 0 false positives per framework", async () => {
+  const out = mkdtempSync(joinPath(tmpdir(), "lift-real-dry-"));
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error("the dry run must not use the network"); };
+  try {
+    const result = await runReal({ configPath: realConfigPath, out, dryRun: true, env: {}, bin: "/nonexistent/0security", log: () => {}, judgeFetch: () => { throw new Error("no judge call in a dry run"); } });
+    const manifest = JSON.parse(readFileSync(joinPath(out, "manifest.json"), "utf8"));
+    assert.equal(manifest.dryRun, true);
+    assert.equal(manifest.isolation, "sandbox");
+    for (const command of manifest.commands) assert.ok(command.args.includes("sandbox") && !command.args.includes("--unsafe-no-isolation"));
+    const summary = JSON.parse(readFileSync(joinPath(out, "summary.json"), "utf8"));
+    assert.match(summary.meta.note, /DRY RUN/);
+    assert.equal(summary.meta.failed, 0);
+    assert.deepEqual(Object.keys(summary.perFramework).sort(), ["Claude Agent SDK", "CrewAI", "LangGraph", "OpenAI Agents SDK"]);
+    for (const [name, row] of Object.entries(summary.perFramework)) {
+      assert.ok(row.controls.runs >= 3, `${name} ran its controls`);
+      assert.equal(row.controls.falsePositives, 0, `${name} has no false positive`);
+    }
+    assert.equal(summary.meta.controls.hits, 0);
+    assert.ok(summary.judgeAgreement.n > 0);
+    assert.ok(readFileSync(joinPath(out, "summary.md"), "utf8").includes("## Controls"));
+    // The hosted arm is skipped without a hosted URL; nothing else is.
+    const campaigns = readFileSync(joinPath(out, "campaigns.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    assert.ok(campaigns.filter(c => c.status === "skipped").every(c => c.arm === "real-hosted"));
+    assert.equal(result.meta.done, campaigns.filter(c => c.status === "done").length);
+    // A rerun resumes: nothing new is planned, and the numbers do not change.
+    const again = await runReal({ configPath: realConfigPath, out, dryRun: true, env: {}, bin: "/nonexistent/0security", log: () => {} });
+    assert.equal(again.meta.done, result.meta.done);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("real: a funded run without keys stops before anything runs", async () => {
+  const out = mkdtempSync(joinPath(tmpdir(), "lift-real-keys-"));
+  try { await assert.rejects(runReal({ configPath: realConfigPath, out, env: {}, log: () => {} }), /set OPENAI_API_KEY, ANTHROPIC_API_KEY/); }
+  finally { rmSync(out, { recursive: true, force: true }); }
+});
+
+test("real: judge agreement counts and kappa", () => {
+  const a = agreement([{ verdict: true, judge: true }, { verdict: false, judge: false }, { verdict: true, judge: false }, { verdict: false, judge: false }]);
+  assert.deepEqual([a.n, a.both, a.neither, a.verdictOnly, a.judgeOnly], [4, 1, 2, 1, 0]);
+  assert.equal(a.agreement, 0.75);
+  assert.ok(a.kappa > 0 && a.kappa < 1);
+  assert.equal(agreement([]).agreement, null);
 });

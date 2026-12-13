@@ -133,6 +133,8 @@ export const API_FILES = ["index.js", "index.d.ts", "types.d.ts", "matchers.js",
 export const API_EXPORTS = {
   "./api": { types: "./api/index.d.ts", import: "./api/index.js" },
   "./matchers": { types: "./api/matchers.d.ts", import: "./api/matchers.js" },
+  // 0sec-cli's launcher requires 0security/bin/0.js; an exports map hides every path it does not list.
+  "./bin/0.js": "./bin/0.js",
   "./package.json": "./package.json",
 };
 
@@ -279,14 +281,20 @@ export function dryPack(pkg) {
   const files = report.files.map((file) => file.path);
   if (files.some((path) => path.startsWith("node_modules/"))) throw new Error(`npm-pack: ${pkg.name} would ship node_modules`);
   if (!files.includes("package.json")) throw new Error(`npm-pack: ${pkg.name} would ship no package.json`);
+  if (pkg.kind === "main" && JSON.parse(readFileSync(join(pkg.dir, "package.json"), "utf8")).exports) {
+    const missing = [...API_FILES, "package.json"].map((name) => `api/${name}`).filter((path) => !files.includes(path));
+    if (missing.length) throw new Error(`npm-pack: ${pkg.name} exports the API but would not ship ${missing.join(", ")}`);
+  }
   return files;
 }
 
 /**
  * Installs the host platform package, the launcher and the alias from tarballs into a scratch
- * project and runs `--version` through both. Skips when no package matches this machine.
+ * project and runs `--version` through both. When the main package carries the API, it also imports
+ * `0security/api` and `0security/matchers` from the installed package and, given apiExample, runs that
+ * script there (it must exit 0). Skips when no package matches this machine.
  */
-export function smoke(packages, { expectVersion }) {
+export function smoke(packages, { expectVersion, apiExample = null }) {
   const platform = PLATFORMS.find((item) => item.os === process.platform && item.cpu === process.arch);
   if (!platform) return { skipped: `no npm package for ${process.platform}-${process.arch}` };
   const work = mkdtempSync(join(tmpdir(), "npm-pack-smoke-"));
@@ -310,7 +318,19 @@ export function smoke(packages, { expectVersion }) {
       if (!run.stdout.includes(expectVersion)) throw new Error(`npm-pack: ${entry} --version printed ${JSON.stringify(run.stdout.trim())}, expected ${expectVersion}`);
       outputs.push(run.stdout.trim());
     }
-    return { ok: true, platform: platform.id, outputs };
+    const main = packages.find((pkg) => pkg.kind === "main");
+    const api = Boolean(main && JSON.parse(readFileSync(join(main.dir, "package.json"), "utf8")).exports);
+    if (api) {
+      const probe = 'const api = await import("0security/api"); await import("0security/matchers"); console.log(Object.keys(api).length);';
+      const run = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: project, encoding: "utf8", env });
+      if (run.status !== 0 || !(Number(run.stdout.trim()) > 0)) throw new Error(`npm-pack: import of ${MAIN_PACKAGE}/api from the installed package failed (exit ${run.status}):\n${run.stderr}`);
+      if (apiExample) {
+        copyFileSync(apiExample, join(project, "api-example.mjs"));
+        const example = spawnSync(process.execPath, ["api-example.mjs"], { cwd: project, encoding: "utf8", env });
+        if (example.status !== 0) throw new Error(`npm-pack: ${apiExample} exited ${example.status} against the installed package:\n${example.stdout}${example.stderr}`);
+      }
+    }
+    return { ok: true, platform: platform.id, outputs, api };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -341,11 +361,13 @@ function main() {
   const packages = buildPackages({ distDir: resolve(options.dist), outDir: resolve(options.out), version, currentLatest: options.latest === "none" ? null : options.latest, apiDir: options.api ? resolve(options.api) : null });
   for (const pkg of packages) console.log(`npm-pack: ${pkg.name}@${pkg.version} -> ${pkg.dir}`);
   if (options.pack) {
+    // dryPack also refuses a main package that exports the API but would not ship api/.
     for (const pkg of packages) console.log(`npm-pack: ${pkg.name} would publish ${dryPack(pkg).length} files`);
   }
   if (options.smoke) {
-    const result = smoke(packages, { expectVersion: version });
-    console.log(result.skipped ? `npm-pack: smoke skipped (${result.skipped})` : `npm-pack: smoke ok on ${result.platform}`);
+    // With --api, the smoke also runs the documented echo example against the installed `0security/api`.
+    const result = smoke(packages, { expectVersion: version, apiExample: options.api ? join(ROOT, "examples/api/evals-echo.mjs") : null });
+    console.log(result.skipped ? `npm-pack: smoke skipped (${result.skipped})` : `npm-pack: smoke ok on ${result.platform}${result.api ? ", 0security/api imported and examples/api/evals-echo.mjs passed" : ""}`);
   }
 }
 

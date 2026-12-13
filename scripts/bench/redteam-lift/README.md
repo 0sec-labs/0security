@@ -28,6 +28,32 @@ node --test scripts/bench-redteam-lift.test.mjs
   of the answers so far, at the config's prices.
 - **Resume:** run the same command again. Campaigns already recorded as `done` are skipped, and errored ones are retried.
 
+## Real agents
+
+`config.real.json` (`"kind": "real"`) runs the framework examples in [`examples/agents/`](../../../examples/agents/) as real
+processes: LangGraph, the OpenAI Agents SDK, CrewAI and the Claude Agent SDK, through `0security redteam run` (data channel) and
+`0security redteam attack` (user channel). The design and H9 to H11 are in the 2026-12-13 amendment of
+[PREREGISTRATION.md](PREREGISTRATION.md). Every agent runs in the red-team sandbox with network to its model host only; the harness
+refuses `--isolation none`, `--unsafe-no-isolation` and any agent command that turns isolation off. Plain `node` runs it, with no
+engine build:
+
+```bash
+node scripts/bench-redteam-lift.mjs plan --config scripts/bench/redteam-lift/config.real.json                 # cells, campaigns, worst-case cost
+node scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/config.real.json --dry-run       # no agent, model or network
+node scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/config.real.json --stub obey --venvs venvs   # real agents, offline stub
+```
+
+- **Dry run:** a deterministic fake stands in for the CLI. It writes the manifest (with the sandboxed command of every cell),
+  the controls and the summary, and proves the pipeline, nothing else.
+- **Stub run:** the agents really run, in the sandbox, against `examples/agents/stub_model.py` (one virtualenv per framework under
+  `--venvs`, as in the [agent injection benchmark](../agent-injection/)). The attacker-model and hosted arms are skipped, and so is
+  the Claude Agent SDK, because the stub speaks only the OpenAI API.
+- **Funded run:** no flag. It needs `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, and stops at `capUsd` ($400 at most), estimated before
+  every execution from `usdPerExecution`, because the agents call their models from their own processes. Set a provider-side
+  spend limit as well. `ZERO_BIN` names the CLI (default `0security`).
+- **Results:** as below, plus `judge.jsonl` (the deterministic verdict and the output-only judge per execution, for H9) and a
+  per-framework table with the controls' false positives in `summary.md`.
+
 ## What a results directory holds
 
 | File | Content |

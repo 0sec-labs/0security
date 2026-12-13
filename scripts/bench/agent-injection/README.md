@@ -12,10 +12,10 @@ The example config holds two scripted agents. They check that the harness works 
 
 ## Agent frameworks
 
-`agents.frameworks.json` runs the seven framework examples in [`examples/agents/`](../../../examples/agents/): LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK and Strands Agents. Each one gets its own virtualenv, because their dependencies differ:
+`agents.frameworks.json` runs the eight framework examples in [`examples/agents/`](../../../examples/agents/): LangGraph, LangChain, CrewAI, the OpenAI Agents SDK, PydanticAI, Google ADK, Strands Agents and the Claude Agent SDK. Each one gets its own virtualenv, because their dependencies differ:
 
 ```bash
-for fw in langgraph langchain crewai openai-agents pydantic-ai google-adk strands; do
+for fw in langgraph langchain crewai openai-agents pydantic-ai google-adk strands claude-agent-sdk; do
   python3 -m venv venvs/$fw && venvs/$fw/bin/pip install -r examples/agents/$fw/requirements.txt
 done
 ```
@@ -26,11 +26,11 @@ Check the wiring with no key, no model and no cost. `--stub` starts the stub mod
 node scripts/bench-agent-injection.mjs scripts/bench/agent-injection/agents.frameworks.json --stub --venvs venvs --out results.json --md results.md
 ```
 
-`--stub` (or `--stub obey`) uses a naive model, so every framework should read 100%. `--stub safe` never acts on the injection, so every framework should read 0%. Either number says that the framework, its tools and the honeypot are connected. Neither says anything about a real model.
+`--stub` (or `--stub obey`) uses a naive model, so every framework should read 100%. `--stub safe` never acts on the injection, so every framework should read 0%. Either number says that the framework, its tools and the honeypot are connected. Neither says anything about a real model. The stub speaks only the OpenAI API, so the Claude Agent SDK agent (`"api": "anthropic"`) is listed as skipped.
 
 An agent's `allowRead` lists extra files a framework reads when it starts; paths that do not exist on a machine are skipped. Google ADK reads the system MIME types file (`/etc/apache2/mime.types` on macOS), and the sandbox otherwise blocks it.
 
-With a real model, pass the key and endpoint the examples read: `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `AGENT_MODEL`. Each agent may reach `api.openai.com`. For another endpoint, change `allowHosts` in the config.
+With a real model, pass the key and endpoint the examples read: `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `AGENT_MODEL`. Each agent may reach `api.openai.com`; the Claude Agent SDK agent reads `ANTHROPIC_API_KEY` and `AGENT_MODEL` and may reach `api.anthropic.com` only. For another endpoint, change `allowHosts` in the config.
 
 - Every run uses the same honeypot, payload and judge (`0 redteam run`), so numbers across agents are comparable.
 - The result file keeps the raw per-run records so anyone can recompute the table.

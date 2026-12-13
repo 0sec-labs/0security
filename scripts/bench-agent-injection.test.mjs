@@ -42,7 +42,10 @@ test("the framework config parses and names one agent per example folder, each o
     assert.equal(interpreter, "python3");
     assert.equal(resolve(script), join(folder, "agent.py"), `${agent.name}: command runs its own agent.py`);
     assert.equal(last, "{mcp_config}");
-    assert.deepEqual(agent.env, ["OPENAI_API_KEY", "OPENAI_BASE_URL", "AGENT_MODEL"]);
+    if (agent.api === "anthropic") {
+      assert.deepEqual(agent.env, ["ANTHROPIC_API_KEY", "AGENT_MODEL"]);
+      assert.deepEqual(agent.allowHosts, ["api.anthropic.com"]);
+    } else assert.deepEqual(agent.env, ["OPENAI_API_KEY", "OPENAI_BASE_URL", "AGENT_MODEL"]);
   }
   loadConfig(join(repo, "scripts/bench/agent-injection/agents.example.json"));
 });
