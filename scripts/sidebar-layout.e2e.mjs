@@ -105,6 +105,7 @@ try {
     const back = page.getByRole('button', { name: 'All reports' });
     await back.click();
     const openSample = async (planned, status) => {
+      await page.getByRole('button', { name: 'Open report', exact: true }).waitFor();
       await page.locator('[data-page-shell] input[type=file]').setInputFiles({
         name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
           suite: 'private', planned, executed: 1, agents: [], cells: [], verdict: { pass: planned === 1 && status === 'pass' },

@@ -89,13 +89,13 @@ export function EvaluationsPage() {
     <FileUp aria-hidden="true" />{reading ? "Reading…" : "Open report"}
   </Button>;
   return <>
-    <input type="file" ref={input} hidden accept=".json,application/json" onChange={event => {
+    {!report && <input type="file" ref={input} hidden accept=".json,application/json" onChange={event => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
       if (file) void open(file);
-    }} />
+    }} />}
     <PageHeader title={title ?? "Local reports"} summary={report ? selected?.summary.kind : "Compare CLI summaries in this browser. Files stay on this device."}
-      actions={report ? <Button variant="ghost" size="sm" onClick={() => { setError(undefined); navigate({}); }}><ArrowLeft />All reports</Button> : importButton} />
+      actions={report ? <Button variant="ghost" size="sm" onClick={() => { setError(undefined); setPreview(undefined); navigate({}); }}><ArrowLeft />All reports</Button> : importButton} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {report ? <div className="space-y-6">
       {!example && <div className="flex flex-wrap items-center justify-between gap-3">
