@@ -586,7 +586,7 @@
         "packages/cli/src/policy-bundle/load.ts"
       ],
       "when": "Explicit `0 findings fix --policy-bundle https://...`. A file path never goes out.",
-      "sent": "One GET request for the bundle, with no credentials. https only, no redirects, private and local addresses refused, 192 KiB ceiling.",
+      "sent": "One GET request for the bundle (Accept: application/json). With ZERO_POLICY_BUNDLE_TOKEN set, that token goes as a bearer credential in the Authorization header; without it, no credentials. Credentials in the URL are refused. https only, no redirects, private and local addresses refused, 192 KiB ceiling.",
       "disable": "Pass a file path instead of a URL."
     },
     {
