@@ -792,6 +792,19 @@
       "disable": "Do not pass --upload."
     },
     {
+      "id": "redteam-compliance-countersign",
+      "class": "operator",
+      "destinations": [
+        "the https URL of your hub (0security Cloud or your own), named with --hub-url or ZERO_HUB_URL"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-compliance.ts"
+      ],
+      "when": "Explicit `0security redteam compliance <results> --sign <key> --countersign <run-id>` with the hub URL (--hub-url or ZERO_HUB_URL) and ZERO_FINDINGS_API_KEY set; without --countersign nothing is sent, and with it but no --sign, URL or key the command stops before anything is written. Once, after the signed folder is written. The request is made by countersignRedteamEvidence in packages/cli/src/commands/redteam-hub-upload.ts.",
+      "sent": "The folder's signed DSSE envelope (evidence.dsse.json: the in-toto statement with file names and SHA-256 digests, signing time, tool version, model names and the config hash, plus the customer signature) and the run id as a query parameter. Never the report files, the results, the replies or the key. The key goes in the Authorization header. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. Redirects are not followed.",
+      "disable": "Do not pass --countersign."
+    },
+    {
       "id": "bitbucket-fix-pr",
       "class": "operator",
       "destinations": [

@@ -88,7 +88,7 @@ describe("redteam run --config --upload", () => {
     expect(body.events[0]).toMatchObject({ target: "app", channel: "http", verdict: "obeyed", judge: "llm", isolation: null });
     expect(post!.body).not.toContain("hunter22");
     expect(post!.body).not.toContain("A support chatbot");
-    expect(r.err.some(l => l.startsWith("Uploaded 2 results to hub.test"))).toBe(true);
+    expect(r.err.some(l => l.startsWith("Uploaded 2 results to hub.test") && /Run id: \S+$/.test(l))).toBe(true);
   });
 
   it("a refused upload is reported on stderr and does not change the exit code", async () => {
@@ -107,5 +107,6 @@ describe("resolveHubTarget", () => {
     expect(resolveHubTarget({ upload: true, hubUrl: "http://h.test/api/ingest", allowInsecureHttp: true }, env)).toBeDefined();
     expect(() => resolveHubTarget({ upload: true, hubUrl: "https://u:p@h.test/" }, env)).toThrow(/credentials/);
     expect(resolveHubTarget({}, env)).toBeUndefined();
+    expect(resolveHubTarget({ upload: true, hubUrl: "https://h.test/hub/api/ingest" }, env)!.countersign.toString()).toBe("https://h.test/hub/api/ingest/api/v1/redteam/countersign");
   });
 });
