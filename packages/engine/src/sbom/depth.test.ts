@@ -116,6 +116,15 @@ describe("Gemfile.lock", () => {
     expect(find(components, "nokogiri").hashes).toBeUndefined();    // two platform builds
     expect(components.filter(component => component.name === "nokogiri")).toHaveLength(1);
   });
+  it("marks gems from git, path and private gem sources as not from rubygems.org", () => {
+    const sources = "GIT\n  remote: https://github.com/acme/forked-rack.git\n  revision: 0123456789abcdef0123456789abcdef01234567\n  specs:\n    rack (3.0.9)\n\nPATH\n  remote: .\n  specs:\n    myapp (0.1.0)\n      rack\n\nGEM\n  remote: https://gems.acme.internal/\n  specs:\n    acme-auth (2.0.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.1.2)\n\nPLATFORMS\n  ruby\n";
+    const components = parseGemfileLock(sources);
+    expect(find(components, "rack").local).toBe("workspace");
+    expect(find(components, "myapp").local).toBe("workspace");
+    expect(find(components, "acme-auth").local).toBe("private-registry");
+    expect(find(components, "rails").local).toBeUndefined();
+    expect(parseGemfileLock(lock).some(component => component.local)).toBe(false);
+  });
 });
 
 describe("composer.lock", () => {
