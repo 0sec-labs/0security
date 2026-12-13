@@ -464,7 +464,8 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
 
   const dirs: string[] = [];
   const fresh = (prefix: string): string => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix))); dirs.push(d); return d; };
-  afterAll(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
+  // A child Windows is still tearing down can hold its cwd (an extension folder) open for a moment, so retry the removal.
+  afterAll(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); });
 
   it("plans the AppContainer backend under ZERO_SANDBOX=require", () => {
     const ext = fresh("0-ac-ext-");
@@ -579,16 +580,23 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
 
   it("removes the SID, the profile and the journal when the host is killed mid-run", async () => {
     const ext = fresh("0-ac-ext-");
+    fs.mkdirSync(path.join(ext, "out"));
+    const pidFile = path.join(ext, "out", "pid.txt");
     const before = new Set(journals());
-    const plan = planProbe({ ext, code: probe("Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,600000)") });
+    const plan = planProbe({ ext, writePaths: ["out"], code: probe(`fs.writeFileSync(${JSON.stringify(pidFile)},String(process.pid));Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,600000)`) });
     const { host, exited } = startPlanned(plan);
     await waitFor("the grant on the extension folder", () => SID.test(aclOf(ext)));
+    await waitFor("the sandboxed child to start", () => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8").length > 0);
+    const childPid = Number(fs.readFileSync(pidFile, "utf8"));
+    const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
     const created = journals().filter(n => !before.has(n));
     expect(created).toHaveLength(1);
     const name = created[0]!.replace(/\.json$/, "");
     expect(profileExists(name)).toBe(true);
     host.kill();
     await exited;
+    // The Job Object is kill-on-close: the host's death closes its handle, and Windows ends the sandboxed child with it.
+    await waitFor(`the sandboxed child (pid ${childPid}) to end with its killed host`, () => !alive(childPid), 15_000);
     // What a timeout or abort leaves: the launcher's own cleanup never ran.
     expect(SID.test(aclOf(ext))).toBe(true);
     // The parent's cleanup finishes it, as the next run's startup sweep would. The sweep is also run here directly, with its stderr
