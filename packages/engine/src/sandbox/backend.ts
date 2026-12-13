@@ -21,7 +21,8 @@ import { createEgressNetns, egressDefaultOff, endpointsFromHosts, formatResolved
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
-import { windowsSandboxArgs } from "./windows.js";
+import { windowsJournalDir, windowsProbeArgs, windowsSandboxArgs } from "./windows.js";
+import { sweepStaleAppContainers } from "./windows-sweep.js";
 
 export type SandboxMode = "auto" | "require" | "off";
 export type SandboxBackend = "seatbelt" | "bwrap" | "windows";
@@ -47,15 +48,15 @@ export interface DetectHost {
   pathEnv: string;
   exists(file: string): boolean;
   /** Runs a tiny program under the tool and reports whether it worked. */
-  probe(file: string, args: string[]): { ok: boolean; detail: string };
+  probe(file: string, args: string[], timeoutMs?: number): { ok: boolean; detail: string };
 }
 
 const defaultHost = (env: Readonly<Record<string, string | undefined>>): DetectHost => ({
   platform: process.platform,
   pathEnv: env.PATH ?? "",
   exists: f => { try { fs.accessSync(f, fs.constants.X_OK); return fs.statSync(f).isFile(); } catch { return false; } },
-  probe(file, args) {
-    const r = spawnSync(file, args, { encoding: "utf8", timeout: 4000, stdio: ["ignore", "ignore", "pipe"] });
+  probe(file, args, timeoutMs = 4000) {
+    const r = spawnSync(file, args, { encoding: "utf8", timeout: timeoutMs, stdio: ["ignore", "ignore", "pipe"] });
     if (r.status === 0) return { ok: true, detail: "works" };
     return { ok: false, detail: (r.stderr || r.error?.message || `exit ${r.status}`).toString().trim().split("\n")[0]?.slice(0, 140) || "failed" };
   },
@@ -69,6 +70,7 @@ export function whichIn(name: string, pathEnv: string, exists: (f: string) => bo
 }
 
 let cached: SandboxStatus | undefined;
+let windowsSwept = false;
 /** What this machine offers. Probes once per process (a probe starts a tiny program under the tool). */
 export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, string | undefined>> = process.env): SandboxStatus {
   if (!host && cached) return cached;
@@ -90,8 +92,9 @@ export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, st
   const systemPs = path.win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const psPath = h.platform === "win32" && h.exists(systemPs) ? systemPs : null;
   if (psPath) {
-    const r = h.probe(psPath, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
-    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (AppContainer: file and network isolation; Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe present but not usable here: ${r.detail}` };
+    // Compiling the probe's C# takes seconds on a cold machine.
+    const r = h.probe(psPath, windowsProbeArgs(), 30_000);
+    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (AppContainer: file and network isolation; Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe is present but this machine cannot run an AppContainer sandbox: ${r.detail}` };
   }
   const dockerPath = whichIn("docker", h.pathEnv, h.exists);
   const docker: ToolStatus = dockerPath ? { present: true, path: dockerPath, detail: "found (0 does not use it for extensions)" } : missing("docker not found");
@@ -309,6 +312,18 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   } catch (e) {
     cleanup();
     return { kind: "refused", error: `cannot sandbox ${req.label}: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (detected.backend === "windows" && backendPath) {
+    // A launcher the host killed cannot clean up after itself: finish its work at the first run of this process and after every run.
+    const sweep = (): void => {
+      try {
+        const res = sweepStaleAppContainers({ journalDir: windowsJournalDir(), powershell: backendPath });
+        if (res.stderr.trim()) diag.warn("windows_sandbox_sweep", "cleaning up a killed Windows sandbox run did not finish; the next run retries it", { stderr: res.stderr.trim().slice(0, 2000) });
+      } catch { /* best effort */ }
+    };
+    if (!windowsSwept) { windowsSwept = true; sweep(); }
+    const removeScratch = cleanup;
+    cleanup = (): void => { removeScratch(); sweep(); };
   }
   let netNote = "";
   let readBlockedAttempts: (() => BlockedEgressAttempt[]) | undefined;

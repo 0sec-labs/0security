@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import type { ResolvedSandbox } from "./policy.js";
 
@@ -18,13 +19,29 @@ const winUnder = (child: string, parent: string): boolean => {
 };
 
 /**
+ * Folders whose ACLs the launcher never edits on its own. Windows already lets every app package read the Windows and
+ * Program Files folders, and ProgramData holds installs shared between users. A program installed there is reachable
+ * only through a declared read path.
+ */
+export function windowsSystemFolders(env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const named: Array<[string, string]> = [["SystemRoot", "C:\\Windows"], ["ProgramFiles", "C:\\Program Files"], ["ProgramFiles(x86)", "C:\\Program Files (x86)"], ["ProgramW6432", "C:\\Program Files"], ["ProgramData", "C:\\ProgramData"]];
+  return [...new Set(named.map(([name, fallback]) => win.resolve(env[name] ?? fallback)))];
+}
+
+/** Where each launcher records the paths it granted, so a killed run can be cleaned up later (see windows-sweep.ts). */
+export function windowsJournalDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  return win.join(env.LOCALAPPDATA ?? win.join(os.homedir(), "AppData", "Local"), "0security", "appcontainers");
+}
+
+/**
  * What the AppContainer may touch. Everything else is denied by Windows itself: an AppContainer token passes an
  * access check only where the ACL names its SID or ALL APPLICATION PACKAGES (the Windows and Program Files folders).
  * Reads cover the extension folder and declared read paths; writes cover the scratch folder and declared write paths.
  * Each allowed program's folder is readable (an interpreter loads libraries next to it), except a folder that is a
- * drive root or holds the home folder, where only the program file is granted.
+ * drive root or holds the home folder, where only the program file is granted. A program under a system folder gets
+ * no grant at all.
  */
-export function appContainerGrants(policy: ResolvedSandbox, systemRoot: string = process.env.SystemRoot ?? "C:\\Windows"): AppContainerGrant[] {
+export function appContainerGrants(policy: ResolvedSandbox, systemFolders: readonly string[] = windowsSystemFolders()): AppContainerGrant[] {
   const grants: AppContainerGrant[] = [
     { path: policy.extensionDir, access: "read", required: true },
     ...policy.readPaths.map(p => ({ path: p, access: "read" as const, required: true })),
@@ -32,7 +49,7 @@ export function appContainerGrants(policy: ResolvedSandbox, systemRoot: string =
     ...policy.writePaths.map(p => ({ path: p, access: "write" as const, required: true })),
   ];
   for (const exe of policy.execAllow) {
-    if (!drivePath(exe) || winUnder(exe, systemRoot)) continue;
+    if (!drivePath(exe) || systemFolders.some(folder => winUnder(exe, folder))) continue;
     const dir = win.dirname(exe);
     const broad = win.parse(dir).root.toLowerCase() === win.resolve(dir).toLowerCase() || (policy.home !== undefined && winUnder(policy.home, dir));
     grants.push({ path: broad ? exe : dir, access: "read", required: false });
@@ -63,6 +80,133 @@ export const WINDOWS_QUOTER_SCRIPT: readonly string[] = [
   "}",
 ];
 
+/**
+ * Serialises every read-modify-write of an ACL between launchers and sweeps. A holder that was killed leaves the
+ * mutex abandoned, which the next waiter owns. Exported so tests exercise the real text.
+ */
+export const WINDOWS_ACL_SCRIPT: readonly string[] = [
+  "function Enter-AclLock {",
+  "  $m = New-Object System.Threading.Mutex($false, 'Local\\0security.appcontainer.acl')",
+  "  $got = $false",
+  "  try { $got = $m.WaitOne(120000) } catch { if ($_.Exception.GetBaseException() -is [System.Threading.AbandonedMutexException]) { $got = $true } else { throw } }",
+  "  if (-not $got) { $m.Dispose(); throw 'timed out waiting for another 0security run to finish editing ACLs' }",
+  "  return $m",
+  "}",
+  "function Exit-AclLock($m) { $m.ReleaseMutex(); $m.Dispose() }",
+  "function Remove-SidGrant([string]$path, $sid) {",
+  "  $item = Get-Item -LiteralPath $path -Force",
+  "  $acl = $item.GetAccessControl('Access')",
+  "  $acl.PurgeAccessRules($sid)",
+  "  $item.SetAccessControl($acl)",
+  "}",
+];
+
+/** The AppContainer profile calls the probe and the sweep share, as the C# that Add-Type compiles. */
+export const WINDOWS_PROFILE_CS: readonly string[] = [
+  "using System;",
+  "using System.Runtime.InteropServices;",
+  "public static class ZeroProfile {",
+  "  [DllImport(\"userenv.dll\", CharSet = CharSet.Unicode)]",
+  "  static extern int CreateAppContainerProfile(string name, string displayName, string description, IntPtr capabilities, uint capabilityCount, out IntPtr sid);",
+  "  [DllImport(\"userenv.dll\", CharSet = CharSet.Unicode)]",
+  "  static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);",
+  "  [DllImport(\"userenv.dll\", CharSet = CharSet.Unicode)]",
+  "  public static extern int DeleteAppContainerProfile(string name);",
+  "  [DllImport(\"advapi32.dll\")]",
+  "  static extern IntPtr FreeSid(IntPtr sid);",
+  "  [DllImport(\"advapi32.dll\", CharSet = CharSet.Unicode, SetLastError = true)]",
+  "  static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr text);",
+  "  [DllImport(\"kernel32.dll\")]",
+  "  static extern IntPtr LocalFree(IntPtr mem);",
+  "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
+  "  static extern IntPtr OpenProcess(uint access, bool inherit, int pid);",
+  "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
+  "  static extern bool TerminateProcess(IntPtr process, uint exitCode);",
+  "  [DllImport(\"advapi32.dll\", SetLastError = true)]",
+  "  static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);",
+  "  [DllImport(\"advapi32.dll\", SetLastError = true)]",
+  "  static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int needed);",
+  "  [DllImport(\"kernel32.dll\")]",
+  "  static extern bool CloseHandle(IntPtr handle);",
+  "  // The AppContainer SID of a process's token (TokenAppContainerSid), or null for a process outside any AppContainer.",
+  "  static string ContainerOf(IntPtr process) {",
+  "    IntPtr token;",
+  "    if (!OpenProcessToken(process, 0x0008, out token)) { return null; }",
+  "    try {",
+  "      int needed;",
+  "      GetTokenInformation(token, 31, IntPtr.Zero, 0, out needed);",
+  "      if (needed <= 0) { return null; }",
+  "      IntPtr buf = Marshal.AllocHGlobal(needed);",
+  "      try {",
+  "        if (!GetTokenInformation(token, 31, buf, needed, out needed)) { return null; }",
+  "        IntPtr sid = Marshal.ReadIntPtr(buf);",
+  "        return sid == IntPtr.Zero ? null : Text(sid);",
+  "      } finally { Marshal.FreeHGlobal(buf); }",
+  "    } finally { CloseHandle(token); }",
+  "  }",
+  "  // Ends every process still running in the AppContainer named name. Returns how many it could not end.",
+  "  public static int EndProcesses(string name) {",
+  "    string want = SidOf(name);",
+  "    int failed = 0;",
+  "    foreach (System.Diagnostics.Process proc in System.Diagnostics.Process.GetProcesses()) {",
+  "      int pid = proc.Id;",
+  "      proc.Dispose();",
+  "      IntPtr p = OpenProcess(0x1000, false, pid);",
+  "      if (p == IntPtr.Zero) { continue; }",
+  "      string sid;",
+  "      try { sid = ContainerOf(p); } finally { CloseHandle(p); }",
+  "      if (sid == null || !string.Equals(sid, want, StringComparison.OrdinalIgnoreCase)) { continue; }",
+  "      IntPtr t = OpenProcess(0x0001, false, pid);",
+  "      if (t == IntPtr.Zero) { failed++; continue; }",
+  "      try { if (!TerminateProcess(t, 1)) { failed++; } } finally { CloseHandle(t); }",
+  "    }",
+  "    return failed;",
+  "  }",
+  "  static string Text(IntPtr sid) {",
+  "    IntPtr text;",
+  "    if (!ConvertSidToStringSidW(sid, out text)) { return null; }",
+  "    string s = Marshal.PtrToStringUni(text);",
+  "    LocalFree(text);",
+  "    return s;",
+  "  }",
+  "  public static string Create(string name) {",
+  "    IntPtr sid;",
+  "    int hr = CreateAppContainerProfile(name, name, \"0security extension sandbox\", IntPtr.Zero, 0, out sid);",
+  "    if (hr != 0) { throw new Exception(\"CreateAppContainerProfile failed: 0x\" + hr.ToString(\"X8\")); }",
+  "    string s = Text(sid);",
+  "    FreeSid(sid);",
+  "    return s;",
+  "  }",
+  "  public static string SidOf(string name) {",
+  "    IntPtr sid;",
+  "    int hr = DeriveAppContainerSidFromAppContainerName(name, out sid);",
+  "    if (hr != 0) { throw new Exception(\"DeriveAppContainerSidFromAppContainerName failed: 0x\" + hr.ToString(\"X8\")); }",
+  "    string s = Text(sid);",
+  "    FreeSid(sid);",
+  "    return s;",
+  "  }",
+  "}",
+];
+
+/**
+ * PowerShell arguments that create and delete a throwaway AppContainer profile. A machine that cannot do it (an old
+ * build, WDAC or Constrained Language Mode blocking Add-Type) has no usable sandbox here.
+ */
+export function windowsProbeArgs(): string[] {
+  const ps = [
+    "$ErrorActionPreference = 'Stop'",
+    "try {",
+    "  Add-Type -TypeDefinition @'",
+    ...WINDOWS_PROFILE_CS,
+    "'@",
+    "  $name = '0security.probe.' + [guid]::NewGuid().ToString('N')",
+    "  [void][ZeroProfile]::Create($name)",
+    "  [void][ZeroProfile]::DeleteAppContainerProfile($name)",
+    "} catch { [Console]::Error.WriteLine('cannot create an AppContainer profile: ' + $_.Exception.Message); exit 1 }",
+  ].join("\n");
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`];
+}
+
 /** CreateProcess caps a command line at 32767 characters; stay well under it. */
 export const WINDOWS_MAX_COMMAND_LINE = 30000;
 
@@ -72,8 +216,9 @@ export const WINDOWS_MAX_COMMAND_LINE = 30000;
  * - `argv`, the scratch folder, the cwd and the ACL grants are passed base64-encoded in `$args[0..3]`
  *   (never spliced into PowerShell source).
  * - Each run creates its own AppContainer profile (random name), grants its SID access to exactly the
- *   paths from `appContainerGrants`, and removes the grants and the profile when the child exits. A grant
- *   left behind by a killed launcher names a SID that no later run can get.
+ *   paths from `appContainerGrants`, and removes the grants and the profile when the child exits. Every ACL edit
+ *   runs under a named mutex. The launcher holds a journal file of the granted paths, open and locked, for the whole
+ *   run: when the launcher is killed the file is released and `sweepStaleAppContainers` finishes the cleanup.
  * - Network: the child gets no capability SIDs unless the policy allows the network, and then only
  *   `internetClient` and `privateNetworkClientServer`. Loopback stays blocked for AppContainers either way.
  * - The child is created suspended, assigned to the Job Object before resuming, and every Win32 call
@@ -83,14 +228,15 @@ export const WINDOWS_MAX_COMMAND_LINE = 30000;
 export function windowsSandboxArgs(
   policy: ResolvedSandbox,
   argv: readonly string[],
-  options: { cwd?: string; systemRoot?: string } = {},
+  options: { cwd?: string; systemFolders?: readonly string[]; journalDir?: string } = {},
 ): string[] {
   const restrictChildren = !policy.process && policy.programs.length === 0;
   const memoryBytes = policy.limits.memoryMb ? policy.limits.memoryMb * 1024 * 1024 : 0;
   const argvB64 = Buffer.from(JSON.stringify(argv), "utf8").toString("base64");
   const scratchB64 = Buffer.from(policy.scratchDir, "utf8").toString("base64");
   const cwdB64 = Buffer.from(options.cwd ?? "", "utf8").toString("base64");
-  const grantsB64 = Buffer.from(JSON.stringify(appContainerGrants(policy, options.systemRoot)), "utf8").toString("base64");
+  const grantsB64 = Buffer.from(JSON.stringify(appContainerGrants(policy, options.systemFolders)), "utf8").toString("base64");
+  const journalDirB64 = Buffer.from(options.journalDir ?? windowsJournalDir(), "utf8").toString("base64");
   const cpuTicks = policy.limits.cpuSeconds ? policy.limits.cpuSeconds * 10_000_000 : 0;
 
   const ps = [
@@ -102,6 +248,7 @@ export function windowsSandboxArgs(
     "$env:TEMP = $scratch",
     "$env:TMP = $scratch",
     "$cwd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[2]))",
+    "$journalDir = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[4]))",
     "if ($cwd -eq '') { $cwd = $null }",
     "$code = @'",
     "using System;",
@@ -233,6 +380,7 @@ export function windowsSandboxArgs(
     "'@",
     "Add-Type -TypeDefinition $code",
     ...WINDOWS_QUOTER_SCRIPT,
+    ...WINDOWS_ACL_SCRIPT,
     "$cmdLine = ($argv | ForEach-Object { Quote-WinArg $_ }) -join ' '",
     "$grants = ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[3])))",
     `$network = ${policy.network ? "$true" : "$false"}`,
@@ -242,8 +390,16 @@ export function windowsSandboxArgs(
     "$sidObj = $null",
     "$name = '0security.sb.' + [guid]::NewGuid().ToString('N')",
     "$granted = New-Object System.Collections.ArrayList",
+    "$journal = $null",
+    "$journalFile = Join-Path $journalDir ($name + '.json')",
+    "$clean = $true",
     "$pi = New-Object ZeroJob+PROCESS_INFORMATION",
     "try {",
+    "  [void][System.IO.Directory]::CreateDirectory($journalDir)",
+    "  $journal = New-Object System.IO.FileStream($journalFile, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)",
+    "  $journalBytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @($grants | ForEach-Object { $_.path }) -Compress))",
+    "  $journal.Write($journalBytes, 0, $journalBytes.Length)",
+    "  $journal.Flush()",
     "  $job = [ZeroJob]::CreateJobObjectW([IntPtr]::Zero, $null)",
     "  if ($job -eq [IntPtr]::Zero) { throw 'CreateJobObject failed' }",
     "  $info = New-Object ZeroJob+JOBOBJECT_EXTENDED_LIMIT_INFORMATION",
@@ -256,18 +412,21 @@ export function windowsSandboxArgs(
     "  $sidText = $null",
     "  $sid = [ZeroJob]::CreateContainer($name, [ref]$sidText)",
     "  $sidObj = New-Object System.Security.Principal.SecurityIdentifier($sidText)",
-    "  foreach ($g in $grants) {",
-    "    try {",
-    "      $item = Get-Item -LiteralPath $g.path -Force",
-    "      $rights = if ($g.access -eq 'write') { [System.Security.AccessControl.FileSystemRights]::Modify } else { [System.Security.AccessControl.FileSystemRights]::ReadAndExecute }",
-    "      $acl = $item.GetAccessControl('Access')",
-    "      if ($item.PSIsContainer) { $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sidObj, $rights, ([System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'), ([System.Security.AccessControl.PropagationFlags]::None), ([System.Security.AccessControl.AccessControlType]::Allow)) }",
-    "      else { $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sidObj, $rights, ([System.Security.AccessControl.AccessControlType]::Allow)) }",
-    "      $acl.AddAccessRule($rule)",
-    "      [void]$granted.Add($item.FullName)",
-    "      $item.SetAccessControl($acl)",
-    "    } catch { if ($g.required) { throw ('cannot grant the sandbox access to ' + $g.path + ': ' + $_.Exception.Message) } }",
-    "  }",
+    "  $lock = Enter-AclLock",
+    "  try {",
+    "    foreach ($g in $grants) {",
+    "      try {",
+    "        $item = Get-Item -LiteralPath $g.path -Force",
+    "        $rights = if ($g.access -eq 'write') { [System.Security.AccessControl.FileSystemRights]::Modify } else { [System.Security.AccessControl.FileSystemRights]::ReadAndExecute }",
+    "        $acl = $item.GetAccessControl('Access')",
+    "        if ($item.PSIsContainer) { $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sidObj, $rights, ([System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'), ([System.Security.AccessControl.PropagationFlags]::None), ([System.Security.AccessControl.AccessControlType]::Allow)) }",
+    "        else { $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($sidObj, $rights, ([System.Security.AccessControl.AccessControlType]::Allow)) }",
+    "        $acl.AddAccessRule($rule)",
+    "        [void]$granted.Add($item.FullName)",
+    "        $item.SetAccessControl($acl)",
+    "      } catch { if ($g.required) { throw ('cannot grant the sandbox access to ' + $g.path + ': ' + $_.Exception.Message) } }",
+    "    }",
+    "  } finally { Exit-AclLock $lock }",
     "  $si = New-Object ZeroJob+STARTUPINFOW",
     "  $si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)",
     "  $si.dwFlags = 0x100",
@@ -290,17 +449,23 @@ export function windowsSandboxArgs(
     "  if ($pi.hProcess -ne [IntPtr]::Zero) { [void][ZeroJob]::CloseHandle($pi.hProcess) }",
     "  if ($job -ne [IntPtr]::Zero) { [void][ZeroJob]::CloseHandle($job) }",
     "  if ($sidObj) {",
-    "    foreach ($p in $granted) {",
-    "      try { $item = Get-Item -LiteralPath $p -Force; $acl = $item.GetAccessControl('Access'); $acl.PurgeAccessRules($sidObj); $item.SetAccessControl($acl) }",
-    "      catch { [Console]::Error.WriteLine('0 windows sandbox: could not remove the grant on ' + $p + ': ' + $_.Exception.Message) }",
-    "    }",
+    "    $lock = $null",
+    "    try {",
+    "      $lock = Enter-AclLock",
+    "      foreach ($p in $granted) {",
+    "        try { Remove-SidGrant $p $sidObj }",
+    "        catch { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: could not remove the grant on ' + $p + ': ' + $_.Exception.Message) }",
+    "      }",
+    "    } catch { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: ' + $_.Exception.Message) }",
+    "    finally { if ($lock) { Exit-AclLock $lock } }",
     "  }",
-    "  if ($sid -ne [IntPtr]::Zero) { [void][ZeroJob]::DeleteAppContainerProfile($name); [void][ZeroJob]::FreeSid($sid) }",
+    "  if ($sid -ne [IntPtr]::Zero) { if ([ZeroJob]::DeleteAppContainerProfile($name) -ne 0) { $clean = $false }; [void][ZeroJob]::FreeSid($sid) }",
+    "  if ($journal) { $journal.Dispose(); if ($clean) { Remove-Item -LiteralPath $journalFile -Force -ErrorAction SilentlyContinue } }",
     "}",
     "[Environment]::Exit([BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$exitCode), 0))",
   ].join("\n");
 
-  const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64, grantsB64];
+  const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64, grantsB64, journalDirB64];
   const length = args.reduce((n, a) => n + a.length + 1, 0);
   if (length > WINDOWS_MAX_COMMAND_LINE) {
     throw new Error(`the Windows sandbox command line would be ${length} characters, over the ${WINDOWS_MAX_COMMAND_LINE} limit (CreateProcess allows 32767); pass fewer or shorter arguments`);
