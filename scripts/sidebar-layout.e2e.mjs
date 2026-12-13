@@ -90,6 +90,40 @@ try {
     const waiting = rows.find(row => row.title.startsWith('Needs an answer'));
     assert.ok(waiting.accent && waiting.tileLeft != null && waiting.computerRight == null, 'a waiting thread shows the accent line with the folder tile');
     assert.equal(rows.find(row => row.title === 'No folder').tileLeft, undefined, 'no folder, no tile');
+    await page.getByRole('link', { name: 'Evals & red team', exact: true }).first().click();
+    await page.getByRole('link', { name: 'Local reports', exact: true }).click();
+    await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
+    await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
+    const back = page.getByRole('button', { name: 'All reports' });
+    await back.click();
+    const openSample = async (planned, status) => {
+      await page.locator('[data-page-shell] input[type=file]').setInputFiles({
+        name: 'sample.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+          suite: 'private', planned, executed: 1, agents: [], cells: [], verdict: { pass: planned === 1 && status === 'pass' },
+          runs: [{ kind: 'security', caseId: 'check', status }],
+        })),
+      });
+      await page.getByLabel('Model or version').waitFor();
+    };
+    await openSample(2, 'pass');
+    await page.getByText('Incomplete · 1 not recorded').waitFor();
+    assert.ok(await page.getByText('Suite failed').isVisible());
+    await back.click();
+    for (const [name, status] of [['Agent v1', 'fail'], ['Agent v2', 'pass']]) {
+      await openSample(1, status);
+      await page.getByLabel('Model or version').fill(name);
+      await page.getByRole('button', { name: 'Save summary' }).click();
+      await page.getByText('Saved in this browser').waitFor();
+    }
+    await page.reload();
+    await page.getByRole('link', { name: /^Agent v2/ }).click();
+    await page.getByLabel('Compare with').selectOption({ label: 'Agent v1' });
+    await page.getByText('Suite passed').waitFor();
+    await page.getByText('Suite failed').waitFor();
+    await page.getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+    await page.getByText('Saved in this browser').waitFor();
+    assert.equal(await page.getByText('Agent v2').count(), 0);
     await context.close();
   }
   console.log('sidebar layout ok');

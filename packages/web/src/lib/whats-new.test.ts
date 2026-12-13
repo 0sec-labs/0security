@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RELEASES } from "./releases";
-import { compareVersions, releaseIndex, shouldAutoOpenWhatsNew, showWhatsNewCard } from "./whats-new";
+import { compareVersions, onOpenWhatsNew, openWhatsNew, releaseIndex, showWhatsNewCard } from "./whats-new";
 
 describe("release data", () => {
   it("only shows a picture made for that release: an image is optional and never another version's screenshot", () => {
@@ -31,15 +31,24 @@ describe("seen and dismiss logic", () => {
     expect(showWhatsNewCard("0.29.0", "0.29.0")).toBe(false);
     expect(showWhatsNewCard("0.29.0", "0.30.0")).toBe(false);
   });
-  it("auto-opens once per version and never over the setup card", () => {
-    const base = { latest: "0.29.0", seen: "0.28.11", autoOpened: "0.28.11", setupCardVisible: false };
-    expect(shouldAutoOpenWhatsNew(base)).toBe(true);
-    expect(shouldAutoOpenWhatsNew({ ...base, setupCardVisible: true })).toBe(false);
-    expect(shouldAutoOpenWhatsNew({ ...base, autoOpened: "0.29.0" })).toBe(false);
-    expect(shouldAutoOpenWhatsNew({ ...base, seen: "0.29.0" })).toBe(false);
-  });
   it("falls back to the newest release for an unknown version", () => {
     expect(releaseIndex("9.9.9")).toBe(0);
     expect(releaseIndex(RELEASES[1]!.version)).toBe(1);
   });
+});
+
+it("opens only on request and stops listening after unmount", () => {
+  vi.stubGlobal("window", new EventTarget());
+  try {
+    const opened = vi.fn();
+    const unsubscribe = onOpenWhatsNew(opened);
+    expect(opened).not.toHaveBeenCalled();
+    openWhatsNew();
+    expect(opened).toHaveBeenCalledWith(RELEASES[0]!.version);
+    unsubscribe();
+    openWhatsNew();
+    expect(opened).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

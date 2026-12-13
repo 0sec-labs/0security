@@ -14,14 +14,12 @@ export function SidebarWhatsNewCard() {
   if (!showWhatsNewCard(LATEST_RELEASE.version, seen)) return null;
   return (
     <section aria-label="What's new" className="group/whats-new relative overflow-hidden rounded-(--radius-card) border-[0.5px] border-border-2 bg-card text-[13px] leading-[1.3] text-foreground">
-      <button type="button" onClick={() => { setSeen(LATEST_RELEASE.version); open(); }} className="flex w-full items-center gap-3 p-2 pr-9 text-left outline-none focus-visible:outline-ring-inset">
-        <ReleaseHero release={LATEST_RELEASE} className="size-10 shrink-0 rounded-md" />
-        <span className="min-w-0 space-y-0.5">
-          <span className="block truncate font-medium">Version {LATEST_RELEASE.version}</span>
-          <span className="line-clamp-2 text-muted-foreground-2" title={LATEST_RELEASE.summary}>{LATEST_RELEASE.title}</span>
-        </span>
+      <button type="button" onClick={open} className="block w-full text-left outline-none focus-visible:outline-ring-inset">
+        <span className="block h-16 overflow-hidden"><ReleaseHero release={LATEST_RELEASE} /></span>
+        <span className="block truncate px-3 pt-2 font-medium">What’s new in {LATEST_RELEASE.version}</span>
+        <span className="block truncate px-3 pb-2 text-xs text-muted-foreground-1">{LATEST_RELEASE.title}</span>
       </button>
-      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Dismiss what's new in ${LATEST_RELEASE.version}`} onClick={() => setSeen(LATEST_RELEASE.version)} className="absolute top-2 right-2 size-6 text-muted-foreground-2"><X strokeWidth={1.5} aria-hidden="true" /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Dismiss what's new in ${LATEST_RELEASE.version}`} onClick={() => setSeen(LATEST_RELEASE.version)} className="absolute top-1.5 right-1.5 size-6 bg-background/85 text-muted-foreground-2"><X strokeWidth={1.5} aria-hidden="true" /></Button>
     </section>
   );
 }

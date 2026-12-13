@@ -1,28 +1,17 @@
-import { useEffect, useState, type ComponentType } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Accessibility, Bug, ChevronLeft, ChevronRight, Cloud, Gauge, Laptop, ListChecks, Palette, Plug, Puzzle, RefreshCw, ShieldAlert, ShieldCheck, Sparkles, Wrench, KeyRound, ArrowUpRight, type LucideProps } from "lucide-react";
-import { useBackendApi } from "@/api";
-import { queryKeys } from "@/queries";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { STORAGE_KEYS } from "@/lib/storage";
 import { usePersistentState } from "@/lib/use-persistent-state";
-import { LATEST_RELEASE, RELEASES, RELEASES_URL, type LucideIconName, type Release } from "@/lib/releases";
-import { onOpenWhatsNew, releaseIndex, shouldAutoOpenWhatsNew } from "@/lib/whats-new";
-import { useProviders } from "@/components/console-control/connections-control";
-import { useTeamAccess } from "@/components/team-access";
-import { providerUnusable } from "@/console/provider-health";
-import { canSeeSetupCards, deriveSetupProgress, firstThreadStarted, showSetupCard } from "@/console/setup-checklist-model";
+import { LATEST_RELEASE, RELEASES, RELEASES_URL, type Release } from "@/lib/releases";
+import { onOpenWhatsNew, releaseIndex } from "@/lib/whats-new";
 import { Button } from "@/ui/components/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/ui/components/dialog";
+import { ReleaseArt } from "./release-art";
 
-export const RELEASE_ICONS: Record<LucideIconName, ComponentType<LucideProps>> = { Palette, Laptop, Puzzle, ShieldCheck, KeyRound, Gauge, RefreshCw, Accessibility, Wrench, Plug, Cloud, ListChecks, ShieldAlert, Bug };
-
-/** Hero image on a soft tile; releases without a picture get a neutral tile. */
-export function ReleaseHero({ release, className = "" }: { release: Release; className?: string }) {
-  return (
-    <div aria-hidden="true" className={`flex items-center justify-center overflow-hidden bg-secondary ${className}`}>
-      {release.image ? <img src={release.image} alt="" decoding="async" className="size-full object-cover object-top-left" /> : <Sparkles strokeWidth={1.5} className="size-6 text-muted-foreground-2" />}
-    </div>
-  );
+export function ReleaseHero({ release }: { release: Release }) {
+  return release.image
+    ? <img src={release.image} alt="" decoding="async" className="size-full object-cover" />
+    : <ReleaseArt version={release.version} />;
 }
 
 export function WhatsNewDialog({ open, onOpenChange, version, onVersionChange }: { open: boolean; onOpenChange: (open: boolean) => void; version: string; onVersionChange: (version: string) => void }) {
@@ -32,68 +21,47 @@ export function WhatsNewDialog({ open, onOpenChange, version, onVersionChange }:
   const newer = RELEASES[index - 1];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className="gap-0 p-0 sm:max-w-[480px]">
-        {release.image ? <ReleaseHero release={release} className="aspect-[16/9] shrink-0" /> : null}
-        <div className="space-y-5 p-6">
-          <div className="space-y-1.5">
-            <DialogTitle className="text-lg leading-tight">{release.title}</DialogTitle>
-            <p className="text-xs tabular-nums text-muted-foreground-2">Version {release.version} · {release.date}</p>
-            <DialogDescription>{release.summary}</DialogDescription>
+      <DialogContent className="gap-0 p-0 sm:max-w-[460px] [&_[data-slot=dialog-close]]:bg-background/90">
+        <div className="aspect-[3/1] overflow-hidden"><ReleaseHero release={release} /></div>
+        <div className="px-5 pt-4 pb-3">
+          <DialogDescription className="text-xs tabular-nums">Version {release.version} · {release.date}</DialogDescription>
+          <DialogTitle className="mt-1 mb-3 text-lg leading-tight">{release.title}</DialogTitle>
+          <div key={release.version} className="divide-y divide-border-1">
+            {release.highlights.map(item => (
+              <details key={item.title} className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-2 text-sm hover:text-primary-ink [&::-webkit-details-marker]:hidden">
+                  {item.title}
+                  <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground-1 group-open:rotate-90" />
+                </summary>
+                <p className="pb-3 text-sm leading-5 text-muted-foreground wrap-anywhere">{item.text}</p>
+              </details>
+            ))}
           </div>
-          <ul className="space-y-4">
-            {release.highlights.map(item => {
-              const Icon = RELEASE_ICONS[item.icon] ?? Sparkles;
-              return (
-                <li key={item.title} className="flex gap-3">
-                  <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground-1"><Icon strokeWidth={1.5} className="size-4" /></span>
-                  <div className="min-w-0 space-y-0.5"><p className="text-sm font-medium">{item.title}</p><p className="text-sm text-muted-foreground">{item.text}</p></div>
-                </li>
-              );
-            })}
-          </ul>
-          <Button type="button" className="w-full" autoFocus onClick={() => onOpenChange(false)}>Got it</Button>
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs">
-            <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={!older} onClick={() => older && onVersionChange(older.version)} aria-label={older ? `Previous version ${older.version}` : "No previous version"}>
-              <ChevronLeft strokeWidth={1.5} aria-hidden="true" /><span className="max-sm:sr-only">Previous</span>
-            </Button>
-            <Button type="button" variant="ghost" size="sm" render={<a href={RELEASES_URL} target="_blank" rel="noreferrer noopener" />}>All releases<ArrowUpRight strokeWidth={1.5} aria-hidden="true" /></Button>
-            <Button type="button" variant="ghost" size="sm" className="justify-self-end" disabled={!newer} onClick={() => newer && onVersionChange(newer.version)} aria-label={newer ? `Next version ${newer.version}` : "Already on the latest version"}>
-              <span>Next</span><ChevronRight strokeWidth={1.5} aria-hidden="true" />
-            </Button>
-          </div>
+        </div>
+        <div className="grid border-t border-border-1 px-3 py-2 grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs">
+          <Button type="button" variant="ghost" size="sm" className="justify-self-start" disabled={!older} onClick={() => older && onVersionChange(older.version)} aria-label={older ? `Previous version ${older.version}` : "No previous version"}>
+            <ChevronLeft strokeWidth={1.5} aria-hidden="true" /><span className="max-sm:sr-only">Previous</span>
+          </Button>
+          <Button type="button" variant="ghost" size="sm" render={<a href={RELEASES_URL} target="_blank" rel="noreferrer noopener" />}>All releases<ArrowUpRight strokeWidth={1.5} aria-hidden="true" /></Button>
+          <Button type="button" variant="ghost" size="sm" className="justify-self-end" disabled={!newer} onClick={() => newer && onVersionChange(newer.version)} aria-label={newer ? `Next version ${newer.version}` : "Already on the latest version"}>
+            <span>Next</span><ChevronRight strokeWidth={1.5} aria-hidden="true" />
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
   );
 }
 
-/** Owns the dialog: auto-opens once per version (never over the first-run setup card) and reopens from the palette, menu and sidebar card. */
+/** Release notes only open on request. */
 export function WhatsNewHost() {
-  const team = useTeamAccess();
-  const { client, listConsoleSessions, listSavedConsoleSessions } = useBackendApi();
-  const providers = useProviders();
-  const sessions = useQuery({ queryKey: queryKeys.consoleSessions(client.backendId), queryFn: ({ signal }) => listConsoleSessions(signal), staleTime: 15_000, retry: false });
-  const saved = useQuery({ queryKey: queryKeys.consoleSaved(), queryFn: ({ signal }) => listSavedConsoleSessions(signal), staleTime: 15_000, retry: false });
-  const [setupDismissed] = usePersistentState<boolean>(STORAGE_KEYS.setupCardDismissed, false);
-  const [seen, setSeen] = usePersistentState<string>(STORAGE_KEYS.whatsNewSeen, "");
-  const [autoOpened, setAutoOpened] = usePersistentState<string>(STORAGE_KEYS.whatsNewAutoOpened, "");
+  const [, setSeen] = usePersistentState<string>(STORAGE_KEYS.whatsNewSeen, "");
   const [open, setOpen] = useState(false);
   const [version, setVersion] = useState(LATEST_RELEASE.version);
-
-  const progress = deriveSetupProgress({
-    providerConnected: providers.data?.providers.some(provider => provider.configured && provider.diagnostics.valid && !providerUnusable(provider)),
-    missionStarted: firstThreadStarted(sessions.data, saved.data),
-  });
-  const known = !canSeeSetupCards(team) || progress !== null;
-  const setupCardVisible = canSeeSetupCards(team) && showSetupCard(progress, setupDismissed);
-  const auto = known && shouldAutoOpenWhatsNew({ latest: LATEST_RELEASE.version, seen, autoOpened, setupCardVisible });
-  useEffect(() => {
-    if (!auto) return;
-    setAutoOpened(LATEST_RELEASE.version);
-    setVersion(LATEST_RELEASE.version);
+  useEffect(() => onOpenWhatsNew(next => {
+    setVersion(next);
     setOpen(true);
-  }, [auto, setAutoOpened]);
-  useEffect(() => onOpenWhatsNew(next => { setVersion(next); setOpen(true); setSeen(LATEST_RELEASE.version); }), [setSeen]);
+    setSeen(LATEST_RELEASE.version);
+  }), [setSeen]);
 
-  return <WhatsNewDialog open={open} version={version} onVersionChange={setVersion} onOpenChange={next => { setOpen(next); if (!next) setSeen(LATEST_RELEASE.version); }} />;
+  return <WhatsNewDialog open={open} version={version} onVersionChange={setVersion} onOpenChange={setOpen} />;
 }

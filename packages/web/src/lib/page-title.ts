@@ -18,9 +18,10 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/api-access(?:\/|$)/, "API access"],
   [/^\/team(?:\/|$)/, "Team"],
   [/^\/computers(?:\/|$)/, "Computers"],
+  [/^\/redteam\/reports(?:\/|$)/, "Local reports"],
   [/^\/redteam\/setup(?:\/|$)/, "Red team setup"],
   [/^\/redteam\/models(?:\/|$)/, "Model scans"],
-  [/^\/redteam(?:\/|$)/, "Red team"],
+  [/^\/redteam(?:\/|$)/, "Evals & red team"],
 ];
 
 /** Paths that only redirect (see LEGACY_REDIRECTS) read as the app while the redirect lands. */

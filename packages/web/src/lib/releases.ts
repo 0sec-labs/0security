@@ -33,10 +33,10 @@ export const RELEASES: readonly Release[] = [
   {
     version: "0.48.0",
     date: "2026-12-03",
-    title: "One privacy switch, scans that finish, and live checks",
+    title: "Privacy and live checks",
     summary: "DO_NOT_TRACK=1 is now the only environment switch, and the enterprise no-egress mode is gone. Large scans finish in one run, findings can be checked against a running preview, and agent runs can be fenced to an allowlist of hosts.",
     highlights: [
-      { icon: "ShieldCheck", title: "Breaking: one environment switch", text: "DO_NOT_TRACK=1 is the only environment switch; ZERO_NO_EGRESS, ZERO_ENTERPRISE, ZERO_OFFLINE, ZERO_NO_TELEMETRY, ZERO_NO_UPDATE_CHECK and the enterprise no-egress mode are gone. It turns off telemetry, crash reports, the update check and the model catalog and price lookups. Firewall the network for a true air gap." },
+      { icon: "ShieldCheck", title: "Privacy settings changed", text: "DO_NOT_TRACK=1 is the only environment switch; ZERO_NO_EGRESS, ZERO_ENTERPRISE, ZERO_OFFLINE, ZERO_NO_TELEMETRY, ZERO_NO_UPDATE_CHECK and the enterprise no-egress mode are gone. It turns off telemetry, crash reports, the update check and the model catalog and price lookups. Firewall the network for a true air gap." },
       { icon: "Gauge", title: "Large scans finish in one run", text: "A scan draws on one budget pool, runs batches in priority order and stops with one plain sentence. The default time limit grows with the number of batches, and a retry that gets past a dropped connection no longer counts as a failure. --triage, --rescan and --min-coverage help you aim a scan." },
       { icon: "Bug", title: "Check findings against a running app", text: "findings verify --live replays a baseline, an attack and a control request against a preview you own and stores the verdict apart from the static one. findings push sends results from any CI job to the shared findings server, and committed suppressions keep accepted risks across fresh runners." },
       { icon: "ShieldAlert", title: "Safer runs and installs", text: "Agent runs can be limited to an allowlist of hosts in a Linux network namespace, the workbench sandbox no longer holds a model credential, and a checkout's git config can no longer run programs when 0 commits. install.sh says only what it verified." },
@@ -45,7 +45,7 @@ export const RELEASES: readonly Release[] = [
   {
     version: "0.47.0",
     date: "2026-11-29",
-    title: "Faster scans, red-team checks, clearer refusals, safer CI",
+    title: "Faster scans and AI evaluations",
     summary: "Scans can run more batches at once and slow down together when a provider rate-limits. 0security can test an agent with red-team generators and an eval runner, and a scan can write a sheet for judging findings by hand. A model that refuses security work is reported as a refusal, and a hostile .gitignore or lockfile can no longer hang a scan.",
     highlights: [
       { icon: "Gauge", title: "Faster, calmer scans", text: "scan --concurrency accepts up to 8 batches. A rate limit on one request now holds back every request to that provider for the wait it asked for. The scan report lists the helper threads a scan started." },

@@ -45,10 +45,11 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
     case "redteam":
-      if (second === "setup") return [{ label: "Red team", to: "/redteam" }, { label: "Setup" }];
-      if (second === "models") return path.split("/").length > 3 ? [{ label: "Red team", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Red team", to: "/redteam" }, { label: "Model scans" }];
-      return list("Red team", "/redteam", "Run");
-    case "prompts": return second ? [{ label: "Red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Red team", to: "/redteam" }, { label: "Prompts" }];
+      if (second === "reports") return [{ label: "Evals & red team", to: "/redteam" }, ...list("Local reports", "/redteam/reports")];
+      if (second === "setup") return [{ label: "Evals & red team", to: "/redteam" }, { label: "Setup" }];
+      if (second === "models") return path.split("/").length > 3 ? [{ label: "Evals & red team", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Evals & red team", to: "/redteam" }, { label: "Model scans" }];
+      return list("Evals & red team", "/redteam", "Run");
+    case "prompts": return second ? [{ label: "Evals & red team", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evals & red team", to: "/redteam" }, { label: "Prompts" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;
