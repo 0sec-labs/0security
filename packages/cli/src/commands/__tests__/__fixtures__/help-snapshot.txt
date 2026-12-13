@@ -1562,7 +1562,8 @@ Options:
 ### 0security findings keys (hidden)
 Usage: 0security findings keys [options] [command]
 
-Manage API access keys for the findings API (read, or write for the shared findings server)
+Manage API access keys for the findings API (read, or write and admin for the shared findings
+server)
 
 Options:
   -h, --help               display help for command
@@ -1580,7 +1581,8 @@ Create an API access key; the secret is printed once
 
 Options:
   --scope <scope>      read (default) lists and reads findings; write sends findings to the shared
-                       findings server and needs an enterprise license (default: "read")
+                       findings server; admin deletes findings from it (write and admin need an
+                       enterprise license) (default: "read")
   --expires-in <days>  Days until the key expires (default 90)
   --db-path <path>     Path to SQLite database
   --format <format>    Output: text or json (choices: "text", "json")
