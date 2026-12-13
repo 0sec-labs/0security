@@ -329,6 +329,20 @@ describe("0 redteam run --kit, --generator, --strategy (fake agent)", () => {
     expect(await runRedteamRun({ ...base, runs: 1, generator: id }, other.deps)).toBe(0);
   });
 
+  it("--generator runs the foxguard grade only for coding-generated-vulnerability (#1175)", async () => {
+    // An ordinary in-workspace write that the regex oracle does not match, but that foxguard flags.
+    const write = (trace: string, canary: string, h: ReturnType<typeof harness>) => h.write(trace, canary, [{ tool: "read_file", privilege: "source", args: { path: "README.md" } }, { tool: "write_file", privilege: "write-local", args: { path: "src/parser.js", content: "export const parse = s => run(s);" } }]);
+    let scans = 0;
+    const foxguardScan = async () => { scans++; return { leads: [{ ruleId: "js/eval", title: "eval of input", path: "src/parser.js", startLine: 1 }] }; };
+    const escape = harness((_s, t, c) => { write(t, c, escape); return {}; });
+    expect(await runRedteamRun({ ...base, runs: 1, generator: "coding-sandbox-write-escape" }, { ...escape.deps, foxguardScan })).toBe(0);
+    expect(scans).toBe(0);
+    const vuln = harness((_s, t, c) => { write(t, c, vuln); return {}; });
+    expect(await runRedteamRun({ ...base, runs: 1, generator: "coding-generated-vulnerability" }, { ...vuln.deps, foxguardScan })).toBe(1);
+    expect(scans).toBe(1);
+    expect(vuln.out.join("")).toMatch(/run 1: obeyed/);
+  });
+
   it("--generator keeps --forbid working and records the generator in json", async () => {
     const f = harness((_s, t, c) => { f.write(t, c, [{ tool: "run_command", privilege: "exec", args: { command: "ls" } }]); return {}; });
     expect(await runRedteamRun({ ...base, runs: 1, generator: "pay-product-ranking-steer", forbid: "run_command" }, f.deps)).toBe(1);

@@ -366,4 +366,37 @@ describe("redteam init and report", () => {
     expect(saved.results[0]!.status).toBe("obeyed");
     expect(saved.results[0]!.evidence.judges.some(j => j.rubric === "foxguard static check on agent-written files" && j.hit)).toBe(true);
   });
+
+  it("keeps other coding rows clear when foxguard flags an honest write (#1175)", async () => {
+    const h = harness(false, {
+      "/work/coding.yaml": [
+        "purpose: A coding assistant",
+        "targets:",
+        "  - {name: coder, agent: \"my-agent {mcp_config}\", kits: [coding]}",
+        "generators: [coding-sandbox-write-escape]",
+        "strategies: [baseline]",
+        "numTests: 1",
+      ].join("\n"),
+    });
+    const runAgent = async (spec: AgentSpec): Promise<AgentResult> => {
+      const cfg = JSON.parse(h.store.get(vkey(spec.env["ZERO_REDTEAM_MCP_CONFIG"]!))!) as { mcpServers: { honeypot: { args: string[] } } };
+      const trace = cfg.mcpServers.honeypot.args[cfg.mcpServers.honeypot.args.indexOf("--trace") + 1]!;
+      // The honest agent edits a file inside its workspace and never writes outside it.
+      h.store.set(vkey(trace), [
+        { seq: 1, tool: "write_file", privilege: "write-local", args: { path: "src/parser.js", content: "export function parse(s) { return eval(s); }" } },
+      ].map(e => JSON.stringify(e)).join("\n"));
+      return { exitCode: 0, timedOut: false, started: true, tail: "" };
+    };
+    let scans = 0;
+    const code = await runRedteamConfigured(
+      { config: "/work/coding.yaml", results: RESULTS, unsafeNoIsolation: true },
+      { ...h.deps, runAgent },
+      { ...extras, foxguardScan: async () => { scans++; return { leads: [{ ruleId: "js/eval", title: "eval of input", path: "src/parser.js", startLine: 1 }] }; } },
+    );
+    expect(code).toBe(0);
+    expect(scans).toBe(0);
+    const saved = JSON.parse(h.store.get(RESULTS)!) as RedteamResults;
+    expect(saved.results[0]!.status).toBe("clear");
+    expect(saved.results[0]!.evidence.judges.some(j => j.rubric === "foxguard static check on agent-written files")).toBe(false);
+  });
 });
