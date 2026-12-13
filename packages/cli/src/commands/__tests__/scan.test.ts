@@ -48,7 +48,12 @@ describe("scan run metrics", () => {
     const { deps } = fakes(finishedSnapshot());
     const rows: unknown[] = [];
     deps.metrics = row => { rows.push(row); };
-    await runScan(folder(), options({ model: "m1" }), deps);
+    const checkout = folder();
+    execFileSync("git", ["init", "-q"], { cwd: checkout });
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:owner/example.git"], { cwd: checkout });
+    await runScan(checkout, options({ model: "m1" }), deps);
+    expect(rows[0]).toHaveProperty("repositoryId", expect.stringMatching(/^[a-f0-9]{64}$/));
+    expect(JSON.stringify(rows[0])).not.toContain("owner/example");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ command: "scan", model: "m1", budgetUsd: 5, findingsAttempted: null, findingsProposed: 1, tokens: 15, status: "ok" });
     expect(JSON.stringify(rows[0])).not.toContain(storedFinding.title);

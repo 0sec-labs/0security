@@ -38,7 +38,7 @@ export function registerFindingsMetricsCommand(parent: Command, deps: FindingsMe
     .option("--bitbucket-url <url>", "Bitbucket Data Center server base for the explicit checkout")
     .option("--since <when>", "Only runs since then: 36h, 7d, 2w or a date such as 2026-11-01")
     .option("--command <name>", `Only this command: ${METRIC_COMMANDS.join(", ")}`)
-    .addOption(new Option("--by <group>", "One row per command, week (Monday start), model, Sentinel, trigger or repository (fix runs that opened a pull request)").choices([...METRIC_GROUPS]))
+    .addOption(new Option("--by <group>", "One row per command, week (Monday start), model, Sentinel, trigger or repository (checkout origin or fix PR)").choices([...METRIC_GROUPS]))
     .addOption(new Option("--format <format>", "Output: text, json, or csv (with --by)").choices(["text", "json", "csv"]))
     .addHelpText("after", "\nEach run adds one line of counts, cost and finding ids to ~/.0/metrics.ndjson (no finding text or paths). The file keeps about 2 MB of history.")
     .action(async (options: FindingsMetricsOptions) => {

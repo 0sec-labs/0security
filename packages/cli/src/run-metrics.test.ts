@@ -98,6 +98,20 @@ describe("metrics summary", () => {
 
 describe("grouping by repository", () => {
   const pr = (n: number) => `https://github.com/o/r${n}/pull/${n}`;
+  it("persists checkout hashes and prices confirmed findings alongside fixes from the same repository", () => {
+    const h = home();
+    const fix = sanitizeMetric(record({ pullRequestUrl: pr(1) }))!;
+    const repositoryId = fix.repositoryId!;
+    appendRunMetric(fix, h);
+    appendRunMetric(record({ command: "scan", repositoryId }), h);
+    appendRunMetric(record({ command: "verify", repositoryId, findingsConfirmed: 2, costUsd: 0.4 }), h);
+    expect(groupMetrics(readRunMetrics(h), "repository")).toMatchObject([
+      { key: repositoryId, runs: 3, confirmed: 2, costPerConfirmedFinding: 0.2 },
+    ]);
+    for (const invalid of ["owner/repo", "a".repeat(63), "x".repeat(64), "/home/user/repo"]) {
+      expect(sanitizeMetric(record({ command: "scan", repositoryId: invalid }))).not.toHaveProperty("repositoryId");
+    }
+  });
   it("keys fix runs by their recorded repository and leaves the rest unassigned", () => {
     const a = sanitizeMetric(record({ pullRequestUrl: pr(1) } as never))!;
     const b = sanitizeMetric(record({ pullRequestUrl: pr(2), costUsd: 0.3 } as never))!;

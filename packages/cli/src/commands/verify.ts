@@ -25,6 +25,7 @@ import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
 import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
 import { isAdmittedSmolvmWorkbench, type ResolveHost } from "@0/engine";
+import { checkoutMetric } from "../metric-checkout.js";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { asJson, finishedThread } from "./thread-output.js";
@@ -59,7 +60,7 @@ export interface VerifyCandidate {
   variantOf?: string;
 }
 
-export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole"> {
+export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole" | "gitRemote"> {
   out(text: string): void;
   loadCandidates(dbPath: string | undefined): VerifyCandidate[];
   save(candidate: VerifyCandidate, record: FindingModelVerification): void;
@@ -444,9 +445,9 @@ export async function runVerify(ids: string[], options: VerifyOptions, deps: Ver
     const { applyCentralPolicyToAttachedVerification } = await import("../central-policy/apply.js");
     options = await applyCentralPolicyToAttachedVerification(options, deps.err, deps.env ?? process.env);
   }
-  const report = await runVerifyFlow(ids, options, deps, preset);
+  const { report, metricFolder } = await runVerifyFlow(ids, options, deps, preset);
   const record = verifyMetric(report, options, started, Date.now());
-  if (record) deps.metrics?.(record);
+  if (record) deps.metrics?.({ ...record, ...await checkoutMetric(metricFolder, deps.gitRemote) });
   return report;
 }
 
@@ -467,7 +468,7 @@ function verificationFolder(cwd: string, recorded: string | undefined): string {
   }
 }
 
-async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: VerifyDeps, preset?: { client: ConsoleClient }): Promise<VerifyReport> {
+async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: VerifyDeps, preset?: { client: ConsoleClient }): Promise<{ report: VerifyReport; metricFolder?: string }> {
   const concurrency = parseNumber("--concurrency", options.concurrency, n => Number.isInteger(n) && n >= 1 && n <= MAX_VERIFY_CONCURRENCY, `a whole number from 1 to ${MAX_VERIFY_CONCURRENCY}`);
   const total = parseNumber("--budget", options.budget, n => n > 0, "a positive number of USD");
   const variantCap = parseNumber("--variant-budget", options.variantBudget ?? String(DEFAULT_VARIANT_BUDGET_USD), n => n > 0, "a positive number of USD");
@@ -776,13 +777,16 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const ordered = [...selectedAll.map(c => items.get(c.id)!).filter(Boolean), ...skipped];
   const counts = emptyCounts();
   for (const item of ordered) if (item.verdict) counts[item.verdict]++;
-  return {
+  const report: VerifyReport = {
     folder, dryRun: Boolean(options.dryRun), selected: selectedAll.length,
     verified: ordered.filter(i => i.result === "verified").length, failed: ordered.filter(i => i.result === "failed").length,
     skipped: ordered.filter(i => i.result === "skipped").length, counts, applied: ordered.filter(i => i.applied).length,
     costUsd: gate.known ? Number(spent.toFixed(6)) : null, ...(gate.unpriced ? { unpricedThreads: gate.unpriced } : {}), ...(tokensKnown && tokens ? { tokens } : {}), ...(stoppedReason ? { stoppedReason } : {}), items: ordered,
     ...(ordered.some(i => i.variants) ? { variantsCreated: ordered.reduce((n, i) => n + (i.variants?.created.length ?? 0), 0) } : {}),
   };
+  // The report folder can be a common parent of multiple checkouts. Never attribute their combined cost to it.
+  const folders = new Set(queue.map(folderFor));
+  return { report, metricFolder: !attached && folders.size === 1 ? folders.values().next().value : undefined };
 }
 
 export function renderVerifyReport(report: VerifyReport): string {

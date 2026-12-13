@@ -56,6 +56,7 @@ import { noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyPocImage } from "../executed-poc-image.js";
 import { loadSettings } from "../state/settings.js";
+import { checkoutMetric, checkoutOrigin } from "../metric-checkout.js";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
@@ -137,6 +138,8 @@ export interface ScanDeps {
   nucleiTarget?(options: Parameters<typeof runNucleiTarget>[0]): Promise<NucleiTargetRun>;
   /** Store a Nuclei result file in the findings database, so the findings sit in the same list as the rest. Throws when that cannot be done. */
   saveTargetFindings?(jsonl: string, dbPath?: string): { scanId: string; findings: number };
+  /** Set only after resolving a local checkout, never for engine-only paths. */
+  metricFolder?: string;
   /** Record one run in the metrics file (counts and ids only). Absent in tests, so they write nothing. */
   metrics?(record: Omit<RunMetric, "version" | "ci">): void;
   /** Store the declared-scope labels on the findings in the local findings databases. Absent in tests, so they write nothing. */
@@ -196,9 +199,7 @@ export const defaultScanDeps: ScanDeps = {
   async gitHead(folder) {
     try { return (await exec("git", ["-C", folder, ...UNTRUSTED_GIT_BASE_CONFIG, "rev-parse", "HEAD"])).stdout.trim() || undefined; } catch { return undefined; }
   },
-  async gitRemote(folder) {
-    try { return (await exec("git", ["-C", folder, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"])).stdout.trim() || undefined; } catch { return undefined; }
-  },
+  gitRemote: checkoutOrigin,
 };
 
 export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
@@ -509,14 +510,14 @@ function reportScanFinished(target: string | undefined, options: ScanOptions, du
 }
 
 /** Format the report and write it to --output or standard output. */
-async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">, useSavedReport = false): Promise<void> {
+async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "metricFolder" | "gitRemote" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">, useSavedReport = false): Promise<void> {
   outcome = withDatabaseIntegrity(outcome, options.dbPath);
   scanTelemetry.outcome = outcome;
   scanTelemetry.findings = merged.length;
   // An empty-diff scan (thread "none") writes no line. A tier skip and a pre-pass-only run do: they are runs the operator chose.
   if (outcome.threadId !== "none" || outcome.tier?.skipped || outcome.tier?.prepassOnly) {
     const status = outcome.interrupted ? "interrupted" : outcome.failed ? "failed" : outcome.tier?.skipped ? "skipped" : outcome.tier?.prepassOnly ? "prepass_only" : outcome.timedOut ? "timeout" : outcome.budgetExhausted ? "budget" : "ok";
-    deps.metrics?.({ at: outcome.startedAt, command: "scan", model: scanModelLabel(options), budgetUsd: outcome.budgetUsd, costUsd: outcome.costUsd ?? null, durationSeconds: Math.max(0, Math.round((Date.parse(outcome.completedAt) - Date.parse(outcome.startedAt)) / 1000)), findingsAttempted: null, findingsProposed: merged.length, checksPassed: null, tokens: outcome.tokens ?? null, status, findingIds: merged.map(finding => finding.id) });
+    deps.metrics?.({ ...await checkoutMetric(deps.metricFolder, deps.gitRemote), at: outcome.startedAt, command: "scan", model: scanModelLabel(options), budgetUsd: outcome.budgetUsd, costUsd: outcome.costUsd ?? null, durationSeconds: Math.max(0, Math.round((Date.parse(outcome.completedAt) - Date.parse(outcome.startedAt)) / 1000)), findingsAttempted: null, findingsProposed: merged.length, checksPassed: null, tokens: outcome.tokens ?? null, status, findingIds: merged.map(finding => finding.id) });
   }
   if (outcome.scope) {
     const labelled = applyScope(outcome, merged).filter(finding => finding.scope);
@@ -831,6 +832,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (options.useEngineRules && !remoteWorkspacePath(target, options)) throw new UsageError("--use-engine-rules is for an engine-only checkout.");
     const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
+    if (deps.metrics) deps = { ...deps, metricFolder: resolved.folder };
     const recovered = resumeStandalonePiReview(resolved, options);
     if (recovered) {
       const { outcome, merged, report } = recovered;

@@ -1,11 +1,11 @@
-// Tests for the CI recipes in ci/: the two shell scripts run for real with a stand-in `0security` that records its
+// Tests for the CI recipes in deploy/ci/: the two shell scripts run for real with a stand-in `0security` that records its
 // arguments, and the pipeline templates are checked for pins, secret placement and agreement with the docs.
 // No network, no model, no Bitbucket.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { digestPins, findStaleDigests } from "./bump-docs-pins.mjs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -300,7 +300,7 @@ test("templates call only scripts that exist, and the publish step does not run 
   }
 });
 
-test("the docs show every template as it is in ci/", () => {
+test("the docs show every template as it is in deploy/ci/", () => {
   const docs = read("docs/src/content/docs/ci.md");
   for (const file of templates) {
     const body = read(file).trimEnd();
@@ -383,17 +383,26 @@ test("templates download scripts only through the checksummed fetch, and the pin
   assert.deepEqual(findStaleDigests(repo), []);
 });
 
-test("fetch keeps a script whose digest matches and exits non-zero on a different one", () => {
-  const fn = read("deploy/ci/gitlab-ci.yml").split("\n").find((l) => l.includes("fetch() {")).replace(/^\s*- /, "");
+test("every template fetch helper rejects checksum and download failures", t => {
+  const helpers = new Set();
+  for (const file of templates) {
+    const definitions = read(file).split("\n").filter(line => line.includes("fetch() {"));
+    assert.ok(definitions.length, `${file} defines fetch`);
+    for (const line of definitions) helpers.add(line.trim().replace(/^- /, ""));
+  }
   const work = mkdtempSync(join(tmpdir(), "fetch-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
   const bin = join(work, "bin");
   mkdirSync(bin);
-  writeFileSync(join(bin, "curl"), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\nprintf "script body\\n" > "$2"\n');
+  writeFileSync(join(bin, "curl"), '#!/bin/sh\nif [ "$CURL_FAIL" = 1 ]; then exit 22; fi\nwhile [ "$1" != -o ]; do shift; done\nprintf "script body\\n" > "$2"\n');
   chmodSync(join(bin, "curl"), 0o755);
   const good = createHash("sha256").update("script body\n").digest("hex");
-  const run = (hex) => spawnSync("sh", ["-c", `${fn}\nRAW=https://example.invalid tools="${work}"\nfetch ci/scripts/x.sh ${hex}`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-  assert.equal(run(good).status, 0);
-  const bad = run("0".repeat(64));
-  assert.equal(bad.status, 1);
-  assert.match(bad.stderr, /checksum mismatch for ci\/scripts\/x\.sh/);
+  for (const fn of helpers) {
+    const run = (hex, fail = false) => spawnSync("sh", ["-c", `${fn}\nRAW=https://example.invalid tools="${work}"\nfetch ci/scripts/x.sh ${hex}`], { encoding: "utf8", env: { ...process.env, CURL_FAIL: fail ? "1" : "0", PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(run(good).status, 0);
+    assert.equal(run(good, true).status, 1, "a stale file with the expected checksum cannot mask a failed download");
+    const bad = run("0".repeat(64));
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /checksum mismatch for ci\/scripts\/x\.sh/);
+  }
 });

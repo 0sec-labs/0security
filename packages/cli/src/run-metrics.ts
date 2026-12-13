@@ -72,8 +72,10 @@ export function sanitizeMetric(raw: unknown): RunMetric | undefined {
   if (typeof r.at !== "string" || !Number.isFinite(Date.parse(r.at))) return undefined;
   const model = typeof r.model === "string" && /^[\w.:/@+-]{1,100}$/.test(r.model) ? r.model : "unknown";
   const ids = Array.isArray(r.findingIds) ? r.findingIds.filter((id): id is string => typeof id === "string" && /^[\w.:-]{1,128}$/.test(id)).slice(0, MAX_IDS) : [];
+  const checkout = (r.command === "scan" || r.command === "verify") && typeof r.repositoryId === "string" && /^[a-f0-9]{64}$/.test(r.repositoryId)
+    ? { repositoryId: r.repositoryId } : {};
   return {
-    ...(metricPullRequest(r.pullRequestUrl) ?? {}), ...metricIdentity(r as MetricIdentity), version: 1, at: new Date(r.at).toISOString(), command: r.command as MetricCommand, model,
+    ...(metricPullRequest(r.pullRequestUrl) ?? checkout), ...metricIdentity(r as MetricIdentity), version: 1, at: new Date(r.at).toISOString(), command: r.command as MetricCommand, model,
     budgetUsd: money(r.budgetUsd), costUsd: money(r.costUsd), ...(r.costUnknown === true ? { costUnknown: true as const } : {}), durationSeconds: count(r.durationSeconds) ?? 0,
     findingsAttempted: count(r.findingsAttempted), findingsProposed: count(r.findingsProposed), checksPassed: count(r.checksPassed), ...(r.findingsConfirmed !== undefined && count(r.findingsConfirmed) !== null ? { findingsConfirmed: count(r.findingsConfirmed)! } : {}), tokens: count(r.tokens),
     ci: "unknown", status: STATUSES.includes(r.status as MetricStatus) ? (r.status as MetricStatus) : "failed", findingIds: ids,
@@ -192,7 +194,7 @@ export function weekStart(at: string): string {
 
 /**
  * One row per command, week, model, Sentinel, trigger or repository, sorted by key. Cost per fix and share verified use fix runs only.
- * Only fix runs that opened a pull request record a repository, so every other run falls in "unassigned".
+ * A supported checkout origin and a fix PR on the same repository share a key. Missing identities are "unassigned".
  */
 export function groupMetrics(records: RunMetric[], by: MetricGroup, filter: { since?: number; command?: MetricCommand } = {}, observations: MetricHostObservation[] = []): GroupRow[] {
   const rows = records.filter(r => (filter.command === undefined || r.command === filter.command) && (filter.since === undefined || Date.parse(r.at) >= filter.since));
