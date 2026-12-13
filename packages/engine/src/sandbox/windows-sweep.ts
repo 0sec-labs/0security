@@ -18,29 +18,38 @@ export function staleJournals(journalDir: string, isReleased: (file: string) => 
   return names.filter(n => JOURNAL_FILE.test(n)).map(n => path.join(journalDir, n)).filter(isReleased);
 }
 
+/** The paths a journal lists. A journal that cannot be read or parsed lists none: its grants were never made. */
+export function readJournal(file: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+  } catch { return []; }
+}
+
+export interface SweepItem { journal: string; paths: string[] }
+
 /**
  * PowerShell arguments that finish the cleanup a killed launcher left: remove the profile's SID from each journaled
  * path, delete the profile, then the journal. A journal stays when any step fails, so the next sweep retries it.
  */
-export function windowsSweepArgs(journals: readonly string[]): string[] {
+export function windowsSweepArgs(items: readonly SweepItem[]): string[] {
   const ps = [
     "$ErrorActionPreference = 'Stop'",
-    "$journals = ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[0])))",
+    "$items = (ConvertFrom-Json -InputObject ([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[0])))).items",
     "Add-Type -TypeDefinition @'",
     ...WINDOWS_PROFILE_CS,
     "'@",
     ...WINDOWS_ACL_SCRIPT,
     "$lock = Enter-AclLock",
     "try {",
-    "  foreach ($journal in $journals) {",
+    "  foreach ($item in $items) {",
+    "    $journal = $item.journal",
     "    $name = [System.IO.Path]::GetFileNameWithoutExtension($journal)",
     "    $clean = $true",
     "    try {",
-    "      $paths = @()",
-    "      try { $paths = @(ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($journal))) } catch { $paths = @() }",
     "      $sid = New-Object System.Security.Principal.SecurityIdentifier([ZeroProfile]::SidOf($name))",
-    "      foreach ($p in $paths) {",
-    "        if (-not (Test-Path -LiteralPath $p)) { continue }",
+    "      foreach ($p in $item.paths) {",
+    "        if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }",
     "        try { Remove-SidGrant $p $sid } catch { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: could not remove the grant on ' + $p + ': ' + $_.Exception.Message) }",
     "      }",
     "      [void][ZeroProfile]::DeleteAppContainerProfile($name)",
@@ -49,19 +58,21 @@ export function windowsSweepArgs(journals: readonly string[]): string[] {
     "  }",
     "} finally { Exit-AclLock $lock }",
   ].join("\n");
-  const journalsB64 = Buffer.from(JSON.stringify(journals), "utf8").toString("base64");
+  // Windows PowerShell 5.1 does not unroll a top-level JSON array the way PowerShell 7 does, so the items travel as a property.
+  const journalsB64 = Buffer.from(JSON.stringify({ items }), "utf8").toString("base64");
   return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, journalsB64];
 }
 
 /**
  * Finish the cleanup of every launcher that was killed before it could clean up (timeout, abort, a crashed host).
  * Safe to repeat and to run beside live launchers: it only touches journals nobody holds. Best effort. A failure
- * leaves the journal for the next sweep. Returns how many journals it handed to PowerShell.
+ * leaves the journal for the next sweep. The result says how many journals it handed to PowerShell and what PowerShell
+ * wrote to stderr, so a caller can report a sweep that did not finish.
  */
-export function sweepStaleAppContainers(options: { journalDir: string; powershell: string; isReleased?: (file: string) => boolean; run?: typeof spawnSync }): number {
+export function sweepStaleAppContainers(options: { journalDir: string; powershell: string; isReleased?: (file: string) => boolean; run?: typeof spawnSync }): { handed: number; exitCode: number | null; stderr: string } {
   const stale = staleJournals(options.journalDir, options.isReleased);
-  if (stale.length === 0) return 0;
+  if (stale.length === 0) return { handed: 0, exitCode: 0, stderr: "" };
   const run = options.run ?? spawnSync;
-  run(options.powershell, windowsSweepArgs(stale), { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "ignore", "ignore"] });
-  return stale.length;
+  const res = run(options.powershell, windowsSweepArgs(stale.map(journal => ({ journal, paths: readJournal(journal) }))), { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "ignore", "pipe"] });
+  return { handed: stale.length, exitCode: res.status, stderr: String(res.stderr ?? "") + (res.error ? `${res.error.message}\n` : "") };
 }

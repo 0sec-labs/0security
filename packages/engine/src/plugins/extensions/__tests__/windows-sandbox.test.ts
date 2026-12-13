@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { detectSandbox, planSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
 import { appContainerGrants, windowsJournalDir, windowsProbeArgs, windowsSandboxArgs, windowsSystemFolders, WINDOWS_MAX_COMMAND_LINE, WINDOWS_QUOTER_SCRIPT } from "../../../sandbox/windows.js";
-import { staleJournals, sweepStaleAppContainers, windowsSweepArgs } from "../../../sandbox/windows-sweep.js";
+import { readJournal, staleJournals, sweepStaleAppContainers, windowsSweepArgs } from "../../../sandbox/windows-sweep.js";
 import { describeSandbox, type ResolvedSandbox } from "../../../sandbox/policy.js";
 
 /** A policy over fresh, small folders: the AppContainer launcher grants its SID on them, so never point it at the whole temp folder. */
@@ -85,31 +85,44 @@ describe("windows stale AppContainer sweep", () => {
   it("hands only the journals of launchers that are gone to PowerShell", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "0-sweep-"));
     try {
-      for (const f of [journal("a"), journal("b"), "notes.txt", "0security.sb.nothex.json"]) fs.writeFileSync(path.join(dir, f), "[]");
+      for (const f of [journal("a"), journal("b"), "notes.txt", "0security.sb.nothex.json"]) fs.writeFileSync(path.join(dir, f), JSON.stringify(["C:\\ext", "C:\\scratch"]));
       const calls: Array<{ file: string; args: string[] }> = [];
-      const run = ((file: string, args: string[]) => { calls.push({ file, args }); return { status: 0 }; }) as unknown as typeof spawnSync;
+      const run = ((file: string, args: string[]) => { calls.push({ file, args }); return { status: 0, stderr: "boom" }; }) as unknown as typeof spawnSync;
       const gone = (f: string): boolean => path.basename(f) === journal("a");
       expect(staleJournals(dir, gone)).toEqual([path.join(dir, journal("a"))]);
-      expect(sweepStaleAppContainers({ journalDir: dir, powershell: "powershell.exe", isReleased: gone, run })).toBe(1);
+      expect(sweepStaleAppContainers({ journalDir: dir, powershell: "powershell.exe", isReleased: gone, run })).toEqual({ handed: 1, exitCode: 0, stderr: "boom" });
       expect(calls).toHaveLength(1);
       expect(calls[0]?.file).toBe("powershell.exe");
-      expect(JSON.parse(Buffer.from(calls[0]?.args[6] ?? "", "base64").toString("utf8"))).toEqual([path.join(dir, journal("a"))]);
+      // The paths travel inside an object: Windows PowerShell 5.1 does not unroll a top-level JSON array.
+      expect(JSON.parse(Buffer.from(calls[0]?.args[6] ?? "", "base64").toString("utf8"))).toEqual({ items: [{ journal: path.join(dir, journal("a")), paths: ["C:\\ext", "C:\\scratch"] }] });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("starts nothing when no launcher left a journal, or the folder does not exist", () => {
     const run = (() => { throw new Error("must not start PowerShell"); }) as unknown as typeof spawnSync;
-    expect(sweepStaleAppContainers({ journalDir: path.join(os.tmpdir(), "0-sweep-missing"), powershell: "powershell.exe", run })).toBe(0);
+    expect(sweepStaleAppContainers({ journalDir: path.join(os.tmpdir(), "0-sweep-missing"), powershell: "powershell.exe", run }).handed).toBe(0);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "0-sweep-"));
     try {
       fs.writeFileSync(path.join(dir, journal("c")), "[]");
-      expect(sweepStaleAppContainers({ journalDir: dir, powershell: "powershell.exe", isReleased: () => false, run })).toBe(0);
+      expect(sweepStaleAppContainers({ journalDir: dir, powershell: "powershell.exe", isReleased: () => false, run }).handed).toBe(0);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("reads the paths of a journal, and none from a journal that is empty or damaged", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "0-sweep-"));
+    try {
+      const write = (name: string, text: string): string => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; };
+      expect(readJournal(write("ok.json", '["C:\\\\a","C:\\\\b"]'))).toEqual(["C:\\a", "C:\\b"]);
+      expect(readJournal(write("empty.json", ""))).toEqual([]);
+      expect(readJournal(write("cut.json", '["C:\\\\a'))).toEqual([]);
+      expect(readJournal(write("object.json", '{"a":1}'))).toEqual([]);
+      expect(readJournal(path.join(dir, "missing.json"))).toEqual([]);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
   it.skipIf(!pwsh)("the launcher, sweep and probe scripts parse as PowerShell", () => {
     const launcher = windowsSandboxArgs(makePolicy({ network: true, limits: { cpuSeconds: 5, memoryMb: 64 } }), ["node", "index.js"])[5] ?? "";
-    for (const script of [launcher, windowsSweepArgs(["C:\\j\\x.json"])[5] ?? "", windowsProbeArgs()[5] ?? ""]) {
+    for (const script of [launcher, windowsSweepArgs([{ journal: "C:\\j\\x.json", paths: ["C:\\a"] }])[5] ?? "", windowsProbeArgs()[5] ?? ""]) {
       const parse = "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(),[ref]$t,[ref]$e);$e|ForEach-Object{$_.Message};exit $e.Count";
       const res = spawnSync(pwsh!, ["-NoProfile", "-Command", parse], { input: script, encoding: "utf8" });
       expect(res.stdout, res.stderr).toBe("");
@@ -288,7 +301,7 @@ describe("windows sandbox backend", () => {
     expect(windowsJournalDir({ LOCALAPPDATA: "C:\\Users\\op\\AppData\\Local" })).toBe("C:\\Users\\op\\AppData\\Local\\0security\\appcontainers");
   });
 
-  it("edits ACLs only under the mutex, holds a locked journal for the run and sets TEMP and TMP to scratch", () => {
+  it("edits ACLs only under the mutex, holds a locked journal for the run and points the launcher's own TEMP and TMP at scratch", () => {
     const args = windowsSandboxArgs(makePolicy(), ["node", "index.js"], { journalDir: "C:\\j" });
     const script = args[5] ?? "";
     const at = (needle: string): number => { const i = script.indexOf(needle); expect(i, needle).toBeGreaterThan(-1); return i; };
@@ -482,14 +495,22 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
     const target = path.join(outside, "escaped.txt");
     const res = runPlanned({ ext, writePaths: ["out"], code: probe([
       "const os=require('node:os'),p=require('node:path');",
-      "r.tmp=os.tmpdir();fs.writeFileSync(p.join(os.tmpdir(),'s.txt'),'s');r.scratch=fs.readFileSync(p.join(os.tmpdir(),'s.txt'),'utf8');",
+      "r.tmp=os.tmpdir();fs.writeFileSync(p.join(os.tmpdir(),'t.txt'),'t');r.tmpWrite=fs.readFileSync(p.join(os.tmpdir(),'t.txt'),'utf8');",
+      "r.tmpdirEnv=process.env.TMPDIR;fs.writeFileSync(p.join(process.env.TMPDIR,'s.txt'),'s');r.scratch=fs.readFileSync(p.join(process.env.TMPDIR,'s.txt'),'utf8');",
       `fs.writeFileSync(${JSON.stringify(path.join(ext, "out", "o.txt"))},'o');r.declared=1;`,
       `try{fs.writeFileSync(${JSON.stringify(target)},'x');r.escaped=1}catch(e){r.outside=e.code}`,
       `try{fs.writeFileSync(${JSON.stringify(path.join(ext, "own-write.txt"))},'x');r.extWrite=1}catch(e){r.extWriteDenied=e.code}`,
     ].join("")) });
-    expect(res.out).toMatchObject({ scratch: "s", declared: 1 });
-    // Node and .NET on Windows take their temp folder from TEMP and TMP, not TMPDIR.
-    expect(String(res.out.tmp).toLowerCase()).toBe(res.scratch.toLowerCase());
+    expect(res.out).toMatchObject({ scratch: "s", tmpWrite: "t", declared: 1 });
+    // TMPDIR still names the scratch folder. The 8.3 short form of a runner's profile folder (runner~1) can differ in text, so compare real paths.
+    expect(fs.realpathSync.native(String(res.out.tmpdirEnv)).toLowerCase()).toBe(fs.realpathSync.native(res.scratch).toLowerCase());
+    // Windows replaces TEMP and TMP of an AppContainer process with the profile's own temp folder, so os.tmpdir() is not the scratch folder.
+    // That folder belongs to the profile and is deleted with it when the run ends.
+    const tmp = String(res.out.tmp);
+    const packages = path.join(fs.realpathSync.native(process.env.LOCALAPPDATA ?? ""), "Packages");
+    expect(tmp.toLowerCase()).toMatch(/\\packages\\0security\.sb\.[0-9a-f]{32}\\ac\\temp$/);
+    expect(tmp.toLowerCase().startsWith(`${packages.toLowerCase()}\\`)).toBe(true);
+    expect(fs.existsSync(path.dirname(path.dirname(tmp)))).toBe(false);
     expect(res.out.escaped).toBeUndefined();
     expect(String(res.out.outside)).toMatch(/EPERM|EACCES/);
     expect(String(res.out.extWriteDenied)).toMatch(/EPERM|EACCES/);
@@ -569,9 +590,21 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
     await exited;
     // What a timeout or abort leaves: the launcher's own cleanup never ran.
     expect(SID.test(aclOf(ext))).toBe(true);
-    // The parent's cleanup finishes it, as the next run's startup sweep would.
-    await waitFor("the parent cleanup to sweep the killed run", () => { plan.cleanup(); return journals().every(n => before.has(n)); });
-    expect(aclOf(ext)).not.toMatch(SID);
-    expect(profileExists(name)).toBe(false);
+    // The parent's cleanup finishes it, as the next run's startup sweep would. The sweep is also run here directly, with its stderr
+    // captured, so a failure names what is left and what PowerShell said.
+    plan.cleanup();
+    const sweeps: string[] = [];
+    const left = (): string[] => [
+      ...(SID.test(aclOf(ext)) ? ["the SID on the extension folder"] : []),
+      ...(profileExists(name) ? ["the AppContainer profile"] : []),
+      ...(journals().includes(created[0]!) ? ["the journal"] : []),
+    ];
+    const end = Date.now() + 90_000;
+    while (left().length > 0 && Date.now() < end) {
+      const res = sweepStaleAppContainers({ journalDir, powershell: path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe") });
+      sweeps.push(`handed=${res.handed} exit=${res.exitCode} stderr=${res.stderr.trim() || "(empty)"}`);
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    expect(left(), `still present after the sweep\n${sweeps.join("\n")}`).toEqual([]);
   }, 3 * LIVE_TIMEOUT_MS + 30_000);
 });

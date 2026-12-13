@@ -315,7 +315,12 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   }
   if (detected.backend === "windows" && backendPath) {
     // A launcher the host killed cannot clean up after itself: finish its work at the first run of this process and after every run.
-    const sweep = (): void => { try { sweepStaleAppContainers({ journalDir: windowsJournalDir(), powershell: backendPath }); } catch { /* best effort */ } };
+    const sweep = (): void => {
+      try {
+        const res = sweepStaleAppContainers({ journalDir: windowsJournalDir(), powershell: backendPath });
+        if (res.stderr.trim()) diag.warn("windows_sandbox_sweep", "cleaning up a killed Windows sandbox run did not finish; the next run retries it", { stderr: res.stderr.trim().slice(0, 2000) });
+      } catch { /* best effort */ }
+    };
     if (!windowsSwept) { windowsSwept = true; sweep(); }
     const removeScratch = cleanup;
     cleanup = (): void => { removeScratch(); sweep(); };
