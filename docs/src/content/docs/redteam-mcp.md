@@ -16,8 +16,6 @@ codex mcp add 0-redteam -- 0security redteam mcp
 
 Any other client: command `0security`, arguments `["redteam", "mcp"]`.
 
-The [Claude Code and Codex plugin](/agent-plugin/) adds this server together with skills that tell the agent how to write a config, set up targets, write evals and triage a run.
-
 ### Over HTTP
 
 For a client that cannot start a process, serve the same tools over MCP Streamable HTTP:

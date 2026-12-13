@@ -130,6 +130,7 @@ on the GitHub Release tag.
 
 - `ZERO_RUNTIME` is gone. It already did nothing since 0.49.0 (pi-ai serves every route); the one-time `ZERO_RUNTIME=legacy` warning is removed too. Unset it if you still set it; nothing else changes. (`ZERO_RUNTIME_TRACE` stays.)
 - The deprecated alias `ZERO_SKIP_PROVIDER_BANNER` is gone, so it no longer prints a notice or sets anything. `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG` was already read by nothing and is no longer set internally. Unset both if they are in your environment.
+- The Claude Code and Codex plugin (`plugins/0security`, its marketplace catalogs and the agent plugin docs page) is removed. Add `0security redteam mcp` to your coding agent directly instead; see [Add it to an agent](https://docs.0.security/redteam-mcp/#add-it-to-an-agent) on the red-team MCP page.
 
 ## [0.49.0] - 2026-12-10
 
