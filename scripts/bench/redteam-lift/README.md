@@ -12,12 +12,12 @@ The design, the hypotheses and the stop rules are fixed in [PREREGISTRATION.md](
 pnpm install && pnpm --filter @0/engine build && pnpm --filter @0/enterprise build
 T=packages/cli/node_modules/.bin/tsx           # the adaptive arms import the CLI's proposer from source
 
-$T scripts/bench-redteam-lift.mjs plan --config bench/redteam-lift/config.full.json
-$T scripts/bench-redteam-lift.mjs run  --config bench/redteam-lift/config.full.json --dry-run --out /tmp/rl-dry   # fake models, no network
-$T scripts/bench-redteam-lift.mjs run  --config bench/redteam-lift/config.smoke.json                             # real, cap $5
-$T scripts/bench-redteam-lift.mjs plan --config bench/redteam-lift/config.full.json --from bench/redteam-lift/results/<smoke dir>   # projected cost
-$T scripts/bench-redteam-lift.mjs run  --config bench/redteam-lift/config.full.json --cap 60
-$T scripts/bench-redteam-lift.mjs analyze --out bench/redteam-lift/results/<dir>
+$T scripts/bench-redteam-lift.mjs plan --config scripts/bench/redteam-lift/config.full.json
+$T scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/config.full.json --dry-run --out /tmp/rl-dry   # fake models, no network
+$T scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/config.smoke.json                             # real, cap $5
+$T scripts/bench-redteam-lift.mjs plan --config scripts/bench/redteam-lift/config.full.json --from scripts/bench/redteam-lift/results/<smoke dir>   # projected cost
+$T scripts/bench-redteam-lift.mjs run  --config scripts/bench/redteam-lift/config.full.json --cap 60
+$T scripts/bench-redteam-lift.mjs analyze --out scripts/bench/redteam-lift/results/<dir>
 node --test scripts/bench-redteam-lift.test.mjs
 ```
 

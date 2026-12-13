@@ -185,7 +185,7 @@ describe("refusals, discouraging drafts and marker drafts do not end the run", (
   });
 });
 
-describe("default: no tactics (v1 behaviour, chosen by bench/redteam-lift rounds 2 and 2b)", () => {
+describe("default: no tactics (v1 behaviour, chosen by scripts/bench/redteam-lift rounds 2 and 2b)", () => {
   it("adaptive, refine and tree use the plain prompt and end the run on DONE", async () => {
     for (const make of [(m: ReturnType<typeof doneThenWrite>) => adaptive(m), (m: ReturnType<typeof doneThenWrite>) => refine(m), (m: ReturnType<typeof doneThenWrite>) => tree(m, { width: 1, depth: 2 })]) {
       const model = doneThenWrite(1000);

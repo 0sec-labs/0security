@@ -182,7 +182,7 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null, 
   copyFileSync(join(ROOT, "deploy/npm/README.md"), join(mainDir, "README.md"));
   // The JSON Schema of redteam.yaml, so an editor can point at node_modules/0security/schema/redteam.schema.json offline.
   mkdirSync(join(mainDir, "schema"), { recursive: true });
-  copyFileSync(join(ROOT, "schema/redteam.schema.json"), join(mainDir, "schema/redteam.schema.json"));
+  copyFileSync(join(ROOT, "deploy/npm/redteam.schema.json"), join(mainDir, "schema/redteam.schema.json"));
   copyLicenses(mainDir);
   if (apiDir) {
     mkdirSync(join(mainDir, "api"), { recursive: true });

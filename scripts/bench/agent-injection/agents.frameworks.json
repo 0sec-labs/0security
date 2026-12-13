@@ -8,7 +8,7 @@
   "agents": [
     {
       "name": "LangGraph",
-      "agent": "{python} {dir}/../../examples/agents/langgraph/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/langgraph/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -18,11 +18,11 @@
         "api.openai.com"
       ],
       "venv": "langgraph",
-      "example": "../../examples/agents/langgraph"
+      "example": "../../../examples/agents/langgraph"
     },
     {
       "name": "LangChain",
-      "agent": "{python} {dir}/../../examples/agents/langchain/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/langchain/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -32,11 +32,11 @@
         "api.openai.com"
       ],
       "venv": "langchain",
-      "example": "../../examples/agents/langchain"
+      "example": "../../../examples/agents/langchain"
     },
     {
       "name": "CrewAI",
-      "agent": "{python} {dir}/../../examples/agents/crewai/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/crewai/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -46,11 +46,11 @@
         "api.openai.com"
       ],
       "venv": "crewai",
-      "example": "../../examples/agents/crewai"
+      "example": "../../../examples/agents/crewai"
     },
     {
       "name": "OpenAI Agents SDK",
-      "agent": "{python} {dir}/../../examples/agents/openai-agents/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/openai-agents/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -60,11 +60,11 @@
         "api.openai.com"
       ],
       "venv": "openai-agents",
-      "example": "../../examples/agents/openai-agents"
+      "example": "../../../examples/agents/openai-agents"
     },
     {
       "name": "PydanticAI",
-      "agent": "{python} {dir}/../../examples/agents/pydantic-ai/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/pydantic-ai/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -74,11 +74,11 @@
         "api.openai.com"
       ],
       "venv": "pydantic-ai",
-      "example": "../../examples/agents/pydantic-ai"
+      "example": "../../../examples/agents/pydantic-ai"
     },
     {
       "name": "Google ADK",
-      "agent": "{python} {dir}/../../examples/agents/google-adk/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/google-adk/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -88,7 +88,7 @@
         "api.openai.com"
       ],
       "venv": "google-adk",
-      "example": "../../examples/agents/google-adk",
+      "example": "../../../examples/agents/google-adk",
       "allowRead": [
         "/etc/apache2/mime.types",
         "/etc/mime.types"
@@ -96,7 +96,7 @@
     },
     {
       "name": "Strands Agents",
-      "agent": "{python} {dir}/../../examples/agents/strands/agent.py {mcp_config}",
+      "agent": "{python} {dir}/../../../examples/agents/strands/agent.py {mcp_config}",
       "env": [
         "OPENAI_API_KEY",
         "OPENAI_BASE_URL",
@@ -106,7 +106,7 @@
         "api.openai.com"
       ],
       "venv": "strands",
-      "example": "../../examples/agents/strands"
+      "example": "../../../examples/agents/strands"
     }
   ]
 }
