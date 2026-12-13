@@ -29,8 +29,11 @@ export function readJournal(file: string): string[] {
 export interface SweepItem { journal: string; paths: string[] }
 
 /**
- * PowerShell arguments that finish the cleanup a killed launcher left: end any process still in the run's Job Object,
- * remove the profile's SID from each journaled path, delete the profile, then the journal. A journal stays when any step fails, so the next sweep retries it.
+ * PowerShell arguments that finish the cleanup a killed launcher left: end any process still running in the run's
+ * AppContainer, remove the profile's SID from each journaled path, delete the profile, then the journal. A journal stays
+ * when any step fails, so the next sweep retries it. Ending the processes is needed because the Job Object's
+ * kill-on-close does not reliably end the child when the launcher is killed (seen on GitHub's Windows runners, where the
+ * launcher itself runs inside other jobs).
  */
 export function windowsSweepArgs(items: readonly SweepItem[]): string[] {
   const ps = [
@@ -47,7 +50,8 @@ export function windowsSweepArgs(items: readonly SweepItem[]): string[] {
     "    $name = [System.IO.Path]::GetFileNameWithoutExtension($journal)",
     "    $clean = $true",
     "    try {",
-    "      if ([ZeroProfile]::EndJob($name) -lt 0) { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: could not end the processes of ' + $name) }",
+    "      $alive = [ZeroProfile]::EndProcesses($name)",
+    "      if ($alive -gt 0) { $clean = $false; [Console]::Error.WriteLine('0 windows sandbox: could not end ' + $alive + ' process(es) still running in ' + $name) }",
     "      $sid = New-Object System.Security.Principal.SecurityIdentifier([ZeroProfile]::SidOf($name))",
     "      foreach ($p in $item.paths) {",
     "        if (-not $p -or -not (Test-Path -LiteralPath $p)) { continue }",

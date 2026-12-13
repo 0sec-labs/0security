@@ -140,7 +140,7 @@ On Windows the AppContainer can read the extension folder, declared read paths, 
 
 - A grant is an ACL entry that Windows copies to every file below the folder, at the start and again at the end of a run. A large tree, such as `$WORKSPACE` in `writePaths`, makes both steps slow. Runs wait for each other while one edits ACLs.
 - 0 adds no grant for a program it finds under `%SystemRoot%`, `%ProgramFiles%`, `%ProgramFiles(x86)%` or `%ProgramData%`. A program installed under `%ProgramData%` (a Chocolatey Node, for example) cannot be read until you declare its folder in `readPaths`.
-- A run killed by a timeout or an abort cannot clean up after itself. Each run keeps a journal of its grants in `%LOCALAPPDATA%\0security\appcontainers`, and the next cleanup or run in any 0 process removes the grants, the profile and the journal. If the machine cannot create an AppContainer profile (an old Windows build, or WDAC or Constrained Language Mode blocking PowerShell's `Add-Type`), the check at startup says why, and `ZERO_SANDBOX=require` refuses to run.
+- A run killed by a timeout or an abort cannot clean up after itself. Each run keeps a journal of its grants in `%LOCALAPPDATA%\0security\appcontainers`, and the next cleanup or run in any 0 process ends any program still running in that run's AppContainer, then removes the grants, the profile and the journal. The Job Object's `kill-on-close` does not always end the program when the launcher itself is killed, so this cleanup is what stops it. If the machine cannot create an AppContainer profile (an old Windows build, or WDAC or Constrained Language Mode blocking PowerShell's `Add-Type`), the check at startup says why, and `ZERO_SANDBOX=require` refuses to run.
 
 ## Connect a service
 

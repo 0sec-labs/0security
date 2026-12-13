@@ -593,35 +593,9 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
     expect(created).toHaveLength(1);
     const name = created[0]!.replace(/\.json$/, "");
     expect(profileExists(name)).toBe(true);
-    // Where the run's Job Object and the child stand, for the failure message below.
-    const jobState = (): string => {
-      const cs = [
-        "using System; using System.Runtime.InteropServices;",
-        "public static class ZJ {",
-        "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr OpenJobObjectW(uint a, bool i, string n);",
-        "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern IntPtr OpenProcess(uint a, bool i, uint pid);",
-        "  [DllImport(\"kernel32.dll\", SetLastError = true)] public static extern bool IsProcessInJob(IntPtr p, IntPtr j, out bool r);",
-        "  public static string State(string name, uint pid) {",
-        "    IntPtr job = OpenJobObjectW(4, false, \"Local\\\\\" + name);",
-        "    string s = job == IntPtr.Zero ? \"job not openable (error \" + Marshal.GetLastWin32Error() + \")\" : \"job open\";",
-        "    IntPtr p = OpenProcess(0x1000, false, pid);",
-        "    if (p == IntPtr.Zero) { return s + \", child not openable (error \" + Marshal.GetLastWin32Error() + \")\"; }",
-        "    bool any; IsProcessInJob(p, IntPtr.Zero, out any);",
-        "    s += \", child in some job: \" + any;",
-        "    if (job != IntPtr.Zero) { bool ours; IsProcessInJob(p, job, out ours); s += \", child in the run's job: \" + ours; }",
-        "    return s;",
-        "  }",
-        "}",
-      ].join("\n");
-      const script = `Add-Type -TypeDefinition @'\n${cs}\n'@\n[ZJ]::State('${name}', ${childPid})`;
-      const res = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" });
-      return (res.stdout.trim() || res.stderr.trim()).replace(/\s+/g, " ");
-    };
-    const beforeKill = jobState();
     host.kill();
     await exited;
-    const afterKill = `${jobState()}, child ${alive(childPid) ? "running" : "ended"}`;
-    console.log(`[windows-appcontainer live] killed host: before the kill ${beforeKill}; after the kill ${afterKill}`);
+    const afterKill = alive(childPid) ? "running" : "ended";
     // What a timeout or abort leaves: the launcher's own cleanup never ran.
     expect(SID.test(aclOf(ext))).toBe(true);
     // The parent's cleanup finishes it, as the next run's startup sweep would. The sweep is also run here directly, with its stderr
@@ -640,8 +614,9 @@ describe.skipIf(process.platform !== "win32")("windows AppContainer isolation (l
       await new Promise(r => setTimeout(r, 1000));
     }
     expect(left(), `still present after the sweep\n${sweeps.join("\n")}`).toEqual([]);
-    // The Job Object is kill-on-close, and the sweep also ends a job that is still open: no sandboxed process outlives the cleanup.
-    const state = `before the kill: ${beforeKill}; after the kill: ${afterKill}\n${sweeps.join("\n")}`;
+    // Kill-on-close does not reliably end the child when its launcher is killed, so the sweep ends every process still running
+    // in the run's AppContainer: no sandboxed process outlives the cleanup.
+    const state = `right after the kill the child was ${afterKill}\n${sweeps.join("\n")}`;
     await waitFor(`the sandboxed child (pid ${childPid}) to end; ${state}`, () => !alive(childPid), 15_000);
   }, 3 * LIVE_TIMEOUT_MS + 30_000);
 });
