@@ -676,7 +676,7 @@ Open the local browser workspace for threads and findings.
 | `--ready-json` | — | Emit the bound console URL as machine-readable JSON |
 | `--no-open` | — | Do not auto-open a browser |
 | `--headless` | — | Serve the API only: no browser, and no web app files needed (use with `0security threads`) |
-| `--open-path <path>` | — | Console page to open or print instead of /chats (used by `redteam serve` and `redteam setup`) |
+| `--open-path <path>` | — | Console page to open or print instead of /redteam (used by `redteam serve` and `redteam setup`) |
 | `--engines-config <path>` | — | Trusted engine connection registry JSON (default ~/.0/engines.json) |
 
 ### api

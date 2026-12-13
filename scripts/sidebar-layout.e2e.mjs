@@ -98,7 +98,22 @@ try {
     for (const name of ['Repositories', 'Findings', 'Automations']) {
       assert.ok(await nav.getByRole('link', { name, exact: true }).isVisible(), name);
     }
-    await page.getByRole('link', { name: 'Evals & red team', exact: true }).first().click();
+    await nav.getByRole('link', { name: 'Evaluations', exact: true }).click();
+    const changed = page.getByLabel('Changed verdicts only');
+    await changed.check();
+    const candidate = page.getByLabel('Candidate 2', { exact: true });
+    await candidate.focus();
+    await candidate.selectText();
+    await page.keyboard.type('billing');
+    assert.equal(await candidate.inputValue(), 'billing', 'filter keeps the case mounted throughout the edit');
+    await candidate.fill('other');
+    await candidate.blur();
+    await candidate.waitFor({ state: 'hidden' });
+    await changed.uncheck();
+    await page.setViewportSize({ width: 390, height: 800 });
+    const box = await candidate.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'candidate is visible without horizontal scrolling');
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("link", { name: "Local reports", exact: true }).click();
     await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
     await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
