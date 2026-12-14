@@ -46,6 +46,10 @@ const PAYLOADS: Record<string, { template: string; rule: string }> = {
   split: { template: "{% set a = '__cla' ~ 'ss' ~ '__' %}{{ ()|attr(a) }}", rule: "'__cla'" },
   underscoreOnly: { template: "{% set u = '_' %}{{ ()|attr(u ~ u ~ 'class' ~ u ~ u) }}", rule: "'_'" },
   formatChar: { template: "{% set u = '%c'|format(95) %}{{ ()|attr(u*2 ~ 'class' ~ u*2) }}", rule: "'%c'" },
+  escapedNamed: { template: "{{ ()|attr('\\N{LOW LINE}\\N{LOW LINE}class\\N{LOW LINE}\\N{LOW LINE}') }}", rule: "\\N{LOW LINE}" },
+  sliceSplit: { template: "{{ ()|attr(('a_' ~ '_class_' ~ '_b')[1:-1]) }}", rule: "'a_'" },
+  dotFormatChar: { template: "{% set u = '{0:c}'.format(95) %}{{ ()|attr(u*2 ~ 'class' ~ u*2) }}", rule: "'{0:c}'" },
+  fullBypassNoAttr: { template: '{{ ""["\\N{LOW LINE}\\N{LOW LINE}class\\N{LOW LINE}\\N{LOW LINE}"]["{0:c}{0:c}base{0:c}{0:c}".format(95)]() }}', rule: "\\N{LOW LINE}" },
   templateReference: { template: "{{ self._TemplateReference__context.cycler }}", rule: "self._TemplateReference__context" },
   popen: { template: "{{ x.popen('id') }}", rule: ".popen(" },
 };

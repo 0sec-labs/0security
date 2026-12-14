@@ -37,6 +37,8 @@ const inStrings = (region: Region, test: (text: string) => boolean): { text: str
   return found ? { text: `'${found.text}'`, at: found.at } : undefined;
 };
 
+const HAS_CONCAT_OR_SLICE = /~|\[\s*-?\d*\s*:\s*-?\d*\s*\]/;
+
 const RULES: Rule[] = [
   {
     id: "dunder", risk: "dangerous",
@@ -45,18 +47,18 @@ const RULES: Rule[] = [
   },
   {
     id: "escaped-underscore", risk: "dangerous",
-    reason: "hides an underscore in an escape sequence (\\x5f), so dunder names never appear in plain text; a known filter bypass",
-    find: region => match(/\\(?:x5f|u005f|U0000005f|137)/i, region.code),
+    reason: "hides an underscore in an escape sequence (\\x5f or \\N{LOW LINE}), so dunder names never appear in plain text; a known filter bypass",
+    find: region => match(/\\(?:x5f|u005f|U0000005f|137)/i, region.code) ?? match(/\\N\{[A-Za-z0-9 _-]+\}/, region.code),
   },
   {
     id: "split-dunder", risk: "dangerous",
     reason: "a string made of or containing double underscores builds dunder names out of pieces ('__cla' ~ 'ss__'); a known filter bypass",
-    find: region => inStrings(region, text => text.includes("__") || /^_+$/.test(text)),
+    find: region => inStrings(region, text => text.includes("__") || /^_+$/.test(text) || (HAS_CONCAT_OR_SLICE.test(region.bare) && (text.startsWith("_") || text.endsWith("_")))),
   },
   {
     id: "format-char", risk: "dangerous",
-    reason: "builds characters from numbers with '%c'|format, the usual way to spell an underscore without writing one",
-    find: region => (/\bformat\b/.test(region.bare) ? inStrings(region, text => /%c/.test(text)) : undefined),
+    reason: "builds characters from numbers with '%c'|format or '{:c}'.format, the usual way to spell an underscore without writing one",
+    find: region => (/\bformat\b/.test(region.bare) ? inStrings(region, text => /%c|\{[^}]*:[^}]*c\}/.test(text)) : undefined),
   },
   {
     id: "template-reference", risk: "dangerous",
