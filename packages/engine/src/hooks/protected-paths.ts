@@ -100,7 +100,7 @@ export function tokenize(command: string): Array<{ word: string } | { op: string
 }
 
 const expandHome = (text: string, home: string): string =>
-  text.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home).replace(/(^|[=:,'"(\s])~(?=\/|$)/g, (_m, pre: string) => `${pre}${home}`);
+  text.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home).replace(/(^|[=:,'"(\s])~(?=[/\\]|$)/g, (_m, pre: string) => `${pre}${home}`);
 
 const GLOB = /[*?[]/;
 const globRegex = (segment: string, caseInsensitive = false): RegExp => {
@@ -152,11 +152,53 @@ function protectedReason(path: string, states: readonly string[], allowExtension
 
 const EXTENSION_ROOT_FILES = new Set(["state.json", "audit.jsonl", "connections.json"]);
 const WRITING_VERBS = /^(tee|sed|install|dd|touch)$/;
-const DESTRUCTIVE = /^(rm|mv|chmod|chown|ln|cp|rsync|tar|find|truncate|shred|unlink|rmdir)$/;
+const DESTRUCTIVE = /^(rm|mv|chmod|chown|ln|cp|rsync|tar|find|truncate|shred|unlink|rmdir|del|erase)$/;
 const WRITE_OPS = new Set([">", ">>", ">|", "<>"]);
+const MAX_SPLIT_STRING_DEPTH = 4;
+
+type CommandToken = { word: string } | { op: string };
+
+/** Unwrap leading `VAR=val` assignments and command wrappers (`env`, `sudo`, `command`, `exec`, `nohup`, `time`) to find the real verb and any nested `env -S` payloads. */
+function unwrapSegmentCommand(tokens: readonly CommandToken[], startIdx: number): { verb: string; nested: string[] } {
+  const words: string[] = [];
+  for (let idx = startIdx; idx < tokens.length; idx++) {
+    const tok = tokens[idx]!;
+    if ("op" in tok) {
+      if (WRITE_OPS.has(tok.op) || tok.op === "<") {
+        if (idx + 1 < tokens.length && "word" in tokens[idx + 1]!) idx++;
+        continue;
+      }
+      break;
+    }
+    words.push(tok.word);
+  }
+  const nested: string[] = [];
+  let cursor = words;
+  while (cursor.length) {
+    const first = cursor[0]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) { cursor = cursor.slice(1); continue; }
+    const wrapperBase = first.replace(/^.*[/\\]/, "");
+    if (!WRAPPERS.has(wrapperBase)) break;
+    cursor = cursor.slice(1);
+    while (cursor.length && cursor[0]!.startsWith("-") && cursor[0] !== "--") {
+      const flag = cursor[0]!;
+      cursor = cursor.slice(1);
+      if (flag === "-S" || flag === "--split-string") {
+        if (cursor.length) { nested.push(cursor[0]!); cursor = cursor.slice(1); }
+      } else if (flag.startsWith("--split-string=") || (flag.startsWith("-S") && flag.length > 2)) {
+        nested.push(flag.startsWith("--split-string=") ? flag.slice("--split-string=".length) : flag.slice(2));
+      } else if (((wrapperBase === "exec" && flag === "-a") || WRAPPER_FLAG_VALUE.has(flag)) && cursor.length) {
+        cursor = cursor.slice(1);
+      }
+    }
+    if (cursor[0] === "--") cursor = cursor.slice(1);
+  }
+  const verb = (cursor[0] ?? "").replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+  return { verb, nested };
+}
 
 /** Find the first protected location the command names, or null. */
-export function findProtectedPathUse(command: string, extraPaths: readonly string[], ctx: ProtectedPathContext): ProtectedHit | null {
+export function findProtectedPathUse(command: string, extraPaths: readonly string[], ctx: ProtectedPathContext, depth = 0): ProtectedHit | null {
   const real = ctx.real ?? (p => p);
   const caseInsensitive = ctx.caseInsensitive ?? (process.platform === "win32" || process.platform === "darwin");
   const baseState = resolve(ctx.home, ".0");
@@ -195,7 +237,19 @@ export function findProtectedPathUse(command: string, extraPaths: readonly strin
       continue;
     }
     const wasWriteOp = afterWriteOp;
-    if (atStart && !wasWriteOp) { verb = t.word.replace(/^.*\//, ""); atStart = false; cdSeenDashDash = false; cdApplied = false; }
+    if (atStart && !wasWriteOp) {
+      const resolved = unwrapSegmentCommand(tokens, i);
+      verb = resolved.verb;
+      atStart = false;
+      cdSeenDashDash = false;
+      cdApplied = false;
+      if (depth < MAX_SPLIT_STRING_DEPTH) {
+        for (const payload of resolved.nested) {
+          const hit = findProtectedPathUse(payload, [], { ...ctx, cwd }, depth + 1);
+          if (hit) return hit;
+        }
+      }
+    }
     const word = expandHome(t.word, ctx.home);
     // The word itself, then every path-like piece inside it (python -c "open('~/.0/extensions/x')").
     const pieces = new Set<string>([word, ...word.split(/[\s'"`=:,;()[\]{}<>|&!]+/).filter(p => p.length > 0)]);

@@ -372,5 +372,19 @@ describe("protected paths: sensitive state under ~/.0", () => {
         expect(findApprovalCommand(command), command).not.toBeNull();
       }
     });
+
+    it("unwraps env/sudo wrappers, inline ENV=val assignments, and expands Windows ~\\ paths", () => {
+      for (const command of [
+        "env rm -rf ~/.0",
+        "FOO=1 rm -rf ~/.0",
+        "/usr/bin/env -u HOME rm -rf ~/.0",
+        "sudo env FOO=1 tee ~/.0/extensions/ext/v1/run.sh",
+        'env -S "rm -rf ~/.0"',
+      ]) {
+        expect(findProtectedPathUse(command, [], extCtx), command).not.toBeNull();
+      }
+      expect(findProtectedPathUse("", ["~\\.0\\credentials.json"], { home: "C:\\Users\\op", cwd: "C:\\work", caseInsensitive: true })).not.toBeNull();
+      expect(findProtectedPathUse("type '~\\.0\\credentials.json'", [], { home: "C:\\Users\\op", cwd: "C:\\work", caseInsensitive: true })).not.toBeNull();
+    });
   });
 });
