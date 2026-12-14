@@ -20,7 +20,7 @@
  * address, list the host, the IP or the CIDR.
  */
 import { BlockList, isIP } from "node:net";
-import { classifyAddress } from "./scoped-target.js";
+import { classifyAddress, unmapIp } from "./scoped-target.js";
 
 export class EgressPolicyError extends Error {
   constructor(message: string) { super(message); this.name = "EgressPolicyError"; }
@@ -167,7 +167,7 @@ export function createEgressPolicy(options: EgressPolicyOptions = {}): EgressPol
     for (const address of addresses) {
       const kind = classifyAddress(address);
       if (kind === "blocked") return { allowed: false, code: isMetadataAddress(address) ? "metadata" : "reserved", reason: `${isMetadataAddress(address) ? "cloud metadata" : "link-local or reserved"} address ${address}` };
-      if (named || ipMatch(allow, address, port)) continue;
+      if (named === "exact" || (named === "suffix" && kind === "public") || ipMatch(allow, address, port)) continue;
       const scopeName = nameMatch(scopeEntries, host, port);
       const scoped = ipMatch(scopeEntries, address, port) || scopeName === "exact" || (scopeName === "suffix" && kind === "public");
       if (mode === "strict") {
@@ -184,6 +184,6 @@ const hasIpEntries = (entries: readonly Entry[]) => entries.some(entry => entry.
 
 const METADATA_ADDRESSES = ["169.254.169.254", "fd00:ec2::254", "100.100.100.200", "192.0.0.192", "168.63.129.16", "fd20:ce::254"];
 function isMetadataAddress(address: string): boolean {
-  const bare = address.replace(/^\[|\]$/g, "");
-  return METADATA_ADDRESSES.some(candidate => sameAddress(candidate, bare)) || /^::ffff:169\.254\./i.test(bare);
+  const bare = unmapIp(address.replace(/^\[|\]$/g, ""));
+  return METADATA_ADDRESSES.some(candidate => sameAddress(candidate, bare)) || /^169\.254\./.test(bare);
 }
