@@ -9,8 +9,10 @@
  */
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { classifyAddress } from "../policy/scoped-target.js";
 import { modelScanRole } from "./scan.js";
 import { signV4, uriEncode } from "./sigv4.js";
 
@@ -62,6 +64,38 @@ const MAX_PATH_DEPTH = 32;
 
 const megabytes = (bytes: number): string => (bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0);
 const LOCAL_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])(?::\d+)?$/i;
+const MAX_REDIRECTS = 5;
+const METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "metadata", "instance-data", "instance-data.ec2.internal", "metadata.azure.internal", "metadata.tencentyun.com"]);
+const TRUSTED_AUTH_REALMS = new Map<string, string>([
+  ["registry-1.docker.io", "auth.docker.io"],
+  ["registry.gitlab.com", "gitlab.com"],
+]);
+
+function isSafeRemoteUrl(target: URL, allowLocal: boolean): boolean {
+  const local = LOCAL_HOST.test(target.host);
+  if (target.protocol === "http:") return allowLocal && local;
+  if (target.protocol !== "https:") return false;
+  const bare = target.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (METADATA_HOSTS.has(bare)) return false;
+  if (!allowLocal && (local || bare === "localhost" || bare.endsWith(".internal") || bare.endsWith(".local"))) return false;
+  if (isIP(bare)) return classifyAddress(bare) === "public" || (allowLocal && local);
+  return true;
+}
+
+function isTrustedTokenRealm(registry: string, realm: URL): boolean {
+  const reg = registry.toLowerCase();
+  const host = realm.host.toLowerCase();
+  return host === reg || TRUSTED_AUTH_REALMS.get(reg) === host;
+}
+
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower !== "authorization" && lower !== "cookie") filtered[key] = value;
+  }
+  return filtered;
+}
 
 /** Parse hf://, s3://, gs:// and oci:// specs. Undefined for anything else (a local path). Throws on a malformed remote spec. */
 export function parseRemoteSource(spec: string): RemoteSource | undefined {
@@ -155,11 +189,29 @@ export class DownloadSession {
   }
 
   async request(url: string, headers: Record<string, string> = {}, download = false): Promise<Response> {
-    try {
-      return await this.fetch(url, { headers, redirect: "follow", signal: this.signalFor(download ? DOWNLOAD_TIMEOUT_MS : METADATA_TIMEOUT_MS) });
-    } catch (error) {
-      if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
-      throw new RemoteSourceError(`Could not reach ${new URL(url).host}: ${(error as Error).message}`);
+    let initialUrl: URL;
+    try { initialUrl = new URL(url); } catch (error) { throw new RemoteSourceError(`Invalid URL '${url}': ${(error as Error).message}`); }
+    const allowLocal = LOCAL_HOST.test(initialUrl.host);
+    let currentUrl = initialUrl;
+    let currentHeaders = { ...headers };
+    for (let redirects = 0; ; redirects++) {
+      let response: Response;
+      try {
+        response = await this.fetch(currentUrl.href, { headers: currentHeaders, redirect: "manual", signal: this.signalFor(download ? DOWNLOAD_TIMEOUT_MS : METADATA_TIMEOUT_MS) });
+      } catch (error) {
+        if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
+        throw new RemoteSourceError(`Could not reach ${currentUrl.host}: ${(error as Error).message}`);
+      }
+      if (response.status < 300 || response.status >= 400) return response;
+      const location = response.headers.get("location");
+      if (!location) return response;
+      await response.body?.cancel().catch(() => undefined);
+      if (redirects >= MAX_REDIRECTS) throw new RemoteSourceError(`Too many redirects from ${initialUrl.host}.`);
+      let nextUrl: URL;
+      try { nextUrl = new URL(location, currentUrl); } catch { throw new RemoteSourceError(`The server redirected to an invalid URL.`); }
+      if (!isSafeRemoteUrl(nextUrl, allowLocal)) throw new RemoteSourceError(`Refused redirect to unsafe target ${nextUrl.origin}.`);
+      if (nextUrl.origin !== currentUrl.origin) currentHeaders = stripSensitiveHeaders(currentHeaders);
+      currentUrl = nextUrl;
     }
   }
 
@@ -428,8 +480,11 @@ async function downloadOci(source: Extract<RemoteSource, { kind: "oci" }>, sessi
     await response.body?.cancel().catch(() => undefined);
     const bearer = parseBearerChallenge(challenge);
     if (bearer) {
-      const realm = new URL(bearer.realm);
-      if (realm.protocol !== "https:" && !(realm.protocol === "http:" && LOCAL_HOST.test(realm.host))) throw new RemoteSourceError(`The registry asked for a token from ${realm.origin}, which is not https; refused.`);
+      let realm: URL;
+      try { realm = new URL(bearer.realm); } catch { throw new RemoteSourceError("The registry returned an invalid Bearer realm URL."); }
+      const allowLocal = LOCAL_HOST.test(source.registry);
+      if (!isSafeRemoteUrl(realm, allowLocal)) throw new RemoteSourceError(`The registry asked for a token from ${realm.origin}, which is not https or is an unsafe destination; refused.`);
+      if (!isTrustedTokenRealm(source.registry, realm)) throw new RemoteSourceError(`Refused cross-origin token realm ${realm.origin} requested by ${source.registry}.`);
       if (bearer.service) realm.searchParams.set("service", bearer.service);
       realm.searchParams.set("scope", bearer.scope ?? `repository:${source.repository}:pull`);
       const tokenResponse = await session.request(realm.href, basic ? { authorization: basic } : {});

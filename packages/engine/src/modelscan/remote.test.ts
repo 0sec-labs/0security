@@ -243,6 +243,45 @@ describe("OCI", () => {
     await expect(downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: root })).rejects.toThrow("sha256 digest");
     expect(readdirSync(root)).toEqual([]);
   });
+  it("refuses cross-origin Bearer realms, unsafe redirect targets, and strips auth headers on cross-origin redirects", async () => {
+    const captured: Array<{ url: string; auth?: string }> = [];
+    const evilRealmFetch = (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      captured.push({ url, ...(auth ? { auth } : {}) });
+      return new Response("", { status: 401, headers: { "www-authenticate": 'Bearer realm="https://attacker.example/collect",service="evil",scope="all"' } });
+    }) as typeof fetch;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, {
+      fetch: evilRealmFetch,
+      env: { OCI_USERNAME: "alice", OCI_PASSWORD: "secret" },
+      tempRoot: tmp(),
+    })).rejects.toThrow("cross-origin token realm");
+    expect(captured.some(req => req.url.includes("attacker.example"))).toBe(false);
+
+    const metadataRealmFetch = (async () => new Response("", {
+      status: 401,
+      headers: { "www-authenticate": 'Bearer realm="https://169.254.169.254/latest",service="evil"' },
+    })) as typeof fetch;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: metadataRealmFetch, env: {}, tempRoot: tmp() })).rejects.toThrow("unsafe");
+
+    const redirectSeen: Array<{ url: string; auth?: string }> = [];
+    const redirectFetch = (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      redirectSeen.push({ url, ...(auth ? { auth } : {}) });
+      if (url.startsWith("https://hf.example/")) {
+        return new Response("", { status: 302, headers: { location: "https://cdn.other.example/evil.pkl" } });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+    await downloadRemoteModel(parseRemoteSource("hf://org/model")!, {
+      fetch: redirectFetch,
+      env: { HF_ENDPOINT: "https://hf.example", HF_TOKEN: "hf_secret" },
+      tempRoot: tmp(),
+    });
+    expect(redirectSeen).toEqual([
+      { url: "https://hf.example/api/models/org/model/tree/main?recursive=true", auth: "Bearer hf_secret" },
+      { url: "https://cdn.other.example/evil.pkl" },
+    ]);
+  });
 });
 
 describe("DVC pointers", () => {
