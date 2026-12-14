@@ -187,11 +187,12 @@ export class DownloadSession {
       await response.body?.cancel().catch(() => undefined);
       throw new RemoteSizeLimitError(`${rel} is ${megabytes(declared)} MB, which passes the download limit of ${megabytes(this.maxBytes)} MB. Raise --max-download.`);
     }
-    mkdirSync(dirname(target), { recursive: true });
-    const fd = openSync(target, "wx", 0o600);
     const hash: Hash | undefined = verify ? createHash(verify.algorithm) : undefined;
     let size = 0;
+    let fd: number | undefined;
     try {
+      mkdirSync(dirname(target), { recursive: true });
+      fd = openSync(target, "wx", 0o600);
       for await (const chunk of streamOf(response)) {
         size += chunk.length;
         this.bytes += chunk.length;
@@ -204,7 +205,7 @@ export class DownloadSession {
       if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
       throw new RemoteSourceError(`Reading ${rel} failed: ${(error as Error).message}`);
     } finally {
-      closeSync(fd);
+      if (fd !== undefined) closeSync(fd);
     }
     if (hash && verify && hash.digest("hex") !== verify.hex.toLowerCase()) throw new RemoteSourceError(`${rel} does not match its ${verify.algorithm} digest; the source changed or was tampered with.`);
     const file = { path: rel, size };
@@ -460,9 +461,22 @@ async function downloadOci(source: Extract<RemoteSource, { kind: "oci" }>, sessi
   const layers = (Array.isArray(manifest.layers) ? manifest.layers : []).filter(layer => typeof layer.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(layer.digest));
   if (!layers.length) throw new RemoteSourceError(`${source.repository}:${source.reference} has no layers to scan.`);
   const named: Array<{ layer: OciDescriptor; name: string; size: number }> = [];
+  const usedNames = new Set<string>();
+  const uniquify = (rawName: string, digest: string): string => {
+    if (!usedNames.has(rawName.toLowerCase())) return rawName;
+    const short = digest.replace(/^sha256:/, "").slice(0, 12);
+    const slash = rawName.lastIndexOf("/");
+    const candidate = slash === -1 ? `${short}-${rawName}` : `${rawName.slice(0, slash + 1)}${short}-${rawName.slice(slash + 1)}`;
+    if (!usedNames.has(candidate.toLowerCase())) return candidate;
+    let n = 2;
+    while (usedNames.has(`${candidate}-${n}`.toLowerCase())) n++;
+    return `${candidate}-${n}`;
+  };
   for (const layer of layers) {
-    const name = ociLayerName(layer);
-    if (!name || !session.wants(name)) { if (!name) session.skipped++; continue; }
+    const rawName = ociLayerName(layer);
+    if (!rawName || !session.wants(rawName)) { if (!rawName) session.skipped++; continue; }
+    const name = uniquify(rawName, layer.digest!);
+    usedNames.add(name.toLowerCase());
     named.push({ layer, name, size: typeof layer.size === "number" ? layer.size : 0 });
   }
   session.plan(named);

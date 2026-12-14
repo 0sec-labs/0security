@@ -243,6 +243,29 @@ describe("OCI", () => {
     await expect(downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: root })).rejects.toThrow("sha256 digest");
     expect(readdirSync(root)).toEqual([]);
   });
+
+  it("disambiguates OCI layers that share identical title annotations instead of throwing EEXIST", async () => {
+    const blob1 = evilPickle;
+    const blob2 = Buffer.from("cbuiltins\neval\n.");
+    const d1 = `sha256:${sha256(blob1)}`;
+    const d2 = `sha256:${sha256(blob2)}`;
+    const manifest = JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", layers: [
+      { mediaType: "application/octet-stream", digest: d1, size: blob1.length, annotations: { "org.opencontainers.image.title": "model.pkl" } },
+      { mediaType: "application/octet-stream", digest: d2, size: blob2.length, annotations: { "org.opencontainers.image.title": "model.pkl" } },
+    ] });
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/v2/org/model/manifests/v1") return send(res, 200, manifest);
+      if (url.pathname === `/v2/org/model/blobs/${d1}`) return send(res, 200, blob1);
+      if (url.pathname === `/v2/org/model/blobs/${d2}`) return send(res, 200, blob2);
+      send(res, 404, "");
+    });
+    const download = await downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files).toHaveLength(2);
+    expect(download.files[0]!.path).toBe("model.pkl");
+    expect(download.files[1]!.path).toBe(`${d2.slice(7, 19)}-model.pkl`);
+    expect(scanModelPath(download.dir).files).toHaveLength(2);
+  });
 });
 
 describe("DVC pointers", () => {
