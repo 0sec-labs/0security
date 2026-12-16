@@ -11,7 +11,7 @@ export function AvatarPicker({ name, avatar, onChange }: { name: string; avatar:
   const [tab, setTab] = useState<"icons" | "colours">("icons");
   return <Popover>
     <Popover.Trigger aria-label="Change avatar" className="rounded-2xl outline-none focus-visible:outline-ring-inset">
-      <SentinelAvatar sentinel={{ name: name || "Agent", avatar, status: "active" }} size="xl" />
+      <SentinelAvatar sentinel={{ name: name || "Profile", avatar, status: "active" }} size="xl" />
     </Popover.Trigger>
     <Popover.Content align="center" className="w-72 p-3">
       <Tabs value={tab} onValueChange={next => setTab(next as typeof tab)}>

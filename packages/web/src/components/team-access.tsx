@@ -1,6 +1,6 @@
 import { queryKeys } from "@/queries";
 import { ConnectionLost } from "./connection-lost";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { localControlFetch } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -108,6 +108,7 @@ export function AccountMenu({ settingsHref = "/settings", compact = false }: { s
   const team = useTeamAccess();
   const navigate = useNavigate();
   const openWhatsNew = useOpenWhatsNew();
+  const drawer = useRef<HTMLElement | null>(null);
   const cache = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -125,7 +126,7 @@ export function AccountMenu({ settingsHref = "/settings", compact = false }: { s
   const subtitle = user ? team.workspace?.name ?? "Team" : "This computer";
   const initial = (user ? user.displayName.trim().charAt(0) : "L").toUpperCase() || "?";
   return <MenuPrimitive.Root>
-    <MenuPrimitive.Trigger aria-label={`Account: ${name}`} title={compact ? name : undefined} className={cn("flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md p-1.5 text-left outline-none select-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:outline-ring-inset", compact && "w-auto shrink-0 p-1")}>
+    <MenuPrimitive.Trigger ref={(node: HTMLElement | null) => { drawer.current = node?.closest<HTMLElement>('[data-slot="sheet-content"]') ?? null; }} aria-label={`Account: ${name}`} title={compact ? name : undefined} className={cn("flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md p-1.5 text-left outline-none select-none transition-colors duration-100 hover:bg-secondary data-[popup-open]:bg-secondary focus-visible:outline-ring-inset", compact && "w-auto shrink-0 p-1")}>
       <span aria-hidden="true" className="relative flex size-6 shrink-0 items-center justify-center overflow-hidden rounded-md bg-secondary text-[10px] font-medium text-foreground">{initial}</span>
       {!compact && <>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -135,7 +136,7 @@ export function AccountMenu({ settingsHref = "/settings", compact = false }: { s
         <ChevronUp aria-hidden="true" className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground-3" />
       </>}
     </MenuPrimitive.Trigger>
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal container={drawer}>
       <MenuPrimitive.Positioner side="top" align="start" sideOffset={4} alignOffset={4} className="z-[60] outline-none">
         <MenuPrimitive.Popup data-slot="account-menu" className={cn(menuSurfaceClasses, "w-56")}>
           <MenuPrimitive.Item className={menuItemClasses} onClick={() => navigate(settingsHref)}><Settings aria-hidden="true" />Settings<Kbd aria-hidden="true" className="ml-auto">⌘,</Kbd></MenuPrimitive.Item>
