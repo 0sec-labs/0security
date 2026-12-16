@@ -3,8 +3,11 @@
 // summary of what failed. Replaces long `a && b && c` chains in package.json,
 // where the first red check hid every check behind it.
 //   node scripts/run-checks.mjs <group>
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const DASHBOARD = "pnpm test:dashboard";
 
 export const GROUPS = {
   // Main `static` job (needs the shared build).
@@ -38,7 +41,7 @@ export const GROUPS = {
     "pnpm test:webhook-e2e",
     "pnpm test:telemetry",
     "node --test scripts/dashboard-question-flow.test.mjs scripts/dashboard-task-progress.test.mjs",
-    "pnpm test:dashboard",
+    DASHBOARD,
   ],
   packages: [
     "pnpm --filter @0/cli test",
@@ -112,25 +115,48 @@ export function timedCommand(cmd, dir = process.env.TEST_TIMINGS_DIR, shard = cl
   return parts.join(" ");
 }
 
-export function runGroup(name, run = (cmd) => spawnSync(cmd, { shell: true, stdio: "inherit" }).status ?? 1) {
+function runCommand(cmd, parallel) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, { shell: true, stdio: parallel ? ["ignore", "pipe", "pipe"] : "inherit" });
+    if (parallel) {
+      for (const stream of [child.stdout, child.stderr]) {
+        createInterface({ input: stream }).on("line", (line) => console.log(`[${cmd}] ${line}`));
+      }
+    }
+    child.once("error", (error) => { console.error(error); resolve(1); });
+    child.once("close", (status) => resolve(status ?? 1));
+  });
+}
+
+export async function runGroup(name, run = runCommand) {
   const commands = GROUPS[name];
   if (!commands) throw new Error(`unknown check group: ${name} (known: ${Object.keys(GROUPS).join(", ")})`);
-  const failed = [];
-  for (const cmd of commands) {
-    console.log(`\n::group::${cmd}`);
-    const status = run(timedCommand(cmd));
-    console.log("::endgroup::");
+  const failed = new Set();
+  async function check(cmd, parallel) {
+    console.log(parallel ? `Running ${cmd}` : `\n::group::${cmd}`);
+    const status = await run(timedCommand(cmd), parallel);
+    if (!parallel) console.log("::endgroup::");
     if (status !== 0) {
       console.error(`::error::check failed (${status}): ${cmd}`);
-      failed.push(cmd);
+      failed.add(cmd);
     }
   }
-  return { total: commands.length, failed };
+  if (name === "browser") {
+    // The dashboard glob includes both explicit node --test batches and has its own file parallelism.
+    const pending = commands.filter((cmd) => cmd !== DASHBOARD).values();
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      for (const cmd of pending) await check(cmd, true);
+    }));
+    await check(DASHBOARD, false);
+  } else {
+    for (const cmd of commands) await check(cmd, false);
+  }
+  return { total: commands.length, failed: commands.filter((cmd) => failed.has(cmd)) };
 }
 
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const name = process.argv[2];
-  const { total, failed } = runGroup(name);
+  const { total, failed } = await runGroup(name);
   const lines = failed.length
     ? [`${failed.length} of ${total} checks failed in ${name}:`, ...failed.map((c) => `  - ${c}`)]
     : [`all ${total} checks passed in ${name}`];

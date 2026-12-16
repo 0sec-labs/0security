@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 import { osecWorkspaceAliases } from "../../scripts/config/vitest.workspace-aliases.ts";
 
@@ -26,7 +27,7 @@ export default defineConfig({
   },
   test: {
     // Keep native-addon and SQLite work bounded on the shared CI runner; use the cores on a developer machine.
-    maxWorkers: process.env.CI ? 2 : undefined,
+    maxWorkers: process.env.CI ? Math.min(8, Math.ceil(availableParallelism() / 2)) : undefined,
     projects: [
       { extends: true, test: { ...shared, name: "unit", include: ["src/**/*.test.ts"], exclude: DOCKER_FILES } },
       { extends: true, test: { ...shared, name: "docker", include: DOCKER_FILES, fileParallelism: false } },
