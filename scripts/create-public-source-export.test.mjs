@@ -29,7 +29,7 @@ test("public source export contains build inputs and excludes private material",
     await execFileAsync(process.execPath, [exporter, outputDir], { cwd: repoRoot });
 
     for (const required of [
-      "LICENSE-APACHE",
+      "LICENSE",
       "docs/legal/NOTICE",
       "README.md",
       "package.json",
@@ -37,7 +37,6 @@ test("public source export contains build inputs and excludes private material",
       "scripts/bundle-cli.mjs",
       "scripts/config/tsconfig.base.json",
       "scripts/config/vitest.workspace-aliases.ts",
-      "LICENSE-MIT",
       ".github/CONTRIBUTING.md",
       ".github/SECURITY.md",
       "docs/CHANGELOG.md",

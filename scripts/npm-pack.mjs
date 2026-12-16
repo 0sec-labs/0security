@@ -103,7 +103,7 @@ export function verifyBinaries(distDir, checksums) {
 function common(version) {
   return {
     version,
-    license: "MIT OR Apache-2.0",
+    license: "Apache-2.0",
     homepage: "https://0.security",
     repository: { type: "git", url: "git+https://github.com/0sec-labs/0security.git" },
     bugs: { url: "https://github.com/0sec-labs/0security/issues" },
@@ -117,10 +117,8 @@ function writeJson(path, value) {
 }
 
 export function copyLicenses(dir, root = ROOT) {
-  for (const name of ["LICENSE-MIT", "LICENSE-APACHE"]) {
-    if (!existsSync(join(root, name))) throw new Error(`npm-pack: missing ${name} in ${root}; the packages must ship both licenses`);
-    copyFileSync(join(root, name), join(dir, name));
-  }
+  if (!existsSync(join(root, "LICENSE"))) throw new Error(`npm-pack: missing LICENSE in ${root}; the packages must ship the license`);
+  copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
 }
 
 function platformReadme(platform) {
@@ -171,7 +169,7 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null, 
       ...common(version),
       os: [platform.os],
       cpu: [platform.cpu],
-      files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+      files: ["bin", "README.md", "LICENSE"],
       publishConfig,
     });
     packages.push({ name, dir, version, kind: "platform", tag });
@@ -202,7 +200,7 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null, 
     ...common(version),
     bin: { 0: "bin/0.js", [MAIN_PACKAGE]: "bin/0.js" },
     ...(apiDir ? { exports: API_EXPORTS } : {}),
-    files: ["bin", ...(apiDir ? ["api"] : []), "schema", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+    files: ["bin", ...(apiDir ? ["api"] : []), "schema", "README.md", "LICENSE"],
     optionalDependencies: Object.fromEntries(PLATFORMS.map((platform) => [platformPackageName(platform), version])),
     engines: { node: ">=18" },
     publishConfig,
@@ -220,7 +218,7 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null, 
     description: `The old name of ${MAIN_PACKAGE}. ${DESCRIPTION}`,
     ...common(version),
     bin: { 0: "bin/0.js", "0sec": "bin/0.js" },
-    files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
+    files: ["bin", "README.md", "LICENSE"],
     dependencies: { [MAIN_PACKAGE]: version },
     engines: { node: ">=18" },
     publishConfig,

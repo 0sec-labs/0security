@@ -61,7 +61,7 @@ COPY enterprise ./enterprise
 COPY docs/assets ./docs/assets
 
 # Pull in any other workspace files referenced by package.json globs
-COPY LICENSE-APACHE LICENSE-MIT README.md ./
+COPY LICENSE README.md ./
 
 RUN pnpm install --frozen-lockfile
 # Release keys arrive as BuildKit secrets (never ARG/ENV), so they are absent from
@@ -236,7 +236,7 @@ LABEL org.opencontainers.image.title="0" \
       org.opencontainers.image.description="Security agents for your repositories." \
       org.opencontainers.image.source="https://github.com/0sec-labs/0security" \
       org.opencontainers.image.documentation="https://0security.dev/docs/docker" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.vendor="0sec-labs"
 
 # App code remains root-owned; only the workspace and /data are writable by the worker.
