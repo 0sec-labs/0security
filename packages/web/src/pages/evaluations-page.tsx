@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/ui/components/confirm-dialog";
 import { StatusBadge } from "@/ui/components/status-badge";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { comparable, useEvaluationLibrary } from "@/components/evaluation-library";
 import { readEvaluationReport, REPORT_LIMIT_MIB, type EvaluationSummary } from "@/components/evaluation-report";
@@ -75,6 +76,7 @@ export function EvaluationsPage() {
   const other = matches.find(item => item.id === params.get("compare"));
   const title = selected?.name ?? (example ? "Example · " + example.kind : report?.kind);
   useBreadcrumbLabel(title);
+  const forgetReport = useRecordVisit("Report", `/redteam/reports?report=${selected?.id}`, selected?.name);
   const open = async (file: File) => {
     setReading(true);
     setError(undefined);
@@ -133,6 +135,7 @@ export function EvaluationsPage() {
           const problem = remove(selected.id);
           setDeleting(false);
           if (problem) return setError(problem);
+          forgetReport();
           navigate({}, { replace: true });
         }} />}
     </div> : <div className="space-y-7">

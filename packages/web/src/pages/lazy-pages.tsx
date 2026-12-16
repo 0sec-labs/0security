@@ -18,6 +18,7 @@ const loaders = {
   extensions: () => import("@/pages/extensions-page"),
   skillCatalog: () => import("@/pages/skill-catalog-detail-page"),
   evaluations: () => import("@/pages/evaluations-page"),
+  runs: () => import("@/pages/runs-page"),
   redteam: () => import("@/pages/redteam-page"),
   redteamSetup: () => import("@/pages/redteam-setup-page"),
   redteamLibrary: () => import("@/pages/redteam-library-page"),
@@ -55,6 +56,7 @@ export const SentinelPage = lazyRoute(() => loaders.sentinels().then((m) => m.Se
 export const ExtensionsPage = lazyRoute(() => loaders.extensions().then((m) => m.ExtensionsPage));
 export const SkillCatalogDetailPage = lazyRoute(() => loaders.skillCatalog().then((m) => m.SkillCatalogDetailPage));
 export const EvaluationsPage = lazyRoute(() => loaders.evaluations().then(m => m.EvaluationsPage));
+export const RunsPage = lazyRoute(() => loaders.runs().then((m) => m.RunsPage));
 export const RedteamRunsPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunsPage));
 export const RedteamRunPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunPage));
 export const RedteamSetupPage = lazyRoute(() => loaders.redteamSetup().then((m) => m.RedteamSetupPage));
@@ -88,6 +90,7 @@ export function routeForPath(pathname: string): RouteName | undefined {
     case "extensions": return "extensions";
     case "findings": return "findings";
     case "computers": return "workers";
+    case "runs": return "runs";
     case "redteam": return second === "reports" ? "evaluations" : second === "setup" ? "redteamSetup" : second === "prompts" || second === "datasets" ? "redteamLibrary" : second === "models" ? "modelScans" : "redteam";
     case "prompts": return "prompts";
     default: return undefined;

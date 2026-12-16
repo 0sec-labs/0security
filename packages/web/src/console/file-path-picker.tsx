@@ -393,7 +393,7 @@ export function FilePathPicker({
               {cwd ? <span dir="ltr">{cwd}</span> : "Choose the folder where Zero works."}
             </Popover.Description>
             <p className="mt-1 text-xs text-muted-foreground-2">
-              Zero uses this folder for this thread's next message and for new threads.
+              Zero uses this folder for the next message and for new conversations.
             </p>
             {pickAlert}
             <form

@@ -39,7 +39,7 @@ describe("resolveCrumbs", () => {
     ["/prompts/support-reply", "", undefined, [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: "support-reply" }]],
     ["/settings", "", undefined, [{ label: "Settings", to: "/settings" }, { label: "General" }]],
     ["/settings", "?section=appearance", undefined, [{ label: "Settings", to: "/settings" }, { label: "Appearance" }]],
-    ["/settings", "?section=transcript", undefined, [{ label: "Settings", to: "/settings" }, { label: "Threads" }]],
+    ["/settings", "?section=transcript", undefined, [{ label: "Settings", to: "/settings" }, { label: "Conversations" }]],
     ["/settings", "?section=bogus", undefined, [{ label: "Settings", to: "/settings" }, { label: "General" }]],
     ["/console/models", "", undefined, [{ label: "Settings", to: "/settings" }, { label: "Models" }]],
     ["/doctor/", "", undefined, [{ label: "Settings", to: "/settings" }, { label: "Diagnostics" }]],

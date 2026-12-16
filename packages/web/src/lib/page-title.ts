@@ -18,6 +18,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/api-access(?:\/|$)/, "API access"],
   [/^\/team(?:\/|$)/, "Team"],
   [/^\/computers(?:\/|$)/, "Computers"],
+  [/^\/runs$/, "Runs"],
   [/^\/redteam\/reports(?:\/|$)/, "Local reports"],
   [/^\/redteam\/setup(?:\/|$)/, "Red team setup"],
   [/^\/redteam\/models(?:\/|$)/, "Model scans"],

@@ -41,7 +41,7 @@ describe("presentation", () => {
   });
   test("routes and vocabulary", () => {
     expect(sentinelHref("a b")).toBe("/sentinels/a%20b");
-    expect(v("Create {a sentinel}")).toBe("Create an agent");
+    expect(v("Create {a sentinel}")).toBe("Create a profile");
   });
 });
 
