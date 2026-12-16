@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/ui/components/confirm-dialog";
 import { StatusBadge } from "@/ui/components/status-badge";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { comparable, useEvaluationLibrary } from "@/components/evaluation-library";
 import { readEvaluationReport, REPORT_LIMIT_MIB, type EvaluationSummary } from "@/components/evaluation-report";
@@ -75,6 +76,7 @@ export function EvaluationsPage() {
   const other = matches.find(item => item.id === params.get("compare"));
   const title = selected?.name ?? (example ? "Example · " + example.kind : report?.kind);
   useBreadcrumbLabel(title);
+  const forgetReport = useRecordVisit("Report", `/redteam/reports?report=${selected?.id}`, selected?.name);
   const open = async (file: File) => {
     setReading(true);
     setError(undefined);
@@ -94,7 +96,7 @@ export function EvaluationsPage() {
       event.currentTarget.value = "";
       if (file) void open(file);
     }} />}
-    <PageHeader title={title ?? "Local reports"} summary={report ? selected?.summary.kind : "Compare CLI summaries in this browser. Files stay on this device."}
+    <PageHeader title={title ?? "Reports"} summary={report ? selected?.summary.kind : "Compare evaluation and red team results. Files stay on this device."}
       actions={report ? <Button variant="ghost" size="sm" onClick={() => { setError(undefined); setPreview(undefined); navigate({}); }}><ArrowLeft />All reports</Button> : importButton} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {report ? <div className="space-y-6">
@@ -133,6 +135,7 @@ export function EvaluationsPage() {
           const problem = remove(selected.id);
           setDeleting(false);
           if (problem) return setError(problem);
+          forgetReport();
           navigate({}, { replace: true });
         }} />}
     </div> : <div className="space-y-7">

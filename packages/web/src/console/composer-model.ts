@@ -38,9 +38,10 @@ export function curateSlashCommands(
 export function groupSlashCommands(commands: readonly SlashCommand[]): { group: string; items: SlashCommand[] }[] {
   const groups: { group: string; items: SlashCommand[] }[] = [];
   for (const command of commands) {
+    const group = command.group === "Threads" ? "Conversations" : command.group;
     const last = groups[groups.length - 1];
-    if (last && last.group === command.group) last.items.push(command);
-    else groups.push({ group: command.group, items: [command] });
+    if (last && last.group === group) last.items.push(command);
+    else groups.push({ group, items: [command] });
   }
   return groups;
 }
@@ -57,7 +58,7 @@ export interface MentionItem {
 export const MENTION_GROUP_LABELS: Record<MentionKind, string> = {
   plugin: "Extensions",
   finding: "Findings",
-  mission: "Threads",
+  mission: "Conversations",
 };
 export const MENTION_GROUP_LIMIT = 5;
 
