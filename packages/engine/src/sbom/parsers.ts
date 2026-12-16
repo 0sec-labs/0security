@@ -202,7 +202,12 @@ export function parseYarnLock(source: string): Component[] {
       inDeps = false; block = undefined;
       if (!line.endsWith(":")) continue;
       const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
-      const names = specs.map(spec => { const at = spec.lastIndexOf("@"); return at > 0 ? spec.slice(0, at) : ""; }).filter(Boolean);
+      // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
+      const names = specs.map(spec => {
+        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
+        if (alias) return alias[1]!;
+        const at = spec.lastIndexOf("@"); return at > 0 ? spec.slice(0, at) : "";
+      }).filter(Boolean);
       if (names.length) { block = { specs, name: names[0]!, version: "", integrity: "", resolved: "", deps: [] }; blocks.push(block); }
       continue;
     }

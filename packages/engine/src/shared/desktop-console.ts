@@ -391,6 +391,8 @@ export interface ConsoleSessionSnapshot {
   session: DesktopConsoleSession;
   title: string;
   cursor: number;
+  /** Journal cursor through which user prompts are represented in messages, when behind cursor. */
+  messagesCursor?: number;
   messages: ConsolePublicMessage[];
   events: DesktopConsoleEvent[];
   pendingDecisions: DesktopConsoleDecision[];

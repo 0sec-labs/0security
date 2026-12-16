@@ -11,7 +11,9 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { openWhatsNew } from "@/lib/whats-new";
 import { LATEST_RELEASE } from "@/lib/releases";
 import { setWebTheme } from "@/lib/web-theme";
-import { findBlankSession } from "@/console/blank-session";
+import { useChatWorkspace, useWorkspaceMode } from "@/components/workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
+import { blankDraftId, canAdoptDraft, findBlankSession } from "@/console/blank-session";
 import { resolveSessionAlias } from "@/console/session-recovery";
 import { WORKSPACE_DESTINATIONS } from "@/lib/workspace-navigation";
 import { useBackendApi } from "@/api";
@@ -34,6 +36,7 @@ import { searchSettings, settingsHref, settingsPages } from "./console-control/s
 import { useTeamAccess } from "./team-access";
 import { useSentinels } from "@/sentinels/api";
 import { sentinelHref } from "@/sentinels/model";
+import { newEvaluation } from "@/redteam/evaluation";
 import { runSearchEntries } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
 import { filterAppSearch, footerHints, highlightParts, LOCAL_RECENT_GROUP, nextTab, parseRecents, plainPreview, pushRecent, RECENT_GROUP, searchKeywords, SEARCH_GROUPS, SEARCH_TABS, type RecentEntry, type SearchGroup, type SearchTab } from "./app-search";
@@ -66,7 +69,7 @@ export function CommandPalette({
   open,
   onOpenChange,
   dashboard,
-  mode = "all",
+  mode: searchMode = "all",
   onModeChange,
   returnFocus,
 }: {
@@ -81,10 +84,12 @@ export function CommandPalette({
   const team = useTeamAccess();
   const connection = useBackendSelection();
   const scope = [client.backendId, team.user?.workspaceId ?? "personal", team.user?.userId ?? "local"];
-  const [tab, setTab] = useState<SearchTab>(mode);
+  const mode = useWorkspaceMode();
+  const chatWorkspace = useChatWorkspace();
+  const [tab, setTab] = useState<SearchTab>(searchMode);
   const [query, setQuery] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  useEffect(() => { if (open) setTab(mode); }, [open, mode]);
+  useEffect(() => { if (open) setTab(searchMode); }, [open, searchMode]);
   useEffect(() => {
     const timer = window.setTimeout(() => { setSearchQuery(query.trim()); }, 120);
     return () => window.clearTimeout(timer);
@@ -105,7 +110,7 @@ export function CommandPalette({
   const pendingSetting = useRef<PaletteAction | null>(null);
   const [, setStoredRecents, readRecents] = usePersistentState<RecentEntry[]>(STORAGE_KEYS.paletteRecents, [], { observe: false });
   const [recents, setRecents] = useState<RecentEntry[]>([]);
-  const [, setDrafts] = usePersistentState<Record<string, string>>(STORAGE_KEYS.drafts, {}, { observe: false });
+  const [, setDrafts, readDrafts] = usePersistentState<Record<string, string>>(STORAGE_KEYS.drafts, {}, { observe: false });
   useEffect(() => { if (open) setRecents(parseRecents(readRecents())); }, [open, readRecents]);
   const [selection, setSelection] = useState("");
   const [openingChat, setOpeningChat] = useState(false);
@@ -176,24 +181,33 @@ export function CommandPalette({
 
   const items = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
-      ...WORKSPACE_DESTINATIONS.map(({ to, label, icon }): PaletteAction => ({
+      ...WORKSPACE_DESTINATIONS.filter(item => mode !== "ai" || item.to !== "/chats").map(({ to, label, icon }): PaletteAction => ({
         id: `page-${to.slice(1)}`, group: "Pages", label, icon, href: to,
-        meta: to === "/sentinels" ? "Agents, triggers and schedules" : `Open ${label.toLowerCase()}`,
+        meta: to === "/sentinels" ? "Schedules, triggers and profiles" : `Open ${label.toLowerCase()}`,
         keywords: [label, to.slice(1), ...(to === "/sentinels" ? ["automations workflows schedules audit"] : [])],
         run: () => {
           const sessionId = resolveSessionAlias(location.pathname.match(/^\/(?:console|chats)\/(?!saved\/)([^/]+)/)?.[1]);
           navigate(`${to}${sessionId && to === "/settings" ? `?session=${encodeURIComponent(sessionId)}&return=${encodeURIComponent(location.pathname)}` : ""}`);
         },
       })),
-      {
+      mode === "ai" ? {
+        id: "new-evaluation",
+        group: "Actions",
+        label: "New evaluation",
+        meta: "Set up an evaluation",
+        icon: CapyComposeIcon,
+        keywords: ["eval", "test"],
+        href: newEvaluation,
+        run: () => navigate(newEvaluation),
+      } : {
         id: "new-console",
         group: "Actions",
-        label: v("New {mission}"),
+        label: "New chat",
         meta: v("Start a new {mission}"),
         icon: CapyComposeIcon,
         keywords: [v("new {mission} chat conversation scan session")],
-        href: "/chats?new=1",
-        run: () => navigate("/chats?new=1"),
+        href: newChatPath(mode),
+        run: () => navigate(newChatPath(mode)),
       },
       ...[
         ["models", "Models", "Providers and the models 0 uses", ["providers", "connections"]],
@@ -221,7 +235,7 @@ export function CommandPalette({
     }
 
     base.push({ id: "web-theme", group: "Settings", label: "Change theme", meta: "Colours, accent and mode · saved in this browser", icon: CapyAppearanceIcon, keywords: ["theme appearance colour color palette accent dracula nord", "appearance"], run: () => navigate(settingsHref("appearance", "web-color-theme")) });
-    base.push({ id: "web-background", group: "Settings", label: "Change background", meta: "The picture behind a new thread · saved in this browser", icon: CapyAppearanceIcon, keywords: ["background backdrop animation atmosphere dither topography none"], run: () => navigate(settingsHref("appearance", "web-background")) });
+    base.push({ id: "web-background", group: "Settings", label: "Change background", meta: "The picture behind a new conversation · saved in this browser", icon: CapyAppearanceIcon, keywords: ["background backdrop animation atmosphere dither topography none"], run: () => navigate(settingsHref("appearance", "web-background")) });
     for (const theme of ["system", "light", "dark"] as const) base.push({ id: `web-mode-${theme}`, group: "Settings", label: `Switch to ${theme} mode`, meta: "This browser", icon: CapyAppearanceIcon, keywords: ["theme appearance mode browser", theme], run: () => setWebTheme(theme) });
 
     const selectedFindingId = selectedFamilyQuery.data?.latest.id;
@@ -336,7 +350,7 @@ export function CommandPalette({
     })) : [];
     return [...remembered, ...chats, ...base];
   }, [
-    chatsQuery.data, searchQuery, query, tab, recents, settingRows, resumeConsoleSession,
+    mode, chatsQuery.data, searchQuery, query, tab, recents, settingRows, resumeConsoleSession,
     dashboard?.groups, dashboard?.workers, connection?.backends, workflowsQuery.data, runsQuery.data, sentinelsQuery.supported, sentinelsQuery.data, skillsQuery.data, sentinelsQuery.sentinels,
     navigate,
     queryClient,
@@ -386,11 +400,14 @@ export function CommandPalette({
     const text = query.trim();
     if (!text) return;
     // Home reuses an existing blank mission, so the draft goes where its composer will read it.
-    let target = "new";
-    try { target = findBlankSession(await listConsoleSessions(), undefined, team.enabled)?.id ?? "new"; } catch { /* no host answer: fall back to the fresh-Home draft */ }
-    setDrafts(previous => ({ ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), [`${target}:root`]: text }));
+    let target: string | undefined;
+    try {
+      target = findBlankSession(await listConsoleSessions(), undefined, team.enabled,
+        item => chatWorkspace(client.backendId, item.id, item.savedId) === mode && canAdoptDraft(readDrafts(), item.id, text))?.id;
+    } catch { /* fall back to the workspace's pending draft */ }
+    setDrafts(previous => ({ ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}), [`${target ?? blankDraftId(mode)}:root`]: text }));
     onOpenChange(false);
-    navigate(target === "new" ? "/chats?new=1" : `/chats/${target}`);
+    navigate(target ? `/chats/${encodeURIComponent(target)}` : newChatPath(mode));
   }
   function openInNewTab(item: PaletteAction) {
     const link = document.createElement("a");
@@ -402,7 +419,7 @@ export function CommandPalette({
   function onPaletteKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
     const input = event.target instanceof HTMLInputElement ? event.target : null;
-    if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (mode === "appsec" && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       // Keep focus inside the dialog; with text it becomes a new mission.
       event.preventDefault();
       void startMissionFromQuery();
@@ -441,7 +458,7 @@ export function CommandPalette({
   const chatsLoading = chatsActive && !(tab === "all" && !searchQuery && recents.length > 0) && (chatsQuery.isPending || searchQuery !== query.trim());
   const chatsError = chatsActive ? chatsQuery.error : null;
   const loading = chatsLoading || inventoryLoading;
-  const hints = footerHints({ hasSelection: Boolean(selected), canOpenInTab: Boolean(selected?.href), hasQuery: Boolean(query.trim()), mod: isMac ? "⌘" : "Ctrl+" });
+  const hints = footerHints({ hasSelection: Boolean(selected), canOpenInTab: Boolean(selected?.href), hasQuery: mode === "appsec" && Boolean(query.trim()), mod: isMac ? "⌘" : "Ctrl+" });
   const emptyText = deferredQuery.trim() ? "No results" : tab === "chats" || tab === "all" ? v("No {missions} yet") : `Nothing in ${SEARCH_TABS.find(entry => entry.id === tab)?.label.toLowerCase()} yet.`;
   const headingFor = (group: SearchGroup) => group === RECENT_GROUP && deferredQuery.trim() ? v("{Missions}") : group;
   return (

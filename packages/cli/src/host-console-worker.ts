@@ -59,7 +59,7 @@ export async function runHostConsoleWorker(): Promise<void> {
     emit({ type: "callback", id, name, args });
     return promise;
   };
-  const snapshot = () => {
+  const snapshot = (userMessageCommitted = false) => {
     if (!session || closing) return;
     lastMessageCount = session.messages.length;
     binding();
@@ -69,6 +69,7 @@ export async function runHostConsoleWorker(): Promise<void> {
       scanId: session.scanId, systemPrompt: session.systemPrompt, tools: session.tools,
       messages: session.messages, approvals: session.approvals, webSearchEnabled: session.webSearchEnabled,
       sourceContext: session.sourceContext,
+      ...(userMessageCommitted ? { userMessageCommitted } : {}),
       ...(checkpoint ? { checkpoint } : {}), active,
     } });
   };
@@ -140,10 +141,13 @@ export async function runHostConsoleWorker(): Promise<void> {
         case "send": {
           if (active || typeof frame.text !== "string") throw new Error("Host session is busy or message is invalid");
           active = true; turn = new AbortController();
-          const render = Object.fromEntries(RENDER_EVENTS.map(name => [name, (...args: unknown[]) => {
-            emit({ type: "event", name, args });
-            if (!["onAssistantDelta", "onReasoningDelta", "onRetry"].includes(name)) snapshot();
-          }]));
+          const render = {
+            onUserMessageCommitted: () => snapshot(true),
+            ...Object.fromEntries(RENDER_EVENTS.map(name => [name, (...args: unknown[]) => {
+              emit({ type: "event", name, args });
+              if (!["onAssistantDelta", "onReasoningDelta", "onRetry"].includes(name)) snapshot();
+            }])),
+          };
           try {
             const pending = session!.send(frame.text as string, render, { signal: turn!.signal, images: frame.images as NonNullable<Parameters<ConsoleSession["send"]>[2]>["images"], generateTitle: frame.generateTitle === true, ...(frame.untrusted === true ? { untrusted: true } : {}) });
             snapshot(); value = await pending;

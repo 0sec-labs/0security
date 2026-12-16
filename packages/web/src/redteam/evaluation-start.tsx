@@ -27,9 +27,9 @@ export function EvaluationStart() {
   return <Card className="gap-0 overflow-hidden p-0">
     <div className="flex flex-wrap items-start justify-between gap-4 p-5">
       <div>
-        <p className="text-xs text-muted-foreground-2">Interactive example · Exact match</p>
+        <p className="text-xs text-muted-foreground-2">Exact match</p>
         <h2 className="mt-2 text-lg font-medium">Support ticket routing</h2>
-        <p className="mt-1 text-sm text-muted-foreground-1">Edit responses to compare results locally. Only inputs and expected labels carry over to setup.</p>
+        <p className="mt-1 text-sm text-muted-foreground-1">Edit responses locally. Setup uses only inputs and expected labels.</p>
       </div>
       <Button size="sm" variant="outline" onClick={() => { setRows(sample); setChanges(false); }}>Reset example</Button>
     </div>

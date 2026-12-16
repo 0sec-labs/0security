@@ -43,6 +43,14 @@ describe("lockfile parsers", () => {
     const berry = '__metadata:\n  version: 6\n\n"chalk@npm:^4.0.0":\n  version: 4.1.2\n  resolution: "chalk@npm:4.1.2"\n';
     expect(names(parseYarnLock(berry))).toContain("chalk@4.1.2");
   });
+  it("yarn: npm aliases are named after the package they install", () => {
+    const classic = '# yarn lockfile v1\n\n"@isaacs/cliui@^8.0.2":\n  version "8.0.2"\n  dependencies:\n    string-width-cjs "npm:string-width@^4.2.0"\n\n"string-width-cjs@npm:string-width@^4.2.0", string-width@^4.1.0:\n  version "4.2.3"\n  resolved "https://registry.yarnpkg.com/string-width/-/string-width-4.2.3.tgz"\n\n"my-types@npm:@types/node@^20.0.0":\n  version "20.1.0"\n';
+    const parsed = parseYarnLock(classic);
+    expect(names(parsed)).toEqual(["@isaacs/cliui@8.0.2", "@types/node@20.1.0", "string-width@4.2.3"]);
+    expect(parsed.find(item => item.name === "@isaacs/cliui")?.dependsOn).toEqual([{ name: "string-width", version: "4.2.3" }]);
+    const berry = '__metadata:\n  version: 6\n\n"string-width-cjs@npm:string-width@npm:^4.2.0, string-width@npm:^4.1.0":\n  version: 4.2.3\n  resolution: "string-width@npm:4.2.3"\n';
+    expect(parseYarnLock(berry).map(item => [item.name, item.version, item.local])).toEqual([["string-width", "4.2.3", undefined]]);
+  });
   it("Cargo: registry crates only, not the workspace's own", () => {
     const lock = '[[package]]\nname = "mine"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.190"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = [\n "serde_derive",\n]\n';
     expect(names(parseCargoLock(lock))).toEqual(["serde@1.0.190"]);

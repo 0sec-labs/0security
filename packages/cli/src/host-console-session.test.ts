@@ -52,7 +52,7 @@ const input=createReadStream(null,{fd:3}),output=createWriteStream(null,{fd:4});
 input.on('data',chunk=>{pending+=chunk;let i;while((i=pending.indexOf('\\n'))>=0){const f=JSON.parse(pending.slice(0,i));pending=pending.slice(i+1);
 if(f.type==='init'){const b=f.value;state={scanId:b.sessionId,systemPrompt:'fixture',tools:[],messages:b.config.initialMessages??[],autonomyMode:b.config.autonomyMode,target:b.config.target,webSearchEnabled:true,bindingIdentity:b.runtime.binding.identity,policyFlag:b.executionEnvironment.ZERO_DISABLE_HUNT_MEMORY,earlyFlag};emit({type:'snapshot',value:state});emit({type:'ready'});continue;}
 if(f.type==='abort')continue;if(f.type!=='request')continue;
-if(f.op==='send'){state.messages.push({role:'user',content:[{type:'text',text:f.text}]});
+if(f.op==='send'){state.messages.push({role:'user',content:[{type:'text',text:f.text}]});emit({type:'snapshot',value:{...state,userMessageCommitted:true}});
 if(f.text==='hang'){emit({type:'event',name:'onAssistantDelta',args:['Partial response']});emit({type:'event',name:'onUsage',args:[{inputTokens:17,outputTokens:5,turnTokensUsed:22,turnTokenBudget:1000,maxToolIterations:10,iterations:1,kind:'planner'}]});state.messages.push({role:'assistant',content:[{type:'text',text:'Partial response'},{type:'tool_use',id:'interrupted-tool-17',name:'fixture_tool',input:{}}]});state.active=true;emit({type:'snapshot',value:state});process.on('SIGTERM',()=>{});setInterval(()=>appendFileSync(${JSON.stringify(sentinel)},'effect\\n'),10);continue;}
 state.messages.push({role:'assistant',content:[{type:'text',text:'Continued safely'}]});state.active=false;emit({type:'snapshot',value:state});emit({type:'result',id:f.id,value:{assistantText:'Continued safely',stopReason:'end_turn',toolCalls:[],usage:{inputTokens:7,outputTokens:2},budget:{tokensUsed:9}}});continue;}
 if(f.op==='close'){emit({type:'result',id:f.id});process.exit(0);}
@@ -69,8 +69,10 @@ if(f.op==='close'){emit({type:'result',id:f.id});process.exit(0);}
     try {
       await first.ready;
       expect(first.executionProcess.latestSnapshot).toMatchObject({ policyFlag: "1", earlyFlag: "1" });
-      const request = first.send("hang");
+      const committed = vi.fn(() => first.messages.at(-1));
+      const request = first.send("hang", { onUserMessageCommitted: committed });
       await vi.waitFor(() => expect(existsSync(sentinel)).toBe(true));
+      expect(committed).toHaveReturnedWith({ role: "user", content: [{ type: "text", text: "hang" }] });
       const original = structuredClone(first.messages);
       expect(await first.forceStop()).toMatchObject({ processExited: true, resourcesStopped: true, quarantined: false });
       expect(await request).toMatchObject({ stopReason: "cancelled", assistantText: "Partial response", usage: { inputTokens: 17, outputTokens: 5 }, budget: { tokensUsed: 22, iterations: 1 }, error: expect.stringContaining("unpriced") });
