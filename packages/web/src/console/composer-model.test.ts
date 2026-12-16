@@ -37,7 +37,7 @@ describe("slash curation", () => {
   });
   it("groups consecutive commands under one heading", () => {
     const groups = groupSlashCommands(curateSlashCommands(SLASH_COMMANDS, "threads ", false).items);
-    expect(groups.map((g) => g.group)).toEqual(["Threads"]);
+    expect(groups.map((g) => g.group)).toEqual(["Conversations"]);
     expect(groupSlashCommands(SLASH_COMMANDS).map((g) => g.group)).toContain("Chat");
   });
 });

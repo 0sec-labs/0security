@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { PageHeader } from "@/components/page-shell";
@@ -15,6 +16,7 @@ import { RedteamFrame, TextBlock } from "@/redteam/components";
 import { short, useCommitPrompt, usePromptDiff, usePromptHistory, usePromptResults, usePrompts, useRollback, useSetLabel, type PromptHistory, type VersionScore } from "@/prompts/api";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
+import { Disclosure } from "@/ui/components/disclosure";
 import { CapyThreadListIcon } from "@/ui/icons/capy";
 
 const LABEL = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -24,14 +26,17 @@ const percent = (value: number | null): string => (value === null ? "n/a" : `${M
 export function PromptsPage() {
   const query = usePrompts();
   const loading = usePendingGate(query.isLoading);
-  return <RedteamFrame>
-    <PageHeader title="Prompts" summary="Prompt files in the project's prompts folder, their recorded versions and labels such as production." />
-    <div className="flex min-w-0 flex-col gap-6 px-6">
+  return <>
+    <PageHeader title="Prompt files" summary="Versions and labels for prompts in this project." />
+    <div className="flex min-w-0 flex-col gap-6">
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading prompts" />
         : query.data.prompts.length === 0 ? <>
           <EmptyState icon={<CapyThreadListIcon />} title="No prompts yet" />
-          <Card className="gap-3 p-5"><p className="text-sm font-medium">Create the folder with an example prompt</p><TextBlock>{"0security prompts init\n0security prompts label support-reply current production"}</TextBlock></Card>
+          <Disclosure className="group rounded-md border border-border-1" triggerClassName="flex w-full items-center justify-between p-4 text-sm font-medium" contentClassName="px-4 pb-4"
+            summary={<>Add a prompt from the CLI<ChevronDown aria-hidden="true" className="size-4 -rotate-90 group-data-[expanded]:rotate-0" /></>}>
+            <TextBlock>{"0security prompts init\n0security prompts label support-reply current production"}</TextBlock>
+          </Disclosure>
         </>
         : <Card className="p-0">
           <Table>
@@ -47,7 +52,7 @@ export function PromptsPage() {
           </Table>
         </Card>}
     </div>
-  </RedteamFrame>;
+  </>;
 }
 
 /** `/prompts/:name`: versions, labels (promote and roll back), a diff between two versions, and eval scores per version. */
