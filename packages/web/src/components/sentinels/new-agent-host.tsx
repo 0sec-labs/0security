@@ -1,11 +1,15 @@
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { agentThreadHref } from "@/lib/agent-create-model";
 import { setNewAgentOpen, useNewAgentPreset } from "@/lib/new-agent";
 import { CreateSentinelDialog } from "./create-sentinel-dialog";
 
-/** Mounted once in the app shell. Creating a sentinel lands the owner in that sentinel's own thread. */
+/** Keep profile setup inside Automations when started from its index. */
 export function NewAgentHost() {
   const preset = useNewAgentPreset();
   const navigate = useNavigate();
-  return <CreateSentinelDialog open={preset !== null} initialPreset={preset ?? ""} onOpenChange={setNewAgentOpen} onCreated={sentinel => { setNewAgentOpen(false); navigate(agentThreadHref(sentinel.id)); }} />;
+  const { pathname } = useLocation();
+  return <CreateSentinelDialog open={preset !== null} initialPreset={preset ?? ""} onOpenChange={setNewAgentOpen} onCreated={sentinel => {
+    setNewAgentOpen(false);
+    if (pathname !== "/sentinels" || preset) navigate(agentThreadHref(sentinel.id));
+  }} />;
 }

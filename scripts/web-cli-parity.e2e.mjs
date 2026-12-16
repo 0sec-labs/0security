@@ -21,9 +21,9 @@ const { chromium } = createRequire(join(root, 'packages/engine/package.json'))('
 
 // Every user-facing route in packages/web/src/pages/operations-app.tsx that does
 // not need an id. Keep in sync when routes are added.
-const ROUTES = ['/', '/chats', '/findings', '/sentinels', '/skills', '/computers', '/extensions', '/team', '/api-access', '/models', '/settings', '/doctor'];
+const ROUTES = ['/', '/chats', '/findings', '/reports', '/runs', '/sentinels', '/redteam', '/redteam/datasets', '/redteam/reports', '/redteam/models', '/skills', '/computers', '/extensions', '/team', '/api-access', '/models', '/settings', '/doctor'];
 // Old paths keep working: each must land on its new home (LEGACY_REDIRECTS in lib/workspace-navigation.ts).
-const REDIRECTS = { '/console': '/chats', '/workers': '/computers', '/engines': '/computers', '/engagements': '/findings', '/scope': '/findings', '/runs': '/findings', '/scans': '/findings', '/agents': '/sentinels', '/automations': '/sentinels', '/learning': '/findings', '/plugins/skills': '/skills', '/plugins': '/extensions', '/threads': '/findings', '/connections': '/models' };
+const REDIRECTS = { '/console': '/chats', '/workers': '/computers', '/engines': '/computers', '/engagements': '/findings', '/scope': '/findings', '/runs/legacy-scan': '/findings', '/scans': '/findings', '/agents': '/sentinels', '/automations': '/sentinels', '/learning': '/findings', '/plugins/skills': '/skills', '/plugins': '/extensions', '/threads': '/findings', '/connections': '/models' };
 // Provider credentials must never leak into an e2e run.
 const SCRUB = /(_API_KEY|_TOKEN|_SECRET|_ACCESS_KEY|^OPENAI|^ANTHROPIC|^AZURE_|^GOOGLE_|^GEMINI|^DEEPSEEK|^OPENROUTER|^QWEN)/;
 
@@ -84,6 +84,13 @@ try {
     problems.length = 0;
     await page.goto(new URL(route, origin).href, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    if (route === '/') await page.waitForURL(url => (url.pathname === '/chats' && url.searchParams.get('new') === '1') || /^\/chats\/[^/]+$/.test(url.pathname));
+    if (route.startsWith('/redteam') || ['/', '/reports', '/findings', '/runs', '/sentinels'].includes(route)) {
+      const workspaceName = route.startsWith('/redteam') ? 'AI Security' : 'AppSec';
+      await page.getByRole('button', { name: `Switch workspace: ${workspaceName}`, exact: true }).waitFor();
+      if (route !== '/') assert.equal(new URL(page.url()).pathname, route);
+    }
+    if (route === '/runs') await page.getByRole('heading', { name: 'Runs', exact: true }).waitFor();
     const text = await page.locator('body').innerText();
     assert.ok(text.trim().length > 20, `${route}: page is blank`);
     assert.doesNotMatch(text, /Something went wrong|Unexpected Application Error|Cannot read properties/i, `${route}: error screen`);

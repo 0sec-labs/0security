@@ -3,7 +3,7 @@ import { LEGACY_REDIRECTS, canonicalWorkspacePath, isSidebarDestinationActive, S
 
 test("desktop and touch destinations share canonical work pages", () => {
   expect(WORKSPACE_DESTINATIONS.map(item => item.to)).toEqual([
-    "/chats", "/findings", "/redteam", "/sentinels", "/skills", "/computers", "/extensions", "/settings",
+    "/chats", "/findings", "/redteam", "/sentinels", "/reports", "/redteam/reports", "/runs", "/skills", "/computers", "/extensions", "/settings",
   ]);
   expect(new Set(WORKSPACE_DESTINATIONS.map(item => item.to)).size).toBe(WORKSPACE_DESTINATIONS.length);
   for (const item of WORKSPACE_DESTINATIONS) expect(canonicalWorkspacePath(item.to)).toBe(item.to);
@@ -21,7 +21,7 @@ test("compatibility paths preserve resource identities and only replace whole ro
   for (const path of ["/launchpad", "/scans-extra", "/findings/scans", "/chats/workflows"]) expect(canonicalWorkspacePath(path)).toBe(path);
 });
 
-test("the sidebar lists six destinations after New thread, in order, with no overflow menu", () => {
+test("the sidebar lists shared shortcuts, in order, with no overflow menu", () => {
   expect(SIDEBAR_DESTINATIONS).toEqual(["/findings", "/redteam", "/skills", "/computers", "/extensions"]);
   const labels = SIDEBAR_DESTINATIONS.map(to => WORKSPACE_DESTINATIONS.find(item => item.to === to)?.label);
   expect(labels).toEqual(["Findings", "Evaluations", "Skills", "Computers", "Extensions"]);

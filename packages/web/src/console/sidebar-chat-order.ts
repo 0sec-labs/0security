@@ -1,8 +1,14 @@
-import { v } from "@/lib/vocabulary";
+import { isBlankMissionTitle, newMission, v } from "@/lib/vocabulary";
 import type { SessionRailRow } from "./session-rail-order";
 
 export function sidebarChatTitle(row: SessionRailRow): string {
-  return row.kind === "live" ? row.session.title || v("Untitled {mission}") : row.session.summary || row.session.preview || v("Past {mission}");
+  const title = row.kind === "live" ? row.session.title : row.session.summary || row.session.preview;
+  if (!title) return row.kind === "live" ? v("Untitled {mission}") : v("Past {mission}");
+  if ((row.session as TitleSourced).titleSource === "user") return title;
+  if (isBlankMissionTitle(title)) return newMission;
+  const scan = /^Scan ((?:\/|[a-z]:[\\/])[^\r\n]+)$/i.exec(title);
+  const folder = scan?.[1]?.split(/[\\/]/).filter(Boolean).at(-1);
+  return folder ? `Scan · ${folder}` : title;
 }
 
 type TitleSourced = { titleSource?: "default" | "auto" | "user" };
