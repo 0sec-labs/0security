@@ -36,7 +36,9 @@ export async function startTurn(host: GatewayHost, managed: ManagedSession, body
   }
   managed.userAttributions.push({ text: body, ...(author ? { author: structuredClone(author) } : {}) });
   if (managed.userAttributions.length > 10000) managed.userAttributions.splice(0, managed.userAttributions.length - 10000);
-  host.emitSession(managed); host.emit(managed, { type: "user", text: body, attachments, ...(author ? { author: structuredClone(author) } : {}) });
+  host.emitSession(managed);
+  managed.messagesCursor = managed.sequence;
+  host.emit(managed, { type: "user", text: body, attachments, ...(author ? { author: structuredClone(author) } : {}) });
   // A thread with a verifier skill gets the skill's instructions once and remembers the commit it started from.
   let modelBody = body;
   if (managed.verifier && !managed.verifier.briefed) {
@@ -47,6 +49,7 @@ export async function startTurn(host: GatewayHost, managed: ManagedSession, body
   const turn = (async () => {
     try {
       let outcome = await host.skillActor.run(author, () => session.send(modelBody, {
+        onUserMessageCommitted: () => { if (managed.abort === abort) delete managed.messagesCursor; },
         onAssistantDelta: (text) => host.emit(managed, { type: "assistant-delta", text }), onReasoningDelta: (text) => host.emit(managed, { type: "reasoning-delta", text }),
         onToolStart: (call) => host.emit(managed, { type: "tool-start", call: host.withCallId(call) }),
         onToolResult: (call, result) => host.emitToolResult(managed, call, result),
@@ -96,6 +99,7 @@ export async function startTurn(host: GatewayHost, managed: ManagedSession, body
       }
     } catch (error) { if (managed.status !== "closed") managed.status = "failed"; host.emit(managed, { type: "error", message: errorMessage(error) }); }
     finally {
+      if (managed.abort === abort) delete managed.messagesCursor;
       host.clearCancellation(managed);
       host.denyDecisions(managed, managed.turnOwner ?? undefined); managed.abort = null; managed.turnOwner = null; managed.turn = null;
       if (managed.status !== "closed") {

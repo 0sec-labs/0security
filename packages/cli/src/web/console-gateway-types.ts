@@ -77,6 +77,7 @@ export type ManagedSession = {
   forceStopOperation?: Promise<DesktopConsoleSession>;
   initialMessages: NativeMessage[]; savedId?: string; workers: Map<string, ConsoleWorker>; ownedIds: Set<string>;
   userAttributions: ConsoleUserAttribution[];
+  messagesCursor?: number;
   busUnsubscribe: (() => void) | null; messagingHome?: string; queued: ConsoleQueuedMessage[]; automatedQueued?: Set<string>; pauseQueue: boolean; pauseReason?: ConsoleQueuePauseReason; pendingWorkerMessages?: Set<string>; workerAuthors?: Map<string, ConsoleMessageAuthor | undefined>;
   pendingConfiguration?: ConsoleSessionConfiguration; configuration: Promise<void> | null;
   usage: ConsoleSessionSnapshot["usage"]; contextInputTokens?: number;
