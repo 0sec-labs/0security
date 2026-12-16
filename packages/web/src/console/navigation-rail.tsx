@@ -1,7 +1,7 @@
 import { BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
 import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
@@ -105,6 +105,37 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
   </DropdownMenu></div>;
 }
 
+function EvaluationNavigation({ currentPath, config, search }: { currentPath: string; config: string | null; search: URLSearchParams }) {
+  const evaluationForm = currentPath === "/redteam/setup" && search.get("mode") === "eval" && Boolean(search.get("output")?.trim() || config?.trim());
+  const childActive = /^\/(?:prompts|redteam\/prompts)(?:\/|$)/.test(currentPath) || (currentPath === "/redteam/setup" && !evaluationForm);
+  const [expanded, setExpanded] = useState(childActive);
+  const id = useId();
+  useEffect(() => {
+    if (childActive) setExpanded(true);
+    else if (currentPath !== "/redteam") setExpanded(false);
+  }, [currentPath, childActive]);
+  return <>
+    <div className="relative">
+      <NavLink className={sidebarItemClasses + " pr-9"} to={withConfig("/redteam", config)} end
+        onClick={() => setExpanded(true)}
+        data-active={currentPath.startsWith("/redteam/runs/") || evaluationForm || (childActive && !expanded) || undefined}>
+        <FileChartColumn aria-hidden="true" />Evaluations
+      </NavLink>
+      <button type="button" aria-label="Evaluation tools" aria-controls={id} aria-expanded={expanded}
+        className="absolute top-0 right-0 flex size-7 items-center justify-center rounded-md text-muted-foreground-1 hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset"
+        onClick={() => setExpanded(open => !open)}>
+        <ChevronDown aria-hidden="true" className={expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
+      </button>
+    </div>
+    <div id={id} hidden={!expanded} role="group" aria-label="Evaluation tools" className="ml-[15px] space-y-0.5 border-l border-border-1 pl-1.5">
+      <NavLink className={sidebarItemClasses} to="/prompts">Prompt files</NavLink>
+      <NavLink className={sidebarItemClasses} to={withConfig("/redteam/prompts", config)}>Prompt library</NavLink>
+      <Link className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}
+        aria-current={currentPath === "/redteam/setup" && !evaluationForm ? "page" : undefined}>Red teaming setup</Link>
+    </div>
+  </>;
+}
+
 export function ConsoleNavigationRail({
   settingsHref,
   mobile = false,
@@ -123,7 +154,6 @@ export function ConsoleNavigationRail({
   const newChatHref = useNewChatHref();
   const search = new URLSearchParams(location.search);
   const config = currentPath.startsWith("/redteam") ? search.get("config") : null;
-  const evaluationForm = currentPath === "/redteam/setup" && search.get("mode") === "eval" && Boolean(search.get("output")?.trim() || config?.trim());
   const newChatActive = currentPath === "/chats" && new URLSearchParams(location.search).get("new") === "1";
   const dashboard = useQuery({
     queryKey: queryKeys.dashboard(client.backendId),
@@ -172,15 +202,7 @@ export function ConsoleNavigationRail({
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
           {mode === "ai" ? <>
-            <NavLink className={sidebarItemClasses} to={withConfig("/redteam", config)} end data-active={currentPath.startsWith("/redteam/runs/") || evaluationForm || undefined}>
-              <FileChartColumn aria-hidden="true" />Evaluations
-            </NavLink>
-            <div role="group" aria-label="Evaluation tools" className="ml-[15px] space-y-0.5 border-l border-border-1 pl-1.5">
-              <NavLink className={sidebarItemClasses} to="/prompts">Prompt files</NavLink>
-              <NavLink className={sidebarItemClasses} to={withConfig("/redteam/prompts", config)}>Prompt library</NavLink>
-              <Link className={sidebarItemClasses} to={withConfig("/redteam/setup", config)}
-                aria-current={currentPath === "/redteam/setup" && !evaluationForm ? "page" : undefined}>Red teaming setup</Link>
-            </div>
+            <EvaluationNavigation currentPath={currentPath} config={config} search={search} />
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
