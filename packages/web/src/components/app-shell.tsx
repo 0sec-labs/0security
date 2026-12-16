@@ -36,7 +36,7 @@ function MobileSidebar({ settings, returnTo, settingsHref, onHistorySlot }: { se
     setOpen?.(false);
   }, [pathname, search, setOpen]);
   const close = useCallback(() => setOpen?.(false), [setOpen]);
-  return settings ? <SettingsNavigation returnTo={returnTo} onToggle={close} /> : <ConsoleNavigationRail onToggle={close} onHistorySlot={onHistorySlot} settingsHref={settingsHref} />;
+  return settings ? <SettingsNavigation returnTo={returnTo} onToggle={close} /> : <ConsoleNavigationRail mobile onToggle={close} onHistorySlot={onHistorySlot} settingsHref={settingsHref} />;
 }
 
 /** Muted, only after an outage has lasted; recovery refetches everything once any request succeeds again. */

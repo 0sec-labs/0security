@@ -116,8 +116,13 @@ try {
     await page.setViewportSize({ width: 1280, height: 720 });
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/redteam/reports');
-    await switchWorkspace('AI Security', 'AppSec');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await switcher('AI Security').click();
+    await page.getByRole('menuitem', { name: /AppSec/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
+    await page.setViewportSize({ width: 1280, height: 720 });
     await historyRows.first().waitFor();
     await switchWorkspace('AppSec', 'AI Security');
     await page.waitForURL(url => url.pathname === '/redteam/reports');

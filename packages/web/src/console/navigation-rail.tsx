@@ -1,7 +1,7 @@
 import { BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
 import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
@@ -81,15 +81,16 @@ const modes = {
   ai: { label: "AI Security", description: "Evaluations and red team", icon: FlaskConical },
 } as const;
 
-function WorkspaceSwitcher() {
+function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
   const mode = useWorkspaceMode();
   const switchTo = useSwitchWorkspace();
-  return <DropdownMenu>
+  const portal = useRef<HTMLDivElement>(null);
+  return <div ref={portal} className="min-w-0"><DropdownMenu>
     <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1 flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
       <span className="truncate">{modes[mode].label}</span>
       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenu.Trigger>
-    <DropdownMenu.Content align="start" className="w-60">
+    <DropdownMenu.Content container={mobile ? portal : undefined} align="start" className="w-60">
       {(["appsec", "ai"] as const).map(key => {
         const { label, description, icon: Icon } = modes[key];
         return <DropdownMenu.Item key={key} selected={key === mode} onClick={() => switchTo(key)} className="gap-3 px-3 py-2.5">
@@ -98,15 +99,17 @@ function WorkspaceSwitcher() {
         </DropdownMenu.Item>;
       })}
     </DropdownMenu.Content>
-  </DropdownMenu>;
+  </DropdownMenu></div>;
 }
 
 export function ConsoleNavigationRail({
   settingsHref,
+  mobile = false,
   onHistorySlot,
   onToggle,
 }: {
   settingsHref: string;
+  mobile?: boolean;
   onHistorySlot?: (element: HTMLDivElement | null) => void;
   onToggle: () => void;
 }) {
@@ -132,7 +135,7 @@ export function ConsoleNavigationRail({
   return (
     <nav aria-label="Command Center navigation" className="flex h-full min-h-0 w-full flex-col pt-2">
       <SidebarHeader>
-        <WorkspaceSwitcher />
+        <WorkspaceSwitcher mobile={mobile} />
         <div className="ml-auto flex items-center">
           <Tooltip content="Search anything" shortcut="⌘K" side="bottom">
             <Button
