@@ -94,7 +94,7 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/redteam/datasets/:hash", variant: "list" },
   { path: "/redteam/models", variant: "list" },
   { path: "/redteam/models/:id", variant: "full" },
-  { path: "/prompts", variant: "full" },
+  { path: "/prompts", variant: "list" },
   { path: "/prompts/:name", variant: "full" },
   { path: "/settings", variant: "form" },
   { path: "/connections", variant: "list" },

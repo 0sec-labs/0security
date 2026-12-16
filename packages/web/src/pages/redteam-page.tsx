@@ -2,7 +2,7 @@ import { newEvaluation } from "@/redteam/evaluation";
 import { EvaluationStart } from "@/redteam/evaluation-start";
 import { useDeferredValue, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronRight, Files, FolderOpen, Plus, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
 import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
@@ -45,11 +45,6 @@ export function RedteamRunsPage() {
     } />
     <EvaluationStart />
   </>;
-  const resources = [
-    { label: "Prompt files", description: "Versions in this project", icon: FolderOpen, to: "/prompts" },
-    { label: "Prompt library", description: "Prompts used in past runs", icon: Files, to: withConfig("/redteam/prompts", config) },
-    { label: "Red teaming setup", description: "Project configuration", icon: ShieldCheck, to: withConfig("/redteam/setup", config) },
-  ];
   return <>
     <PageHeader title="Evaluations" actions={<>
       <ImportRunButton config={config} />
@@ -76,14 +71,6 @@ export function RedteamRunsPage() {
           <Skipped data={query.data} />
         </>}
     </div>
-    <nav aria-label="Evaluation resources" className="grid gap-3 md:grid-cols-3">
-      {resources.map(({ label, description, icon: Icon, to }) => <Link key={to} to={to}
-        className="flex items-center gap-3 rounded-md border border-border-1 p-4 outline-none hover:bg-secondary focus-visible:outline-ring-inset">
-        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground-1" />
-        <span className="min-w-0 flex-1 text-sm font-medium">{label}<span className="mt-0.5 block text-xs font-normal text-muted-foreground-1">{description}</span></span>
-        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground-2" />
-      </Link>)}
-    </nav>
   </>;
 }
 
