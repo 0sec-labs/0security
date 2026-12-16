@@ -47,7 +47,7 @@ Calls you start yourself stay off until you use the feature. For a true air gap,
 | `github-repository-list` | `api.github.com` | Console repository picker. Read-only, via `gh`. |
 | `github-gh-commands` | GitHub, through `gh` | `findings upload`, host integrations. The request you asked for. |
 | `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote computer | `computers add`. |
-| `hosted-sandbox` | `api.e2b.app`, `sandbox.e2b.app`, or Vercel Sandbox through the SDK you install | `computers sandbox run --allow-hosted-sandbox <provider>`, only after an operator ran `computers sandbox setup`; a repository cannot enable it. Uploads the files in the manifest printed first, the command and the vendor key. No model credential or environment variables. |
+| `hosted-sandbox` | `api.e2b.app`, `sandbox.e2b.app`, Vercel Sandbox through the SDK you install, or boxd (`boxd.sh`) through the SDK you install | `computers sandbox run --allow-hosted-sandbox <provider>`, only after an operator ran `computers sandbox setup`; a repository cannot enable it. Uploads the files in the manifest printed first, the command and the vendor key. No model credential or environment variables. |
 
 ## Hosted generation (on by default)
 

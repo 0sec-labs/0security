@@ -49,6 +49,42 @@ describe("Maven pom.xml", () => {
     expect(result.files.flatMap(file => file.components)).toEqual([]);
     expect(result.unresolved.map(item => item.reason).join("\n")).toContain("is not the version in the repository (2.0)");
   });
+  describe("scope from dependencyManagement", () => {
+    const pom = (body: string) => `<project><modelVersion>4.0.0</modelVersion>${body}</project>`;
+    const managedDep = (scope: string) => `<dependencyManagement><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>1</version>${scope}</dependency></dependencies></dependencyManagement>`;
+    const bare = "<dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId></dependency></dependencies>";
+    const components = (inputs: Array<{ rel: string; source: string }>) => analyzeMaven(inputs.map(input => ({ path: `/r/${input.rel}`, rel: input.rel, source: input.source }))).files.find(file => file.path === "/r/pom.xml")!.components;
+    const app = (body: string) => pom(`<groupId>g</groupId><artifactId>app</artifactId><version>1</version>${body}`);
+
+    it("a dependency without a scope inherits test from the same pom, so it is a dev component", () => {
+      expect(components([{ rel: "pom.xml", source: app(managedDep("<scope>test</scope>") + bare) }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1", dev: true }]);
+    });
+    it("inherits test from a parent pom", () => {
+      const parent = pom(`<groupId>g</groupId><artifactId>parent</artifactId><version>1</version><packaging>pom</packaging>${managedDep("<scope>test</scope>")}`);
+      const child = pom(`<parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent><artifactId>app</artifactId>${bare}`);
+      expect(components([{ rel: "parent/pom.xml", source: parent }, { rel: "pom.xml", source: child.replace("<parent>", "<parent><relativePath>parent/pom.xml</relativePath>") }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1", dev: true }]);
+    });
+    it("inherits test from an imported BOM", () => {
+      const bom = pom(`<groupId>g</groupId><artifactId>bom</artifactId><version>1</version><packaging>pom</packaging>${managedDep("<scope>test</scope>")}`);
+      const imp = "<dependencyManagement><dependencies><dependency><groupId>g</groupId><artifactId>bom</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>";
+      expect(components([{ rel: "bom/pom.xml", source: bom }, { rel: "pom.xml", source: app(imp + bare) }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1", dev: true }]);
+    });
+    it("skips a dependency whose managed scope is system", () => {
+      expect(components([{ rel: "pom.xml", source: app(managedDep("<scope>system</scope>") + bare) }])).toEqual([]);
+    });
+    it("lets a scope declared on the dependency win over the managed one", () => {
+      for (const scope of ["compile", "runtime"]) {
+        const dep = `<dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><scope>${scope}</scope></dependency></dependencies>`;
+        expect(components([{ rel: "pom.xml", source: app(managedDep("<scope>test</scope>") + dep) }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1" }]);
+      }
+    });
+    it("interpolates a property in the managed scope", () => {
+      expect(components([{ rel: "pom.xml", source: app(`<properties><test.scope>test</test.scope></properties>` + managedDep("<scope>${test.scope}</scope>") + bare) }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1", dev: true }]);
+    });
+    it("leaves a dependency without any managed scope as a runtime component", () => {
+      expect(components([{ rel: "pom.xml", source: app(managedDep("") + bare) }])).toEqual([{ ecosystem: "maven", name: "x/y", version: "1" }]);
+    });
+  });
   it("reads text only: a DOCTYPE entity is not expanded and malformed XML gives nothing", () => {
     const node = parseXml('<?xml version="1.0"?><!DOCTYPE project [<!ENTITY x SYSTEM "file:///etc/passwd">]><project><a>&x;</a><!-- c --><b><![CDATA[<v>]]></b></project>');
     expect(node?.children.map(item => item.text)).toEqual(["&x;", "<v>"]);

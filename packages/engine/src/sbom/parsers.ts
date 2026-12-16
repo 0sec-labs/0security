@@ -119,7 +119,12 @@ export function parseNpmLock(source: string): Component[] {
     for (const [name, entry] of Object.entries(dependencies)) {
       if (!isObject(entry)) continue;
       const version = text(entry.version);
-      if (version && !/^(file:|link:|git|https?:)/.test(version)) { const hashes = sriToHashes(entry.integrity); const local = npmLocalOf(text(entry.resolved)); found.push({ ecosystem: "npm", name, version, ...(local ? { local } : {}), ...(entry.dev === true ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}) }); }
+      if (version && !/^(file:|link:|git|https?:)/.test(version)) {
+        const alias = /^npm:((?:@[^@/]+\/)?[^@]+)@(.+)$/.exec(version);
+        const hashes = sriToHashes(entry.integrity);
+        const local = npmLocalOf(text(entry.resolved));
+        found.push({ ecosystem: "npm", name: alias ? alias[1]! : name, version: alias ? alias[2]! : version, ...(local ? { local } : {}), ...(entry.dev === true ? { dev: true } : {}), ...(hashes.length ? { hashes } : {}) });
+      }
       walk(entry.dependencies);
     }
   };
@@ -197,7 +202,12 @@ export function parseYarnLock(source: string): Component[] {
       inDeps = false; block = undefined;
       if (!line.endsWith(":")) continue;
       const specs = line.slice(0, -1).split(",").map(unquote).filter(Boolean);
-      const names = specs.map(spec => { const at = spec.lastIndexOf("@"); return at > 0 ? spec.slice(0, at) : ""; }).filter(Boolean);
+      // An npm alias (`alias@npm:real@^1.0.0`) installs `real`, so the component is named after it, not the alias.
+      const names = specs.map(spec => {
+        const alias = /^(?:@[^/@]+\/)?[^@]+@npm:((?:@[^/@]+\/)?[^@]+)@/.exec(spec);
+        if (alias) return alias[1]!;
+        const at = spec.lastIndexOf("@"); return at > 0 ? spec.slice(0, at) : "";
+      }).filter(Boolean);
       if (names.length) { block = { specs, name: names[0]!, version: "", integrity: "", resolved: "", deps: [] }; blocks.push(block); }
       continue;
     }
@@ -264,8 +274,12 @@ function parsePackageTables(source: string): PackageTable[] {
     if (open) {
       const target = open[1] === "files" ? current.files : current.dependencies;
       array = target;
-      // A one-line array: `dependencies = ["a", "b"]`.
-      if (open[2]!.includes("]")) { for (const item of open[2]!.matchAll(/"([^"]*)"/g)) target.push(item[1]!); array = undefined; }
+      // A one-line array: `dependencies = ["a", "b"]` or `files = [{file = "...", hash = "sha256:..."}]`.
+      if (open[2]!.includes("]")) {
+        const pattern = open[1] === "files" && open[2]!.includes("{") ? /\bhash\s*=\s*"([^"]*)"/g : /"([^"]*)"/g;
+        for (const item of open[2]!.matchAll(pattern)) target.push(item[1]!);
+        array = undefined;
+      }
     }
   }
   return tables.filter(table => table.fields.name && table.fields.version);
@@ -323,13 +337,37 @@ export function parsePoetryLock(source: string): Component[] {
 
 export function parseGoMod(source: string): Component[] {
   const found: Component[] = [];
-  let block = false;
+  const replaces: Array<{ oldName: string; oldVersion?: string; newName: string; newVersion?: string }> = [];
+  let mode: "require" | "replace" | undefined;
+  const recordReplace = (spec: string): void => {
+    const arrow = spec.indexOf("=>");
+    if (arrow === -1) return;
+    const left = spec.slice(0, arrow).trim().split(/\s+/);
+    const right = spec.slice(arrow + 2).trim().split(/\s+/);
+    if (!left[0] || !right[0]) return;
+    replaces.push({
+      oldName: left[0],
+      ...(left[1] && left[1].startsWith("v") ? { oldVersion: left[1] } : {}),
+      newName: right[0],
+      ...(right[1] && right[1].startsWith("v") ? { newVersion: right[1] } : {}),
+    });
+  };
   for (const raw of source.split(/\r?\n/)) {
     const line = cutAt(raw, "//").trim();
-    if (line === "require (") { block = true; continue; }
-    if (block && line === ")") { block = false; continue; }
-    const match = block ? /^(\S+)\s+(v\S+)$/.exec(line) : /^require\s+(\S+)\s+(v\S+)$/.exec(line);
+    if (line === "require (") { mode = "require"; continue; }
+    if (line === "replace (") { mode = "replace"; continue; }
+    if (mode && line === ")") { mode = undefined; continue; }
+    if (mode === "replace") { recordReplace(line); continue; }
+    if (line.startsWith("replace ")) { recordReplace(line.slice("replace ".length)); continue; }
+    const match = mode === "require" ? /^(\S+)\s+(v\S+)$/.exec(line) : /^require\s+(\S+)\s+(v\S+)$/.exec(line);
     if (match) found.push({ ecosystem: "golang", name: match[1]!, version: match[2]! });
+  }
+  // A replace naming the required version wins over one for every version of the module, as in the go command.
+  for (const comp of found) {
+    const r = replaces.find(item => item.oldName === comp.name && item.oldVersion === comp.version) ?? replaces.find(item => item.oldName === comp.name && !item.oldVersion);
+    if (!r) continue;
+    if (r.newVersion) { comp.name = r.newName; comp.version = r.newVersion; }
+    else comp.local = "workspace";
   }
   return found;
 }
@@ -366,7 +404,9 @@ export function parseRequirements(source: string): Component[] {
   const custom = [...source.matchAll(/^[ \t]*(?:-i|--index-url|--extra-index-url|-f|--find-links)(?:[ \t]+|=)(\S+)/gm)].some(match => !isPublicUrl(match[1]!, ["pypi.org"]));
   const local = custom ? { local: "private-registry" as const } : {};
   for (const raw of source.split(/\r?\n/)) {
-    const line = stripContinuation(stripComment(raw)).split(";")[0]!.trim();
+    const beforeMarker = stripContinuation(stripComment(raw)).split(";")[0]!;
+    const optAt = beforeMarker.search(/\s--/);
+    const line = (optAt >= 0 ? beforeMarker.slice(0, optAt) : beforeMarker).trim();
     const match = /^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9][A-Za-z0-9._+!-]*)$/.exec(line);
     if (match) found.push({ ecosystem: "pypi", name: match[1]!, version: match[2]!, ...local });
   }
@@ -380,7 +420,7 @@ export function parseRequirements(source: string): Component[] {
  * rubygems.org, are marked `local` like the other ecosystems' non-registry packages.
  */
 export function parseGemfileLock(source: string): Component[] {
-  const specLine = /^ {4}([A-Za-z0-9_.-]+) \((\d[\w.]*?)(?:-(?:x86|x64|arm|aarch|java|ruby|mingw|mswin|universal|darwin|linux|musl)[\w.-]*)?\)$/;
+  const specLine = /^ {4}([A-Za-z0-9_.-]+) \((\d[\w.]*?)(?:-[A-Za-z][\w.-]*)?\)$/;
   const gems = new Map<string, { name: string; version: string; deps: Set<string>; local?: Component["local"] }>();
   const order: string[] = [];
   let current: { deps: Set<string> } | undefined;

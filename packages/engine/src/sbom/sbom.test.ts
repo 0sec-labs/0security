@@ -20,6 +20,8 @@ describe("lockfile parsers", () => {
     expect(parseNpmLock(v3).find(component => component.name === "vitest")?.dev).toBe(true);
     const v1 = JSON.stringify({ lockfileVersion: 1, dependencies: { express: { version: "4.17.1", dependencies: { qs: { version: "6.7.0" } } }, other: { version: "file:../other" } } });
     expect(names(parseNpmLock(v1))).toEqual(["express@4.17.1", "qs@6.7.0"]);
+    const v1Alias = JSON.stringify({ lockfileVersion: 1, dependencies: { "my-lodash": { version: "npm:lodash@4.17.21" } } });
+    expect(names(parseNpmLock(v1Alias))).toEqual(["lodash@4.17.21"]);
     expect(parseNpmLock("not json")).toEqual([]);
   });
   it("pnpm: v9 keys with peer suffixes, v6 leading slash, v5 slash versions", () => {
@@ -41,6 +43,14 @@ describe("lockfile parsers", () => {
     const berry = '__metadata:\n  version: 6\n\n"chalk@npm:^4.0.0":\n  version: 4.1.2\n  resolution: "chalk@npm:4.1.2"\n';
     expect(names(parseYarnLock(berry))).toContain("chalk@4.1.2");
   });
+  it("yarn: npm aliases are named after the package they install", () => {
+    const classic = '# yarn lockfile v1\n\n"@isaacs/cliui@^8.0.2":\n  version "8.0.2"\n  dependencies:\n    string-width-cjs "npm:string-width@^4.2.0"\n\n"string-width-cjs@npm:string-width@^4.2.0", string-width@^4.1.0:\n  version "4.2.3"\n  resolved "https://registry.yarnpkg.com/string-width/-/string-width-4.2.3.tgz"\n\n"my-types@npm:@types/node@^20.0.0":\n  version "20.1.0"\n';
+    const parsed = parseYarnLock(classic);
+    expect(names(parsed)).toEqual(["@isaacs/cliui@8.0.2", "@types/node@20.1.0", "string-width@4.2.3"]);
+    expect(parsed.find(item => item.name === "@isaacs/cliui")?.dependsOn).toEqual([{ name: "string-width", version: "4.2.3" }]);
+    const berry = '__metadata:\n  version: 6\n\n"string-width-cjs@npm:string-width@npm:^4.2.0, string-width@npm:^4.1.0":\n  version: 4.2.3\n  resolution: "string-width@npm:4.2.3"\n';
+    expect(parseYarnLock(berry).map(item => [item.name, item.version, item.local])).toEqual([["string-width", "4.2.3", undefined]]);
+  });
   it("Cargo: registry crates only, not the workspace's own", () => {
     const lock = '[[package]]\nname = "mine"\nversion = "0.1.0"\n\n[[package]]\nname = "serde"\nversion = "1.0.190"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\ndependencies = [\n "serde_derive",\n]\n';
     expect(names(parseCargoLock(lock))).toEqual(["serde@1.0.190"]);
@@ -48,12 +58,19 @@ describe("lockfile parsers", () => {
   it("Go: require blocks and single lines, comments ignored", () => {
     const mod = "module example.com/app\n\ngo 1.22\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.9.1\n\tgolang.org/x/text v0.14.0 // indirect\n)\n\nrequire github.com/stretchr/testify v1.8.4\n";
     expect(names(parseGoMod(mod))).toEqual(["github.com/gin-gonic/gin@v1.9.1", "github.com/stretchr/testify@v1.8.4", "golang.org/x/text@v0.14.0"]);
+    const modReplace = `${mod}replace (\n\tgolang.org/x/text v0.14.0 => example.com/fork/text v0.15.0\n\tgithub.com/stretchr/testify => ../local-testify\n)\n`;
+    expect(names(parseGoMod(modReplace))).toEqual(["example.com/fork/text@v0.15.0", "github.com/gin-gonic/gin@v1.9.1", "github.com/stretchr/testify@v1.8.4"]);
+    expect(parseGoMod(modReplace).find(c => c.name === "github.com/stretchr/testify")?.local).toBe("workspace");
+    const precedence = "require golang.org/x/text v0.14.0\nreplace golang.org/x/text => example.com/any/text v0.1.0\nreplace golang.org/x/text v0.14.0 => example.com/exact/text v0.2.0\nreplace example.com/any/text v0.1.0 => example.com/chained/text v0.3.0\n";
+    expect(names(parseGoMod(precedence))).toEqual(["example.com/exact/text@v0.2.0"]);
   });
   it("Python: poetry.lock, Pipfile.lock, and only pinned requirements", () => {
     expect(names(parsePoetryLock('[[package]]\nname = "Django"\nversion = "4.2.7"\ndescription = "x"\n\n[metadata]\nlock-version = "2.0"\n'))).toEqual(["Django@4.2.7"]);
+    expect(parsePoetryLock(`[[package]]\nname = "demo"\nversion = "1.0.0"\nfiles = [{file = "demo-1.0.0.tar.gz", hash = "sha256:${"a".repeat(64)}"}]\n`)[0]?.hashes).toEqual([{ alg: "SHA-256", content: "a".repeat(64) }]);
     const pipfile = JSON.stringify({ default: { requests: { version: "==2.31.0" } }, develop: { pytest: { version: "==7.4.0" } } });
     expect(parsePipfileLock(pipfile).map(component => `${component.name}@${component.version}${component.dev ? " dev" : ""}`).sort()).toEqual(["pytest@7.4.0 dev", "requests@2.31.0"]);
     expect(names(parseRequirements("# c\nflask==2.3.2 # web\nrequests[security]==2.31.0 ; python_version > '3'\nnumpy>=1.0\n-r other.txt\ngit+https://x/y.git\n"))).toEqual(["flask@2.3.2", "requests@2.31.0"]);
+    expect(names(parseRequirements(`pinned==1.2.3 --hash=sha256:${"b".repeat(64)}\n`))).toEqual(["pinned@1.2.3"]);
   });
 });
 
@@ -61,6 +78,7 @@ describe("more ecosystems", () => {
   it("Bundler: only the specs, not the gems' own dependency lines or platforms' suffixes", () => {
     const lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (7.1.2)\n      actionpack (= 7.1.2)\n    nokogiri (1.15.5-x86_64-linux)\n    rack (3.0.8)\n\nPLATFORMS\n  ruby\n";
     expect(names(parseGemfileLock(lock))).toEqual(["nokogiri@1.15.5", "rack@3.0.8", "rails@7.1.2"]);
+    expect(names(parseGemfileLock("GEM\n  remote: https://rubygems.org/\n  specs:\n    ffi (1.16.3-jruby)\n"))).toEqual(["ffi@1.16.3"]);
   });
   it("Composer: packages and dev packages, without a leading v", () => {
     const lock = JSON.stringify({ packages: [{ name: "Monolog/Monolog", version: "v3.5.0" }], "packages-dev": [{ name: "phpunit/phpunit", version: "10.5.1" }] });

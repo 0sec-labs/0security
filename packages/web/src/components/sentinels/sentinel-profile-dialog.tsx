@@ -87,7 +87,7 @@ export function SentinelProfileDialog({ sentinel, readOnly, open, onOpenChange }
     </Dialog>
     <ConfirmDialog open={confirmArchive} onOpenChange={setConfirmArchive} pending={update.isPending} title={`Archive ${sentinel.name}?`} description="It stops waking, leaves the list and cannot be turned back on."
       confirmLabel="Archive" onConfirm={() => void archive()} />
-    <ConfirmDialog open={confirmDelete} onOpenChange={setConfirmDelete} pending={remove.isPending} destructive title={`Delete ${sentinel.name}?`} description="Its instructions, notes and history are removed. Threads it started stay."
+    <ConfirmDialog open={confirmDelete} onOpenChange={setConfirmDelete} pending={remove.isPending} destructive title={`Delete ${sentinel.name}?`} description="Its instructions, notes and history are removed. Existing conversations remain available."
       confirmLabel="Delete" onConfirm={() => void destroy()} />
   </>;
 }

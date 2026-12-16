@@ -15,6 +15,7 @@ import { NotFound } from "@/ui/components/not-found";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { IsolationBadge } from "./isolation";
 import { ApiError } from "@/lib/api-error";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
 import { cn } from "@/lib/utils";
@@ -50,7 +51,9 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
   const config = useRedteamConfig();
   const query = useRedteamRun(id, config);
   const [search, setSearch] = useSearchParams();
-  useBreadcrumbLabel(query.data ? query.data.description || displayTime(query.data.createdAt) : undefined);
+  const recordTitle = query.data ? query.data.description || displayTime(query.data.createdAt) : undefined;
+  useBreadcrumbLabel(recordTitle);
+  useRecordVisit("Evaluation", withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config), recordTitle);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;

@@ -163,7 +163,7 @@ export function analyzeMaven(inputs: MavenInput[]): { files: JvmFile[]; unresolv
       for (const entry of member.mgmt) {
         if (entry.scope === "import" && entry.type === "pom") { imports.push(entry); continue; }
         const g = interpolate(entry.g, props); const a = interpolate(entry.a, props);
-        result.set(`${g}:${a}:${entry.type}:${entry.classifier}`, { version: interpolate(entry.v, props), scope: entry.scope });
+        result.set(`${g}:${a}:${entry.type}:${entry.classifier}`, { version: interpolate(entry.v, props), scope: interpolate(entry.scope, props) });
       }
     }
     for (const entry of imports) {
@@ -204,11 +204,14 @@ export function analyzeMaven(inputs: MavenInput[]): { files: JvmFile[]; unresolv
     for (const raw of effective.values()) {
       const g = interpolate(raw.g, props); const a = interpolate(raw.a, props);
       const name = `${g}:${a}`;
-      const scope = interpolate(raw.scope, props);
-      if (scope === "system") continue;
+      const declaredScope = interpolate(raw.scope, props);
+      if (declaredScope === "system") continue;
       if (!g || !a || hasPlaceholder(g) || hasPlaceholder(a)) { unresolved.push({ source: raw.source, name: `${raw.g}:${raw.a}`, reason: "group or artifact is not a literal or known property" }); continue; }
       if (byCoord.has(name) && byCoord.get(name)!.path !== pom.path) continue; // another module of this repository
       const key = depKey({ g, a, type: interpolate(raw.type, props), classifier: interpolate(raw.classifier, props) });
+      // A scope the dependency omits comes from its dependencyManagement entry, as Maven does.
+      const scope = declaredScope || (managed.get(key) ?? managed.get(`${g}:${a}:jar:`))?.scope || "";
+      if (scope === "system") continue;
       const declared = interpolate(raw.v, props);
       const inherited = raw.v ? declared : managed.get(key)?.version ?? managed.get(`${g}:${a}:jar:`)?.version ?? "";
       const via = raw.v ? "version" : "managed version";

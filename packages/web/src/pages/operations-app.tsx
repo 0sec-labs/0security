@@ -17,8 +17,10 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
+import { useWorkspaceMode } from "@/components/workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { matchShortcut } from "@/lib/shortcuts";
 import { LEGACY_REDIRECTS } from "@/lib/workspace-navigation";
@@ -27,6 +29,7 @@ import { usePageTitle } from "@/lib/page-title";
 import { RouteErrorBoundary } from "@/components/route-error-boundary";
 
 export function OperationsApp() {
+  const mode = useWorkspaceMode();
   const { client, getDashboard, getFindingFamily } = useBackendApi();
   const location = useLocation();
   const cache = useQueryClient();
@@ -92,7 +95,7 @@ export function OperationsApp() {
         <RouteErrorBoundary resetKey={location.pathname}>
         <Suspense fallback={<PageFallback />}>
         <Routes>
-          <Route path="/" element={<Navigate to="/redteam" replace />} />
+          <Route path="/" element={<Navigate to={mode === "ai" ? "/redteam" : newChatPath(mode)} replace />} />
           <Route element={<RoutedPageShell />}>
             <Route path="/chats" element={<Suspense fallback={null}><ConsolePage /></Suspense>} />
             <Route path="/chats/:sessionId" element={<Suspense fallback={<ConversationSkeleton />}><ConsolePage /></Suspense>} />
@@ -110,6 +113,8 @@ export function OperationsApp() {
             <Route path="/extensions" element={<ExtensionsPage />} />
                 <Route path="/findings" element={findings} />
             <Route path="/computers" element={<WorkersPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/runs" element={<RunsPage />} />
             <Route path="/redteam" element={<RedteamRunsPage />} />
             <Route path="/redteam/reports" element={<EvaluationsPage />} />
             <Route path="/redteam/setup" element={<RedteamSetupPage />} />
