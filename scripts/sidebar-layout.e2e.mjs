@@ -112,6 +112,9 @@ try {
     await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     await link('Evaluations').click();
+    await page.getByRole('heading', { name: 'No runs yet' }).waitFor();
+    assert.equal(await page.getByLabel('Changed verdicts only').count(), 0, 'sample stays out of project history');
+    await page.getByRole('link', { name: 'View example' }).click();
     const changed = page.getByLabel('Changed verdicts only');
     await changed.check();
     const candidate = page.getByLabel('Candidate 2', { exact: true });
@@ -221,6 +224,39 @@ try {
       await page.getByRole('button', { name: 'Create profile', exact: true }).click({ timeout: 8000 });
       await page.getByRole('dialog', { name: 'New profile' }).waitFor({ timeout: 5000 });
     }
+    const runs = ['Routing check', 'Baseline'].map((description, i) => ({
+      id: 'run-' + i, kind: 'eval', description, createdAt: '2026-11-0' + (2-i) + 'T09:00:00Z',
+      targets: ['model-' + i], configFile: 'routing.yaml', configHash: 'test', total: 10,
+      pass: 8+i, fail: 2-i, rate: (2-i)/10, inconclusive: 0, team: 'Support',
+    }));
+    await page.route('**/api/redteam/runs*', route => route.fulfill({ json: {
+      runs, skipped: [], truncated: false, dir: '.', configPath: '', configExists: false,
+    } }));
+    await page.setViewportSize({ width: 2294, height: 1261 });
+    await page.goto(new URL('/redteam', origin).href);
+    const run = page.getByRole('link', { name: /Routing check/ });
+    await run.waitFor();
+    assert.ok((await run.boundingBox()).width < 900, 'runs stay readable on wide displays');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const score = await run.getByText('2 failed (20%)').boundingBox();
+    assert.ok(score && score.x >= 0 && score.x + score.width <= 390);
+    await page.getByRole('searchbox', { name: 'Search runs' }).fill('missing');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await run.waitFor();
+    await page.goto(new URL('/redteam/models', origin).href);
+    const form = page.getByRole('form', { name: 'Scan models' });
+    const scan = form.getByRole('button', { name: 'Scan', exact: true });
+    await scan.waitFor();
+    assert.ok(await scan.isDisabled());
+    await form.getByRole('textbox', { name: 'File or folder in this project' }).fill('models/');
+    assert.ok(await scan.isEnabled());
+    const options = form.getByRole('button', { name: /Scan options/ });
+    assert.equal(await options.getAttribute('aria-expanded'), 'false');
+    await options.click();
+    await form.getByRole('switch', { name: 'Weight statistics' }).click();
+    await options.click();
+    assert.match(await options.textContent(), /Custom/);
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth));
     await context.close();
   }
   console.log('sidebar layout ok');
