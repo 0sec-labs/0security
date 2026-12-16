@@ -226,7 +226,7 @@ export function IntegrationPicker({ picker }: { picker: ReturnType<typeof useInt
       <div
         id={picker.id}
         role="listbox"
-        aria-label="Findings and threads"
+        aria-label="Findings and conversations"
         className="max-h-[232px] overflow-y-auto overscroll-contain scroll-fade-y"
       >
         {picker.items.map((item, index) => {
@@ -276,7 +276,7 @@ export function IntegrationPicker({ picker }: { picker: ReturnType<typeof useInt
             ? "Loading…"
             : picker.error
               ? "Couldn't load results."
-              : "No matching findings or threads."}
+              : "No matching findings or conversations."}
         </p>
       )}
       <Link

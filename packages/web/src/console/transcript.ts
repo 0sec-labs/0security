@@ -405,6 +405,39 @@ function appendStreamedText(committed: string, streamed: string): string {
   return committed + streamed.slice(overlap);
 }
 
+function matchTools(saved: ToolCallState[], incoming: ToolCallState[]) {
+  const matches = new Map<ToolCallState, ToolCallState>();
+  if (!incoming.length || !saved.length) return matches;
+  const byId = new Map(saved.map(tool => [tool.id, tool]));
+  const fallbackNames = new Set<string>();
+  for (const tool of incoming) {
+    const exact = byId.get(tool.id);
+    if (exact) matches.set(tool, exact);
+    else fallbackNames.add(tool.name);
+  }
+  if (!fallbackNames.size) return matches;
+
+  // Reserve exact matches before consuming the newest remaining occurrence.
+  const reserved = new Set(matches.values());
+  const byName = new Map<string, Map<string | undefined, ToolCallState[]>>();
+  for (const tool of saved) {
+    if (reserved.has(tool) || !fallbackNames.has(tool.name)) continue;
+    let byArgs = byName.get(tool.name);
+    if (!byArgs) byName.set(tool.name, byArgs = new Map());
+    const key = JSON.stringify(tool.arguments);
+    const calls = byArgs.get(key) ?? [];
+    calls.push(tool);
+    byArgs.set(key, calls);
+  }
+  for (let i = incoming.length - 1; i >= 0; i--) {
+    const tool = incoming[i];
+    if (matches.has(tool)) continue;
+    const match = byName.get(tool.name)?.get(JSON.stringify(tool.arguments))?.pop();
+    if (match) matches.set(tool, match);
+  }
+  return matches;
+}
+
 function mergeTurnSegments(turn: ReducedTurn, entry: ReducedTurn, matchedTools: Map<ToolCallState, ToolCallState>) {
   mergeToolAndTextSegments(turn, entry, matchedTools);
 }
@@ -625,19 +658,7 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
       // Native history uses provider call IDs; live events may use gateway IDs.
       // Match occurrences one-to-one, newest first for a truncated event journal.
       // Never collapse repeated calls within either source.
-      const matchedTools = new Map<ToolCallState, ToolCallState>();
-      const available = new Set(turn.toolCalls);
-      const journalIds = new Set(entry.toolCalls.map(tool => tool.id));
-      for (const tool of [...entry.toolCalls].reverse()) {
-        const exact = turn.toolCalls.find(candidate => candidate.id === tool.id);
-        const existing = exact ?? [...available].reverse().find(candidate =>
-          !journalIds.has(candidate.id) && candidate.name === tool.name &&
-          JSON.stringify(candidate.arguments) === JSON.stringify(tool.arguments));
-        if (existing) {
-          matchedTools.set(tool, existing);
-          available.delete(existing);
-        }
-      }
+      const matchedTools = matchTools(turn.toolCalls, entry.toolCalls);
       for (const tool of entry.toolCalls) {
         const existing = matchedTools.get(tool);
         if (existing) {

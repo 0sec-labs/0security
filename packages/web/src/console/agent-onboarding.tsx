@@ -49,7 +49,7 @@ export function AgentOnboarding() {
         }
       >
         {copied ? <Check aria-hidden="true" /> : <TerminalSquare aria-hidden="true" />}
-        <span className="truncate">{copied ? "Copied" : "Agent setup"}</span>
+        <span className="truncate">{copied ? "Copied" : "Copy setup prompt"}</span>
       </Button>
       <span role="status" className="sr-only">
         {copied ? "Copied prompt. Paste into your agent." : ""}
