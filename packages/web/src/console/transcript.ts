@@ -1,4 +1,5 @@
 import type {
+  ConsoleSessionSnapshot,
   ConsoleMessageAuthor,
   ConsoleMessageInput,
   ConsoleTurnOutcome,
@@ -8,7 +9,6 @@ import type {
   DesktopConsoleTurnBudget,
   DesktopConsoleUsage,
 } from "@0/engine/shared";
-import type { ClientConsoleSnapshot } from "./workspace-events";
 
 export interface ToolCallState {
   id: string;
@@ -441,7 +441,7 @@ function mergeToolAndTextSegments(turn: ReducedTurn, entry: ReducedTurn, matched
   }
 }
 
-export function reduceConversation(snapshot: ClientConsoleSnapshot): ReducedTurn[] {
+export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTurn[] {
   const turns: ReducedTurn[] = [];
   let current: ReducedTurn | undefined;
   const ensureTurn = (index: number) => {

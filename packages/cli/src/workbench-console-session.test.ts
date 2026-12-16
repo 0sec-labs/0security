@@ -234,6 +234,25 @@ describe("host console VM controller", () => {
     expect(mock.requests.filter(frame => frame.op === "send").map(frame => frame.text)).toEqual(["message mentioning /private/host", "second"]);
     await session.cleanup(); expect(session.execution.status).toBe("stopped");
   });
+
+  it("acknowledges a committed prompt after updating the workbench transcript", async () => {
+    const session = createWorkbenchConsoleSession(await options());
+    const message = { role: "user", content: [{ type: "text", text: "Same prompt" }] };
+    const committed = vi.fn(() => session.messages.at(-1));
+    try {
+      await session.send("Same prompt", {
+        onUserMessageCommitted: committed,
+        onAssistantDelta: () => mock.output!(JSON.stringify({
+          type: "state",
+          snapshot: { scanId: session.scanId, tools: [], messages: [message], userMessageCommitted: true },
+        }) + "\n"),
+      });
+      expect(committed).toHaveReturnedWith(message);
+    } finally {
+      await session.cleanup();
+    }
+  });
+
   it("forwards serialized provider bodies through the exact model grant", async () => {
     const input = await options(); input.provider.request.mockResolvedValue(new Response("data: done\n\n", { headers: { "content-type": "text/event-stream" } }));
     const session = createWorkbenchConsoleSession(input); await session.send("hello");

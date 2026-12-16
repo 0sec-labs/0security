@@ -45,6 +45,8 @@ export interface ConsoleCompactionEvent {
 export interface ConsoleRenderCallbacks {
   /** Committed transcript immediately before the planner request. */
   onPlannerTranscript?: (messages: readonly NativeMessage[], completedToolRounds: number) => void;
+  /** Fired once the operator prompt has been added to the session messages. */
+  onUserMessageCommitted?: () => void;
   /** Incremental visible assistant text (SSE delta fragments, not cumulative). */
   onAssistantDelta?: (text: string) => void;
   /** Incremental hidden reasoning-summary text. */

@@ -51,6 +51,21 @@ describe("messages that lag behind the event journal", () => {
       ["turn-4", "second reply"],
     ]);
   });
+
+  it("keeps the new turn when a full refresh still has the old messages", () => {
+    const refreshed = {
+      ...snapshot(first, [...turnOne, ev(4, { type: "user", text: "yoyo" })]),
+      session: { ...snapshot(first, []).session, status: "working" as const },
+      messagesCursor: 3,
+      cursor: 4,
+    };
+    const streaming = applyEvents(refreshed, [ev(5, { type: "assistant-delta", text: "second reply" })], 5);
+
+    expect(reduceConversation(streaming).map((turn) => [turn.id, turn.assistantText])).toEqual([
+      ["turn-1", "first reply"],
+      ["turn-4", "second reply"],
+    ]);
+  });
 });
 
 describe("opening a cached snapshot", () => {
