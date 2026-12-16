@@ -111,6 +111,15 @@ try {
     assert.equal(await nav.getByRole('button', { name: 'Search conversations' }).count(), 0);
     await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
+    const tools = nav.getByRole('group', { name: 'Evaluation tools' });
+    assert.equal(await tools.getByRole('link').count(), 3);
+    assert.ok(await tools.getByRole('link', { name: 'Red teaming setup' }).isVisible());
+    for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
+      await link(name).click();
+      await page.getByRole('heading', { name, exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await link(name).getAttribute('aria-current'), 'page');
+      assert.equal(await link('Evaluations').getAttribute('data-active'), null);
+    }
     await link('Evaluations').click();
     await page.getByRole('heading', { name: 'No runs yet' }).waitFor();
     assert.equal(await page.getByLabel('Changed verdicts only').count(), 0, 'sample stays out of project history');
@@ -139,6 +148,12 @@ try {
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
     await page.keyboard.press('Escape');
     await checkBrand('AI Security');
+    await link('Prompt library').click();
+    await page.waitForURL(url => url.pathname === '/redteam/prompts');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await link('Reports').click();
+    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await switcher('AI Security').locator('[data-brand-mark]').click();
     await page.getByRole('menuitem', { name: /AppSec/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');

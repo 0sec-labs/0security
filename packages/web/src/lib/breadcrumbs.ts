@@ -53,7 +53,7 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
       if (second === "datasets") return third ? [{ label: "Datasets", to: "/redteam/datasets" }, { label: label ?? "Dataset" }] : [{ label: "Datasets" }];
       if (second === "prompts") return [{ label: "Evaluations", to: "/redteam" }, ...(third ? [{ label: "Prompt library", to: "/redteam/prompts" }, { label: label ?? "Prompt" }] : [{ label: "Prompt library" }])];
       return list("Evaluations", "/redteam", "Run");
-    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts" }];
+    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;
