@@ -4,8 +4,8 @@ import { VOCAB, v } from "@/lib/vocabulary";
 import { ActivityMark, ChatHistorySkeleton } from "@/console/loading-state";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useChatWorkspace, useWorkspaceMode } from "./workspace-mode";
-import { useRecentWork } from "./recent-work";
-import { Link, useNavigate } from "react-router-dom";
+import { RecentRows, useRecentWork } from "./recent-work";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LaptopIcon, ServerIcon } from "@/ui/icons/device";
 import { ChevronRight, Trash2 } from "lucide-react";
@@ -166,12 +166,7 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
     {error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     <div onKeyDown={rowNavigation} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {loading ? <ChatHistorySkeleton /> : <div role="list" aria-label={v("{Missions}")} className="relative isolate flex flex-col">
-        {recent.map(({ href, title, kind }) => <div key={href} role="listitem" className={sidebarRowClasses(density)}>
-          <Link to={href} data-sidebar-row title={title} className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-ring-inset">
-            <span className="truncate">{title}</span>
-            <span className="ml-auto text-xs text-muted-foreground-1">{kind}</span>
-          </Link>
-        </div>)}
+        <RecentRows recent={recent} density={density} />
         {main.map(renderRow)}
         <ThreadShelfList label={v("Older {missions}")} rows={settled} render={renderRow} />
         <ThreadShelfList label="Automation conversations" rows={automations} render={renderRow} />

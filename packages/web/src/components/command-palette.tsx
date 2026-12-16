@@ -36,6 +36,7 @@ import { searchSettings, settingsHref, settingsPages } from "./console-control/s
 import { useTeamAccess } from "./team-access";
 import { useSentinels } from "@/sentinels/api";
 import { sentinelHref } from "@/sentinels/model";
+import { newEvaluation } from "@/redteam/evaluation";
 import { runSearchEntries } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
 import { filterAppSearch, footerHints, highlightParts, LOCAL_RECENT_GROUP, nextTab, parseRecents, plainPreview, pushRecent, RECENT_GROUP, searchKeywords, SEARCH_GROUPS, SEARCH_TABS, type RecentEntry, type SearchGroup, type SearchTab } from "./app-search";
@@ -180,7 +181,7 @@ export function CommandPalette({
 
   const items = useMemo<PaletteAction[]>(() => {
     const base: PaletteAction[] = [
-      ...WORKSPACE_DESTINATIONS.map(({ to, label, icon }): PaletteAction => ({
+      ...WORKSPACE_DESTINATIONS.filter(item => mode !== "ai" || item.to !== "/chats").map(({ to, label, icon }): PaletteAction => ({
         id: `page-${to.slice(1)}`, group: "Pages", label, icon, href: to,
         meta: to === "/sentinels" ? "Schedules, triggers and profiles" : `Open ${label.toLowerCase()}`,
         keywords: [label, to.slice(1), ...(to === "/sentinels" ? ["automations workflows schedules audit"] : [])],
@@ -189,7 +190,16 @@ export function CommandPalette({
           navigate(`${to}${sessionId && to === "/settings" ? `?session=${encodeURIComponent(sessionId)}&return=${encodeURIComponent(location.pathname)}` : ""}`);
         },
       })),
-      {
+      mode === "ai" ? {
+        id: "new-evaluation",
+        group: "Actions",
+        label: "New evaluation",
+        meta: "Set up an evaluation",
+        icon: CapyComposeIcon,
+        keywords: ["eval", "test"],
+        href: newEvaluation,
+        run: () => navigate(newEvaluation),
+      } : {
         id: "new-console",
         group: "Actions",
         label: "New chat",
@@ -409,7 +419,7 @@ export function CommandPalette({
   function onPaletteKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
     const input = event.target instanceof HTMLInputElement ? event.target : null;
-    if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (mode === "appsec" && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       // Keep focus inside the dialog; with text it becomes a new mission.
       event.preventDefault();
       void startMissionFromQuery();
@@ -448,7 +458,7 @@ export function CommandPalette({
   const chatsLoading = chatsActive && !(tab === "all" && !searchQuery && recents.length > 0) && (chatsQuery.isPending || searchQuery !== query.trim());
   const chatsError = chatsActive ? chatsQuery.error : null;
   const loading = chatsLoading || inventoryLoading;
-  const hints = footerHints({ hasSelection: Boolean(selected), canOpenInTab: Boolean(selected?.href), hasQuery: Boolean(query.trim()), mod: isMac ? "⌘" : "Ctrl+" });
+  const hints = footerHints({ hasSelection: Boolean(selected), canOpenInTab: Boolean(selected?.href), hasQuery: mode === "appsec" && Boolean(query.trim()), mod: isMac ? "⌘" : "Ctrl+" });
   const emptyText = deferredQuery.trim() ? "No results" : tab === "chats" || tab === "all" ? v("No {missions} yet") : `Nothing in ${SEARCH_TABS.find(entry => entry.id === tab)?.label.toLowerCase()} yet.`;
   const headingFor = (group: SearchGroup) => group === RECENT_GROUP && deferredQuery.trim() ? v("{Missions}") : group;
   return (

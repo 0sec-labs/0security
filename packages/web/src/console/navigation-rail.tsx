@@ -6,6 +6,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
 import { PanelLeftIcon } from "@/ui/icons/panel";
+import { BrandGlyph } from "@/components/brand-glyph";
 import { AccountMenu } from "@/components/team-access";
 import { backendRoute } from "@/lib/backend-client";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -40,15 +41,16 @@ export function useSidebarShortcut(toggle: () => void) {
   }, [toggle]);
 }
 
-/** ⇧⌘O opens a new chat and ⌘, opens settings from anywhere in the app. */
+/** ⇧⌘O opens a new chat in AppSec and ⌘, opens settings from anywhere in the app. */
 export function useShellNavigationShortcuts(settingsHref: string) {
   const navigate = useNavigate();
+  const mode = useWorkspaceMode();
   const newChatHref = useNewChatHref();
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "o") {
+      if (mode === "appsec" && event.shiftKey && key === "o") {
         event.preventDefault();
         navigate(newChatHref);
       } else if (!event.shiftKey && event.key === ",") {
@@ -58,7 +60,7 @@ export function useShellNavigationShortcuts(settingsHref: string) {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [navigate, newChatHref, settingsHref]);
+  }, [mode, navigate, newChatHref, settingsHref]);
 }
 
 function useNewChatHref() {
@@ -85,8 +87,9 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
   const mode = useWorkspaceMode();
   const switchTo = useSwitchWorkspace();
   const portal = useRef<HTMLDivElement>(null);
-  return <div ref={portal} className="min-w-0"><DropdownMenu>
-    <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1 flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
+  return <div ref={portal} className="min-w-0 flex-1"><DropdownMenu>
+    <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1.5 flex max-w-full min-w-0 items-center gap-1 rounded-md px-1 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
+      <BrandGlyph className="mr-1 size-6 shrink-0" />
       <span className="truncate">{modes[mode].label}</span>
       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenu.Trigger>
@@ -166,15 +169,15 @@ export function ConsoleNavigationRail({
       </SidebarHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
-          <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
-            <SquarePen aria-hidden="true" />New chat
-          </Link>
           {mode === "ai" ? <>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam", config)} end data-active={/^\/redteam\/(runs|prompts|setup)(\/|$)/.test(currentPath) || currentPath.startsWith("/prompts") || undefined}><FileChartColumn aria-hidden="true" />Evaluations</NavLink>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
           </> : <>
+            <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
+              <SquarePen aria-hidden="true" />New chat
+            </Link>
             <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
               <BookOpen aria-hidden="true" />Repositories
             </NavLink>
