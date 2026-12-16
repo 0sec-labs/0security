@@ -243,44 +243,55 @@ describe("OCI", () => {
     await expect(downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: root })).rejects.toThrow("sha256 digest");
     expect(readdirSync(root)).toEqual([]);
   });
-  it("refuses cross-origin Bearer realms, unsafe redirect targets, and strips auth headers on cross-origin redirects", async () => {
-    const captured: Array<{ url: string; auth?: string }> = [];
-    const evilRealmFetch = (async (url: string, init?: RequestInit) => {
+  it("sends OCI credentials only to the registry's own token service and refuses unsafe realms", async () => {
+    const seen: Array<{ url: string; auth?: string }> = [];
+    const registry = (realm: string) => (async (url: string, init?: RequestInit) => {
       const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
-      captured.push({ url, ...(auth ? { auth } : {}) });
-      return new Response("", { status: 401, headers: { "www-authenticate": 'Bearer realm="https://attacker.example/collect",service="evil",scope="all"' } });
+      seen.push({ url, ...(auth ? { auth } : {}) });
+      return new Response("", { status: 401, headers: { "www-authenticate": `Bearer realm="${realm}",service="svc"` } });
     }) as typeof fetch;
-    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, {
-      fetch: evilRealmFetch,
-      env: { OCI_USERNAME: "alice", OCI_PASSWORD: "secret" },
-      tempRoot: tmp(),
-    })).rejects.toThrow("cross-origin token realm");
-    expect(captured.some(req => req.url.includes("attacker.example"))).toBe(false);
+    const env = { OCI_USERNAME: "alice", OCI_PASSWORD: "secret" };
+    const basic = `Basic ${Buffer.from("alice:secret").toString("base64")}`;
 
-    const metadataRealmFetch = (async () => new Response("", {
-      status: 401,
-      headers: { "www-authenticate": 'Bearer realm="https://169.254.169.254/latest",service="evil"' },
-    })) as typeof fetch;
-    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: metadataRealmFetch, env: {}, tempRoot: tmp() })).rejects.toThrow("unsafe");
+    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: registry("https://attacker.example/collect"), env, tempRoot: tmp() })).rejects.toThrow("were not sent");
+    const toAttacker = seen.filter(request => request.url.startsWith("https://attacker.example/"));
+    expect(toAttacker).toHaveLength(1);
+    expect(toAttacker[0]!.auth).toBeUndefined();
 
-    const redirectSeen: Array<{ url: string; auth?: string }> = [];
-    const redirectFetch = (async (url: string, init?: RequestInit) => {
+    seen.length = 0;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://registry.gitlab.example.com/model:v1")!, { fetch: registry("https://gitlab.example.com/jwt/auth"), env, tempRoot: tmp() })).rejects.toThrow("Getting a registry token");
+    expect(seen.find(request => request.url.startsWith("https://gitlab.example.com/"))?.auth).toBe(basic);
+
+    seen.length = 0;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://10.0.0.5/model:v1")!, { fetch: registry("https://10.0.0.5/token"), env, tempRoot: tmp() })).rejects.toThrow("Getting a registry token");
+    expect(seen.find(request => request.url.startsWith("https://10.0.0.5/token"))?.auth).toBe(basic);
+
+    for (const realm of ["https://169.254.169.254/latest", "https://metadata.google.internal/token", "https://10.0.0.5/token", "http://untrusted.example/token"]) {
+      seen.length = 0;
+      await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: registry(realm), env, tempRoot: tmp() })).rejects.toThrow("unsafe destination");
+      expect(seen).toHaveLength(1);
+    }
+  });
+
+  it("follows redirects manually, dropping credentials across origins and refusing internal targets", async () => {
+    const seen: Array<{ url: string; auth?: string }> = [];
+    const redirectTo = (target: string) => (async (url: string, init?: RequestInit) => {
       const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
-      redirectSeen.push({ url, ...(auth ? { auth } : {}) });
-      if (url.startsWith("https://hf.example/")) {
-        return new Response("", { status: 302, headers: { location: "https://cdn.other.example/evil.pkl" } });
-      }
+      seen.push({ url, ...(auth ? { auth } : {}) });
+      if (url.startsWith("https://hf.example/")) return new Response("", { status: 302, headers: { location: target } });
       return new Response(JSON.stringify([]), { status: 200 });
     }) as typeof fetch;
-    await downloadRemoteModel(parseRemoteSource("hf://org/model")!, {
-      fetch: redirectFetch,
-      env: { HF_ENDPOINT: "https://hf.example", HF_TOKEN: "hf_secret" },
-      tempRoot: tmp(),
-    });
-    expect(redirectSeen).toEqual([
+    const env = { HF_ENDPOINT: "https://hf.example", HF_TOKEN: "hf_secret" };
+    await downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch: redirectTo("https://cdn.other.example/tree"), env, tempRoot: tmp() });
+    expect(seen).toEqual([
       { url: "https://hf.example/api/models/org/model/tree/main?recursive=true", auth: "Bearer hf_secret" },
-      { url: "https://cdn.other.example/evil.pkl" },
+      { url: "https://cdn.other.example/tree" },
     ]);
+    for (const target of ["http://169.254.169.254/latest/meta-data/", "https://169.254.169.254/", "https://127.0.0.1/", "https://10.1.2.3/", "http://cdn.other.example/tree"]) {
+      seen.length = 0;
+      await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch: redirectTo(target), env, tempRoot: tmp() })).rejects.toThrow("Refused redirect");
+      expect(seen).toHaveLength(1);
+    }
   });
 });
 
