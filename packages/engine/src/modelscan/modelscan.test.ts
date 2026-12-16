@@ -661,6 +661,12 @@ describe("Keras", () => {
     ])));
     expect(withConfig).toMatchObject({ verdict: "dangerous", complete: true });
     expect(withConfig.findings.some(item => item.kind === "keras-layer" && item.member === "evil.h5")).toBe(true);
+    const keras = scanModelFile(file("model.keras", makeZip([
+      { name: "metadata.json", data: Buffer.from('{"keras_version":"3.5.0"}') },
+      { name: "config.json", data: Buffer.from(JSON.stringify(sequential(dense))) },
+      { name: "assets/model.weights.h5", data: evilH5 },
+    ])));
+    expect(keras.findings.some(item => item.kind === "keras-layer" && item.member === "assets/model.weights.h5")).toBe(true);
   });
 });
 

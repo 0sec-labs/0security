@@ -469,7 +469,7 @@ function memberPlan(name: string, kerasArchive: boolean, ext: string, acc: Acc, 
   if (kerasArchive && name === "config.json") return "keras-config";
   if (skopsArchive && name === "schema.json") return "skops-schema";
   let base = posix.basename(name.replace(/\\/g, "/")).toLowerCase();
-  if (kerasArchive && ext === ".keras" && base === "model.weights.h5") return undefined; // the weights file of a .keras archive
+  if (ext === ".keras" && name === "model.weights.h5") return undefined; // the weights file at the root of a .keras archive
   if (base.endsWith(".gz")) base = base.slice(0, -3) || base;
   const memberExt = extname(base);
   return MODEL_EXTENSIONS.has(memberExt) || ARCHIVE_EXTENSIONS.has(memberExt) || MODEL_FILE_NAMES.has(base) || (metadataOn(acc.options) && isMetadataFileName(base)) ? "nested" : undefined;
