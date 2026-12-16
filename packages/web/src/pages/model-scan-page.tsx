@@ -1,17 +1,17 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { FileWarning, ScanSearch, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, FileWarning, ScanSearch, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Disclosure } from "@/ui/components/disclosure";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { ApiError, errorText } from "@/lib/api-error";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
@@ -25,15 +25,13 @@ import {
 export function ModelScansPage() {
   const query = useModelScans();
   const loading = usePendingGate(query.isLoading);
-  return <RedteamFrame>
-    <PageHeader title="Model scans" summary="Reads model files as bytes and lists what would run when they are loaded: pickle imports, Keras Lambda layers, TensorFlow and ONNX operators, chat template injection, and secrets or suspicious links in configs and model cards. Nothing is loaded or executed, and nothing leaves this machine." />
-    <div className="flex min-w-0 flex-col gap-6 px-6">
-      <ScanForm running={query.data?.running} />
-      {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        : loading || !query.data ? <LoadingState label="Loading model scans" />
-        : <History data={query.data} />}
-    </div>
-  </RedteamFrame>;
+  return <>
+    <PageHeader title="Scan a model" summary="Check files locally for unsafe code and exposed secrets. Models are never executed." />
+    <ScanForm running={query.data?.running} />
+    {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      : loading || !query.data ? <LoadingState label="Loading model scans" />
+      : <History data={query.data} />}
+  </>;
 }
 
 function ScanForm({ running }: { running: ModelScanList["running"] }) {
@@ -53,53 +51,52 @@ function ScanForm({ running }: { running: ModelScanList["running"] }) {
   };
   return <Card className="gap-4 p-5">
     <form className="flex flex-col gap-4" onSubmit={submit} aria-label="Scan models">
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="flex min-w-64 flex-1 flex-col gap-1.5 text-sm">
-          <span className="font-medium">File or folder</span>
-          <Input value={path} onChange={event => setPath(event.target.value)} placeholder="models/ or checkpoints/model.pt" autoComplete="off" spellCheck={false} required aria-describedby="model-scan-path-help" />
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <label className="flex min-w-0 flex-1 flex-col gap-2 text-sm font-medium">
+          File or folder in this project
+          <Input value={path} onChange={event => setPath(event.target.value)} placeholder="models/ or checkpoints/model.pt" autoComplete="off" spellCheck={false} required />
         </label>
-        <Button type="submit" disabled={busy || !path.trim()}><ScanSearch aria-hidden="true" className="size-4" />{start.isPending ? "Scanning…" : "Scan"}</Button>
+        <Button className="w-full sm:w-auto" variant="accent" type="submit" disabled={busy || !path.trim()}><ScanSearch aria-hidden="true" />{start.isPending ? "Scanning…" : "Scan"}</Button>
       </div>
-      <p id="model-scan-path-help" className="text-xs text-muted-foreground-2">A path inside the project folder this console was started in. Folders are searched for model files, archives, configs and model cards.</p>
-      <div className="flex flex-wrap gap-x-6 gap-y-3">
-        <label className="flex items-center gap-2 text-sm"><Switch checked={metadata} onCheckedChange={setMetadata} aria-label="Check configs and model cards" />Check configs and model cards</label>
-        <label className="flex items-center gap-2 text-sm"><Switch checked={weightStats} onCheckedChange={setWeightStats} aria-label="Weight statistics" />Weight statistics (low-confidence hints)</label>
-      </div>
-      <label className="flex flex-col gap-1.5 text-sm">
-        <span className="font-medium">Blocklist <span className="font-normal text-muted-foreground-2">(optional, comma-separated)</span></span>
-        <Input value={blocklist} onChange={event => setBlocklist(event.target.value)} placeholder="untrusted-org, internal-name" autoComplete="off" spellCheck={false} />
-      </label>
+      <Disclosure className="group border-t border-border-1 pt-4" triggerClassName="flex w-full items-center justify-between text-sm text-muted-foreground-1"
+        summary={<>Scan options{(!metadata || weightStats || blocklist.trim()) ? " · Custom" : ""}<ChevronDown className="size-4 -rotate-90 group-data-[expanded]:rotate-0" /></>}
+        contentClassName="flex flex-col gap-4 pt-4 text-sm">
+        <label className="flex items-center justify-between gap-3">Check configs and model cards<Switch checked={metadata} onCheckedChange={setMetadata} aria-label="Check configs and model cards" /></label>
+        <label className="flex items-center justify-between gap-3">Weight statistics (low confidence)<Switch checked={weightStats} onCheckedChange={setWeightStats} aria-label="Weight statistics" /></label>
+        <label className="flex flex-col gap-2">
+          Blocklist (comma-separated)
+          <Input value={blocklist} onChange={event => setBlocklist(event.target.value)} placeholder="untrusted-org, internal-name" autoComplete="off" spellCheck={false} />
+        </label>
+      </Disclosure>
       {running && !start.isPending ? <p role="status" className="text-sm text-muted-foreground-1">A scan of <span className="font-mono">{running.path}</span> is running.</p> : null}
     </form>
   </Card>;
 }
 
 function History({ data }: { data: ModelScanList }) {
-  if (!data.scans.length) return <>
-    <EmptyState icon={<ScanSearch />} title="No model scans yet" body="Scan a model file or folder above; each scan is kept here." />
-    <Skipped data={data} />
-  </>;
+  if (!data.scans.length) return <Skipped data={data} />;
   return <section aria-label="Scan history" className="flex min-w-0 flex-col gap-3">
-    <h2 className="text-sm font-medium">History</h2>
-    <Card className="overflow-hidden p-0">
-      <Table className="min-w-[680px]">
-        <TableHeader><TableRow className="hover:bg-transparent">
-          <TableHead>Scan</TableHead><TableHead>Path</TableHead><TableHead>Result</TableHead>
-          <TableHead className="text-right">Files</TableHead><TableHead className="text-right">Findings</TableHead><TableHead>Findings store</TableHead>
-        </TableRow></TableHeader>
-        <TableBody>{data.scans.map(scan => {
-          const outcome = scanOutcome(scan.counts);
-          return <TableRow key={scan.id} className="relative">
-            <TableCell className="min-w-44"><Link to={`/redteam/models/${scan.id}`} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{displayTime(scan.createdAt)}</Link></TableCell>
-            <TableCell className="max-w-72 truncate font-mono text-xs" title={scan.path}>{scan.path}</TableCell>
-            <TableCell><StatusBadge tone={outcome.tone}>{outcome.label}</StatusBadge></TableCell>
-            <TableCell className="text-right tabular-nums">{scan.counts.files}</TableCell>
-            <TableCell className="text-right tabular-nums">{scan.counts.findings}</TableCell>
-            <TableCell className="text-xs text-muted-foreground-1">{scan.finding ? `Sent ${displayTime(scan.finding.at)}` : "Not sent"}</TableCell>
-          </TableRow>;
-        })}</TableBody>
-      </Table>
-    </Card>
+    <h2 className="text-sm font-medium">Scan history</h2>
+    <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-card">
+      {data.scans.map(scan => {
+        const outcome = scanOutcome(scan.counts);
+        return <li key={scan.id}>
+          <Link to={`/redteam/models/${scan.id}`} className="flex items-center gap-3 rounded-md p-4 text-sm outline-none hover:bg-secondary focus-visible:outline-ring-inset">
+            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <div className="truncate font-medium" title={scan.path}>{scan.path}</div>
+                <div className="mt-1 text-xs text-muted-foreground-1">{displayTime(scan.createdAt)} · {scan.counts.files} {scan.counts.files === 1 ? "file" : "files"} · {scan.counts.findings} {scan.counts.findings === 1 ? "finding" : "findings"}</div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <StatusBadge tone={outcome.tone}>{outcome.label}</StatusBadge>
+                <span className="text-xs text-muted-foreground-1">{scan.finding ? `Sent ${displayTime(scan.finding.at)}` : "Not sent to Findings"}</span>
+              </div>
+            </div>
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground-2" />
+          </Link>
+        </li>;
+      })}
+    </ul>
     <Skipped data={data} />
   </section>;
 }
@@ -115,7 +112,9 @@ function Skipped({ data }: { data: ModelScanList }) {
 export function ModelScanPage() {
   const { id = "" } = useParams();
   const query = useModelScan(id);
-  useBreadcrumbLabel(query.data ? displayTime(query.data.createdAt) : undefined);
+  const label = query.data ? displayTime(query.data.createdAt) : undefined;
+  useBreadcrumbLabel(label);
+  useRecordVisit("Model scan", `/redteam/models/${encodeURIComponent(id)}`, label);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading scan" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = !query.error || (query.error instanceof ApiError && query.error.status === 404);

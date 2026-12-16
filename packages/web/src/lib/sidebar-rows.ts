@@ -1,45 +1,4 @@
-import { formatRelativeAge } from "./relative-time";
-import { presentStatus, sentinelHref, type Sentinel } from "@/sentinels/model";
-
-/** Row view-models for the sidebar lists. Pure: components only lay them out. */
-
 export type SidebarDensity = "comfortable" | "compact";
-export type AgentSort = "recent" | "name";
-export type AgentBadge = "running" | "needs-you" | "failed" | "paused" | "idle";
-
-/** Badge priority: waiting on the operator, then failed, then working, then paused, else idle. Only working, waiting and failed draw a glyph. */
-export function agentBadge(sentinel: Pick<Sentinel, "status" | "attention"> & { thread?: Sentinel["thread"] }, running = sentinel.thread?.status === "working"): AgentBadge {
-  const status = presentStatus(sentinel);
-  if (status.needsYou || status.needsReview) return "needs-you";
-  if (sentinel.thread?.status === "failed") return "failed";
-  if (sentinel.status === "paused") return "paused";
-  return running ? "running" : "idle";
-}
-
-export const AGENT_BADGE_LABEL: Record<AgentBadge, string> = { running: "Working", "needs-you": "Needs you", failed: "Failed", paused: "Paused", idle: "Idle" };
-
-export interface AgentSubtitle { text: string; tone: "muted" | "accent" }
-
-/** Line 2: what needs the operator, why it paused, else the last thing it said (the job line before it has said anything). */
-export function agentSubtitle(sentinel: Pick<Sentinel, "status" | "attention" | "mission"> & { thread?: Sentinel["thread"] }): AgentSubtitle {
-  const status = presentStatus(sentinel);
-  if (status.needsYou || status.needsReview) return { text: sentinel.attention?.reason?.trim() || status.label, tone: "accent" };
-  if (sentinel.status === "paused") return { text: "Paused. Triggers are off.", tone: "muted" };
-  return { text: sentinel.thread?.lastMessage?.trim() || sentinel.mission.trim(), tone: "muted" };
-}
-
-export interface AgentRow { id: string; name: string; href: string; age: string; needsYou: boolean; badge: AgentBadge; badgeLabel: string; subtitle: AgentSubtitle }
-
-export function agentRow(sentinel: Sentinel, now = Date.now(), running = sentinel.thread?.status === "working"): AgentRow {
-  const badge = agentBadge(sentinel, running);
-  const status = presentStatus(sentinel);
-  return { id: sentinel.id, name: sentinel.name, href: sentinelHref(sentinel.id), age: formatRelativeAge(Date.parse(sentinel.thread?.updatedAt ?? sentinel.updatedAt), now), needsYou: status.needsYou || status.needsReview, badge, badgeLabel: AGENT_BADGE_LABEL[badge], subtitle: agentSubtitle(sentinel) };
-}
-
-/** Recent keeps the waiting-first order from the model; name is plain alphabetical. */
-export function sortAgents<T extends Pick<Sentinel, "name" | "id">>(sentinels: readonly T[], sort: AgentSort): T[] {
-  return sort === "name" ? [...sentinels].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) : [...sentinels];
-}
 
 /** Last path segment of a folder, for the thread chip. */
 export function folderName(path: string | undefined): string {

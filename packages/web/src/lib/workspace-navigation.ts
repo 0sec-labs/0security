@@ -1,3 +1,4 @@
+import { FileText, History } from "lucide-react";
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
 import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
@@ -8,17 +9,16 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
   { to: "/redteam", label: "Evaluations", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Automations", icon: CapyAgentIcon },
+  { to: "/reports", label: "AppSec reports", icon: FileText },
+  { to: "/redteam/reports", label: "AI reports", icon: FileText },
+  { to: "/runs", label: "Runs", icon: History },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Computers", icon: CapyDevicesIcon },
   { to: "/extensions", label: "Extensions", icon: CapyPuzzleIcon },
   { to: "/settings", label: "Settings", icon: CapySettingsIcon },
 ] as const;
 
-/**
- * The sidebar: "New thread" (an action, not a route) followed by these five destinations, in this order. There is no More menu.
- * Sentinels are their own sidebar section below these (header, "+" and one row per Sentinel); automations live inside a Sentinel.
- * Skills is active on /skills* (installed, browse, catalog detail); Extensions on /extensions; Red team on /redteam* (runs, a run, setup).
- */
+/** Findings and footer shortcuts shared with the navigation rail. */
 export const SIDEBAR_DESTINATIONS = ["/findings", "/redteam", "/skills", "/computers", "/extensions"] as const;
 
 /** Whether a sidebar destination is highlighted for the (canonical, basename-free) current path. */
@@ -33,7 +33,7 @@ export function isSidebarDestinationActive(to: string, currentPath: string): boo
  * - "query": land on `to` and keep only the query and the hash;
  * - "none": land on `to` as written.
  * Sunset: these exist for bookmarks, old emails, docs and CLI output from 0.33 and later. Rows for pages that were deleted
- * (reports, scans, engagements, the automations list, Explore and Plugins) land on the page that replaced them. Drop a row
+ * (scans, engagements, the automations list, Explore and Plugins) land on the page that replaced them. Drop a row
  * once no supported release prints that URL; the 404 page then takes over. The current names are the ones in
  * WORKSPACE_DESTINATIONS plus /findings, /models, /settings, /team and /api-access.
  */
@@ -41,7 +41,7 @@ export interface LegacyRedirect { readonly from: string; readonly routes: readon
 export const LEGACY_REDIRECTS: readonly LegacyRedirect[] = [
   { from: "/onboarding", routes: ["/onboarding", "/setup", "/console/setup", "/console/onboarding"], to: "/chats", keep: "none" },
   { from: "/learning", routes: ["/learning", "/lessons", "/memory"], to: "/findings", keep: "none" },
-  { from: "/runs", routes: ["/runs", "/runs/:scanId", "/dashboard", "/live", "/operations", "/scans", "/scans/:scanId", "/scope", "/engagements", "/engagements/*"], to: "/findings", keep: "none" },
+  { from: "/scans", routes: [ "/runs/:scanId", "/dashboard", "/live", "/operations", "/scans", "/scans/:scanId", "/scope", "/engagements", "/engagements/*"], to: "/findings", keep: "none" },
   { from: "/agents", routes: ["/agents", "/agents/:sentinelId"], to: "/sentinels", keep: "path" },
   { from: "/threads", routes: ["/threads", "/threads/:fingerprint"], to: "/findings", keep: "path" },
   { from: "/automations", routes: ["/automations", "/workflows", "/audits", "/launcher", "/launch"], to: "/sentinels", keep: "query" },
@@ -82,7 +82,9 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/findings", variant: "full" },
   { path: "/metrics", variant: "full" },
   { path: "/findings/:fingerprint", variant: "full" },
-  { path: "/redteam", variant: "full" },
+  { path: "/reports", variant: "list" },
+  { path: "/runs", variant: "list" },
+  { path: "/redteam", variant: "list" },
   { path: "/redteam/runs/:id", variant: "full" },
   { path: "/redteam/reports", variant: "list" },
   { path: "/redteam/setup", variant: "form" },
@@ -90,9 +92,9 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/redteam/prompts/:hash", variant: "list" },
   { path: "/redteam/datasets", variant: "list" },
   { path: "/redteam/datasets/:hash", variant: "list" },
-  { path: "/redteam/models", variant: "full" },
+  { path: "/redteam/models", variant: "list" },
   { path: "/redteam/models/:id", variant: "full" },
-  { path: "/prompts", variant: "full" },
+  { path: "/prompts", variant: "list" },
   { path: "/prompts/:name", variant: "full" },
   { path: "/settings", variant: "form" },
   { path: "/connections", variant: "list" },

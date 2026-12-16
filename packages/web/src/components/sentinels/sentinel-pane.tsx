@@ -37,7 +37,7 @@ function StatusLine({ sentinel, readOnly }: { sentinel: Sentinel; readOnly: bool
       <p>{sentinel.attention?.reason ?? NEEDS_REVIEW_COPY}</p>
       {!readOnly && !archived && <Button type="button" size="xs" variant="secondary" disabled={acknowledge.isPending} onClick={() => void run(() => acknowledge.mutateAsync({ id: sentinel.id, version: sentinel.version }), "Unable to acknowledge.")}>{acknowledge.isPending ? "Acknowledging" : "Acknowledge"}</Button>}
     </div>}
-    {status.needsYou && <p role="status" className="text-xs text-muted-foreground-1">Waiting on {decisions} decision{decisions === 1 ? "" : "s"} from you in the thread.</p>}
+    {status.needsYou && <p role="status" className="text-xs text-muted-foreground-1">Waiting on {decisions} decision{decisions === 1 ? "" : "s"} from you in the conversation.</p>}
     {archived && <p className="text-xs text-muted-foreground-1">Archived. It does not wake on its own.</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
   </div>;
@@ -109,7 +109,7 @@ function Triggers({ sentinel, readOnly }: { sentinel: Sentinel; readOnly: boolea
     <Dialog open={reviewing !== null} onOpenChange={next => { if (!next) { setReviewing(null); setError(""); } }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader><DialogTitle>Turn on this trigger?</DialogTitle><DialogDescription>{reviewing ? describeTrigger(reviewing) : ""}</DialogDescription></DialogHeader>
-        <p className="text-sm">Each time it fires, {sentinel.name} wakes up and takes a turn in its thread.</p>
+        <p className="text-sm">Each time it fires, {sentinel.name} starts a new turn in its conversation.</p>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter><Button type="button" variant="ghost" onClick={() => setReviewing(null)}>Cancel</Button><Button type="button" variant="secondary" disabled={updateTrigger.isPending} onClick={() => void confirm()}>{updateTrigger.isPending ? "Turning on" : "Turn on"}</Button></DialogFooter>
       </DialogContent>
