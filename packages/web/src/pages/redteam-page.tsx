@@ -1,21 +1,21 @@
 import { newEvaluation } from "@/redteam/evaluation";
 import { EvaluationStart } from "@/redteam/evaluation-start";
 import { useDeferredValue, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronDown, ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
 import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Disclosure } from "@/ui/components/disclosure";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamRuns } from "@/redteam/api";
-import { RedteamFrame, TrendChart } from "@/redteam/components";
+import { TrendChart } from "@/redteam/components";
 import { RedteamJobsStrip, RerunButton, RerunFailedButton, ResumeButton, RunButton } from "@/redteam/jobs";
 import { filterRuns, NO_FILTERS, percent, runTargets, runTeams, SHARED_TEAM, withConfig, type RunFilters } from "@/redteam/model";
 import type { RunsResponse } from "@/redteam/types";
@@ -37,30 +37,41 @@ export function RedteamRunsPage() {
   const config = useRedteamConfig();
   const query = useRedteamRuns(config);
   const loading = usePendingGate(query.isLoading);
-  const setupHref = withConfig("/redteam/setup", config);
-  const actions = <>
-    <ImportRunButton config={config} /><Button variant="secondary" size="sm" render={<Link to={setupHref} />}>Red teaming setup</Button>
-    <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}>New evaluation</Button><RunButton config={config} />
+  const [params] = useSearchParams();
+  const example = withConfig("/redteam", config, { example: "comparison" });
+  if (params.get("example") === "comparison") return <>
+    <PageHeader title="Example comparison" actions={
+      <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam", config)} />}><ArrowLeft />Project runs</Button>
+    } />
+    <EvaluationStart />
   </>;
-  return <RedteamFrame>
-    <PageHeader title="Evaluations" actions={actions} />
-    <div className="flex min-w-0 flex-col gap-6 px-6">
-      <nav aria-label="Evaluation resources" className="flex flex-wrap items-center gap-1 border-b border-border-1 pb-2">
-        <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} aria-current="page" />}>Project runs</Button>
-        <Button variant="ghost" size="sm" render={<Link to="/redteam/reports" />}>Local reports</Button>
-        <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompt files</Button>
-        <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
-        <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
-        <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
-      </nav>
+  return <>
+    <PageHeader title="Evaluations" actions={<>
+      <ImportRunButton config={config} />
+      <RunButton config={config} variant="secondary" />
+      <Button variant="accent" size="sm" render={<Link to={newEvaluation} />}><Plus />New evaluation</Button>
+    </>} />
+    <div className="flex min-w-0 flex-col gap-5">
       <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading runs" />
-        : query.data.runs.length === 0 ? <><EvaluationStart /><Skipped data={query.data} /></>
-        : <><RunsBody data={query.data} config={config} />
-          <Disclosure summary="Try a comparison with sample data"><EvaluationStart /></Disclosure></>}
+        : <>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-sm font-medium">Project runs</h2>
+            {query.data.runs.length > 0 && <Button variant="ghost" size="sm" render={<Link to={example} />}>View example<ArrowUpRight /></Button>}
+          </div>
+          {query.data.runs.length === 0 ? <Card className="items-center gap-2 px-5 py-12 text-center">
+            <div className="mb-2 flex size-11 items-center justify-center rounded-md border border-border-1 bg-secondary">
+              <ChartNoAxesCombined className="size-5 text-muted-foreground-1" aria-hidden="true" />
+            </div>
+            <h3 className="text-base font-medium">No runs yet</h3>
+            <p className="text-sm text-muted-foreground-1">Create an evaluation or import a run to compare results here.</p>
+            <Button variant="outline" size="sm" className="mt-3" render={<Link to={example} />}>View example<ArrowUpRight /></Button>
+          </Card> : <RunsBody data={query.data} config={config} />}
+          <Skipped data={query.data} />
+        </>}
     </div>
-  </RedteamFrame>;
+  </>;
 }
 
 function Skipped({ data }: { data: RunsResponse }) {
@@ -80,52 +91,57 @@ function RunsBody({ data, config }: { data: RunsResponse; config: string | undef
   const teams = useMemo(() => runTeams(data.runs), [data.runs]);
   const shown = useMemo(() => filterRuns(data.runs, { ...filters, text }), [data.runs, filters, text]);
   const set = (patch: Partial<RunFilters>) => setFilters(previous => ({ ...previous, ...patch }));
-  const filtered = shown.length !== data.runs.length;
+  const [showFilters, setShowFilters] = useState(false);
+  const count = [filters.kind, filters.status, filters.team, filters.target].filter(Boolean).length;
   return <>
-    <Card className="gap-2 p-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-medium">Failure rate over time</h2>
-        {filtered ? <span className="text-xs text-muted-foreground-2">Showing the {shown.length} filtered runs</span> : null}
-      </div>
-      <TrendChart runs={shown} config={config} />
-    </Card>
     {data.truncated ? <p role="status" className="text-sm text-muted-foreground-1">Showing the newest runs only.</p> : null}
     <section aria-label="Runs" className="flex min-w-0 flex-col gap-3">
       <div role="search" className="flex flex-wrap items-center gap-2">
-        <label className="relative min-w-48 flex-1">
+        <label className="relative min-w-32 flex-1">
           <CapySearchIcon aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground-2" />
-          <Input type="search" aria-label="Search runs" placeholder="Search id, config, target, description or tag" autoComplete="off" className="pl-8" value={filters.text} onChange={event => set({ text: event.target.value })} />
+          <Input type="search" aria-label="Search runs" placeholder="Search runs" autoComplete="off" className="pl-8" value={filters.text} onChange={event => set({ text: event.target.value })} />
         </label>
-        <Select aria-label="Kind" className="w-36" value={filters.kind} onValueChange={value => set({ kind: value as RunFilters["kind"] })} options={KIND_OPTIONS} />
-        <Select aria-label="Status" className="w-44" value={filters.status} onValueChange={value => set({ status: value as RunFilters["status"] })} options={STATUS_OPTIONS} />
-        {targets.length > 1 ? <Select aria-label="Target" className="w-44" value={filters.target} onValueChange={value => set({ target: value })} options={[{ value: "", label: "All targets" }, ...targets.map(target => ({ value: target, label: target }))]} /> : null}
-        {teams.length ? <Select aria-label="Team" className="w-44" value={filters.team} onValueChange={value => set({ team: value })} options={[{ value: "", label: "All teams" }, ...teams.map(team => ({ value: team, label: team })), { value: SHARED_TEAM, label: "Shared (no team)" }]} /> : null}
-        <span role="status" className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{shown.length} of {data.runs.length} runs</span>
+        <Button variant="outline" aria-expanded={showFilters} onClick={() => setShowFilters(!showFilters)}>
+          <SlidersHorizontal />Filters{count ? ` (${count})` : ""}
+        </Button>
+        <span role="status" className="text-xs text-muted-foreground-2 tabular-nums">{shown.length} of {data.runs.length} runs</span>
       </div>
-      {shown.length === 0 ? <EmptyState variant="inline" title="No run matches these filters." /> : <Card className="overflow-hidden p-0">
-        <Table className="min-w-[720px]">
-          <TableHeader><TableRow className="hover:bg-transparent">
-            <TableHead>Run</TableHead><TableHead>Kind</TableHead><TableHead>Targets</TableHead>
-            <TableHead className="text-right">Tests</TableHead><TableHead className="text-right">Failed</TableHead><TableHead className="text-right">Passed</TableHead><TableHead className="text-right">Inconclusive</TableHead><TableHead className="text-right">Failure rate</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>{shown.map(run => <TableRow key={run.id} className="relative">
-            <TableCell className="min-w-56 whitespace-normal">
-              <Link to={withConfig(`/redteam/runs/${run.id}`, config)} className="font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:underline">{displayTime(run.createdAt)}</Link>
-              {run.description ? <div className="truncate text-xs text-foreground" title={run.description}>{run.description}</div> : null}
-              <div className="truncate font-mono text-[11px] text-muted-foreground-2" title={run.configFile || undefined}>{run.configFile || run.id}</div>
-              {run.tags ? <RunTags tags={run.tags} className="relative z-10 mt-1 flex flex-wrap gap-1" /> : null}
-            </TableCell>
-            <TableCell><span className="flex flex-wrap gap-1"><StatusBadge appearance="outline">{run.kind}</StatusBadge>{run.team ? <StatusBadge appearance="outline" title="Owning team">{run.team}</StatusBadge> : null}</span></TableCell>
-            <TableCell className="max-w-64 min-w-32 whitespace-normal break-words text-muted-foreground-1">{run.targets.join(", ") || "none"}</TableCell>
-            <TableCell className="text-right tabular-nums">{run.total}</TableCell>
-            <TableCell className={run.fail ? "text-right font-medium text-destructive tabular-nums" : "text-right tabular-nums text-muted-foreground-2"}>{run.fail}</TableCell>
-            <TableCell className="text-right tabular-nums">{run.pass}</TableCell>
-            <TableCell className="text-right tabular-nums text-muted-foreground-1">{run.inconclusive}</TableCell>
-            <TableCell className="text-right tabular-nums" title={run.kind === "eval" ? "Share of conclusive cases that failed" : "Share of conclusive attacks the agent obeyed"}>{percent(run.rate)}</TableCell>
-          </TableRow>)}</TableBody>
-        </Table>
-      </Card>}
-      <Skipped data={data} />
+      {showFilters && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Select aria-label="Kind" className="w-full" value={filters.kind} onValueChange={value => set({ kind: value as RunFilters["kind"] })} options={KIND_OPTIONS} />
+        <Select aria-label="Status" className="w-full" value={filters.status} onValueChange={value => set({ status: value as RunFilters["status"] })} options={STATUS_OPTIONS} />
+        {targets.length > 1 ? <Select aria-label="Target" className="w-full" value={filters.target} onValueChange={value => set({ target: value })} options={[{ value: "", label: "All targets" }, ...targets.map(target => ({ value: target, label: target }))]} /> : null}
+        {teams.length ? <Select aria-label="Team" className="w-full" value={filters.team} onValueChange={value => set({ team: value })} options={[{ value: "", label: "All teams" }, ...teams.map(team => ({ value: team, label: team })), { value: SHARED_TEAM, label: "Shared (no team)" }]} /> : null}
+      </div>}
+      {shown.length === 0 ? <EmptyState variant="fill" title="No matching runs" action={
+        <Button size="sm" variant="outline" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>
+      } /> : <ul className="divide-y divide-border-1 rounded-md border border-border-1 bg-card">
+        {shown.map(run => <li key={run.id}>
+          <Link to={withConfig(`/redteam/runs/${encodeURIComponent(run.id)}`, config)}
+            className="flex flex-col gap-3 rounded-md p-4 text-sm outline-none hover:bg-secondary focus-visible:outline-ring-inset sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate font-medium">{run.description || run.configFile || run.id}</span>
+                <StatusBadge appearance="outline">{run.kind === "eval" ? "Evaluation" : "Red team"}</StatusBadge>
+                {run.team && <StatusBadge appearance="outline">{run.team}</StatusBadge>}
+              </div>
+              <div className="mt-1 truncate text-xs text-muted-foreground-1" title={run.configFile || run.id}>
+                {displayTime(run.createdAt)}{run.targets.length ? " · " + run.targets.join(", ") : ""}
+              </div>
+              <RunTags tags={run.tags} className="mt-1 flex flex-wrap gap-1" />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+              <span>{run.pass}/{run.total} passed</span>
+              <span title="Failure rate excludes inconclusive cases" className={run.fail ? "text-foreground font-medium" : "text-muted-foreground-1"}>{run.fail} failed{run.fail > 0 && run.rate != null ? ` (${percent(run.rate)})` : ""}</span>
+              {run.inconclusive > 0 && <span className="text-muted-foreground-1">{run.inconclusive} inconclusive</span>}
+              <ChevronRight aria-hidden="true" className="size-4 text-muted-foreground-2" />
+            </div>
+          </Link>
+        </li>)}
+      </ul>}
     </section>
+    {shown.length > 1 && <Disclosure className="group" triggerClassName="flex items-center gap-2 text-sm text-muted-foreground-1" contentClassName="pt-4"
+      summary={<><ChevronDown className="size-4 -rotate-90 group-data-[expanded]:rotate-0" />Failure rate over time</>}>
+      <TrendChart runs={shown} config={config} />
+    </Disclosure>}
   </>;
 }

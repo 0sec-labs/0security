@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { rememberSidebarActivity, sortSidebarChats } from "../src/console/sidebar-chat-order";
+import { sidebarChatTitle, rememberSidebarActivity, sortSidebarChats } from "../src/console/sidebar-chat-order";
 import type { SessionRailRow } from "../src/console/session-rail-order";
 const row = (key: string, title: string, updatedAt: string, timestamp: number): SessionRailRow => ({ kind: "live", key, timestamp, session: { id: key, title, updatedAt } as Extract<SessionRailRow, { kind: "live" }>["session"] });
 test("remembered activity order ignores last-opened timestamps and alphabetical filtering leaves input unchanged", () => {
@@ -20,4 +20,12 @@ test("opening a chat cannot promote it, but a new message can", () => {
   expect(order()).toEqual(["recent", "older"]);
   rows[1].session.messageCount = 5;
   expect(order()).toEqual(["older", "recent"]);
+});
+
+test("sidebar shortens generated scan paths and keeps custom conversation names", () => {
+  const scan = row("a", "Scan /private/tmp/checkout", "", 0);
+  expect(sidebarChatTitle(scan)).toBe("Scan · checkout");
+  Object.assign(scan.session, { titleSource: "user" });
+  expect(sidebarChatTitle(scan)).toBe("Scan /private/tmp/checkout");
+  expect(sidebarChatTitle(row("b", "New thread", "", 0))).toBe("New conversation");
 });
