@@ -1,12 +1,28 @@
 import { describe, expect, test, vi } from "vitest";
 import type { DesktopConsoleSession } from "@0/engine/shared";
-import { findBlankSession, isBlankSession, withCreateLock } from "./blank-session";
+import { remapSessionDrafts } from "./session-recovery";
+import { blankDraftId, canAdoptDraft, findBlankSession, isBlankSession, withCreateLock } from "./blank-session";
 import { mergeSessionAliases } from "./use-session-aliases";
 
 const session = (over: Partial<DesktopConsoleSession>) =>
   ({ id: "a", title: "New thread", status: "ready", messageCount: 0, ...over }) as DesktopConsoleSession;
 
 describe("blank sessions", () => {
+  test("can only reuse a blank owned by the selected workspace", () => {
+    const list = [session({ id: "appsec" }), session({ id: "ai" })];
+    expect(findBlankSession(list, null, false, item => item.id === "ai")?.id).toBe("ai");
+    expect(findBlankSession(list.slice(0, 1), null, false, item => item.id === "ai")).toBeUndefined();
+  });
+  test("keeps pending drafts separate and preserves established session drafts", () => {
+    const drafts = { "new:root": "AppSec", [`${blankDraftId("ai")}:root`]: "AI", "existing:root": "unsent" };
+    expect(canAdoptDraft(drafts, "existing", "different text")).toBe(false);
+    expect(canAdoptDraft(drafts, "existing", "")).toBe(true);
+    expect(canAdoptDraft(drafts, "first", "AI")).toBe(true);
+    const adopted = remapSessionDrafts(drafts, blankDraftId("ai"), "first");
+    expect(adopted["first:root"]).toBe("AI");
+    expect(remapSessionDrafts(adopted, blankDraftId("appsec"), "second")["second:root"]).toBe("AppSec");
+    expect(remapSessionDrafts(drafts, blankDraftId("ai"), "existing")["existing:root"]).toBe("unsent");
+  });
   test("ready, empty, untitled sessions are blank", () => {
     expect(isBlankSession(session({}), null)).toBe(true);
     expect(isBlankSession(session({ messageCount: 2 }), null)).toBe(false);

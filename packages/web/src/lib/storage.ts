@@ -29,6 +29,8 @@ export const STORAGE_KEYS = {
   recentWorkspaces: "0-recent-workspaces",
   sidebarOpen: "0-sidebar-open",
   sentinelPane: "0-sentinel-pane",
+  workspaceMode: "0-workspace-mode",
+  aiChats: "0-ai-chats",
   sidebarWidth: "0-sidebar-width",
   sidebarSort: "host-sidebar-sort",
   sidebarDensity: "0-sidebar-density",

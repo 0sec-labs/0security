@@ -19,6 +19,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { RecentWorkProvider } from "./recent-work";
 import { BreadcrumbProvider } from "@/lib/breadcrumbs";
 import { STORAGE_KEYS } from "@/lib/storage";
+import { useWorkspaceMode } from "./workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
 import { NewAgentHost } from "@/components/sentinels/new-agent-host";
 
 /** Drawer copy of the sidebar: closing and navigating dismiss the drawer rather than touching the docked state. */
@@ -52,6 +54,7 @@ function ReconnectingNotice() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();
+  const mode = useWorkspaceMode();
   const [historySlot, setHistorySlot] = useState<HTMLDivElement | null>(null);
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = usePersistentState(STORAGE_KEYS.sidebarOpen, true);
@@ -78,7 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       mobileSidebar={<MobileSidebar settings={isSettings} returnTo={consoleReturn(search)} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} onHistorySlot={setDrawerHistorySlot} />}
       openControl={<ConsoleNavigationOpenButton onToggle={toggleSidebar} />}>
       {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(<HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
-      {isConsole ? children : <SharedWorkspaceLayout onNew={() => navigate("/chats?new=1")}>
+      {isConsole ? children : <SharedWorkspaceLayout onNew={() => navigate(newChatPath(mode))}>
         {children}
         <Sheet open={Boolean(panel)} onOpenChange={(open) => { if (!open) dismissPanel(); }}>
           <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-2xl">

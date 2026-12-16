@@ -27,7 +27,7 @@ export const SHORTCUTS: readonly Shortcut[] = [
   { id: "settings.open", action: "Open settings", group: "Navigation", scope: "global", when: "Always", bindings: [mod(",")], handler: "navigation.settings" },
   { id: "sidebar.toggle", action: "Toggle sidebar", group: "Navigation", scope: "global", when: "Not editing formatted text", bindings: [mod("b", false, true), mod("s", true)], handler: "sidebar.toggle" },
   { id: "shortcuts.open", action: "Keyboard shortcuts", group: "Navigation", scope: "global", when: "Not typing in a field", bindings: [{ key: "?" }], handler: "shortcuts.open" },
-  { id: "mission.new", action: "Ask 0", group: "Conversations", scope: "global", when: "Always", bindings: [mod("o", true)], handler: "navigation.new-mission" },
+  { id: "mission.new", action: "New chat", group: "Conversations", scope: "global", when: "Always", bindings: [mod("o", true)], handler: "navigation.new-mission" },
   { id: "list.next", action: "Next finding", group: "Lists", scope: "list", when: "On Findings, not typing in a field", bindings: [{ key: "j" }], handler: "list.native" },
   { id: "list.previous", action: "Previous finding", group: "Lists", scope: "list", when: "On Findings, not typing in a field", bindings: [{ key: "k" }], handler: "list.native" },
   { id: "list.select", action: "Select finding", group: "Lists", scope: "list", when: "On Findings, not typing in a field", bindings: [{ key: "x" }], handler: "list.native" },

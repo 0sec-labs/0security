@@ -1,4 +1,4 @@
-import { History } from "lucide-react";
+import { FileText, History } from "lucide-react";
 import { matchPath } from "react-router-dom";
 import { VOCAB } from "@/lib/vocabulary";
 import { CapyAgentIcon, CapyDevicesIcon, CapyIssueDashedIcon, CapyPuzzleIcon, CapySettingsIcon, CapyShieldIcon, CapySparkleFourIcon, CapyThreadListIcon } from "@/ui/icons/capy";
@@ -9,6 +9,8 @@ export const WORKSPACE_DESTINATIONS = [
   { to: "/findings", label: "Findings", icon: CapyIssueDashedIcon },
   { to: "/redteam", label: "Evaluations", icon: CapyShieldIcon },
   { to: "/sentinels", label: "Automations", icon: CapyAgentIcon },
+  { to: "/reports", label: "AppSec reports", icon: FileText },
+  { to: "/redteam/reports", label: "AI reports", icon: FileText },
   { to: "/runs", label: "Runs", icon: History },
   { to: "/skills", label: "Skills", icon: CapySparkleFourIcon },
   { to: "/computers", label: "Computers", icon: CapyDevicesIcon },
@@ -31,7 +33,7 @@ export function isSidebarDestinationActive(to: string, currentPath: string): boo
  * - "query": land on `to` and keep only the query and the hash;
  * - "none": land on `to` as written.
  * Sunset: these exist for bookmarks, old emails, docs and CLI output from 0.33 and later. Rows for pages that were deleted
- * (reports, scans, engagements, the automations list, Explore and Plugins) land on the page that replaced them. Drop a row
+ * (scans, engagements, the automations list, Explore and Plugins) land on the page that replaced them. Drop a row
  * once no supported release prints that URL; the 404 page then takes over. The current names are the ones in
  * WORKSPACE_DESTINATIONS plus /findings, /models, /settings, /team and /api-access.
  */
@@ -80,6 +82,7 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/findings", variant: "full" },
   { path: "/metrics", variant: "full" },
   { path: "/findings/:fingerprint", variant: "full" },
+  { path: "/reports", variant: "list" },
   { path: "/runs", variant: "list" },
   { path: "/redteam", variant: "full" },
   { path: "/redteam/runs/:id", variant: "full" },
