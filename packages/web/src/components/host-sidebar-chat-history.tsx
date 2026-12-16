@@ -3,7 +3,8 @@ import { SAVED_POLL_MS, sessionsRefetchInterval } from "@/console/session-pollin
 import { VOCAB, v } from "@/lib/vocabulary";
 import { ActivityMark, ChatHistorySkeleton } from "@/console/loading-state";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useNavigate } from "react-router-dom";
+import { useRecentWork } from "./recent-work";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LaptopIcon, ServerIcon } from "@/ui/icons/device";
 import { ChevronRight, Trash2 } from "lucide-react";
@@ -80,6 +81,7 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
   const [sort, setSort] = usePersistentState<"updated" | "name">(STORAGE_KEYS.sidebarSort, "updated");
   const [density, setDensity] = useSidebarDensity();
   const navigate = useNavigate();
+  const recent = useRecentWork();
   const [slices, setSlices] = useState<Record<string, HostSlice>>({});
   /* Row actions are mounted (not faded) while a row is hovered or holds focus; touch has no hover, so they stay mounted. */
   const [actionsFor, setActionsFor] = useState<string | null>(null);
@@ -158,15 +160,21 @@ export function HostSidebarChatHistory(props: HostHistoryProps) {
   </div>;
         };
   return <div className="flex h-full min-h-0 flex-col">
-    <SidebarListHeader title={v("{Missions}")} newLabel={v("New {mission}")} onNew={() => props.onCreate ? props.onCreate(hostId) : navigate(backendRouteHref(hostId, "/chats?new=1"))} sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {missions}")} onSearch={trigger => openAppSearch("chats", trigger)} />
+    <SidebarListHeader title="Recent" newLabel="Ask 0" onNew={() => props.onCreate ? props.onCreate(hostId) : navigate(backendRouteHref(hostId, "/chats?new=1"))} sortOptions={SORTS} sort={sort} onSort={setSort} density={density} onDensity={setDensity} searchLabel={v("Search {missions}")} onSearch={trigger => openAppSearch("chats", trigger)} />
     {hosts.map(host => <HostChatSource key={host.id} host={host} publish={publish} navigationVersion={navigationVersion} selectedId={props.selectedId} selectedBackendId={hostId} onSelect={select} onPendingChatChange={pendingChatChange} onOpenDockChat={props.onOpenDockChat ? openDockChat : undefined} sort={sort} filter="" />)}
     {error && <p role="alert" className="px-2 py-1 text-xs text-destructive">{error}</p>}
     <div onKeyDown={rowNavigation} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto scroll-fade-y px-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {loading ? <ChatHistorySkeleton /> : <div role="list" aria-label={v("{Missions}")} className="relative isolate flex flex-col">
+        {recent.map(({ href, title, kind }) => <div key={href} role="listitem" className={sidebarRowClasses(density)}>
+          <Link to={href} data-sidebar-row title={title} className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-ring-inset">
+            <span className="truncate">{title}</span>
+            <span className="ml-auto text-xs text-muted-foreground-1">{kind}</span>
+          </Link>
+        </div>)}
         {main.map(renderRow)}
         <ThreadShelfList label={v("Older {missions}")} rows={settled} render={renderRow} />
-        <ThreadShelfList label="Automations" rows={automations} render={renderRow} />
-        {!items.length && failedHosts.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{published.some(slice => slice.offline) ? "Can\u2019t reach this computer. Your threads are safe and will show again once it reconnects." : v("No {missions} yet.")}</p>}
+        <ThreadShelfList label="Automation conversations" rows={automations} render={renderRow} />
+        {!recent.length && !items.length && failedHosts.length === 0 && <p className="px-2 py-2 text-xs text-muted-foreground">{published.some(slice => slice.offline) ? "Can\u2019t reach this computer. Your conversations are safe and will show again once it reconnects." : v("No {missions} yet.")}</p>}
         {failedHosts.map(slice => <Button key={slice.host.id} size="xs" variant="ghost" className="justify-start text-muted-foreground" onClick={slice.actions.retry}>{multiHost ? `Retry loading ${VOCAB.mission.plural} from ${slice.host.name}` : v("Retry loading {missions}")}</Button>)}
       </div>}
     </div>

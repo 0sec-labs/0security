@@ -4,8 +4,8 @@
  * Code identifiers, routes, storage keys and API paths keep their stable names.
  */
 export const VOCAB = {
-  mission: { singular: "thread", plural: "threads", Singular: "Thread", Plural: "Threads" },
-  sentinel: { singular: "agent", plural: "agents", Singular: "Agent", Plural: "Agents" },
+  mission: { singular: "conversation", plural: "conversations", Singular: "Conversation", Plural: "Conversations" },
+  sentinel: { singular: "profile", plural: "profiles", Singular: "Profile", Plural: "Profiles" },
   computer: { singular: "computer", plural: "computers", Singular: "Computer", Plural: "Computers" },
 } as const;
 
@@ -39,5 +39,5 @@ export const missionLabel = VOCAB.mission.Singular;
 export const LEGACY_NEW_CHAT_TITLE = "New chat";
 const LEGACY_NEW_MISSION_TITLE = "New mission";
 export const isBlankMissionTitle = (title: string | undefined | null) =>
-  !title || title === newMission || title === LEGACY_NEW_CHAT_TITLE || title === LEGACY_NEW_MISSION_TITLE;
+  !title || title === "New thread" || title === newMission || title === LEGACY_NEW_CHAT_TITLE || title === LEGACY_NEW_MISSION_TITLE;
 

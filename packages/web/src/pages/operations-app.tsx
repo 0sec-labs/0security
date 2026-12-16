@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { NotFoundPage } from "@/pages/not-found-page";
 import { matchShortcut } from "@/lib/shortcuts";
@@ -110,6 +110,7 @@ export function OperationsApp() {
             <Route path="/extensions" element={<ExtensionsPage />} />
                 <Route path="/findings" element={findings} />
             <Route path="/computers" element={<WorkersPage />} />
+            <Route path="/runs" element={<RunsPage />} />
             <Route path="/redteam" element={<RedteamRunsPage />} />
             <Route path="/redteam/reports" element={<EvaluationsPage />} />
             <Route path="/redteam/setup" element={<RedteamSetupPage />} />

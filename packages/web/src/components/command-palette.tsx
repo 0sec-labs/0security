@@ -178,7 +178,7 @@ export function CommandPalette({
     const base: PaletteAction[] = [
       ...WORKSPACE_DESTINATIONS.map(({ to, label, icon }): PaletteAction => ({
         id: `page-${to.slice(1)}`, group: "Pages", label, icon, href: to,
-        meta: to === "/sentinels" ? "Agents, triggers and schedules" : `Open ${label.toLowerCase()}`,
+        meta: to === "/sentinels" ? "Schedules, triggers and profiles" : `Open ${label.toLowerCase()}`,
         keywords: [label, to.slice(1), ...(to === "/sentinels" ? ["automations workflows schedules audit"] : [])],
         run: () => {
           const sessionId = resolveSessionAlias(location.pathname.match(/^\/(?:console|chats)\/(?!saved\/)([^/]+)/)?.[1]);
@@ -188,7 +188,7 @@ export function CommandPalette({
       {
         id: "new-console",
         group: "Actions",
-        label: v("New {mission}"),
+        label: "Ask 0",
         meta: v("Start a new {mission}"),
         icon: CapyComposeIcon,
         keywords: [v("new {mission} chat conversation scan session")],
@@ -221,7 +221,7 @@ export function CommandPalette({
     }
 
     base.push({ id: "web-theme", group: "Settings", label: "Change theme", meta: "Colours, accent and mode · saved in this browser", icon: CapyAppearanceIcon, keywords: ["theme appearance colour color palette accent dracula nord", "appearance"], run: () => navigate(settingsHref("appearance", "web-color-theme")) });
-    base.push({ id: "web-background", group: "Settings", label: "Change background", meta: "The picture behind a new thread · saved in this browser", icon: CapyAppearanceIcon, keywords: ["background backdrop animation atmosphere dither topography none"], run: () => navigate(settingsHref("appearance", "web-background")) });
+    base.push({ id: "web-background", group: "Settings", label: "Change background", meta: "The picture behind a new conversation · saved in this browser", icon: CapyAppearanceIcon, keywords: ["background backdrop animation atmosphere dither topography none"], run: () => navigate(settingsHref("appearance", "web-background")) });
     for (const theme of ["system", "light", "dark"] as const) base.push({ id: `web-mode-${theme}`, group: "Settings", label: `Switch to ${theme} mode`, meta: "This browser", icon: CapyAppearanceIcon, keywords: ["theme appearance mode browser", theme], run: () => setWebTheme(theme) });
 
     const selectedFindingId = selectedFamilyQuery.data?.latest.id;

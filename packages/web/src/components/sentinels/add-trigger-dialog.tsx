@@ -70,7 +70,7 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
           <Row label="Repository" htmlFor="trigger-repo"><Input id="trigger-repo" placeholder="owner/name" value={draft.repo} onChange={event => set("repo", event.target.value)} /></Row>
           <Row label="Base branch (optional)" htmlFor="trigger-branch"><Input id="trigger-branch" value={draft.baseBranch} onChange={event => set("baseBranch", event.target.value)} /></Row>
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0"><span id="trigger-comment-label" className="block text-sm">Comment on the pull request</span><span className="block text-xs text-muted-foreground-1">Posts one short summary and updates it on new commits. Off: results stay in the thread.</span></div>
+            <div className="min-w-0"><span id="trigger-comment-label" className="block text-sm">Comment on the pull request</span><span className="block text-xs text-muted-foreground-1">Posts one short summary and updates it on new commits. When off, results stay in the conversation.</span></div>
             <Switch aria-labelledby="trigger-comment-label" checked={draft.commentOnPr} onCheckedChange={value => set("commentOnPr", value)} />
           </div>
           <div className="flex items-start justify-between gap-3">
@@ -83,9 +83,9 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
           </div>
         </>}
         {!redteam && <>
-        <Row label="Budget per run (USD)"><Input aria-label="Trigger run budget in USD" type="number" min="0.01" max="100" step="0.01" placeholder="Use agent cap" value={runBudget} onChange={event => setRunBudget(event.target.value)} /></Row>
+        <Row label="Budget per run (USD)"><Input aria-label="Trigger run budget in USD" type="number" min="0.01" max="100" step="0.01" placeholder="Use profile cap" value={runBudget} onChange={event => setRunBudget(event.target.value)} /></Row>
         <ModelRow enabled={open} value={runModel} onChange={setRunModel} />
-        <p className="text-xs text-muted-foreground-1">The lower of the agent and trigger caps applies. A model override runs in a separate mission. New triggers stay off until reviewed.</p>
+        <p className="text-xs text-muted-foreground-1">The lower of the profile and trigger caps applies. A model override runs in a separate conversation. New triggers stay off until reviewed.</p>
         </>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>

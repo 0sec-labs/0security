@@ -32,7 +32,6 @@ export const STORAGE_KEYS = {
   sidebarWidth: "0-sidebar-width",
   sidebarSort: "host-sidebar-sort",
   sidebarDensity: "0-sidebar-density",
-  sidebarAgentSort: "0-sidebar-agent-sort",
   findingsView: "0:findings:view",
   setupCardDismissed: "0-setup-card-dismissed",
   updateCardDismissed: "0-update-card-dismissed",

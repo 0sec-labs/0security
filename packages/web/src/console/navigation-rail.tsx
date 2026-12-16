@@ -1,8 +1,7 @@
-import { BookOpen, CalendarClock, FileChartColumn } from "lucide-react";
+import { BookOpen, CalendarClock, FileChartColumn, History } from "lucide-react";
 import { queryKeys } from "@/queries";
-import { v } from "@/lib/vocabulary";
 import { useEffect } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
 import { PanelLeftIcon } from "@/ui/icons/panel";
@@ -23,7 +22,6 @@ import { SIDEBAR_DESTINATIONS, WORKSPACE_DESTINATIONS, canonicalWorkspacePath, i
 import { backendRouteHref } from "./chat-host";
 import { matchesPreset } from "@/components/findings/findings-model";
 import { SidebarCards } from "./sidebar-cards";
-import { SentinelSidebarSection } from "@/components/sentinels/sentinel-sidebar-section";
 
 /** ⌘B (or ⇧⌘S) toggles the sidebar from anywhere except formatted editors, where ⌘B is bold. */
 export function useSidebarShortcut(toggle: () => void) {
@@ -99,19 +97,19 @@ export function ConsoleNavigationRail({
   const findingCount = dashboard.data?.groups.filter(group => matchesPreset(group, "review")).length ?? 0; // findings waiting on a person
   const destinations = SIDEBAR_DESTINATIONS.flatMap((to) => WORKSPACE_DESTINATIONS.filter((item) => item.to === to));
   const active = (to: string) => isSidebarDestinationActive(to, currentPath);
-  const iconLink = "relative inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground-1 outline-none hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset data-[active]:bg-secondary data-[active]:text-foreground [&_svg]:size-4";
+  const iconLink = "relative inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground-1 outline-none hover:bg-secondary hover:text-foreground focus-visible:outline-ring-inset data-[active]:bg-secondary data-[active]:text-foreground [&_svg]:size-4";
 
   return (
     <nav aria-label="Command Center navigation" className="flex h-full min-h-0 w-full flex-col pt-2">
       <SidebarHeader>
         <Tooltip content="Home" side="bottom">
-          <a
-            href={`${route.basename}/redteam`}
+          <Link
+            to={`${route.basename}/redteam`}
             aria-label="0security home"
             className="-ml-1 flex h-(--h-control-sm) shrink-0 items-center justify-center rounded-(--radius-button) px-1 outline-none transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
           >
             <BrandMark compact className="size-6" />
-          </a>
+          </Link>
         </Tooltip>
         <div className="ml-auto flex items-center">
           <Tooltip content="Search anything" shortcut="⌘K" side="bottom">
@@ -126,10 +124,10 @@ export function ConsoleNavigationRail({
               <Search />
             </Button>
           </Tooltip>
-          <Tooltip content={v("New {mission}")} shortcut="⇧⌘O" side="bottom">
-            <a href={newChatHref} aria-label={v("New {mission}")} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={iconLink}>
-              <SquarePen aria-hidden="true" />
-            </a>
+          <Tooltip content="Ask 0" shortcut="⇧⌘O" side="bottom">
+            <Link to={newChatHref} aria-label="Ask 0" aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={`${iconLink} w-auto gap-1.5 px-2 text-xs`}>
+              <SquarePen aria-hidden="true" />Ask 0
+            </Link>
           </Tooltip>
           <Tooltip content="Close sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom">
             <Button
@@ -148,6 +146,9 @@ export function ConsoleNavigationRail({
       </SidebarHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
+          <NavLink className={sidebarItemClasses} to="/redteam">
+            <FileChartColumn aria-hidden="true" />Evaluations
+          </NavLink>
           <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
             <BookOpen aria-hidden="true" />Repositories
           </NavLink>
@@ -160,11 +161,10 @@ export function ConsoleNavigationRail({
           <NavLink className={sidebarItemClasses} to="/sentinels">
             <CalendarClock aria-hidden="true" />Automations
           </NavLink>
-          <NavLink className={sidebarItemClasses} to="/redteam">
-            <FileChartColumn aria-hidden="true" />Evaluations
+          <NavLink className={sidebarItemClasses} to="/runs">
+            <History aria-hidden="true" />Runs
           </NavLink>
         </div>
-        <SentinelSidebarSection />
         <div id="navigation-chat-history" className="flex min-h-32 flex-1 flex-col">
           <div ref={onHistorySlot} className="flex min-h-0 flex-1 flex-col" />
         </div>

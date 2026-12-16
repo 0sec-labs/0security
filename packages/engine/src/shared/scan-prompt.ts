@@ -1,4 +1,5 @@
-import { locationLabel, type ImportedFinding } from "./sarif-import.js";
+import { locationLabel } from "./location-label.js";
+import type { ImportedFinding } from "./sarif-import.js";
 import { categoryPromptRule } from "./finding-category.js";
 import { knownBlock, type KnownItem } from "./known-findings.js";
 

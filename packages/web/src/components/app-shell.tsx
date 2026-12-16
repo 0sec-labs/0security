@@ -16,6 +16,7 @@ import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog"
 import { SidebarLayout, SIDEBAR_DEFAULT_WIDTH, useMobileSidebar } from "@/ui/components/sidebar";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { RecentWorkProvider } from "./recent-work";
 import { BreadcrumbProvider } from "@/lib/breadcrumbs";
 import { STORAGE_KEYS } from "@/lib/storage";
 import { NewAgentHost } from "@/components/sentinels/new-agent-host";
@@ -71,7 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const SETTINGS_PATHS = ["/settings", "/connections", "/models", "/project", "/doctor", "/tools"];
   const isSettings = SETTINGS_PATHS.includes(pathname.replace(/^\/console\//, "/").replace(/\/$/, ""));
   // Keep the sidebar mounted across route changes so scroll position and focus survive.
-  return <SidebarHistoryContext.Provider value={drawerHistorySlot ?? historySlot}><BreadcrumbProvider><AppNoticeProvider><div className="relative flex h-dvh min-w-0 flex-col overflow-hidden bg-[var(--chrome,var(--background))] text-foreground"><AppNoticeHost /><ReconnectingNotice /><KeyboardShortcutsDialog />
+  return <SidebarHistoryContext.Provider value={drawerHistorySlot ?? historySlot}><BreadcrumbProvider><RecentWorkProvider><AppNoticeProvider><div className="relative flex h-dvh min-w-0 flex-col overflow-hidden bg-[var(--chrome,var(--background))] text-foreground"><AppNoticeHost /><ReconnectingNotice /><KeyboardShortcutsDialog />
     <SidebarLayout open={sidebarOpen} width={sidebarWidth} onWidthChange={setSidebarWidth} onOpenChange={setSidebarOpen}
       sidebar={isSettings ? <SettingsNavigation returnTo={consoleReturn(search)} onToggle={toggleSidebar} /> : <ConsoleNavigationRail onToggle={toggleSidebar} onHistorySlot={setHistorySlot} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} />}
       mobileSidebar={<MobileSidebar settings={isSettings} returnTo={consoleReturn(search)} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} onHistorySlot={setDrawerHistorySlot} />}
@@ -87,5 +88,5 @@ export function AppShell({ children }: { children: ReactNode }) {
       </SharedWorkspaceLayout>}
     </SidebarLayout>
     <NewAgentHost />
-  </div></AppNoticeProvider></BreadcrumbProvider></SidebarHistoryContext.Provider>;
+  </div></AppNoticeProvider></RecentWorkProvider></BreadcrumbProvider></SidebarHistoryContext.Provider>;
 }
