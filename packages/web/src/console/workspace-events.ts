@@ -1,5 +1,10 @@
 import type { ConsoleSessionSnapshot, DesktopConsoleEvent } from "@0/engine/shared";
 
+export type ClientConsoleSnapshot = ConsoleSessionSnapshot & {
+  /** Journal cursor of the full snapshot that supplied the saved messages. */
+  messagesCursor?: number;
+};
+
 export const SNAPSHOT_CACHE_MS = 5 * 60_000;
 export const SNAPSHOT_RESYNC_MS = 15_000;
 /** Delay between event polls: unchanged for running turns, relaxed when nothing is happening. */
@@ -97,10 +102,10 @@ export function waitForVisible(signal: AbortSignal): Promise<void> {
 }
 
 export function applyEvents(
-  snapshot: ConsoleSessionSnapshot,
+  snapshot: ClientConsoleSnapshot,
   events: DesktopConsoleEvent[],
   cursor: number,
-): ConsoleSessionSnapshot {
+): ClientConsoleSnapshot {
   if (events.length === 0 && cursor === snapshot.cursor) return snapshot;
   let next = snapshot;
   const retained = new Map(snapshot.events.map((event) => [event.sequence, event]));
@@ -183,6 +188,7 @@ export function applyEvents(
   }
   return {
     ...next,
+    messagesCursor: next.messagesCursor ?? next.cursor,
     cursor,
     events: Array.from(retained.values()).sort((left, right) => left.sequence - right.sequence),
   };

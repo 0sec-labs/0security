@@ -1,5 +1,4 @@
 import type {
-  ConsoleSessionSnapshot,
   ConsoleMessageAuthor,
   ConsoleMessageInput,
   ConsoleTurnOutcome,
@@ -9,6 +8,7 @@ import type {
   DesktopConsoleTurnBudget,
   DesktopConsoleUsage,
 } from "@0/engine/shared";
+import type { ClientConsoleSnapshot } from "./workspace-events";
 
 export interface ToolCallState {
   id: string;
@@ -441,7 +441,7 @@ function mergeToolAndTextSegments(turn: ReducedTurn, entry: ReducedTurn, matched
   }
 }
 
-export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTurn[] {
+export function reduceConversation(snapshot: ClientConsoleSnapshot): ReducedTurn[] {
   const turns: ReducedTurn[] = [];
   let current: ReducedTurn | undefined;
   const ensureTurn = (index: number) => {
@@ -525,6 +525,8 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
     for (let index = journal.length - 1; index >= 0; index--) {
       const entry = journal[index];
       if (!entry.id.startsWith("leading-")) {
+        // A prompt received after the message snapshot is a new turn, even if its text repeats.
+        if (snapshot.messagesCursor !== undefined && entry.user.sequence > snapshot.messagesCursor) continue;
         for (let candidate = before - 1; candidate >= 0; candidate--) {
           const turn = turns[candidate];
           if (!turn.id.startsWith("leading-") && turn.user.text === entry.user.text) {
