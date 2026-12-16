@@ -362,13 +362,12 @@ export function parseGoMod(source: string): Component[] {
     const match = mode === "require" ? /^(\S+)\s+(v\S+)$/.exec(line) : /^require\s+(\S+)\s+(v\S+)$/.exec(line);
     if (match) found.push({ ecosystem: "golang", name: match[1]!, version: match[2]! });
   }
-  for (const r of replaces) {
-    for (const comp of found) {
-      if (comp.name !== r.oldName) continue;
-      if (r.oldVersion && comp.version !== r.oldVersion) continue;
-      if (r.newVersion) { comp.name = r.newName; comp.version = r.newVersion; }
-      else comp.local = "workspace";
-    }
+  // A replace naming the required version wins over one for every version of the module, as in the go command.
+  for (const comp of found) {
+    const r = replaces.find(item => item.oldName === comp.name && item.oldVersion === comp.version) ?? replaces.find(item => item.oldName === comp.name && !item.oldVersion);
+    if (!r) continue;
+    if (r.newVersion) { comp.name = r.newName; comp.version = r.newVersion; }
+    else comp.local = "workspace";
   }
   return found;
 }

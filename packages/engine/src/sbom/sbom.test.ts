@@ -61,6 +61,8 @@ describe("lockfile parsers", () => {
     const modReplace = `${mod}replace (\n\tgolang.org/x/text v0.14.0 => example.com/fork/text v0.15.0\n\tgithub.com/stretchr/testify => ../local-testify\n)\n`;
     expect(names(parseGoMod(modReplace))).toEqual(["example.com/fork/text@v0.15.0", "github.com/gin-gonic/gin@v1.9.1", "github.com/stretchr/testify@v1.8.4"]);
     expect(parseGoMod(modReplace).find(c => c.name === "github.com/stretchr/testify")?.local).toBe("workspace");
+    const precedence = "require golang.org/x/text v0.14.0\nreplace golang.org/x/text => example.com/any/text v0.1.0\nreplace golang.org/x/text v0.14.0 => example.com/exact/text v0.2.0\nreplace example.com/any/text v0.1.0 => example.com/chained/text v0.3.0\n";
+    expect(names(parseGoMod(precedence))).toEqual(["example.com/exact/text@v0.2.0"]);
   });
   it("Python: poetry.lock, Pipfile.lock, and only pinned requirements", () => {
     expect(names(parsePoetryLock('[[package]]\nname = "Django"\nversion = "4.2.7"\ndescription = "x"\n\n[metadata]\nlock-version = "2.0"\n'))).toEqual(["Django@4.2.7"]);
