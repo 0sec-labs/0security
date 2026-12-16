@@ -180,12 +180,7 @@ function methodOf(value: unknown): string | undefined {
   return /^[A-Z]{3,10}$/.test(text) ? text : undefined;
 }
 
-/** What the importer shows as the place of a finding: file and line, or method and URL, or `no location`. */
-export function locationLabel(item: Pick<ImportedFinding, "path" | "startLine" | "endpoint" | "method">): string {
-  if (item.path) return `${item.path}${item.startLine ? `:${item.startLine}` : ""}`;
-  if (item.endpoint) return `${item.method ? `${item.method} ` : ""}${item.endpoint}`;
-  return "no location";
-}
+export { locationLabel } from "./location-label.js";
 
 const sha = (value: string): string => createHash("sha256").update(value).digest("hex").slice(0, 24);
 const stripBom = (text: string): string => (text.startsWith("\uFEFF") ? text.slice(1) : text);

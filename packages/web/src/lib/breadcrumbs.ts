@@ -17,7 +17,7 @@ const SETTINGS_PREFIXES = new Set(["settings", ...Object.keys(SETTINGS_LEAVES)])
  */
 export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: string): Crumb[] | null {
   const path = pathname.replace(/^\/console(?=\/)/, "").replace(/\/+$/, "") || "/";
-  const [, root = "", second] = path.split("/");
+  const [, root = "", second, third] = path.split("/");
   const label = dynamicLabel?.trim() || undefined;
   const list = (leaf: string, to: string, detail?: string): Crumb[] => {
     if (second && detail) return [{ label: leaf, to }, { label: label ?? detail }];
@@ -44,12 +44,16 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
       }
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
+    case "reports": return list("Reports", "/reports");
+    case "runs": return list("Runs", "/runs");
     case "redteam":
-      if (second === "reports") return [{ label: "Evaluations", to: "/redteam" }, ...list("Local reports", "/redteam/reports")];
+      if (second === "reports") return list("Reports", "/redteam/reports");
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
-      if (second === "models") return path.split("/").length > 3 ? [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans" }];
+      if (second === "models") return third ? [{ label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Model scans" }];
+      if (second === "datasets") return third ? [{ label: "Datasets", to: "/redteam/datasets" }, { label: label ?? "Dataset" }] : [{ label: "Datasets" }];
+      if (second === "prompts") return [{ label: "Evaluations", to: "/redteam" }, ...(third ? [{ label: "Prompt library", to: "/redteam/prompts" }, { label: label ?? "Prompt" }] : [{ label: "Prompt library" }])];
       return list("Evaluations", "/redteam", "Run");
-    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompts" }];
+    case "prompts": return second ? [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files", to: "/prompts" }, { label: label ?? decodeURIComponent(second) }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Prompt files" }];
     case "api-access": return [{ label: "Findings", to: "/findings" }, { label: "API access" }];
     case "team": return [{ label: "Settings", to: "/settings" }, { label: "Members" }];
     default: return null;
