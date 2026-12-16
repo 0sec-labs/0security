@@ -3,14 +3,14 @@ import { HOSTED_SANDBOX_NETWORK_NOTES } from "./types.js";
 import type { HostedSandbox, HostedSandboxCreateOptions, HostedSandboxExecRequest, HostedSandboxExecResult, HostedSandboxProvider } from "./types.js";
 
 /**
- * boxd adapter over the official `@boxd-sh/sdk` (https://docs.boxd.sh/reference/typescript-sdk?ref=0security). The SDK is not a
+ * boxd adapter over the official `@boxd-sh/sdk` (https://docs.boxd.sh/reference/typescript-sdk). The SDK is not a
  * dependency of 0: the operator installs it where 0 runs, and it is loaded only when this provider is used.
- * Each run gets a new machine created from a machine spec (https://docs.boxd.sh/guides/machine-specs?ref=0security):
+ * Each run gets a new machine created from a machine spec (https://docs.boxd.sh/guides/machine-specs):
  *  - `isolated: true`: no private network peers and no boxd credentials inside the machine;
  *  - `egress: ["none"]`: the egress allowlist with nothing on it, documented as "the machine reaches nothing", with
- *    DNS answered only for allowlisted names (https://docs.boxd.sh/guides/egress-allowlist?ref=0security);
+ *    DNS answered only for allowlisted names (https://docs.boxd.sh/guides/egress-allowlist);
  *  - `deleteAfter`: boxd deletes the machine when the lifetime cap passes, whatever state it is in
- *    (https://docs.boxd.sh/guides/delete-after?ref=0security).
+ *    (https://docs.boxd.sh/guides/delete-after).
  * The allowlist and the delete timer are part of the create call, so they hold from the machine's first boot. The
  * machine boxd returns is checked for both isolation and the empty allowlist before anything is uploaded: a snapshot's
  * own spec could add allowed hosts.
