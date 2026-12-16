@@ -47,11 +47,8 @@ export function RedteamRunsPage() {
     <div className="flex min-w-0 flex-col gap-6 px-6">
       <nav aria-label="Evaluation resources" className="flex flex-wrap items-center gap-1 border-b border-border-1 pb-2">
         <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} aria-current="page" />}>Project runs</Button>
-        <Button variant="ghost" size="sm" render={<Link to="/redteam/reports" />}>Local reports</Button>
         <Button variant="ghost" size="sm" render={<Link to="/prompts" />}>Prompt files</Button>
         <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompt library</Button>
-        <Button variant="ghost" size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
-        <Button variant="ghost" size="sm" render={<Link to="/redteam/models" />}>Model scans</Button>
       </nav>
       <RedteamJobsStrip config={config} />
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />

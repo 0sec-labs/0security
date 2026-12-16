@@ -44,9 +44,10 @@ export function resolveCrumbs(pathname: string, search = "", dynamicLabel?: stri
       }
     case "extensions": return [{ label: "Extensions" }];
     case "computers": return list("Computers", "/computers");
+    case "reports": return list("Reports", "/reports");
     case "runs": return list("Runs", "/runs");
     case "redteam":
-      if (second === "reports") return [{ label: "Evaluations", to: "/redteam" }, ...list("Local reports", "/redteam/reports")];
+      if (second === "reports") return list("Reports", "/redteam/reports");
       if (second === "setup") return [{ label: "Evaluations", to: "/redteam" }, { label: "Setup" }];
       if (second === "models") return path.split("/").length > 3 ? [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans", to: "/redteam/models" }, { label: label ?? "Scan" }] : [{ label: "Evaluations", to: "/redteam" }, { label: "Model scans" }];
       return list("Evaluations", "/redteam", "Run");

@@ -1,6 +1,7 @@
-import { BookOpen, CalendarClock, FileChartColumn, History } from "lucide-react";
+import { BookOpen, CalendarClock, ChevronDown, CodeXml, Database, FileChartColumn, FileText, FlaskConical, History, ScanLine } from "lucide-react";
+import { withConfig } from "@/redteam/model";
 import { queryKeys } from "@/queries";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
@@ -9,7 +10,9 @@ import { AccountMenu } from "@/components/team-access";
 import { backendRoute } from "@/lib/backend-client";
 import { Tooltip } from "@/components/ui/tooltip";
 import { openAppSearch } from "@/components/search-events";
-import { BrandMark } from "@/components/brand-mark";
+import { DropdownMenu } from "@/components/ui/dropdown-menu";
+import { useWorkspaceMode, useSwitchWorkspace } from "@/components/workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
 import { Button } from "@/components/ui/button";
 import {
   sidebarItemClasses,
@@ -69,28 +72,58 @@ function useNewChatHref() {
       : routeHost !== "local"
         ? routeHost
         : client.backendId;
-  return backendRouteHref(activeHost, "/chats?new=1");
+  const path = newChatPath(useWorkspaceMode());
+  return activeHost === client.backendId ? path : backendRouteHref(activeHost, path);
 }
 
-/** Capy-style sidebar content: brand and actions, chat history, destinations, account. */
+const modes = {
+  appsec: { label: "AppSec", description: "Code and pull requests", icon: CodeXml },
+  ai: { label: "AI Security", description: "Evaluations and red team", icon: FlaskConical },
+} as const;
+
+function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
+  const mode = useWorkspaceMode();
+  const switchTo = useSwitchWorkspace();
+  const portal = useRef<HTMLDivElement>(null);
+  return <div ref={portal} className="min-w-0"><DropdownMenu>
+    <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1 flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
+      <span className="truncate">{modes[mode].label}</span>
+      <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Content container={mobile ? portal : undefined} align="start" className="w-60">
+      {(["appsec", "ai"] as const).map(key => {
+        const { label, description, icon: Icon } = modes[key];
+        return <DropdownMenu.Item key={key} selected={key === mode} onClick={() => switchTo(key)} className="gap-3 px-3 py-2.5">
+          <Icon className="size-4 text-muted-foreground-1" aria-hidden="true" />
+          <span className="font-medium">{label}<span className="block text-xs font-normal text-muted-foreground-1">{description}</span></span>
+        </DropdownMenu.Item>;
+      })}
+    </DropdownMenu.Content>
+  </DropdownMenu></div>;
+}
+
 export function ConsoleNavigationRail({
   settingsHref,
+  mobile = false,
   onHistorySlot,
   onToggle,
 }: {
   settingsHref: string;
+  mobile?: boolean;
   onHistorySlot?: (element: HTMLDivElement | null) => void;
   onToggle: () => void;
 }) {
   const { getDashboard, client } = useBackendApi();
   const location = useLocation();
-  const route = backendRoute(location.pathname);
-  const currentPath = canonicalWorkspacePath(location.pathname.slice(route.basename.length) || "/");
+  const mode = useWorkspaceMode();
+  const currentPath = canonicalWorkspacePath(location.pathname || "/");
   const newChatHref = useNewChatHref();
+  const config = currentPath.startsWith("/redteam") ? new URLSearchParams(location.search).get("config") : null;
   const newChatActive = currentPath === "/chats" && new URLSearchParams(location.search).get("new") === "1";
   const dashboard = useQuery({
     queryKey: queryKeys.dashboard(client.backendId),
     queryFn: getDashboard,
+    enabled: mode === "appsec",
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
@@ -102,15 +135,7 @@ export function ConsoleNavigationRail({
   return (
     <nav aria-label="Command Center navigation" className="flex h-full min-h-0 w-full flex-col pt-2">
       <SidebarHeader>
-        <Tooltip content="Home" side="bottom">
-          <Link
-            to={`${route.basename}/redteam`}
-            aria-label="0security home"
-            className="-ml-1 flex h-(--h-control-sm) shrink-0 items-center justify-center rounded-(--radius-button) px-1 outline-none transition-colors duration-100 hover:bg-secondary focus-visible:outline-ring-inset"
-          >
-            <BrandMark compact className="size-6" />
-          </Link>
-        </Tooltip>
+        <WorkspaceSwitcher mobile={mobile} />
         <div className="ml-auto flex items-center">
           <Tooltip content="Search anything" shortcut="⌘K" side="bottom">
             <Button
@@ -123,11 +148,6 @@ export function ConsoleNavigationRail({
             >
               <Search />
             </Button>
-          </Tooltip>
-          <Tooltip content="Ask 0" shortcut="⇧⌘O" side="bottom">
-            <Link to={newChatHref} aria-label="Ask 0" aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={`${iconLink} w-auto gap-1.5 px-2 text-xs`}>
-              <SquarePen aria-hidden="true" />Ask 0
-            </Link>
           </Tooltip>
           <Tooltip content="Close sidebar" shortcut={shortcutHint("sidebar.toggle")} side="bottom">
             <Button
@@ -146,24 +166,32 @@ export function ConsoleNavigationRail({
       </SidebarHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
-          <NavLink className={sidebarItemClasses} to="/redteam">
-            <FileChartColumn aria-hidden="true" />Evaluations
-          </NavLink>
-          <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
-            <BookOpen aria-hidden="true" />Repositories
-          </NavLink>
-          {destinations.filter(item => item.to === "/findings").map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} data-active={active(to) || undefined} className={sidebarItemClasses}>
-              <Icon aria-hidden="true" />{label}
-              {findingCount > 0 && <span aria-label={`${findingCount} to review`} className="ml-auto text-xs tabular-nums">{findingCount > 99 ? "99+" : findingCount}</span>}
+          <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
+            <SquarePen aria-hidden="true" />New chat
+          </Link>
+          {mode === "ai" ? <>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam", config)} end data-active={/^\/redteam\/(runs|prompts|setup)(\/|$)/.test(currentPath) || currentPath.startsWith("/prompts") || undefined}><FileChartColumn aria-hidden="true" />Evaluations</NavLink>
+            <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
+            <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
+            <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
+          </> : <>
+            <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
+              <BookOpen aria-hidden="true" />Repositories
             </NavLink>
-          ))}
-          <NavLink className={sidebarItemClasses} to="/sentinels">
-            <CalendarClock aria-hidden="true" />Automations
-          </NavLink>
-          <NavLink className={sidebarItemClasses} to="/runs">
-            <History aria-hidden="true" />Runs
-          </NavLink>
+            {destinations.filter(item => item.to === "/findings").map(({ to, label, icon: Icon }) => (
+              <NavLink key={to} to={to} data-active={active(to) || undefined} className={sidebarItemClasses}>
+                <Icon aria-hidden="true" />{label}
+                {findingCount > 0 && <span aria-label={`${findingCount} to review`} className="ml-auto text-xs tabular-nums">{findingCount > 99 ? "99+" : findingCount}</span>}
+              </NavLink>
+            ))}
+            <NavLink className={sidebarItemClasses} to="/reports"><FileText aria-hidden="true" />Reports</NavLink>
+            <NavLink className={sidebarItemClasses} to="/sentinels">
+              <CalendarClock aria-hidden="true" />Automations
+            </NavLink>
+            <NavLink className={sidebarItemClasses} to="/runs">
+              <History aria-hidden="true" />Runs
+            </NavLink>
+          </>}
         </div>
         <div id="navigation-chat-history" className="flex min-h-32 flex-1 flex-col">
           <div ref={onHistorySlot} className="flex min-h-0 flex-1 flex-col" />

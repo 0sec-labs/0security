@@ -96,7 +96,7 @@ export function EvaluationsPage() {
       event.currentTarget.value = "";
       if (file) void open(file);
     }} />}
-    <PageHeader title={title ?? "Local reports"} summary={report ? selected?.summary.kind : "Compare CLI summaries in this browser. Files stay on this device."}
+    <PageHeader title={title ?? "Reports"} summary={report ? selected?.summary.kind : "Compare evaluation and red team results. Files stay on this device."}
       actions={report ? <Button variant="ghost" size="sm" onClick={() => { setError(undefined); setPreview(undefined); navigate({}); }}><ArrowLeft />All reports</Button> : importButton} />
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {report ? <div className="space-y-6">
