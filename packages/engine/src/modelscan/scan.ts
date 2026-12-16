@@ -463,16 +463,16 @@ function inflateBounded(acc: Acc, data: Buffer, kind: "raw" | "zlib" | "gzip", l
 type MemberPlan = "pickle" | "npy" | "keras-config" | "skops-schema" | "nested";
 
 /** Which members are read: pickles, numpy arrays, a Keras config, and model files or archives (scanned as files of their own). */
-function memberPlan(name: string, kerasArchive: boolean, acc: Acc, skopsArchive = false): MemberPlan | undefined {
+function memberPlan(name: string, kerasArchive: boolean, ext: string, acc: Acc, skopsArchive = false): MemberPlan | undefined {
   if (/\.(?:pkl|pickle)$/i.test(name)) return "pickle";
   if (/\.npy$/i.test(name)) return "npy";
   if (kerasArchive && name === "config.json") return "keras-config";
   if (skopsArchive && name === "schema.json") return "skops-schema";
   let base = posix.basename(name.replace(/\\/g, "/")).toLowerCase();
-  if (kerasArchive && /\.(?:h5|hdf5)$/.test(base)) return undefined; // the weights file of a .keras archive
+  if (ext === ".keras" && name === "model.weights.h5") return undefined; // the weights file at the root of a .keras archive
   if (base.endsWith(".gz")) base = base.slice(0, -3) || base;
-  const ext = extname(base);
-  return MODEL_EXTENSIONS.has(ext) || ARCHIVE_EXTENSIONS.has(ext) || MODEL_FILE_NAMES.has(base) || (metadataOn(acc.options) && isMetadataFileName(base)) ? "nested" : undefined;
+  const memberExt = extname(base);
+  return MODEL_EXTENSIONS.has(memberExt) || ARCHIVE_EXTENSIONS.has(memberExt) || MODEL_FILE_NAMES.has(base) || (metadataOn(acc.options) && isMetadataFileName(base)) ? "nested" : undefined;
 }
 
 /** Counts a member against the scan-wide member limit; false (with one note) once it is reached. */
@@ -528,7 +528,7 @@ function scanZip(backing: Backing, ext: string, acc: Acc, depth: number, contain
   let keras = false;
   let skops = false;
   let insideLinks = 0;
-  const kerasArchive = ext === ".keras" || listing.entries.some(entry => entry.name === "metadata.json");
+  const kerasArchive = ext === ".keras" || (listing.entries.some(entry => entry.name === "metadata.json") && listing.entries.some(entry => entry.name === "config.json"));
   const skopsArchive = ext === ".skops" || listing.entries.some(entry => entry.name === "schema.json");
   for (const entry of listing.entries) {
     checkMemberPath(acc, entry.name, container);
@@ -540,7 +540,7 @@ function scanZip(backing: Backing, ext: string, acc: Acc, depth: number, contain
       else if (checkLink(acc, entry.name, target, "symlink", container)) insideLinks++;
       continue;
     }
-    const plan = memberPlan(entry.name, kerasArchive, acc, skopsArchive);
+    const plan = memberPlan(entry.name, kerasArchive, ext, acc, skopsArchive);
     if (!plan) continue;
     if (!takeMember(acc)) break;
     if (plan === "pickle") sawPickleMember = true;
@@ -579,7 +579,7 @@ function scanTar(backing: Backing, acc: Acc, depth: number, container?: string):
     checkBlockedName(acc, entry.name, container);
     if (entry.type === "symlink" || entry.type === "hardlink") { if (checkLink(acc, entry.name, entry.linkName, entry.type, container)) insideLinks++; continue; }
     if (entry.type !== "file") continue;
-    const plan = memberPlan(entry.name, false, acc);
+    const plan = memberPlan(entry.name, false, "", acc);
     if (!plan) continue;
     if (!takeMember(acc)) break;
     const label = memberLabel(container, entry.name);
