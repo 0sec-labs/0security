@@ -6,6 +6,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CapyComposeIcon as SquarePen, CapySearchIcon as Search } from "@/ui/icons/capy";
 import { PanelLeftIcon } from "@/ui/icons/panel";
+import { BrandGlyph } from "@/components/brand-glyph";
 import { AccountMenu } from "@/components/team-access";
 import { backendRoute } from "@/lib/backend-client";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -199,7 +200,12 @@ export function ConsoleNavigationRail({
       </div>
       <SidebarCards />
       <SidebarFooter className="flex-row items-center justify-between gap-1">
-        <AccountMenu compact settingsHref={settingsHref} />
+        <Tooltip content="Workspace home" side="top">
+          <Link to={mode === "ai" ? withConfig("/redteam", config) : newChatHref} aria-label="0security home"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md outline-none hover:bg-secondary focus-visible:outline-ring-inset">
+            <BrandGlyph className="size-6" />
+          </Link>
+        </Tooltip>
         <div role="group" aria-label="Workspace tools" className="flex flex-1 items-center justify-evenly">
           {destinations.filter(item => item.to !== "/findings" && item.to !== "/redteam").map(({ to, label, icon: Icon }) => (
             <Tooltip key={to} content={label} side="top">
@@ -209,6 +215,7 @@ export function ConsoleNavigationRail({
             </Tooltip>
           ))}
         </div>
+        <AccountMenu compact settingsHref={settingsHref} />
       </SidebarFooter>
     </nav>
   );

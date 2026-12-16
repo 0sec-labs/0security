@@ -97,6 +97,7 @@ try {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
+    assert.equal(await link('0security home').getAttribute('href'), '/redteam');
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     await link('Evaluations').click();
     const changed = page.getByLabel('Changed verdicts only');
@@ -118,6 +119,9 @@ try {
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await nav.getByRole('button', { name: /^Account:/ }).click();
+    await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
+    await page.keyboard.press('Escape');
     await switcher('AI Security').click();
     await page.getByRole('menuitem', { name: /AppSec/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
@@ -162,6 +166,11 @@ try {
     assert.equal(await page.getByText('Agent v2').count(), 0);
     await switchWorkspace('AI Security', 'AppSec');
     await historyRows.first().waitFor();
+    const brand = link('0security home');
+    assert.ok(await brand.locator('[data-brand-mark="compact"]').isVisible());
+    assert.equal(await brand.getAttribute('href'), '/chats?new=1');
+    const footer = await nav.locator('footer').evaluate(node => ['[aria-label="0security home"]', '[aria-label="Workspace tools"]', '[aria-label^="Account:"]'].map(selector => node.querySelector(selector).getBoundingClientRect().x));
+    assert.ok(footer[0] < footer[1] && footer[1] < footer[2], 'footer controls run from left to right');
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
       ['Skills', 'Computers', 'Extensions']);
