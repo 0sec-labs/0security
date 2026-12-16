@@ -133,7 +133,7 @@ export function WorkersPage() {
 
   return (
     <>
-      <PageHeader title="Computers" summary="Where threads run." actions={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => { setError(""); setAddOpen(true); }}><Plus aria-hidden="true" className="size-4" />Add computer</Button>} />
+      <PageHeader title="Computers" summary="Where conversations run." actions={<Button size="sm" variant="secondary" disabled={busy !== null} onClick={() => { setError(""); setAddOpen(true); }}><Plus aria-hidden="true" className="size-4" />Add computer</Button>} />
 
       <section aria-label="Computers" className="flex flex-col gap-4">
         {loadingBackends && <LoadingState label="Loading computers…" rows={2} />}
@@ -159,7 +159,7 @@ export function WorkersPage() {
           })}
         </ul>}
         {error && !addOpen && !stopCandidate && !removeCandidate && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {result && <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground-1">Computer added. Ready to run threads.<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void openHostChat(result.backendId)}>{busy === `open:${result.backendId}` ? "Opening…" : v("New {mission}")}</Button></p>}
+        {result && <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground-1">Computer added. Ready to start conversations.<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void openHostChat(result.backendId)}>{busy === `open:${result.backendId}` ? "Opening…" : v("New {mission}")}</Button></p>}
       </section>
 
       <Dialog open={addOpen} onOpenChange={open => { if (!open && !busy) setAddOpen(false); }}>
@@ -192,7 +192,7 @@ export function WorkersPage() {
       </Dialog>
       <ConfirmDialog open={stopCandidate !== null} onOpenChange={open => { if (!open) setStopCandidate(null); }} pending={busy !== null} destructive
         title={`Stop ${stopCandidate?.name}?`}
-        description="Threads running on that computer stop. You can reconnect it later."
+        description="Conversations running on that computer stop. You can reconnect it later."
         error={error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         confirmLabel={busy === "stop" ? "Stopping…" : "Stop 0"} onConfirm={() => void stopEngine()} />
       <ConfirmDialog open={removeCandidate !== null} onOpenChange={open => { if (!open) setRemoveCandidate(null); }} pending={busy !== null} destructive

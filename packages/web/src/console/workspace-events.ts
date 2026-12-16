@@ -183,6 +183,7 @@ export function applyEvents(
   }
   return {
     ...next,
+    messagesCursor: next.messagesCursor ?? next.cursor,
     cursor,
     events: Array.from(retained.values()).sort((left, right) => left.sequence - right.sequence),
   };

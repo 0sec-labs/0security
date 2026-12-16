@@ -1,8 +1,8 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
+import { useRecordVisit } from "@/components/recent-work";
 import { Link, useParams } from "react-router-dom";
 import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -11,7 +11,7 @@ import { NotFound } from "@/ui/components/not-found";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamLibrary } from "@/redteam/api";
-import { RedteamFrame, TextBlock } from "@/redteam/components";
+import { TextBlock } from "@/redteam/components";
 import { datasetLabel, datasetsOfPrompt, filterDatasets, filterPrompts, findDataset, findPrompt, promptLabel } from "@/redteam/library";
 import { percent, withConfig } from "@/redteam/model";
 import type { Library, LibraryUse } from "@/redteam/types";
@@ -25,20 +25,21 @@ type Section = "prompts" | "datasets";
 function LibraryFrame({ section, title, summary, children }: { section: Section; title: ReactNode; summary?: ReactNode; children: (library: Library, config: string | undefined) => ReactNode }) {
   const config = useRedteamConfig();
   const query = useRedteamLibrary(config);
+  const { hash } = useParams();
+  const prompt = hash && query.data && section === "prompts" ? findPrompt(query.data, hash) : undefined;
+  const dataset = hash && query.data && section === "datasets" ? findDataset(query.data, hash) : undefined;
+  useRecordVisit(section === "prompts" ? "Prompt" : "Dataset",
+    withConfig(`/redteam/${section}/${encodeURIComponent(hash ?? "")}`, config),
+    prompt ? promptLabel(prompt) : dataset ? datasetLabel(dataset) : undefined);
   const loading = usePendingGate(query.isLoading);
-  const actions = <>
-    <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} />}>Runs</Button>
-    <Button variant={section === "prompts" ? "default" : "secondary"} size="sm" render={<Link to={withConfig("/redteam/prompts", config)} />}>Prompts</Button>
-    <Button variant={section === "datasets" ? "default" : "secondary"} size="sm" render={<Link to={withConfig("/redteam/datasets", config)} />}>Datasets</Button>
-  </>;
-  return <RedteamFrame>
-    <PageHeader title={title} summary={summary} actions={actions} />
-    <div className="flex min-w-0 flex-col gap-6 px-6">
+  return <>
+    <PageHeader title={title} summary={summary} />
+    <div className="flex min-w-0 flex-col gap-6">
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading the library" />
         : children(query.data, config)}
     </div>
-  </RedteamFrame>;
+  </>;
 }
 
 function Search({ value, onChange, label, count, of }: { value: string; onChange: (text: string) => void; label: string; count: number; of: number }) {
@@ -58,7 +59,6 @@ function Notes({ library }: { library: Library }) {
   </>;
 }
 
-const NoEvals = () => <EmptyState title="No eval runs yet" body="Prompts and datasets come from saved eval runs (redteam evals). Attack runs have no prompt templates." />;
 const Hash = ({ value }: { value: string }) => <span className="font-mono text-[11px] text-muted-foreground-2">{value}</span>;
 const Rate = ({ value }: { value: number | null }) => <span className="tabular-nums" title="Share of conclusive cells that passed">{percent(value)}</span>;
 
@@ -66,10 +66,10 @@ const Rate = ({ value }: { value: number | null }) => <span className="tabular-n
 export function RedteamPromptsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
-  return <LibraryFrame section="prompts" title="Prompts" summary="Every prompt template run in a saved eval, by content. The same template under another id is one prompt.">
+  return <LibraryFrame section="prompts" title="Prompt library" summary="Templates from saved evaluations, grouped by content.">
     {(library, config) => {
       const shown = filterPrompts(library.prompts, deferred);
-      if (!library.prompts.length) return <NoEvals />;
+      if (!library.prompts.length) return <EmptyState title="No prompts yet" />;
       return <>
         <Search value={text} onChange={setText} label="prompts" count={shown.length} of={library.prompts.length} />
         {shown.length === 0 ? <EmptyState variant="inline" title="No prompt matches." /> : <Card className="overflow-hidden p-0">
@@ -100,10 +100,10 @@ export function RedteamPromptsPage() {
 export function RedteamDatasetsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
-  return <LibraryFrame section="datasets" title="Datasets" summary="Every set of test cases run in a saved eval, by content: the cases the config declared, with the dataset files they name.">
+  return <LibraryFrame section="datasets" title="Datasets" summary="Test cases from saved evaluations, grouped by content.">
     {(library, config) => {
       const shown = filterDatasets(library.datasets, deferred);
-      if (!library.datasets.length) return <NoEvals />;
+      if (!library.datasets.length) return <EmptyState title="No datasets yet" />;
       return <>
         <Search value={text} onChange={setText} label="datasets" count={shown.length} of={library.datasets.length} />
         {shown.length === 0 ? <EmptyState variant="inline" title="No dataset matches." /> : <Card className="overflow-hidden p-0">

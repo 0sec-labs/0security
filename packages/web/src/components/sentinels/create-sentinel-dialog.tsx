@@ -52,7 +52,7 @@ export function CreateSentinelDialog({ open, initialPreset = "", onOpenChange, o
         <DialogDescription className="sr-only">Pick a starting point, give it a name and create it.</DialogDescription>
       </DialogHeader>
       <form className="flex min-w-0 flex-col gap-4" onSubmit={event => { event.preventDefault(); if (!create.isPending) void submit(); }}>
-        {(initialPreset !== PR_REVIEW_PRESET || unresolved) && <div role="group" aria-label="Start from" className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+        {(initialPreset !== PR_REVIEW_PRESET || unresolved) && <div role="group" aria-label="Start from" className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="mr-1 shrink-0 text-xs text-muted-foreground-1">Start from</span>
           {[{ id: "", name: "Blank", icon: "agent" }, ...(presets.data ?? []).map(item => ({ id: item.id, name: item.name, icon: item.avatar.icon }))].map(item => {
             const Icon = SENTINEL_ICONS[item.icon];

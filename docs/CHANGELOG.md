@@ -89,6 +89,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- SBOM: a yarn.lock npm alias (`"string-width-cjs@npm:string-width@^4.2.0"`, common through `@isaacs/cliui`) was reported under a made-up name such as `string-width-cjs@npm:string-width`, and because Yarn merges the plain specs into the same entry, the real package was missing from the SBOM and from advisory and license checks. Alias entries are now named after the package they install, in classic and Berry lockfiles.
 - SBOM: a pnpm lockfile package whose name contains an underscore (`string_decoder`, `@scope/snake_case`) was dropped from the SBOM and its dependency edges, because the v5 peer-suffix strip cut the key at the first `_` in the name. Only an underscore after the version is treated as a peer suffix now.
 - Foxguard's bash taint keeps the resolved path when a `realpath` or `readlink -f` substitution only discards stderr to `/dev/null` (`p=$(realpath -- "$1" 2>/dev/null)`), so a following fixed-prefix check clears `bash/taint-path-traversal`. Stdout redirects, `&>`, `2>&1`, `2>&-`, other targets (`/dev/stdout`, process substitution, files) and a trailing operand still report (refs #1045, #1154).
 - macOS sandbox: a folder under your home folder could not be listed or stat-ed inside the sandbox (Seatbelt lets the home-folder metadata deny win over a later `file-read*` allow), so an extension or agent kept below the home folder failed to start. Allowed folders now get their own metadata rule; the rest of the home folder stays hidden.

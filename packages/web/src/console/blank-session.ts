@@ -1,4 +1,13 @@
 import type { ConsoleSessionSnapshot, DesktopConsoleSession } from "@0/engine/shared";
+import type { WorkspaceMode } from "@/lib/workspace-mode";
+
+/** Preserve existing AppSec drafts. Once a chat has an ID, its own key takes over. */
+export const blankDraftId = (mode: WorkspaceMode) => mode === "ai" ? "new-ai" : "new";
+
+/** An empty conversation can still have unsent text. Never replace that draft with another one. */
+export function canAdoptDraft(drafts: Record<string, string> | null | undefined, sessionId: string, incoming?: string): boolean {
+  return !incoming || !drafts?.[`${sessionId}:root`];
+}
 
 const BLANK_TITLE = /^(new mission|new thread|new chat|new conversation|new session)$/i;
 
@@ -23,10 +32,11 @@ export function findBlankSession(
   sessions: DesktopConsoleSession[],
   snapshot: ConsoleSessionSnapshot | null | undefined,
   teamEnabled: boolean,
+  belongsToWorkspace: (item: DesktopConsoleSession) => boolean = () => true,
 ): DesktopConsoleSession | undefined {
   if (teamEnabled) return undefined;
   return sessions.find(
-    (item) => isBlankSession(item, snapshot) && (!item.title || BLANK_TITLE.test(item.title)),
+    (item) => isBlankSession(item, snapshot) && belongsToWorkspace(item) && (!item.title || BLANK_TITLE.test(item.title)),
   );
 }
 

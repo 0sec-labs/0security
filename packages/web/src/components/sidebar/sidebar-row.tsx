@@ -18,6 +18,3 @@ export function RowTitleLine({ title, trailing, className }: { title: ReactNode;
 }
 
 export const RowAge = ({ children, className }: { children: ReactNode; className?: string }) => <span className={cn("shrink-0 text-xs leading-5 tabular-nums text-muted-foreground-1", className)}>{children}</span>;
-
-/** Line 2: 12px muted, one line, fading at the right edge. */
-export const RowSubline = ({ children, className }: { children: ReactNode; className?: string }) => <SidebarLabel className={cn("block flex-none text-xs leading-4 text-muted-foreground-1", className)}>{children}</SidebarLabel>;
