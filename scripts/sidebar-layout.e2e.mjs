@@ -103,10 +103,13 @@ try {
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/reports');
     await switchWorkspace('AppSec', 'AI Security');
-    for (const name of ['New chat', 'Evaluations', 'Datasets', 'Reports', 'Model scans']) {
+    for (const name of ['Evaluations', 'Datasets', 'Reports', 'Model scans']) {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
+    assert.equal(await link('New chat').count(), 0);
+    assert.equal(await nav.getByRole('button', { name: 'Search conversations' }).count(), 0);
+    await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     await link('Evaluations').click();
     const changed = page.getByLabel('Changed verdicts only');
@@ -127,6 +130,7 @@ try {
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.getByRole('button', { name: 'New conversation' }).count(), 0);
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
     await nav.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });

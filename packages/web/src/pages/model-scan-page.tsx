@@ -12,6 +12,7 @@ import { Disclosure } from "@/ui/components/disclosure";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
 import { ApiError, errorText } from "@/lib/api-error";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
@@ -115,7 +116,9 @@ function Skipped({ data }: { data: ModelScanList }) {
 export function ModelScanPage() {
   const { id = "" } = useParams();
   const query = useModelScan(id);
-  useBreadcrumbLabel(query.data ? displayTime(query.data.createdAt) : undefined);
+  const label = query.data ? displayTime(query.data.createdAt) : undefined;
+  useBreadcrumbLabel(label);
+  useRecordVisit("Model scan", `/redteam/models/${encodeURIComponent(id)}`, label);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading scan" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = !query.error || (query.error instanceof ApiError && query.error.status === 404);

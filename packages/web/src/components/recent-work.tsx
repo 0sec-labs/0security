@@ -1,7 +1,11 @@
+import { Link } from "react-router-dom";
+import { sidebarRowClasses } from "./sidebar/sidebar-row";
+import { rowNavigation } from "./sidebar/use-row-navigation";
+import type { SidebarDensity } from "@/lib/sidebar-rows";
 import { useWorkspaceMode } from "./workspace-mode";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
-type Kind = "Automation" | "Evaluation" | "Report" | "Finding" | "Profile";
+type Kind = "Dataset" | "Prompt" | "Model scan" | "Automation" | "Evaluation" | "Report" | "Finding" | "Profile";
 type Visit = { kind: Kind; href: string; title: string };
 const Visits = createContext<Visit[]>([]);
 const RecordVisit = createContext<(item: Visit) => void>(() => {});
@@ -26,4 +30,25 @@ export function useRecordVisit(kind: Kind, href: string, title?: string) {
     if (title) record({ kind, href, title });
   }, [record, kind, href, title]);
   return () => record({ kind, href, title: "" });
+}
+
+export function RecentRows({ recent, density }: { recent: Visit[]; density: SidebarDensity }) {
+  return recent.map(({ href, title, kind }) => <div key={href} role="listitem" className={sidebarRowClasses(density)}>
+    <Link to={href} data-sidebar-row title={title} className="flex min-w-0 flex-1 items-center gap-2 rounded-md focus-visible:outline-ring-inset">
+      <span className="truncate">{title}</span>
+      <span className="ml-auto shrink-0 text-xs text-muted-foreground-1">{kind}</span>
+    </Link>
+  </div>);
+}
+
+/** The AI workspace lists opened records without mounting conversation history or polling sessions. */
+export function RecentAiWork() {
+  const recent = useRecentWork();
+  if (!recent.length) return null;
+  return <section className="px-1.5">
+    <h2 className="flex h-8 items-center px-2.5 text-[13px] font-medium">Recent</h2>
+    <div role="list" aria-label="Recent AI work" onKeyDown={rowNavigation}>
+      <RecentRows recent={recent} density="compact" />
+    </div>
+  </section>;
 }

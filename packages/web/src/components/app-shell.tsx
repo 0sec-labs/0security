@@ -16,7 +16,7 @@ import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog"
 import { SidebarLayout, SIDEBAR_DEFAULT_WIDTH, useMobileSidebar } from "@/ui/components/sidebar";
 import { usePersistentState } from "@/lib/use-persistent-state";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { RecentWorkProvider } from "./recent-work";
+import { RecentWorkProvider, RecentAiWork } from "./recent-work";
 import { BreadcrumbProvider } from "@/lib/breadcrumbs";
 import { STORAGE_KEYS } from "@/lib/storage";
 import { useWorkspaceMode } from "./workspace-mode";
@@ -80,8 +80,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       sidebar={isSettings ? <SettingsNavigation returnTo={consoleReturn(search)} onToggle={toggleSidebar} /> : <ConsoleNavigationRail onToggle={toggleSidebar} onHistorySlot={setHistorySlot} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} />}
       mobileSidebar={<MobileSidebar settings={isSettings} returnTo={consoleReturn(search)} settingsHref={isConsole ? `/settings${controlsQuery}` : "/settings"} onHistorySlot={setDrawerHistorySlot} />}
       openControl={<ConsoleNavigationOpenButton onToggle={toggleSidebar} />}>
-      {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(<HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
-      {isConsole ? children : <SharedWorkspaceLayout onNew={() => navigate(newChatPath(mode))}>
+      {!isConsole && (drawerHistorySlot ?? historySlot) && createPortal(mode === "ai" ? <RecentAiWork /> : <HostSidebarChatHistory />, (drawerHistorySlot ?? historySlot)!)}
+      {isConsole ? children : <SharedWorkspaceLayout onNew={mode === "appsec" ? () => navigate(newChatPath(mode)) : undefined}>
         {children}
         <Sheet open={Boolean(panel)} onOpenChange={(open) => { if (!open) dismissPanel(); }}>
           <SheetContent side="right" className="w-full overflow-y-auto p-0 sm:max-w-2xl">

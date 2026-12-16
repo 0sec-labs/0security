@@ -1,4 +1,5 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
+import { useRecordVisit } from "@/components/recent-work";
 import { Link, useParams } from "react-router-dom";
 import { CapySearchIcon } from "@/ui/icons/capy";
 import { PageHeader } from "@/components/page-shell";
@@ -25,6 +26,12 @@ type Section = "prompts" | "datasets";
 function LibraryFrame({ section, title, summary, children }: { section: Section; title: ReactNode; summary?: ReactNode; children: (library: Library, config: string | undefined) => ReactNode }) {
   const config = useRedteamConfig();
   const query = useRedteamLibrary(config);
+  const { hash } = useParams();
+  const prompt = hash && query.data && section === "prompts" ? findPrompt(query.data, hash) : undefined;
+  const dataset = hash && query.data && section === "datasets" ? findDataset(query.data, hash) : undefined;
+  useRecordVisit(section === "prompts" ? "Prompt" : "Dataset",
+    withConfig(`/redteam/${section}/${encodeURIComponent(hash ?? "")}`, config),
+    prompt ? promptLabel(prompt) : dataset ? datasetLabel(dataset) : undefined);
   const loading = usePendingGate(query.isLoading);
   const actions = <>
     <Button variant="secondary" size="sm" render={<Link to={withConfig("/redteam", config)} />}>Runs</Button>

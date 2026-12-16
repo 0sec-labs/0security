@@ -41,15 +41,16 @@ export function useSidebarShortcut(toggle: () => void) {
   }, [toggle]);
 }
 
-/** ⇧⌘O opens a new chat and ⌘, opens settings from anywhere in the app. */
+/** ⇧⌘O opens a new chat in AppSec and ⌘, opens settings from anywhere in the app. */
 export function useShellNavigationShortcuts(settingsHref: string) {
   const navigate = useNavigate();
+  const mode = useWorkspaceMode();
   const newChatHref = useNewChatHref();
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.repeat) return;
       const key = event.key.toLowerCase();
-      if (event.shiftKey && key === "o") {
+      if (mode === "appsec" && event.shiftKey && key === "o") {
         event.preventDefault();
         navigate(newChatHref);
       } else if (!event.shiftKey && event.key === ",") {
@@ -59,7 +60,7 @@ export function useShellNavigationShortcuts(settingsHref: string) {
     };
     window.addEventListener("keydown", handle);
     return () => window.removeEventListener("keydown", handle);
-  }, [navigate, newChatHref, settingsHref]);
+  }, [mode, navigate, newChatHref, settingsHref]);
 }
 
 function useNewChatHref() {
@@ -168,15 +169,15 @@ export function ConsoleNavigationRail({
       </SidebarHeader>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
         <div className="mx-2 my-1 space-y-0.5">
-          <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
-            <SquarePen aria-hidden="true" />New chat
-          </Link>
           {mode === "ai" ? <>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam", config)} end data-active={/^\/redteam\/(runs|prompts|setup)(\/|$)/.test(currentPath) || currentPath.startsWith("/prompts") || undefined}><FileChartColumn aria-hidden="true" />Evaluations</NavLink>
             <NavLink className={sidebarItemClasses} to={withConfig("/redteam/datasets", config)}><Database aria-hidden="true" />Datasets</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/models"><ScanLine aria-hidden="true" />Model scans</NavLink>
             <NavLink className={sidebarItemClasses} to="/redteam/reports"><FileText aria-hidden="true" />Reports</NavLink>
           </> : <>
+            <Link to={newChatHref} aria-keyshortcuts="Meta+Shift+O Control+Shift+O" data-active={newChatActive || undefined} className={sidebarItemClasses}>
+              <SquarePen aria-hidden="true" />New chat
+            </Link>
             <NavLink className={sidebarItemClasses} to={`${settingsHref}${settingsHref.includes("?") ? "&" : "?"}section=git`}>
               <BookOpen aria-hidden="true" />Repositories
             </NavLink>
