@@ -50,6 +50,15 @@ try {
     const historyRows = nav.locator('#navigation-chat-history [data-sidebar-row][href*="/chats/"]');
     const link = name => nav.getByRole('link', { name, exact: true });
     const switcher = workspace => page.getByRole('button', { name: `Switch workspace: ${workspace}`, exact: true });
+    const checkBrand = async workspace => {
+      const trigger = switcher(workspace);
+      const logo = await trigger.locator('[data-brand-mark="compact"]').boundingBox();
+      const label = trigger.getByText(workspace, { exact: true });
+      const name = await label.boundingBox();
+      assert.ok(await label.evaluate(node => node.scrollWidth <= node.clientWidth), 'workspace label fits beside logo');
+      assert.ok(logo && name && logo.x + logo.width <= name.x, 'brand sits before the workspace label');
+      assert.equal(await nav.locator('footer [data-brand-mark]').count(), 0);
+    };
     const switchWorkspace = async (from, to) => {
       await switcher(from).click();
       await page.getByRole('menuitem', { name: new RegExp(to) }).click();
@@ -57,6 +66,7 @@ try {
     };
     await page.waitForURL(url => (url.pathname === '/chats' && url.searchParams.get('new') === '1') || /^\/chats\/[^/]+$/.test(url.pathname));
     await switcher('AppSec').waitFor();
+    await checkBrand('AppSec');
     await historyRows.first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('dialog').count(), 0, 'release notes never interrupt startup');
     const releaseCard = nav.getByRole('region', { name: "What's new" });
@@ -97,7 +107,6 @@ try {
       assert.ok(await link(name).isVisible(), name);
     }
     assert.equal(await link('Repositories').count(), 0);
-    assert.equal(await link('0security home').getAttribute('href'), '/redteam');
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     await link('Evaluations').click();
     const changed = page.getByLabel('Changed verdicts only');
@@ -122,7 +131,8 @@ try {
     await nav.getByRole('button', { name: /^Account:/ }).click();
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
     await page.keyboard.press('Escape');
-    await switcher('AI Security').click();
+    await checkBrand('AI Security');
+    await switcher('AI Security').locator('[data-brand-mark]').click();
     await page.getByRole('menuitem', { name: /AppSec/ }).click();
     await page.waitForURL(url => url.pathname === '/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
@@ -166,11 +176,6 @@ try {
     assert.equal(await page.getByText('Agent v2').count(), 0);
     await switchWorkspace('AI Security', 'AppSec');
     await historyRows.first().waitFor();
-    const brand = link('0security home');
-    assert.ok(await brand.locator('[data-brand-mark="compact"]').isVisible());
-    assert.equal(await brand.getAttribute('href'), '/chats?new=1');
-    const footer = await nav.locator('footer').evaluate(node => ['[aria-label="0security home"]', '[aria-label="Workspace tools"]', '[aria-label^="Account:"]'].map(selector => node.querySelector(selector).getBoundingClientRect().x));
-    assert.ok(footer[0] < footer[1] && footer[1] < footer[2], 'footer controls run from left to right');
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
       ['Skills', 'Computers', 'Extensions']);

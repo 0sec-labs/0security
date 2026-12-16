@@ -137,7 +137,7 @@ export function AccountMenu({ settingsHref = "/settings", compact = false }: { s
       </>}
     </MenuPrimitive.Trigger>
     <MenuPrimitive.Portal container={drawer}>
-      <MenuPrimitive.Positioner side="top" align={compact ? "end" : "start"} sideOffset={4} alignOffset={compact ? 0 : 4} className="z-[60] outline-none">
+      <MenuPrimitive.Positioner side="top" align="start" sideOffset={4} alignOffset={4} className="z-[60] outline-none">
         <MenuPrimitive.Popup data-slot="account-menu" className={cn(menuSurfaceClasses, "w-56")}>
           <MenuPrimitive.Item className={menuItemClasses} onClick={() => navigate(settingsHref)}><Settings aria-hidden="true" />Settings<Kbd aria-hidden="true" className="ml-auto">⌘,</Kbd></MenuPrimitive.Item>
           <MenuPrimitive.Item className={menuItemClasses} onClick={() => navigate(settingsHref.split("?")[0] + "?section=appearance")}><Palette aria-hidden="true" />Appearance</MenuPrimitive.Item>

@@ -86,8 +86,9 @@ function WorkspaceSwitcher({ mobile }: { mobile: boolean }) {
   const mode = useWorkspaceMode();
   const switchTo = useSwitchWorkspace();
   const portal = useRef<HTMLDivElement>(null);
-  return <div ref={portal} className="min-w-0"><DropdownMenu>
-    <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1 flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
+  return <div ref={portal} className="min-w-0 flex-1"><DropdownMenu>
+    <DropdownMenu.Trigger aria-label={`Switch workspace: ${modes[mode].label}`} className="-ml-1.5 flex max-w-full min-w-0 items-center gap-1 rounded-md px-1 py-1 text-base font-semibold tracking-tight hover:bg-secondary focus-visible:outline-ring-inset">
+      <BrandGlyph className="mr-1 size-6 shrink-0" />
       <span className="truncate">{modes[mode].label}</span>
       <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenu.Trigger>
@@ -200,12 +201,7 @@ export function ConsoleNavigationRail({
       </div>
       <SidebarCards />
       <SidebarFooter className="flex-row items-center justify-between gap-1">
-        <Tooltip content="Workspace home" side="top">
-          <Link to={mode === "ai" ? withConfig("/redteam", config) : newChatHref} aria-label="0security home"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md outline-none hover:bg-secondary focus-visible:outline-ring-inset">
-            <BrandGlyph className="size-6" />
-          </Link>
-        </Tooltip>
+        <AccountMenu compact settingsHref={settingsHref} />
         <div role="group" aria-label="Workspace tools" className="flex flex-1 items-center justify-evenly">
           {destinations.filter(item => item.to !== "/findings" && item.to !== "/redteam").map(({ to, label, icon: Icon }) => (
             <Tooltip key={to} content={label} side="top">
@@ -215,7 +211,6 @@ export function ConsoleNavigationRail({
             </Tooltip>
           ))}
         </div>
-        <AccountMenu compact settingsHref={settingsHref} />
       </SidebarFooter>
     </nav>
   );
