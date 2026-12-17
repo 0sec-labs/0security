@@ -10,8 +10,8 @@
 //   6. No environment variable, outside tests, can add a trusted license signing key. The only variables the license
 //      code may read are ZERO_LICENSE and ZERO_LICENSE_FILE, and no source file reads a variable whose name pairs
 //      license, enterprise or trust with key, public or anchor.
-//   5. The root LICENSE-MIT and LICENSE-APACHE do not mention enterprise/ (they must stay the plain
-//      standard texts so GitHub keeps showing the Apache-2.0 license).
+//   5. The root LICENSE does not mention enterprise/ (it must stay the plain
+//      standard text so GitHub keeps showing the Apache-2.0 license).
 //   6. The lockfile resolves one @xmldom/xmldom line (major.minor) only. enterprise/src/saml/ guards
 //      responses with the same XML parser that @node-saml/node-saml and xml-crypto verify signatures
 //      with. Two parser versions would let the guard and the verifier read one text as two documents,
@@ -225,8 +225,8 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
     }
   }
 
-  // 5. Root licenses stay plain.
-  for (const name of ["LICENSE-MIT", "LICENSE-APACHE"]) {
+  // 5. The root license stays plain.
+  for (const name of ["LICENSE"]) {
     const p = join(root, name);
     if (existsSync(p) && /enterprise/i.test(readFileSync(p, "utf8"))) {
       errors.push(`${name}: must not mention enterprise/. Put the carve-out in docs/legal/NOTICE and enterprise/LICENSE so GitHub keeps detecting the license.`);

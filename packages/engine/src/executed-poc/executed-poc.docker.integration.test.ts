@@ -1,8 +1,8 @@
 /**
  * Executed PoC through the REAL container adapter (`OciRunner`), no fake `ContainerRunner`.
  *
- * Gated: skipped unless `docker info` or `podman info` answers. It never needs a model or an API key. The first run
- * pulls the pinned image. Run it alone:
+ * Gated: skipped unless `docker info` or `podman info` answers. It never needs a model or an API key. The test pulls
+ * the pinned image first; the executed PoC itself never pulls. Run it alone:
  *
  *   pnpm --filter @0/engine exec vitest run src/executed-poc/executed-poc.docker.integration.test.ts
  *
@@ -12,18 +12,22 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { OciRunner } from "../verifier/docker-runner.js";
 import type { PocStep } from "../shared/types.js";
 import { createExecutedPoc, executePocForFinding } from "./run.js";
 
 // Windows runners run Docker in Windows-container mode: `docker info` succeeds but these Linux images cannot start, so Windows skips them.
-const hasContainerRuntime = process.platform !== "win32" && ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 15_000 }).status === 0);
+const containerBin = process.platform === "win32" ? undefined : ["docker", "podman"].find((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 15_000 }).status === 0);
+const hasContainerRuntime = containerBin !== undefined;
 const ALPINE_DIGEST = "sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc";
 const IMAGE = `alpine@${ALPINE_DIGEST}`;
 const SECRET = "TOP-SECRET-7f3a91";
 
 const dirs: string[] = [];
+// The executed PoC never pulls its image (it reports static-only instead), so the test pulls the pinned digest itself:
+// CI runners do not always have alpine cached.
+beforeAll(() => { if (containerBin) spawnSync(containerBin, ["pull", "-q", IMAGE], { stdio: "ignore", timeout: 120_000 }); }, 130_000);
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 
 /** A tiny shell app (alpine has no node): one path traversal (`read`) and a guarded twin (`safe-read`). */

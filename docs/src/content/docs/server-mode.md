@@ -433,7 +433,7 @@ Supported: `Users`, `Groups`, `filter`, paging (max 200). Not supported: bulk, s
 
 ## Teams and enterprise
 
-The core is open source under MIT OR Apache-2.0 in [`0sec-labs/0security`](https://github.com/0sec-labs/0security): the CLI, engine, browser app, GitHub Action, SBOM, evidence, OIDC and the `audit-verify` and `evidence verify` verifiers. None of it needs an account, a license key or a hosted service. Model calls go to your provider with your key. Scan inputs, findings and evidence stay on your computer, CI runner or servers; the only automatic upload is the anonymous telemetry in [Configuration](/configuration/#telemetry).
+The core is open source under Apache-2.0 in [`0sec-labs/0security`](https://github.com/0sec-labs/0security): the CLI, engine, browser app, GitHub Action, SBOM, evidence, OIDC and the `audit-verify` and `evidence verify` verifiers. None of it needs an account, a license key or a hosted service. Model calls go to your provider with your key. Scan inputs, findings and evidence stay on your computer, CI runner or servers; the only automatic upload is the anonymous telemetry in [Configuration](/configuration/#telemetry).
 
 Enterprise help and dedicated deployments are arranged by contract at [0.security/enterprise](https://0.security/enterprise/); there is no shared multi-tenant cloud. A [Helm chart and EKS Terraform example](/self-hosting/#run-on-kubernetes-with-helm) covers a single replica.
 
