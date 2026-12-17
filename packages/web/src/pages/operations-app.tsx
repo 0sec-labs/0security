@@ -17,7 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-panel";
 import { Button } from "@/components/ui/button";
 import {
   CommandPalette, ConsolePage, FindingsApiAccessPage, FindingsPage, PageFallback, SavedConversationPage,
-  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamRunPage, RedteamRunsPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
+  EvaluationsPage, ExtensionsPage, ModelScanPage, ModelScansPage, PromptPage, PromptsPage, RedteamDatasetPage, RedteamDatasetsPage, RedteamPromptPage, RedteamPromptsPage, RedteamProofPage, RedteamRunPage, RedteamRunsPage, ReportsPage, RunsPage, RedteamSetupPage, SkillCatalogDetailPage, SentinelPage, SentinelsPage, SkillsPage, TeamSettingsPage, WebConsoleControlsPage, WorkersPage, routeForPath, useRoutePrefetch,
 } from "@/pages/lazy-pages";
 import { useWorkspaceMode } from "@/components/workspace-mode";
 import { newChatPath } from "@/lib/workspace-mode";
@@ -119,6 +119,7 @@ export function OperationsApp() {
             <Route path="/redteam/reports" element={<EvaluationsPage />} />
             <Route path="/redteam/setup" element={<RedteamSetupPage />} />
             <Route path="/redteam/runs/:id" element={<RedteamRunPage />} />
+            <Route path="/redteam/proofs/:id" element={<RedteamProofPage />} />
             <Route path="/redteam/prompts" element={<RedteamPromptsPage />} />
             <Route path="/redteam/prompts/:hash" element={<RedteamPromptPage />} />
             <Route path="/redteam/datasets" element={<RedteamDatasetsPage />} />

@@ -111,14 +111,14 @@ export function JobPanel({ job: initial, onDismiss }: { job: JobView; onDismiss?
   return <Card className="gap-3 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <StatusBadge tone={JOB_TONE[job.status]} dot>{JOB_LABEL[job.status]}</StatusBadge>
-      <span className="text-sm font-medium">{job.kind === "evals" ? "Evals" : "Run"}</span>
+      <span className="text-sm font-medium">{job.kind === "evals" ? "Evals" : job.kind === "proof" ? (job.proof?.action === "verify" ? "Re-attack" : "Reproduce") : "Run"}</span>
       <span className="min-w-0 truncate font-mono text-xs text-muted-foreground-1" title={job.config}>{job.config}</span>
       {rerunLabel(job) ? <StatusBadge tone="neutral" appearance="outline">{rerunLabel(job)}</StatusBadge> : null}
       {job.unsafeNoIsolation ? <StatusBadge tone="warning" appearance="outline">no isolation</StatusBadge> : null}
       {job.reason ? <span className="text-xs text-muted-foreground-1">{job.reason}</span> : null}
       <span className="ml-auto text-xs text-muted-foreground-2 tabular-nums">{elapsed(job.startedAt, job.endedAt, now)}</span>
       {running ? <Button variant="outline" size="sm" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>Cancel</Button> : null}
-      {href ? <Button variant="secondary" size="sm" render={<Link to={href} />}>Open run</Button> : null}
+      {href ? <Button variant="secondary" size="sm" render={<Link to={href} />}>{job.kind === "proof" ? "Open proof" : "Open run"}</Button> : null}
       {job.needsUnsafe ? <Button variant="warning" size="sm" disabled={pending} onClick={() => setConfirm(true)}>Run without isolation</Button> : null}
       {!running && onDismiss ? <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={onDismiss}><X aria-hidden="true" /></Button> : null}
     </div>

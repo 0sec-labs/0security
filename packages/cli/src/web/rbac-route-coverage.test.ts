@@ -17,7 +17,7 @@ const ANONYMOUS = [/^\/api\/webhooks\//]; // signature-checked before team sign-
 /** Route families the console writes to. Each must have a write rule, not only a read rule. */
 const WRITE_FAMILIES = [
   "/api/console/sessions/x", "/api/console/workflow-definitions/x", "/api/console/settings", "/api/console/sentinels/x",
-  "/api/skills/import", "/api/findings/x", "/api/redteam/jobs", "/api/redteam/reviews/x", "/api/prompts/x", "/api/prompts/x/labels",
+  "/api/skills/import", "/api/findings/x", "/api/redteam/jobs", "/api/redteam/reviews/x", "/api/redteam/proofs/x/fix", "/api/prompts/x", "/api/prompts/x/labels",
   "/api/team/users", "/api/control/reset-database",
 ];
 

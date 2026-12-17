@@ -62,6 +62,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   // Triage of results (status, comments, send to Findings) is finding triage, and so is renaming, tagging, deleting or importing one saved run;
   // runs started from the console spawn `redteam run` there.
   rule("write", /^\/api\/redteam\/reviews(?:\/|$)/, "findings.triage"),
+  // Recording the fix of a red-team proof is triage too; reproduce and re-attack run as jobs (redteam.run).
+  rule("write", /^\/api\/redteam\/proofs\/[^/]+\/fix$/, "findings.triage"),
   // Starting and cancelling red-team jobs, starting a model scan and uploading a run made elsewhere (CI service accounts).
   rule("write", /^\/api\/redteam\/jobs(?:\/[^/]+\/cancel)?$/, "redteam.run"),
   rule("write", /^\/api\/redteam\/model-scans\/?$/, "redteam.run"),

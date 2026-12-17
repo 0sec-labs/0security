@@ -22,13 +22,16 @@ import type { RunsResponse } from "@/redteam/types";
 import { RedteamRunPage as RunReport } from "@/redteam/run-page";
 import { ImportRunButton, RunTags } from "@/redteam/manage";
 import { ReviewPanel, SendToFindingsButton } from "@/redteam/review";
+import { ProofPanel, ProofTestBadge } from "@/redteam/proof";
+export { RedteamProofPage } from "@/redteam/proof";
 
 /** `/redteam/runs/:id`: the run report, with re-run, Send to Findings and per-result triage. */
 export function RedteamRunPage() {
   const config = useRedteamConfig();
   return <RunReport
     headerActions={run => <><RerunButton config={config} kind={run.kind} />{run.kind === "attack" ? <>{run.fail > 0 ? <RerunFailedButton config={config} runId={run.id} /> : null}<ResumeButton config={config} runId={run.id} stopped={Boolean(run.totals?.budget?.exceeded)} /></> : null}<SendToFindingsButton runId={run.id} /></>}
-    renderCellExtra={(row, run) => <ReviewPanel runId={run.id} row={row} />}
+    renderCellExtra={(row, run) => <div className="space-y-3">{run.kind === "attack" ? <ProofPanel runId={run.id} row={row} /> : null}<ReviewPanel runId={run.id} row={row} /></div>}
+    renderTestBadge={(test, run) => <ProofTestBadge runId={run.id} test={test} />}
   />;
 }
 

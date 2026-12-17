@@ -39,6 +39,7 @@ export { runOrdered, type OrderedPoolOptions, type OrderedPoolResult } from "./r
 export * from "./prompt-eval/index.js";
 export { compileFilterRegex, listOption, matchesMetadata, MAX_SHARDS, parseMetadataFilter, parseRange, parseShard, rangeItems, RunFilterError, shardItems, type MetadataFilter, type RunRange, type Shard } from "./run-filters.js";
 export * from "./history/index.js";
+export * from "./proof/index.js";
 export * from "./script-worker/index.js";
 export * from "./guardrail/index.js";
 export * from "./tracing/pull.js";

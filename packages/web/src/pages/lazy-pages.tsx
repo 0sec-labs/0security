@@ -61,6 +61,7 @@ export const ReportsPage = lazyRoute(() => loaders.reports().then((m) => m.Repor
 export const RunsPage = lazyRoute(() => loaders.runs().then((m) => m.RunsPage));
 export const RedteamRunsPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunsPage));
 export const RedteamRunPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamRunPage));
+export const RedteamProofPage = lazyRoute(() => loaders.redteam().then((m) => m.RedteamProofPage));
 export const RedteamSetupPage = lazyRoute(() => loaders.redteamSetup().then((m) => m.RedteamSetupPage));
 export const RedteamPromptsPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamPromptsPage));
 export const RedteamPromptPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamPromptPage));

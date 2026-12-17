@@ -77,7 +77,8 @@ export function countersignTarget(options: ComplianceOptions, env: Record<string
 
 const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
-function readKey(path: string, warnings: string[]): string {
+/** Reads an Ed25519 private key (PEM) for --sign; warns when other users can read it. Shared with `redteam proof export`. */
+export function readKey(path: string, warnings: string[]): string {
   let info;
   try { info = statSync(path); } catch { throw new UsageError(`--sign key file '${path}' was not found.`); }
   if (!info.isFile() || info.size > MAX_KEY_BYTES) throw new UsageError(`--sign '${path}' is not a key file. Give the path of an Ed25519 private key in PEM format.`);
