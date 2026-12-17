@@ -157,7 +157,7 @@ describe("issue-license --trial with a linked ledger", () => {
     const link = join(out, "cli-ledger.jsonl");
     const target = join(wc, "sub", "cli-target.jsonl");
     symlinkSync(target, link);
-    const r = spawnSync(process.execPath, [tool, "--key", key, "--kid", "t1", "--trial", "--org", "X", "--ledger", link], { encoding: "utf8", timeout: 15_000 });
+    const r = spawnSync(process.execPath, [tool, "--key", key, "--kid", "t1", "--trial", "--tenant", "org_x", "--org", "X", "--ledger", link], { encoding: "utf8", timeout: 15_000 });
     expect(r.status).toBe(2);
     expect(r.stdout).toBe("");
     expect(existsSync(target)).toBe(false);
@@ -168,7 +168,7 @@ describe("issue-license --trial with a linked ledger", () => {
     const key = join(out, "cli2.pem");
     writeFileSync(key, privateKey.export({ type: "pkcs8", format: "pem" }) as string, { mode: 0o600 });
     symlinkSync(join(wc, "sub", "deep"), join(out, "lnk2"));
-    const r = spawnSync(process.execPath, [tool, "--key", key, "--kid", "t1", "--trial", "--org", "X", "--ledger", `${out}/lnk2/../cli2-ledger.jsonl`], { encoding: "utf8", timeout: 15_000 });
+    const r = spawnSync(process.execPath, [tool, "--key", key, "--kid", "t1", "--trial", "--tenant", "org_x", "--org", "X", "--ledger", `${out}/lnk2/../cli2-ledger.jsonl`], { encoding: "utf8", timeout: 15_000 });
     expect(r.status).toBe(2);
     expect(existsSync(join(wc, "sub", "cli2-ledger.jsonl"))).toBe(false);
     expect(existsSync(join(out, "cli2-ledger.jsonl"))).toBe(false);

@@ -819,7 +819,7 @@ Same as `config show`. Add `--json` for each key's value and source layer.
 
 Print one setting's effective value. `--json` adds the layer it comes from.
 
-`0security config get license` shows the state of your enterprise license: customer, seats, features, expiry and grace period. It never prints the key. See [Free and paid](/server-mode/#free-and-paid).
+`0security config get license` shows the state of your enterprise license: customer, the organisation it is bound to, seats, features, expiry and grace period. It never prints the key. A key issued before organisation binding shows a warning; it stays valid until it expires, and the renewed key is bound. See [Free and paid](/server-mode/#free-and-paid).
 
 ```text
 0security config get [options] [key]
