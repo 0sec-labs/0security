@@ -5,6 +5,7 @@ import { JsonlStream, planOutputs, tableOptions } from "../run-outputs.js";
 import { runRedteamConfigured, type ConfiguredExtras, type ConfiguredRunOptions } from "../redteam-config-run.js";
 import type { RunDeps } from "../redteam-run.js";
 import { UsageError } from "../output.js";
+import { vkey, vtext } from "../../__fixtures__/virtual-paths.js";
 
 const ALL = ["text", "json", "md", "sarif", "html", "junit", "csv", "jsonl", "yaml"];
 
@@ -37,7 +38,7 @@ describe("JsonlStream", () => {
   it("empties the file on open and appends one line per record", () => {
     const files = new Map<string, string>([["/o/r.jsonl", "old\n"]]);
     const stream = new JsonlStream(planOutputs(["/o/r.jsonl", "/o/r.json"], undefined, ALL), {
-      writeOutput: (p, t) => { files.set(p, t); }, appendOutput: (p, t) => { files.set(p, (files.get(p) ?? "") + t); }, err: () => {},
+      writeOutput: (p, t) => { files.set(vkey(p), t); }, appendOutput: (p, t) => { files.set(vkey(p), (files.get(vkey(p)) ?? "") + t); }, err: () => {},
     });
     stream.open();
     expect(files.get("/o/r.jsonl")).toBe("");
@@ -47,7 +48,7 @@ describe("JsonlStream", () => {
   });
   it("without appendOutput rewrites the whole stream, and warns once when a write fails", () => {
     const files = new Map<string, string>(); const errs: string[] = []; let fail = false;
-    const stream = new JsonlStream(planOutputs(["/o/r.jsonl"], undefined, ALL), { writeOutput: (p, t) => { if (fail) throw new Error("disk full"); files.set(p, t); }, err: e => errs.push(e) });
+    const stream = new JsonlStream(planOutputs(["/o/r.jsonl"], undefined, ALL), { writeOutput: (p, t) => { if (fail) throw new Error("disk full"); files.set(vkey(p), t); }, err: e => errs.push(e) });
     stream.open(); stream.append(1); stream.append(2);
     expect(files.get("/o/r.jsonl")).toBe("1\n2\n");
     fail = true; stream.append(3); stream.append(4);
@@ -84,8 +85,8 @@ async function run(options: Partial<ConfiguredRunOptions> = {}) {
   const out: string[] = []; const err: string[] = []; const streamedBeforeSend: number[] = [];
   const deps: RunDeps = {
     out: t => out.push(t), err: t => err.push(t), env: ENV, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, appendOutput: (p, t) => { store.set(p, (store.get(p) ?? "") + t); },
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); }, appendOutput: (p, t) => { store.set(vkey(p), (store.get(vkey(p)) ?? "") + t); },
     isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent here"); },
@@ -118,7 +119,7 @@ describe("redteam run --config outputs", () => {
     expect(JSON.parse(r.store.get("/work/r.sarif")!)).toHaveProperty("runs");
     expect(r.store.get("/work/r.md")).toContain("#");
     expect(r.store.get("/work/r.txt")).toMatch(/status\s+severity\s+target/);
-    for (const file of ["r.json", "r.jsonl", "r.yaml", "r.html", "r.txt"]) expect(r.err).toContain(`Wrote /work/${file}`);
+    for (const file of ["r.json", "r.jsonl", "r.yaml", "r.html", "r.txt"]) expect(vtext(r.err)).toContain(`Wrote /work/${file}`);
   });
   it("prints a per-test table and a per-target summary table; --no-table keeps only the summary", async () => {
     const full = await run();
@@ -137,6 +138,6 @@ describe("redteam run --config outputs", () => {
     expect(loud.err).toMatch(/prod-bot .* run 1: /);
     const quiet = await run({ progress: false });
     expect(quiet.err).not.toMatch(/prod-bot .* run 1: /);
-    expect(quiet.err).toContain("Wrote /work/results.json");
+    expect(vtext(quiet.err)).toContain("Wrote /work/results.json");
   });
 });

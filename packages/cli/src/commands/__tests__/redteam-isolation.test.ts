@@ -52,7 +52,9 @@ describe("prepareSandboxedRun", () => {
     await expect(prepareSandboxedRun({ settings, temp: dir, home, cwd: dir, canary: "c", kits: [], traceFile: join(dir, "keep", "t.jsonl"), command: c => c, env: {} })).rejects.toThrow(/inside a folder the agent may write/);
   });
 
-  it("writes a config with no canary in it, and closes the honeypot when the plan is refused", async () => {
+  // The sandbox backends are macOS Seatbelt and Linux bubblewrap, and the honeypot broker listens on a Unix socket; Windows has
+  // no agent sandbox (docs/src/content/docs/redteam-isolation.md), so a sandboxed run is never prepared there.
+  it.skipIf(process.platform === "win32")("writes a config with no canary in it, and closes the honeypot when the plan is refused", async () => {
     const dir = temp("cfg");
     const home = join(dir, "home"); mkdirSync(home);
     const settings = resolveIsolation({}, yes);

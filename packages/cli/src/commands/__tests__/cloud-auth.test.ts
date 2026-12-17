@@ -45,7 +45,8 @@ describe("0security login, whoami, logout", () => {
     expect(h.calls[1]).toEqual({ url: `${ORIGIN}/v1/free/verify`, body: { email: "dev@example.com", code: "good-code" } });
     expect(loadCloudAccount(h.home)).toMatchObject({ email: "dev@example.com", token: TOKEN, monthlyLimit: 100 });
     expect(cloudAccountPath(h.home)).toMatch(/cloud-account\.json$/);
-    expect(statSync(cloudAccountPath(h.home)).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits (Node reports 0o666 for any writable file); ACLs protect it there.
+    if (process.platform !== "win32") expect(statSync(cloudAccountPath(h.home)).mode & 0o777).toBe(0o600);
     expect(existsSync(join(h.home, ".0", "cloud-login.json"))).toBe(false);
     expect(h.out.join("\n")).not.toContain(TOKEN);
 
@@ -104,7 +105,7 @@ describe("0security login, whoami, logout", () => {
     writeFileSync(join(h.home, ".0", "brain-account.json"), JSON.stringify({ email: "old@example.com", token: TOKEN, monthlyLimit: 50, savedAt: "x" }), { mode: 0o600 });
     expect(loadCloudAccount(h.home)).toMatchObject({ email: "old@example.com", token: TOKEN, monthlyLimit: 50 });
     expect(existsSync(join(h.home, ".0", "brain-account.json"))).toBe(false);
-    expect(statSync(cloudAccountPath(h.home)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(cloudAccountPath(h.home)).mode & 0o777).toBe(0o600);
     runWhoami(h.deps);
     expect(h.out.at(-1)).toContain("old@example.com");
   });

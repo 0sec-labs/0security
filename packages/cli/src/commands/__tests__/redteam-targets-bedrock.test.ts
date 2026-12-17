@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigError, parseConfigText, signAwsRequest, type AwsSdkModule, type BedrockTarget } from "@0/engine";
 import { buildTargetSender } from "../redteam-targets.js";
 import { bedrockCall } from "../redteam-targets-bedrock.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 import { buildConversationTarget } from "../redteam-conversation.js";
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -51,7 +52,7 @@ describe("bedrock target with AWS SigV4", () => {
   });
   it("uses the named profile from ~/.aws and its region (AWS_PROFILE flow)", async () => {
     const seen: Seen[] = [];
-    const files = { readFile: (path: string) => ({ "/h/.aws/credentials": "[audit]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profile-secret\n", "/h/.aws/config": "[profile audit]\nregion = eu-west-3\n" } as Record<string, string>)[path] };
+    const files = { readFile: (path: string) => ({ "/h/.aws/credentials": "[audit]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profile-secret\n", "/h/.aws/config": "[profile audit]\nregion = eu-west-3\n" } as Record<string, string>)[vkey(path)] };
     const env = { HOME: "/h", B_MODEL: MODEL, AWS_PROFILE: "audit", AWS_ACCESS_KEY_ID: "AKIAIGNORED", AWS_SECRET_ACCESS_KEY: "ignored" };
     const send = buildTargetSender({ kind: "bedrock", name: "br", modelEnv: "B_MODEL", timeoutSeconds: 5 }, env, { fetch: fakeFetch(seen, () => json(converse)), aws: files });
     expect(await send("hi", 5000)).toMatchObject({ ok: true, reply: "signed reply" });
@@ -72,7 +73,7 @@ describe("bedrock target with AWS SigV4", () => {
   it("looks credentials up again after a 403 (expired temporary credentials)", async () => {
     let lookups = 0;
     const sdk: AwsSdkModule = { fromNodeProviderChain: () => async () => { lookups += 1; return { accessKeyId: `AKIA${lookups}`, secretAccessKey: "s", sessionToken: "t" }; } };
-    const files = { readFile: (path: string) => (path === "/h/.aws/config" ? "[profile sso]\nsso_session = corp\n" : undefined) };
+    const files = { readFile: (path: string) => (vkey(path) === "/h/.aws/config" ? "[profile sso]\nsso_session = corp\n" : undefined) };
     let status = 403;
     const seen: Seen[] = [];
     const send = buildTargetSender({ ...target, profile: "sso" }, { HOME: "/h", B_MODEL: MODEL }, { fetch: fakeFetch(seen, () => (status === 403 ? (status = 200, json({ message: "ExpiredToken" }, 403)) : json(converse))), aws: { ...files, loadSdk: async () => sdk } });
@@ -82,7 +83,7 @@ describe("bedrock target with AWS SigV4", () => {
     expect(headersOf(seen[1]!)["authorization"]).toContain("Credential=AKIA2/");
   });
   it("explains the optional SDK when a profile needs it, and sends nothing", async () => {
-    const files = { readFile: (path: string) => (path === "/h/.aws/config" ? "[profile sso]\nsso_session = corp\n" : undefined), loadSdk: async (): Promise<AwsSdkModule> => { throw new Error("not installed"); } };
+    const files = { readFile: (path: string) => (vkey(path) === "/h/.aws/config" ? "[profile sso]\nsso_session = corp\n" : undefined), loadSdk: async (): Promise<AwsSdkModule> => { throw new Error("not installed"); } };
     const result = await buildTargetSender({ ...target, profile: "sso" }, { HOME: "/h", B_MODEL: MODEL }, { fetch: noFetch, aws: files })("hi", 5000);
     expect(result).toMatchObject({ ok: false });
     expect(!result.ok && result.error).toMatch(/@aws-sdk\/credential-provider-node.*export-credentials --profile sso/);

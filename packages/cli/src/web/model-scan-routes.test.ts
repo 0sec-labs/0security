@@ -69,7 +69,8 @@ describe("model scan routes", () => {
     expect(bad.findings[0]).toMatchObject({ risk: "dangerous", qualified: "os.system" });
 
     const file = join(state, "model-scans", `${record.id}.json`);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits (Node reports 0o666 for any writable file); ACLs protect it there.
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
     const list = await (await call("/api/redteam/model-scans")).json() as { scans: { id: string; counts: { dangerous: number } }[] };
     expect(list.scans.map(scan => scan.id)).toEqual([record.id]);
     expect(list.scans[0]).not.toHaveProperty("files");

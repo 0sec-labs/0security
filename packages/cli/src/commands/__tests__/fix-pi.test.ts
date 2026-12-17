@@ -15,7 +15,7 @@ const renameControl = vi.hoisted(() => ({ failTarget: "" }));
 vi.mock("node:fs/promises", async importOriginal => {
   const original = await importOriginal<typeof import("node:fs/promises")>();
   return { ...original, rename: async (from: string, to: string) => {
-    if (renameControl.failTarget && to.endsWith(renameControl.failTarget)) throw new Error("fixture rename failure");
+    if (renameControl.failTarget && to.replace(/\\/g, "/").endsWith(renameControl.failTarget)) throw new Error("fixture rename failure");
     return original.rename(from, to);
   } };
 });
@@ -33,6 +33,9 @@ function fixture(path = "example.js", crlf = false, extra: boolean | string = fa
   const git = async (cwd: string, args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return (async () => {
     await git(repo, ["init", "-q"]);
+    // Windows runners set core.autocrlf=true globally, which would check the fixtures out with CRLF; the tests
+    // compare LF bytes (and opt into CRLF through .gitattributes when they want it).
+    await git(repo, ["config", "core.autocrlf", "false"]);
     if (crlf) {
       writeFileSync(join(repo, ".gitattributes"), "*.mjs text eol=crlf\n");
       await git(repo, ["add", ".gitattributes"]);

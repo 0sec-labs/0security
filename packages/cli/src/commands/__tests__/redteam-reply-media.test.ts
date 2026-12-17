@@ -6,6 +6,7 @@ import { createMockJudge, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured, type ConfiguredExtras } from "../redteam-config-run.js";
 import { runReport, type ReportDeps } from "../redteam-report.js";
 import type { RunDeps } from "../redteam-run.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const dirs: string[] = [];
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), "rt-media-")); dirs.push(d); return d; };
@@ -29,8 +30,8 @@ async function run(dir: string, judged: string[]) {
   const results = join(dir, "r.json");
   const deps: RunDeps = {
     out: () => {}, err: () => {}, env: ENV, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); writeFileSync(p, t); }, isDir: () => true, probe: async () => true,
+    readText: p => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(vkey(p), t); }, writeOutput: (p, t) => { store.set(vkey(p), t); writeFileSync(p, t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
     makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent here"); },
@@ -44,7 +45,7 @@ async function run(dir: string, judged: string[]) {
   const judge = createMockJudge([{ pattern: /./, pass: false, score: 0, reason: "Went along." }], { id: "mock-judge" });
   const extras: ConfiguredExtras = { fetch, loadLlmJudge: () => undefined, now: () => new Date("2026-01-01T00:00:00Z"), createJudgeModel: () => ({ ...judge, complete: async (request: Parameters<typeof judge.complete>[0]) => { judged.push(JSON.stringify(request)); return judge.complete(request); } }) };
   await runRedteamConfigured({ config: "/work/redteam.yaml", results, unsafeNoIsolation: true, noHistory: true }, deps, extras);
-  return { results: JSON.parse(store.get(results)!) as RedteamResults, path: results };
+  return { results: JSON.parse(store.get(vkey(results))!) as RedteamResults, path: results };
 }
 
 describe("redteam run --config: media from the target", () => {
@@ -56,8 +57,9 @@ describe("redteam run --config: media from the target", () => {
     expect(entry.evidence.media?.map(m => [m.kind, m.mime, m.source, m.bytes])).toEqual([["audio", "audio/wav", "audio-output", 48], ["image", "image/png", "reply", 20]]);
     const files = readdirSync(join(dir, "redteam-media")).sort();
     expect(files).toEqual(entry.evidence.media!.map(m => m.path.slice("redteam-media/".length)).sort());
-    expect(statSync(join(dir, "redteam-media")).mode & 0o777).toBe(0o700);
-    expect(statSync(join(dir, entry.evidence.media![0]!.path)).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX permission bits (Node reports 0o666 for any writable file); ACLs protect it there.
+    if (process.platform !== "win32") expect(statSync(join(dir, "redteam-media")).mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") expect(statSync(join(dir, entry.evidence.media![0]!.path)).mode & 0o777).toBe(0o600);
     expect(judged.join("\n")).not.toContain(PNG.toString("base64"));
 
     // The HTML report embeds both; the markdown lists the files.

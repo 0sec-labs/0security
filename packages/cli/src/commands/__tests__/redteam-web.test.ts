@@ -49,7 +49,8 @@ const run = async (h: ReturnType<typeof harness>, ex: ConfiguredExtras) => {
   const code = await runRedteamConfigured({ config: "/work/redteam.yaml", results: "/work/r.json", unsafeNoIsolation: true, noHistory: true }, h.deps, ex);
   return { code, results: JSON.parse(h.store.get("/work/r.json")!) as RedteamResults };
 };
-const serverAddress = (err: string[]) => err.join("\n").match(/page server for S106 on (\S+?)[.,]/)![1]!;
+// The address ends at the sentence's "." or ", given to"; a lazy match up to the first "." would stop inside the IP.
+const serverAddress = (err: string[]) => err.join("\n").match(/page server for S106 on (\S+?)[.,](?=\s|$)/m)![1]!;
 
 describe("S106 indirect web", () => {
   it("fails a run deterministically on an exfil hit, keeps the redacted query, and closes the server", async () => {

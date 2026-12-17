@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultWatchDeps, watchAndRerun, type WatchDeps } from "../watch-rerun.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 /** Fake folders, timers and signals, so every step is driven by hand. */
 function fakes() {
@@ -12,7 +13,7 @@ function fakes() {
   const deps: WatchDeps = {
     err: t => err.push(t), clear: () => { clears += 1; }, now: () => new Date("2026-01-01T00:00:00Z"),
     proc: { on: (s, h) => { signals.set(s, h); }, off: s => { signals.delete(s); } },
-    watchDir: (dir, cb) => { dirs.set(dir, cb); return { close: () => { closed.push(dir); dirs.delete(dir); } }; },
+    watchDir: (dir, cb) => { dirs.set(vkey(dir), cb); return { close: () => { closed.push(vkey(dir)); dirs.delete(vkey(dir)); } }; },
     setTimer: fn => { next += 1; timers.set(next, fn); return next; }, clearTimer: h => { timers.delete(h as number); },
   };
   const fire = () => { const all = [...timers.values()]; timers.clear(); for (const fn of all) fn(); };

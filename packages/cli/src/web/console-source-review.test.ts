@@ -421,7 +421,7 @@ describe("server-owned bounded source review preflight", () => {
         return;
       }
       let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
-      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); }, { timeout: 10_000 }); // source capture (git) can pass 1 s on Windows
       const body = JSON.parse(request!.body);
       expect(body).toMatchObject({ max_output_tokens: 2048, reasoning: { effort: "low" }, stream: true, store: false });
       expect(body.tools ?? []).toEqual([]);
@@ -478,7 +478,7 @@ describe("server-owned bounded source review preflight", () => {
       expect(broker.poll(grant.id).requests).toEqual([]);
       expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "running", head, base });
       let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
-      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); }, { timeout: 10_000 }); // source capture (git) can pass 1 s on Windows
       const body = JSON.parse(request!.body);
       expect(body).toMatchObject({ max_output_tokens: 4096, stream: true, store: false });
       expect(JSON.stringify(body.input)).toContain("addedLines");
@@ -1067,7 +1067,7 @@ describe("durable server-owned bounded source review", () => {
         return;
       }
       let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
-      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); }, { timeout: 10_000 }); // source capture (git) can pass 1 s on Windows
       const body = JSON.parse(request!.body);
       expect(body).toMatchObject({ model: "gpt-6-sol", max_output_tokens: 280, stream: true, store: false });
       expect(body.tools ?? []).toEqual([]);
@@ -1931,9 +1931,10 @@ describe("durable server-owned bounded source review", () => {
     const { managed, fetch } = fixture();
     const host = jobHost();
     if (source === "server") host.options.sourceReviewTimeoutMs = 200;
-    const request = { version: 1, ...(source === "client" ? { timeoutMs: 500 } : {}) };
+    // The client deadline also covers source capture, which can take over half a second on Windows runners.
+    const request = { version: 1, ...(source === "client" ? { timeoutMs: 2_000 } : {}) };
     fetch.mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
-      const fail = setTimeout(() => reject(new Error("Missing provider abort")), 1_000);
+      const fail = setTimeout(() => reject(new Error("Missing provider abort")), 5_000);
       init?.signal?.addEventListener("abort", () => { clearTimeout(fail); reject(init.signal?.reason); }, { once: true });
     }));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
