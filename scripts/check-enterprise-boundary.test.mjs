@@ -15,8 +15,7 @@ function fixture(files) {
     "enterprise/package.json": JSON.stringify({ name: "@0/enterprise", private: true, license: "SEE LICENSE IN LICENSE" }),
     "enterprise/src/a.ts": `${HEADER}export const a = 1;\n`,
     "package.json": JSON.stringify({ name: "root", private: true }),
-    "LICENSE-MIT": "MIT",
-    "LICENSE-APACHE": "Apache",
+    "LICENSE": "Apache",
   };
   for (const [rel, text] of Object.entries({ ...base, ...files })) {
     if (text === null) continue;
@@ -82,9 +81,9 @@ test("a package manifest that would ship enterprise in an npm tarball fails", ()
   assert.match(errors[0], /excluded from the npm tarball/);
 });
 
-test("the root license files must not mention enterprise", () => {
-  const errors = checkEnterpriseBoundary(fixture({ "LICENSE-MIT": "MIT except the enterprise directory" }), []);
-  assert.match(errors[0], /LICENSE-MIT/);
+test("the root license file must not mention enterprise", () => {
+  const errors = checkEnterpriseBoundary(fixture({ "LICENSE": "Apache except the enterprise directory" }), []);
+  assert.match(errors[0], /LICENSE/);
 });
 
 test("the real repository passes", async () => {

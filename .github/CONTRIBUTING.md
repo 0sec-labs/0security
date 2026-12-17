@@ -104,7 +104,7 @@ Releases are gated on the release commit's own green `Main` and Release dry run 
 ## Pull requests
 
 Describe the behavior changed, the tests run, and any safety impact.
-By submitting a contribution, you agree that it is licensed under MIT OR
-Apache-2.0.
+By submitting a contribution, you agree that it is licensed under the Apache
+License 2.0 (Apache-2.0), the license of everything outside `enterprise/`.
 
 

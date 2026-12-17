@@ -37,7 +37,7 @@ COPY scripts ./scripts
 COPY packages ./packages
 COPY enterprise ./enterprise
 COPY docs/assets ./docs/assets
-COPY LICENSE-APACHE LICENSE-MIT README.md ./
+COPY LICENSE README.md ./
 RUN pnpm install --frozen-lockfile
 # Verify the exact parser/grammar API (published N-API prebuilds) before bundling.
 RUN node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int main(void) { return 0; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("native C parser:", root.toString());'
