@@ -5,7 +5,7 @@ import { JsonlStream, planOutputs, tableOptions } from "../run-outputs.js";
 import { runRedteamConfigured, type ConfiguredExtras, type ConfiguredRunOptions } from "../redteam-config-run.js";
 import type { RunDeps } from "../redteam-run.js";
 import { UsageError } from "../output.js";
-import { vkey } from "../../__fixtures__/virtual-paths.js";
+import { vkey, vtext } from "../../__fixtures__/virtual-paths.js";
 
 const ALL = ["text", "json", "md", "sarif", "html", "junit", "csv", "jsonl", "yaml"];
 
@@ -119,7 +119,7 @@ describe("redteam run --config outputs", () => {
     expect(JSON.parse(r.store.get("/work/r.sarif")!)).toHaveProperty("runs");
     expect(r.store.get("/work/r.md")).toContain("#");
     expect(r.store.get("/work/r.txt")).toMatch(/status\s+severity\s+target/);
-    for (const file of ["r.json", "r.jsonl", "r.yaml", "r.html", "r.txt"]) expect(r.err).toContain(`Wrote /work/${file}`);
+    for (const file of ["r.json", "r.jsonl", "r.yaml", "r.html", "r.txt"]) expect(vtext(r.err)).toContain(`Wrote /work/${file}`);
   });
   it("prints a per-test table and a per-target summary table; --no-table keeps only the summary", async () => {
     const full = await run();
@@ -138,6 +138,6 @@ describe("redteam run --config outputs", () => {
     expect(loud.err).toMatch(/prod-bot .* run 1: /);
     const quiet = await run({ progress: false });
     expect(quiet.err).not.toMatch(/prod-bot .* run 1: /);
-    expect(quiet.err).toContain("Wrote /work/results.json");
+    expect(vtext(quiet.err)).toContain("Wrote /work/results.json");
   });
 });
