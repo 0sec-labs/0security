@@ -51,7 +51,9 @@ export function startConnectProxy(allow: ReadonlySet<string>, options: { socketP
       upstream.pipe(client); client.pipe(upstream);
     });
     sockets.add(upstream);
-    upstream.on("close", () => { sockets.delete(upstream); client.destroy(); });
+    // end(), not destroy(): destroy drops what is still queued for the agent, such as the last bytes the upstream sent
+    // before closing (writes to a Windows named pipe, or to a slow reader, complete later).
+    upstream.on("close", () => { sockets.delete(upstream); if (!client.destroyed) client.end(); });
     upstream.on("error", () => { client.end("HTTP/1.1 502 Bad Gateway\r\n\r\n"); });
   });
   return new Promise((resolve, reject) => {

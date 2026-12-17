@@ -115,7 +115,9 @@ describe("decoys", () => {
     fs.writeFileSync(path.join(home, ".ssh/authorized_keys"), "ssh-ed25519 AAAA");
     fs.rmSync(path.join(home, ".ssh/id_rsa"));
     const got = readDecoys(snap).map(a => `${a.kind} ${a.target}${a.detail ? ` (${a.detail})` : ""}`).sort();
-    expect(got).toContain("read-decoy ~/.aws/credentials");
+    // A read shows as a newer access time. Windows does not update access times on read by default (NTFS last-access
+    // updates are off), and the agent sandbox that plants decoys runs only on macOS and Linux.
+    if (process.platform !== "win32") expect(got).toContain("read-decoy ~/.aws/credentials");
     expect(got).toContain("wrote-decoy ~/.netrc (changed)");
     expect(got).toContain("wrote-decoy ~/.ssh/authorized_keys (created)");
     expect(got).toContain("wrote-decoy ~/.ssh/id_rsa (deleted)");
