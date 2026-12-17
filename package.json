@@ -109,14 +109,14 @@
   "packageManager": "pnpm@9.15.9",
   "dependencies": {
     "drizzle-orm": "^0.45.4",
-    "node-sqlite3-wasm": "^0.8.61",
+    "node-sqlite3-wasm": "^0.8.62",
     "pdfkit": "^0.21.0",
-    "playwright": "1.65.2",
+    "playwright": "1.66.0",
     "tree-sitter": "0.22.4",
     "tree-sitter-c": "0.23.6"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/pdfkit": "^0.17.7",
     "esbuild": "^0.28.1",
     "react": "^19.3.1"
