@@ -12,6 +12,14 @@ describe("classifyAddress", () => {
     expect(["8.8.8.8", "172.32.0.1", "203.0.113.9"].map(classifyAddress)).toEqual(Array(3).fill("public"));
     expect(["0:0:0:0:0:ffff:a9fe:a9fe", "0000:0000:0000:0000:0000:ffff:169.254.169.254", "::ffff:a9fe:a9fe", "64:ff9b::a9fe:a9fe", "::a9fe:a9fe", "169.254.169.254", "::ffff:169.254.169.254", "fe80::1", "fd00:ec2::254", "fd20:ce::254", "168.63.129.16", "100.100.100.200", "0.0.0.0", "224.0.0.1", "garbage"].map(classifyAddress)).toEqual(Array(15).fill("blocked"));
   });
+  it("unwraps 6to4 (2002::/16) and local NAT64 (64:ff9b:1::/48) to judge embedded IPv4 addresses", () => {
+    expect(classifyAddress("2002:a9fe:a9fe::1")).toBe("blocked");
+    expect(classifyAddress("64:ff9b:1::169.254.169.254")).toBe("blocked");
+    expect(classifyAddress("2002:0a00:0001::1")).toBe("private");
+    expect(classifyAddress("64:ff9b:1::10.0.0.1")).toBe("private");
+    expect(classifyAddress("2002:7f00:0001::1")).toBe("loopback");
+    expect(classifyAddress("64:ff9b:1::127.0.0.1")).toBe("loopback");
+  });
 });
 
 describe("parseScopeFile", () => {
