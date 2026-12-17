@@ -10,7 +10,7 @@ export interface LoadedBundle { policyText: string; version: number; keyId: stri
 export interface PolicyBundleRuntime { now?: () => Date; warn?: (message: string) => void }
 
 /**
- * The hub's old pull URL carries the read token in the path (`/api/policy/pull/<token>`), so proxy and access logs keep it.
+ * The hub's old pull URL carries the read token in the path (/api/policy/pull/<token>), so proxy and access logs keep it.
  * It works with a deprecation warning until this instant (the hub's `Sunset` header) and is refused from then on.
  */
 export const LEGACY_PULL_SUNSET = "2027-03-31T00:00:00Z";
