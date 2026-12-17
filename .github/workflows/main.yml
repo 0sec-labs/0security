@@ -370,7 +370,7 @@ jobs:
     # token, bad Host => 403, sign-in, CSRF refusal and a clean SIGTERM.
     needs: changes
     if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.docker == 'true')) }}
-    runs-on: ubuntu-24.04
+    runs-on: graphide
     timeout-minutes: 25
     env:
       DOCKER_BUILD_RECORD_UPLOAD: "false"
