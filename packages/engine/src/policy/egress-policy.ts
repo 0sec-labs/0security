@@ -16,8 +16,8 @@
  *
  * Scope entries (one string each): `host`, `host:port`, an IP, `[v6]` or `[v6]:port`, a CIDR (`10.1.0.0/16`, `fd00::/8`),
  * `*.example.com` (subdomains only) or `.example.com` (the domain and its subdomains). A scope file parsed with
- * `parseScopeFile` fits as is. A name that matches only by suffix authorises public addresses only; to reach a private
- * address, list the host, the IP or the CIDR.
+ * `parseScopeFile` fits as is. A name that matches only by suffix, in the scope or in `allowHosts`, authorises public
+ * addresses only; to reach a private address, list the host, the IP or the CIDR.
  */
 import { BlockList, isIP } from "node:net";
 import { classifyAddress, unmapIp } from "./scoped-target.js";
@@ -133,7 +133,7 @@ function sameAddress(a: string, b: string): boolean {
 export interface EgressPolicyOptions {
   /** Declared scope: entries or a parsed scope. A non-empty scope turns strict mode on. */
   scope?: readonly string[] | EgressScope;
-  /** Hosts always allowed (still never metadata or link-local), for example `PACKAGE_REGISTRY_HOSTS`. Same syntax as scope entries. */
+  /** Hosts always allowed (still never metadata or link-local), for example `PACKAGE_REGISTRY_HOSTS`. Same syntax as scope entries; a suffix entry allows public addresses only. */
   allowHosts?: readonly string[];
 }
 
