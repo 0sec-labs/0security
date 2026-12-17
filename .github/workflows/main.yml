@@ -21,7 +21,10 @@ on:
   push:
     # Repository branch pushes are authenticated before code can reach this
     # workflow. Fork PRs run no workflow.
-    branches: ["**"]
+    # Not the merge queue's gh-readonly-queue/* branches: the merge_group run below
+    # tests them, and a push run on the same ref shares its concurrency group and
+    # cancelled it, so the queue saw `verify` cancelled and dropped every PR.
+    branches: ["**", "!gh-readonly-queue/**"]
     # A tag run is never path-gated: it is the full gate a release depends on.
     tags: ["v*"]
   # GitHub merge queue: the same jobs run on the PR merged onto the latest main
