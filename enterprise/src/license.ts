@@ -113,6 +113,12 @@ export interface LicensePayloadV2 {
   trial?: true;
   /** Organisation a trial key is bound to. Informational: the verifier does not check it against anything. */
   org?: string;
+  /**
+   * Organisation or hub tenant the token is bound to (the hub organisation id). A caller that knows its tenant passes it
+   * in `VerifyOptions.tenant` and a token bound to another one is refused (`tenant-mismatch`). Every token issued since
+   * 2026-12-16 carries it; an older token without it stays valid until it expires, with a warning (`binding: "unbound"`).
+   */
+  tenant?: string;
   /** Set when the one allowed 30-day extension of a trial was issued, with the reason given at issue time. */
   trialExtension?: TrialExtension;
 }
@@ -137,7 +143,17 @@ export type LicenseFailure =
   | "bad-signature"
   | "invalid-payload"
   | "not-yet-valid"
-  | "audience-mismatch";
+  | "audience-mismatch"
+  | "tenant-mismatch";
+
+/**
+ * `bound`: a v2 token that names its organisation or hub tenant. `unbound`: a v2 token issued before tenant binding; it stays
+ * valid until it expires, with a warning. `null`: no genuine v2 token (v1 tokens carry no binding and are never renewed as v1).
+ */
+export type LicenseBinding = "bound" | "unbound" | null;
+
+/** Warning shown for a genuine v2 token that names no organisation or hub tenant. */
+export const UNBOUND_LICENSE_WARNING = "This license key is not bound to an organisation. It stays valid until it expires; ask for a bound key when you renew.";
 
 export interface LicenseVerdict {
   /** True when the license is genuine and paid writes are allowed (state valid or grace). */
@@ -155,12 +171,14 @@ export interface LicenseVerdict {
   graceEndsAt: string | null;
   payload: LicensePayload | null;
   reason: LicenseFailure | null;
+  /** Whether the genuine v2 token names its organisation or hub tenant. */
+  binding: LicenseBinding;
 }
 
 export type PublicKeys = Readonly<Record<string, string>>;
 
 function verdict(partial: Partial<LicenseVerdict> & Pick<LicenseVerdict, "state">): LicenseVerdict {
-  return { ok: false, features: [], unknownFeatures: [], entitlements: {}, expires: null, graceEndsAt: null, payload: null, reason: null, ...partial };
+  return { ok: false, features: [], unknownFeatures: [], entitlements: {}, expires: null, graceEndsAt: null, payload: null, reason: null, binding: null, ...partial };
 }
 
 function invalid(reason: LicenseFailure): LicenseVerdict {
@@ -237,6 +255,7 @@ function parsePayload(bytes: Buffer): Parsed | "unsupported-version" | null {
     !Array.isArray(p.aud) || p.aud.length === 0 || !p.aud.every((a) => typeof a === "string" && a !== "") ||
     nbfMs === null || nbfMs >= expiresMs ||
     (p.rid !== undefined && (typeof p.rid !== "string" || p.rid === "")) ||
+    (p.tenant !== undefined && (typeof p.tenant !== "string" || p.tenant === "")) ||
     typeof p.entitlements !== "object" || p.entitlements === null || Array.isArray(p.entitlements)
   ) {
     return null;
@@ -258,6 +277,7 @@ function parsePayload(bytes: Buffer): Parsed | "unsupported-version" | null {
       ...(p.trial === true ? { trial: true as const } : {}),
       ...(typeof p.org === "string" && p.org !== "" ? { org: p.org } : {}),
       ...(trialExtension ? { trialExtension } : {}),
+      ...(typeof p.tenant === "string" ? { tenant: p.tenant } : {}),
     },
     issuedMs,
     expiresMs,
@@ -277,6 +297,11 @@ function importKey(b64: string): KeyObject | null {
 export interface VerifyOptions {
   /** The component asking (cli, hub, brain, runner). A v2 token whose `aud` omits it is refused. v1 tokens carry no audience and pass. */
   audience?: string;
+  /**
+   * The organisation or hub tenant asking. A v2 token bound to another tenant is refused (`tenant-mismatch`). A token that
+   * names no tenant passes with `binding: "unbound"`. Without this option the binding is reported but not compared.
+   */
+  tenant?: string;
 }
 
 /**
@@ -315,6 +340,7 @@ export function verifyLicense(token: string, now: Date = new Date(), keys: Publi
   if (parsed.issuedMs > nowMs + CLOCK_SKEW_MS) return invalid("not-yet-valid");
   if (parsed.nbfMs !== null && parsed.nbfMs > nowMs + CLOCK_SKEW_MS) return invalid("not-yet-valid");
   if (parsed.payload.v === 2 && options.audience !== undefined && !parsed.payload.aud.includes(options.audience)) return invalid("audience-mismatch");
+  if (parsed.payload.v === 2 && options.tenant !== undefined && parsed.payload.tenant !== undefined && parsed.payload.tenant !== options.tenant) return invalid("tenant-mismatch");
 
   const known = new Set<string>(ENTERPRISE_FEATURES);
   const entitlements: Record<string, EntitlementLimits> = {};
@@ -336,6 +362,7 @@ export function verifyLicense(token: string, now: Date = new Date(), keys: Publi
     expires: parsed.payload.expires,
     graceEndsAt: new Date(graceEndMs).toISOString(),
     payload: parsed.payload,
+    binding: parsed.payload.v === 2 ? (parsed.payload.tenant !== undefined ? "bound" : "unbound") : null,
   });
 }
 
@@ -445,6 +472,10 @@ export interface LicenseStatus {
   trial: boolean;
   /** Organisation a trial key is bound to, when it names one. */
   org: string | null;
+  /** Organisation or hub tenant the key is bound to (v2), or null. */
+  tenant: string | null;
+  /** `unbound` for a genuine v2 key issued before tenant binding (still valid until it expires). */
+  binding: LicenseBinding;
   /** True when the trial carries its one 30-day extension. */
   trialExtended: boolean;
   features: EnterpriseFeature[];
@@ -473,6 +504,8 @@ export function licenseStatus(env: Env = process.env, now: Date = new Date(), ke
     rid: lic.payload ? (lic.payload.v === 2 ? lic.payload.rid : lic.payload.id) : null,
     trial: lic.payload?.v === 2 && lic.payload.trial === true,
     org: lic.payload?.v === 2 ? lic.payload.org ?? null : null,
+    tenant: lic.payload?.v === 2 ? lic.payload.tenant ?? null : null,
+    binding: lic.binding,
     trialExtended: lic.payload?.v === 2 && lic.payload.trialExtension !== undefined,
     features: lic.features,
     unknownFeatures: lic.unknownFeatures,
@@ -502,12 +535,14 @@ export function formatLicenseStatus(status: LicenseStatus): string[] {
     `License: ${status.trial ? trialHeadline(status) : status.state}`,
     `Customer: ${status.customer}`,
     ...(status.org ? [`Organisation: ${status.org}`] : []),
+    ...(status.tenant ? [`Bound to: ${status.tenant}`] : []),
     `Seats: ${status.seats}`,
     ...(status.plan ? [`Plan: ${status.plan}`] : []),
     `Features: ${status.features.length ? status.features.join(", ") : "none"}`,
     `Expires: ${status.expires?.slice(0, 10)}`,
   ];
   if (status.trial && status.trialExtended) lines.push("Trial: extended once; no further extension.");
+  if (status.binding === "unbound") lines.push(`Warning: ${UNBOUND_LICENSE_WARNING}`);
   if (status.state === "grace") lines.push(`Grace: paid features keep working until ${status.graceEndsAt?.slice(0, 10)}. Renew at ${ENTERPRISE_URL}`);
   if (status.state === "expired") lines.push(`Expired: paid writes are stopped. Reads, export and verification still work. Renew at ${ENTERPRISE_URL}`);
   return lines;

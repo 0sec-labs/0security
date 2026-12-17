@@ -1,5 +1,5 @@
 {
-  "description": "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with and `registry` the full feature registry (name, label, gates, honouredBy, limits) both implementations must carry unchanged; any other name must land in unknownFeatures and be otherwise ignored. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
+  "description": "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` and `tenant` (the organisation or hub tenant asking) when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with and `registry` the full feature registry (name, label, gates, honouredBy, limits) both implementations must carry unchanged; any other name must land in unknownFeatures and be otherwise ignored. `expect.tenant` is the token's tenant binding (null when it names none) and `expect.binding` is bound, unbound (a v2 token issued before binding, valid until it expires, with a warning) or null (no genuine v2 token); a v2 token bound to another tenant than the one asking is refused with tenant-mismatch. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
   "defaultNow": "2027-01-15T12:00:00Z",
   "keys": {
     "t1": "MCowBQYDK2VwAyEA6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="
@@ -905,6 +905,195 @@
         "ok": false,
         "state": "invalid",
         "reason": "unsupported-version"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 bound token for its own tenant",
+      "audience": "hub",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": true,
+        "state": "valid",
+        "reason": null,
+        "features": [
+          "saml",
+          "bb-runner"
+        ],
+        "entitlements": {
+          "saml": {},
+          "bb-runner": {
+            "repos": 20
+          }
+        },
+        "rid": "rid_bound",
+        "tenant": "org_vector_a",
+        "binding": "bound"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 bound token for another tenant is refused",
+      "audience": "hub",
+      "tenant": "org_vector_b",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": false,
+        "state": "invalid",
+        "reason": "tenant-mismatch",
+        "features": [],
+        "binding": null
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 bound token is refused by another tenant also in grace",
+      "now": "2027-12-10T00:00:00Z",
+      "audience": "runner",
+      "tenant": "org_vector_b",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": false,
+        "state": "invalid",
+        "reason": "tenant-mismatch"
+      }
+    },
+    {
+      "name": "v2 bound token without an asking tenant reports the binding",
+      "audience": "cli",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": true,
+        "state": "valid",
+        "reason": null,
+        "tenant": "org_vector_a",
+        "binding": "bound"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 bound token expired past grace",
+      "now": "2028-02-01T00:00:00Z",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": false,
+        "state": "expired",
+        "reason": null,
+        "tenant": "org_vector_a",
+        "binding": "bound"
+      }
+    },
+    {
+      "name": "v2 unbound token stays valid with a warning",
+      "audience": "hub",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInNhbWwiOnt9LCJoYSI6eyJub2RlcyI6M319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiJ9.Bq2371GlpEOuCviiaPtjdF0w12nmzVpxEov-JUo3L2aigIgi-Y0V74PYyGDwXSDnXVK7SPp2P9ctTphATzrzDA",
+      "expect": {
+        "ok": true,
+        "state": "valid",
+        "reason": null,
+        "tenant": null,
+        "binding": "unbound"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 unbound token expires like any other",
+      "now": "2028-02-01T00:00:00Z",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInNhbWwiOnt9LCJoYSI6eyJub2RlcyI6M319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiJ9.Bq2371GlpEOuCviiaPtjdF0w12nmzVpxEov-JUo3L2aigIgi-Y0V74PYyGDwXSDnXVK7SPp2P9ctTphATzrzDA",
+      "expect": {
+        "ok": false,
+        "state": "expired",
+        "reason": null,
+        "binding": "unbound"
+      }
+    },
+    {
+      "name": "v2 tenant is compared exactly",
+      "audience": "hub",
+      "tenant": "ORG_VECTOR_A",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY19ib3VuZCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7InNhbWwiOnt9LCJiYi1ydW5uZXIiOnsicmVwb3MiOjIwfX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX2JvdW5kIiwidGVuYW50Ijoib3JnX3ZlY3Rvcl9hIn0.WnQqOGN0TXZ_x0uEhWCTBN9VOxmPl8HuW3tb43yYWdxfSPIG-t4z8yUz80g7x1a9Gk7g4YKQJj-_2D-uhMH-DQ",
+      "expect": {
+        "ok": false,
+        "state": "invalid",
+        "reason": "tenant-mismatch"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 empty tenant is malformed",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInNhbWwiOnt9LCJoYSI6eyJub2RlcyI6M319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiIsInRlbmFudCI6IiJ9.PEasrOcB2UVz21gm9im68lc98gZqQgwbn6ew6Ev7KdhtQfeSKBWU2fScOU6vQsjx_mlclBgJMbpPwnXWLqGFDg",
+      "expect": {
+        "ok": false,
+        "state": "invalid",
+        "reason": "malformed"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 non-string tenant is malformed",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInNhbWwiOnt9LCJoYSI6eyJub2RlcyI6M319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiIsInRlbmFudCI6NDJ9.t0x-_sHMouwZ5QFmb2HERVzBtKlDobsQ8RLI77H7Pb1Kj_l_tAb9gbZNTrFrPgOUNFx2vfNwPunwsj1sSwRCAw",
+      "expect": {
+        "ok": false,
+        "state": "invalid",
+        "reason": "malformed"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v2 bound trial key",
+      "audience": "hub",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9LCJmcmFtZXdvcmstcGFja3MiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyIsInRlbmFudCI6Im9yZ192ZWN0b3JfYSJ9.Y6AH29ufYemlxFAKIYfxDPMgxBVbMmGVC3pnfjA7-mPAdoMx6BILER599NX1pvheLfmjMWNVONROpmU8oeBOCQ",
+      "expect": {
+        "ok": true,
+        "state": "valid",
+        "features": [
+          "findings-server",
+          "rbac",
+          "scim",
+          "saml",
+          "evidence-signing",
+          "audit-chain",
+          "retention",
+          "ha",
+          "bb-managed",
+          "bb-runner",
+          "org-scans",
+          "managed-runs",
+          "fleet",
+          "sso",
+          "org-roles",
+          "org-audit",
+          "policy-distribution",
+          "ticket-sync",
+          "evidence-countersign",
+          "bitbucket-native",
+          "brain",
+          "audit-export",
+          "siem-push",
+          "audit-anchor",
+          "framework-packs"
+        ],
+        "plan": "trial",
+        "tenant": "org_vector_a",
+        "binding": "bound"
+      },
+      "now": "2027-01-15T12:00:00Z"
+    },
+    {
+      "name": "v1 carries no binding and is not compared",
+      "tenant": "org_vector_a",
+      "token": "eyJ2IjoxLCJpZCI6ImxpY192MSIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwic2VhdHMiOjI1LCJmZWF0dXJlcyI6WyJmaW5kaW5ncy1zZXJ2ZXIiLCJyYmFjIl0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSJ9.7jUH0czB3-YTEr4hvFpWXdue3Afqn1G25EUbtwBveFJ60-OoCbdBjmnt-w6JcYEVrItw8Z6rGjhE4zu8gr7HCw",
+      "expect": {
+        "ok": true,
+        "state": "valid",
+        "reason": null,
+        "tenant": null,
+        "binding": null
       },
       "now": "2027-01-15T12:00:00Z"
     }
