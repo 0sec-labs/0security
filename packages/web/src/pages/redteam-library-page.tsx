@@ -12,6 +12,7 @@ import { displayTime } from "@/lib/display-time";
 import { usePendingGate } from "@/lib/pending-gate";
 import { useRedteamConfig, useRedteamLibrary } from "@/redteam/api";
 import { TextBlock } from "@/redteam/components";
+import { DatasetFilePage, DatasetFilesSection } from "@/redteam/dataset-editor";
 import { datasetLabel, datasetsOfPrompt, filterDatasets, filterPrompts, findDataset, findPrompt, promptLabel } from "@/redteam/library";
 import { percent, withConfig } from "@/redteam/model";
 import type { Library, LibraryUse } from "@/redteam/types";
@@ -19,10 +20,11 @@ import type { Library, LibraryUse } from "@/redteam/types";
 /**
  * `/redteam/prompts` and `/redteam/datasets`: the prompts and test-case sets seen across the saved eval runs, by content hash,
  * with the runs that used each one and their pass rates. Read-only; the data comes from GET /api/redteam/library.
+ * `/redteam/datasets` also lists the dataset files edited in the console (redteam/dataset-editor.tsx), above the sets seen in runs.
  */
 type Section = "prompts" | "datasets";
 
-function LibraryFrame({ section, title, summary, children }: { section: Section; title: ReactNode; summary?: ReactNode; children: (library: Library, config: string | undefined) => ReactNode }) {
+function LibraryFrame({ section, title, summary, before, children }: { section: Section; title: ReactNode; summary?: ReactNode; before?: ReactNode; children: (library: Library, config: string | undefined) => ReactNode }) {
   const config = useRedteamConfig();
   const query = useRedteamLibrary(config);
   const { hash } = useParams();
@@ -35,6 +37,7 @@ function LibraryFrame({ section, title, summary, children }: { section: Section;
   return <>
     <PageHeader title={title} summary={summary} />
     <div className="flex min-w-0 flex-col gap-6">
+      {before}
       {query.error ? <ErrorState error={query.error} onRetry={() => void query.refetch()} />
         : loading || !query.data ? <LoadingState label="Loading the library" />
         : children(query.data, config)}
@@ -100,11 +103,12 @@ export function RedteamPromptsPage() {
 export function RedteamDatasetsPage() {
   const [text, setText] = useState("");
   const deferred = useDeferredValue(text);
-  return <LibraryFrame section="datasets" title="Datasets" summary="Test cases from saved evaluations, grouped by content.">
+  return <LibraryFrame section="datasets" title="Datasets" summary="Dataset files you edit here and run with redteam evals, and the test cases seen in saved evaluations." before={<DatasetFilesSection />}>
     {(library, config) => {
       const shown = filterDatasets(library.datasets, deferred);
-      if (!library.datasets.length) return <EmptyState title="No datasets yet" />;
+      if (!library.datasets.length) return <><h2 className="text-sm font-medium">Seen in saved runs</h2><EmptyState variant="inline" title="No saved eval run used a dataset yet." /></>;
       return <>
+        <h2 className="text-sm font-medium">Seen in saved runs</h2>
         <Search value={text} onChange={setText} label="datasets" count={shown.length} of={library.datasets.length} />
         {shown.length === 0 ? <EmptyState variant="inline" title="No dataset matches." /> : <Card className="overflow-hidden p-0">
           <Table className="min-w-[640px]">
@@ -206,3 +210,6 @@ export function RedteamDatasetPage() {
     }}
   </LibraryFrame>;
 }
+
+/** `/redteam/datasets/files/:name`: one dataset file, edited in the console. */
+export const RedteamDatasetFilePage = DatasetFilePage;

@@ -62,6 +62,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   // Triage of results (status, comments, send to Findings) is finding triage, and so is renaming, tagging, deleting or importing one saved run;
   // runs started from the console spawn `redteam run` there.
   rule("write", /^\/api\/redteam\/reviews(?:\/|$)/, "findings.triage"),
+  // Editing eval datasets (.redteam/datasets next to the config) is test content, like managed prompts.
+  rule("write", /^\/api\/redteam\/datasets(?:\/|$)/, "prompts.write"),
   // Starting and cancelling red-team jobs, starting a model scan and uploading a run made elsewhere (CI service accounts).
   rule("write", /^\/api\/redteam\/jobs(?:\/[^/]+\/cancel)?$/, "redteam.run"),
   rule("write", /^\/api\/redteam\/model-scans\/?$/, "redteam.run"),

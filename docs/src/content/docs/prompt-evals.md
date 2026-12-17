@@ -464,6 +464,23 @@ evals:
 
 Empty rows are skipped, blank columns to the right of the header are dropped, and a value under a column with no header is an error. Numbers come out as written (`42`, `0.1`), booleans as `true` and `false`, and a number in a cell formatted as a date or time as `2026-01-31`, `13:45:00` or `2026-01-31 13:45:00`. Formulas are not calculated: the value Excel saved with the file is used. The reader is built in (no extra package), reads only the parts it needs and caps how much it unpacks, so a damaged or oversized workbook is refused rather than read. Encrypted workbooks and the legacy binary `.xls` format are not supported; save those as `.xlsx` or `.csv`. Remote datasets stay text-only (CSV, TSV, JSON, JSONL, YAML).
 
+### Editing datasets in the console
+
+The console's **Datasets** page (`/redteam/datasets`) lists the dataset files of the config's folder above the test sets seen in saved runs. A dataset edited there is a file `redteam evals` reads: `.redteam/datasets/<name>.jsonl` next to the config, one `{ vars, expected, description, tags, metadata, assert }` row per line. Run it by naming it in a case, from a laptop or from CI:
+
+```yaml
+evals:
+  cases:
+    - { id: regression, dataset: .redteam/datasets/regression.jsonl, assert: [{ type: not-contains, value: "internal" }] }
+```
+
+- **Cases**: add, edit, duplicate and delete cases inline. A case has variables, a context (the `context` variable, for grounded checks such as `context-faithfulness` with `context: "{{context}}"`), an expected output (`{{expected}}`), a description, tags (for `--filter-tag`) and its own assertions, edited with the same assertion editor as the setup form. A row's assertions are added to the case's own and to `evals.datasets.assert`, as for any dataset file.
+- **Import and export**: import a CSV, TSV, JSON, JSONL or YAML file as a new dataset, or add its rows to (or replace) an existing one; the rows are read with the column conventions above and the same limits (1,000 rows, 1 MB). Export as JSONL (the stored file), JSON or CSV in the same column conventions; CSV cells that start like a spreadsheet formula get a leading `'`, so JSONL is the lossless format.
+- **Versions**: every save records the file's sha256 and keeps the last 20 versions in `.redteam/datasets/.history/<name>.jsonl`, with who saved and what changed. Compare any two versions, or a version with the current file, as a diff with one case per line. A file changed outside the console is recorded as its own version before the next save, and a save made from an older copy of the file is refused instead of overwriting the newer one.
+- **Add to dataset from a run review**: on a failing result, **Add to dataset** appends a regression case to a chosen or new dataset: the case's variables from the run's config snapshot (or the sent input as `input` when the case came from a dataset row or the run kept no snapshot), the assertion that failed, and the reply as `failing_reply` metadata with the run, case, target and prompt it came from. When an assertion cannot be recovered, the console says so and the case waits for one to be added.
+
+Names are lower-case words (letters, digits, `-` and `_`); nothing is written outside the project folder or through a symbolic link. Writes need the same console session as the setup form; in team mode, editors and owners may edit datasets (`prompts.write` on a licensed server) and viewers may read them. Commit the `.redteam/datasets` folder, including `.history`, so CI runs the same cases.
+
 ### `--validate` is an offline doctor
 
 Beyond the dataset checks, `--validate` reports what a real run would trip over, without calling any target, judge, embeddings endpoint or external grader, and without printing any value (names only):
