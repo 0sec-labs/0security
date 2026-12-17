@@ -99,7 +99,7 @@ const defaultSentinelGh = (): SentinelGhClient => ({ run: async (args, input) =>
  */
 export type SummaryTarget = { repo: string; headSha: string; fork: boolean; sarifRef?: string } & ({ pr: number; mode?: "comment" } | { pr?: number; mode: "status"; ref?: string } | { pr?: number; mode: "sarif"; ref?: string });
 
-export interface SentinelActor { userId: string; displayName: string; role?: "owner" | "editor" | "viewer"; onMissionCreated?: (missionId: string) => void }
+export interface SentinelActor { userId: string; displayName: string; role?: "owner" | "editor" | "viewer"; onMissionCreated?: (missionId: string) => void | Promise<void> }
 export class SentinelRunError extends Error {
   constructor(message: string, readonly statusCode: number, readonly kind: "inactive" | "review" | "busy" | "invalid" | "budget" = "invalid") { super(message); this.name = "SentinelRunError"; }
 }
@@ -851,7 +851,7 @@ export class SentinelRunner {
       checkout = !sharedHome && typeof prRepo === "string" ? await this.#checkout(prRepo) : undefined;
       if (!sharedHome) {
         missionId = this.#missions.create({ ...this.#missionConfig(effective, title, checkout), parentSessionId: home }).id;
-        options.actor?.onMissionCreated?.(missionId);
+        await options.actor?.onMissionCreated?.(missionId);
       }
     } catch (error) {
       this.#store.updateActivation(reservation.id, { status: "failed", error: message(error), finishedAt: isoAt(this.#now()) });
@@ -919,7 +919,7 @@ export class SentinelRunner {
       try { const reopened = await this.#missions.reopen(existing); this.#store.setHomeMission(sentinel.id, reopened.id, true, enforce ? fingerprint : sentinel.homeFingerprint); return { id: reopened.id, replaced: false }; } catch { /* Fall through to a fresh standing mission. */ }
     }
     const home = this.#missions.create(this.#missionConfig(sentinel, `Sentinel: ${sentinel.name}`));
-    actor?.onMissionCreated?.(home.id);
+    await actor?.onMissionCreated?.(home.id);
     return { id: this.#store.setHomeMission(sentinel.id, home.id, Boolean(existing), fingerprint).homeMissionId ?? home.id, replaced: existing ? (stale ? "changed" : "lost") : false };
   }
 

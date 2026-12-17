@@ -35,7 +35,7 @@ export async function handleSelfEditRequest(options: {
   const route = path.slice("self-edit/".length);
   const env = options.env ?? process.env;
   if (!team) throw new WebRequestError("Self-edit is available to the dashboard operator only.", 403);
-  if (team.auth.enabled && team.auth.resolveSession(req)?.role !== "owner") throw new WebRequestError("Only workspace owners can use self-edit.", 403);
+  if (team.auth.enabled && (await team.auth.resolveSession(req))?.role !== "owner") throw new WebRequestError("Only workspace owners can use self-edit.", 403);
   const enabled = env["ZERO_SELF_EDIT"] === "1";
   const preview = options.preview ?? sharedSelfEditPreview();
   const protectedAreas = PROTECTED_RULES.map(rule => ({ id: rule.id, reason: rule.reason }));

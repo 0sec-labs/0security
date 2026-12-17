@@ -32,7 +32,7 @@ describe("same-server workspace setup", () => {
     expect(prepared.dbPath).not.toBe(personal); expect(prepared.stateDir).not.toBe(stateRoot);
     expect(result.user).toMatchObject({ userId: "alex", role: "owner", workspaceId: result.workspace.id });
     const cookie = result.setCookie.split(";")[0]!;
-    expect(auth().resolveSessionId(getSessionId({ headers: { cookie } }))).toEqual(result.user);
+    expect(await (await auth()).resolveSessionId(getSessionId({ headers: { cookie } }))).toEqual(result.user);
     const path = defaultTeamConfigPath(workspace, stateRoot); if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     if (process.platform !== "win32") expect(statSync(isolatedTeamPaths(result.workspace.id, stateRoot).stateDir).mode & 0o777).toBe(0o700);
     expect(readFileSync(path, "utf8")).not.toContain(input.password);
@@ -118,8 +118,8 @@ describe("owner-managed teammate accounts", () => {
     const { service, auth, req, signedIn } = await ownerFixture();
     const reply = await handleTeamSetupRequest({ method: "POST", ...req }, new URL("/api/team/users", origin), service, async () => ({ userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" }));
     expect(reply!.status).toBe(201); expect(reply!.headers).toBeUndefined();
-    expect(auth().resolveSession(req)).toEqual(signedIn.user);
-    const teammate = await auth().login({ userId: "morgan", password: "disposable teammate secret" }); expect(teammate.user.role).toBe("editor");
+    expect(await (await auth()).resolveSession(req)).toEqual(signedIn.user);
+    const teammate = await (await auth()).login({ userId: "morgan", password: "disposable teammate secret" }); expect(teammate.user.role).toBe("editor");
     const path = defaultTeamConfigPath(workspace, stateRoot);
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600); expect(readFileSync(path, "utf8")).not.toContain("disposable teammate secret");
     const list = await handleTeamSetupRequest({ method: "GET", ...req }, new URL("/api/team/users", origin), service, async () => null);
@@ -133,12 +133,12 @@ describe("owner-managed teammate accounts", () => {
     await expect(service.addMember(req, { userId: "other", displayName: "Other", password: "secret", role: "owner" })).rejects.toMatchObject({ statusCode: 400 });
     for (const role of ["editor", "viewer"] as const) {
       await service.addMember(req, { userId: role, displayName: role, password: "test role secret", role });
-      const session = await auth().login({ userId: role, password: "test role secret" });
+      const session = await (await auth()).login({ userId: role, password: "test role secret" });
       const memberReq = { headers: { cookie: session.setCookie.split(";")[0]! } };
-      expect(service.members(memberReq).users.length).toBeGreaterThan(1);
+      expect((await service.members(memberReq)).users.length).toBeGreaterThan(1);
       await expect(service.addMember(memberReq, { userId: "nope", displayName: "Nope", password: "secret", role: "editor" })).rejects.toMatchObject({ statusCode: 403 });
     }
-    expect(() => service.members({ headers: {} })).toThrow("Sign in");
+    await expect(service.members({ headers: {} })).rejects.toThrow("Sign in");
     await expect(service.addMember({ headers: {} }, {})).rejects.toMatchObject({ statusCode: 401 });
   });
   it("rejects duplicate IDs and externally modified config without overwriting it", async () => {

@@ -154,10 +154,10 @@ function recordRoleChanges(ctx: ScimContext, actor: string): void {
   for (const change of ctx.auth.applyScimGroupRoles()) audit({ actor, action: "user.role_changed", subject: change.userId, detail: { id: change.userId, old: change.old, new: change.new, source: change.source } });
 }
 
-function deprovision(ctx: ScimContext, actor: string, row: TeamUserRow, reason: "inactive" | "deleted"): TeamUserRow {
+async function deprovision(ctx: ScimContext, actor: string, row: TeamUserRow, reason: "inactive" | "deleted"): Promise<TeamUserRow> {
   if (ctx.auth.isLastManager(row.id)) throw new ScimError(409, "mutability", "This is the last account that can manage users, so it cannot be disabled");
   const next = ctx.auth.scimUpdate(row.id, { active: false, ...(reason === "deleted" ? { deleted: true } : {}) });
-  const sessions = ctx.auth.revokeSessions(row.id);
+  const sessions = await ctx.auth.revokeSessions(row.id);
   const keys = ctx.revokeApiKeys(row.id);
   audit({ actor, action: "user.deprovisioned", subject: row.id, detail: { id: row.id, source: "scim", reason, count: sessions + keys } });
   return next;
@@ -183,7 +183,7 @@ async function users(ctx: ScimContext, req: IncomingMessage, url: URL, id: strin
   const row = ctx.auth.scimAccount(id);
   if (!row) throw new ScimError(404, undefined, "User not found");
   if (method === "GET") { needRead(mode); return { status: 200, body: view(row) }; }
-  if (method === "DELETE") { deprovision(ctx, actor, row, "deleted"); return { status: 204 }; }
+  if (method === "DELETE") { await deprovision(ctx, actor, row, "deleted"); return { status: 204 }; }
   if (method !== "PUT" && method !== "PATCH") throw new ScimError(405, undefined, "Use GET, PUT, PATCH or DELETE");
   const incoming = await body(req);
   const next = method === "PATCH" ? applyPatch(view(row), incoming, { booleanAttributes: ["active"] }) : incoming;
@@ -192,11 +192,11 @@ async function users(ctx: ScimContext, req: IncomingMessage, url: URL, id: strin
   if (mode !== "full") {
     // Without a full license the only change SCIM can make is to disable the account.
     if (wantActive !== false) refuse();
-    const done = row.active ? deprovision(ctx, actor, row, "inactive") : row;
+    const done = row.active ? await deprovision(ctx, actor, row, "inactive") : row;
     return { status: 200, body: view(done) };
   }
   let updated = ctx.auth.scimUpdate(row.id, { name: input.name, userName: input.userName, externalId: input.externalId, email: input.email });
-  if (row.active && !wantActive) updated = deprovision(ctx, actor, updated, "inactive");
+  if (row.active && !wantActive) updated = await deprovision(ctx, actor, updated, "inactive");
   else if (!row.active && wantActive) { updated = ctx.auth.scimUpdate(row.id, { active: true }); audit({ actor, action: "user.reactivated", subject: row.id, detail: { id: row.id, source: "scim" } }); }
   audit({ actor, action: "scim.user.updated", subject: row.id, detail: { id: row.id, source: "scim" } });
   return { status: 200, body: view(updated) };

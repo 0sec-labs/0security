@@ -36,15 +36,15 @@ const config = (): TeamConfig => ({
     "admin-lite": { permissions: ["workspace.read", "findings.read", "findings.triage", "threads.run", "settings.write", "audit.read", "users.manage"] },
   },
 });
-function start() {
+async function start() {
   const auth = new TeamAuth({ origin, config: config() }); opened.push(auth);
-  auth.attachStore(new TeamUserTable(join(dir, "data.db")));
+  await auth.attachStore(new TeamUserTable(join(dir, "data.db")));
   return auth;
 }
 const req = (method: string, cookie?: string): IncomingMessage => ({ method, headers: { ...(cookie ? { cookie } : {}) }, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage);
 /** A session as a SAML sign-in makes it: the account, and the role the identity provider's groups gave it for this session. */
-function samlSession(auth: TeamAuth, userId: string, sessionRole?: string): string {
-  const made = (auth as unknown as { issueSession(id: string, role?: string): { setCookie: string } }).issueSession(userId, sessionRole);
+async function samlSession(auth: TeamAuth, userId: string, sessionRole?: string): Promise<string> {
+  const made = await (auth as unknown as { issueSession(id: string, role?: string): Promise<{ setCookie: string }> }).issueSession(userId, sessionRole);
   return made.setCookie.split(";")[0]!;
 }
 async function ownerCookie(auth: TeamAuth): Promise<string> { return (await auth.login({ userId: "owner", password: "test-only-password" }, "owner")).setCookie.split(";")[0]!; }
@@ -59,18 +59,18 @@ const NOT_OWNER: Array<[string, string, string | undefined]> = [
 describe.each([["licensed with rbac", ["rbac", "saml", "scim"]], ["without a license", []]] as const)("owner-only routes, %s", (_label, features) => {
   beforeEach(() => { if (features.length) restore = applyTestLicense([...features]); });
 
-  it.each(NOT_OWNER)("never gives %s the owner role", (_name, userId, sessionRole) => {
-    const auth = start();
-    const identity = auth.resolveSession(req("GET", samlSession(auth, userId, sessionRole)))!;
+  it.each(NOT_OWNER)("never gives %s the owner role", async (_name, userId, sessionRole) => {
+    const auth = await start();
+    const identity = (await auth.resolveSession(req("GET", await samlSession(auth, userId, sessionRole))))!;
     expect(identity.role).not.toBe("owner");
-    expect(auth.resolveSession(req("GET", samlSession(auth, "owner")))!.role).toBe("owner");
+    expect((await auth.resolveSession(req("GET", await samlSession(auth, "owner"))))!.role).toBe("owner");
   });
 
   it.each(NOT_OWNER)("%s: findings API keys cannot be listed, created or revoked", async (_name, userId, sessionRole) => {
-    const auth = start();
+    const auth = await start();
     const store = new FindingsAccessTokenStore({ workspaceId: "owner-only", stateDir: join(dir, "keys") });
     const made = store.create({ name: "ci" }, "owner").credential.id;
-    const cookie = samlSession(auth, userId, sessionRole);
+    const cookie = await samlSession(auth, userId, sessionRole);
     const call = (method: string, path: string, body?: unknown) => handleFindingsAccessTokenRequest(req(method, cookie), new URL(path, origin), auth, store, async () => body);
     await expect(call("GET", "/api/findings-access")).rejects.toMatchObject({ statusCode: 403 });
     await expect(call("POST", "/api/findings-access", { name: "mine" })).rejects.toMatchObject({ statusCode: 403 });
@@ -81,9 +81,9 @@ describe.each([["licensed with rbac", ["rbac", "saml", "scim"]], ["without a lic
     expect((await ownerCall("GET", "/api/findings-access"))!.status).toBe(200);
   });
 
-  it.each(NOT_OWNER)("%s: operator routes that need the owner are refused", (_name, userId, sessionRole) => {
-    const auth = start();
-    const who = auth.resolveSession(req("GET", samlSession(auth, userId, sessionRole)))!;
+  it.each(NOT_OWNER)("%s: operator routes that need the owner are refused", async (_name, userId, sessionRole) => {
+    const auth = await start();
+    const who = (await auth.resolveSession(req("GET", await samlSession(auth, userId, sessionRole))))!;
     for (const [method, path] of [["PATCH", "/api/console/settings"], ["POST", "/api/console/connections"], ["POST", "/api/console/extensions/install"], ["POST", "/api/console/update/apply"], ["POST", "/api/console/github/connect"], ["PUT", "/api/console/instructions/global"]] as const) {
       expect(privilegedRouteDenial(path, method, { engineRequest: false, teamEnabled: true, role: who.role }), `${method} ${path}`).toMatchObject({ status: 403 });
     }
@@ -91,9 +91,9 @@ describe.each([["licensed with rbac", ["rbac", "saml", "scim"]], ["without a lic
   });
 
   it("an account without users.manage cannot make SCIM tokens or change roles or add accounts, whatever else it holds", async () => {
-    const auth = start();
+    const auth = await start();
     const call = (cookie: string, method: string, path: string, body?: unknown) => handleTeamRequest(req(method, cookie), new URL(`/api/team/${path}`, origin), auth, {} as never, {} as never, async () => body);
-    const lead = samlSession(auth, "lead"); const viewerAsLead = samlSession(auth, "viewer", "ops-lead");
+    const lead = await samlSession(auth, "lead"); const viewerAsLead = await samlSession(auth, "viewer", "ops-lead");
     for (const cookie of [lead, viewerAsLead]) {
       await expect(call(cookie, "POST", "scim-tokens", { name: "x" })).rejects.toMatchObject({ statusCode: 403 });
       await expect(call(cookie, "GET", "scim-tokens")).rejects.toMatchObject({ statusCode: 403 });
@@ -106,22 +106,22 @@ describe.each([["licensed with rbac", ["rbac", "saml", "scim"]], ["without a lic
   });
 
   it("an account that holds users.manage but is not owner is still not the owner for the owner-only handlers", async () => {
-    const auth = start();
+    const auth = await start();
     const store = new FindingsAccessTokenStore({ workspaceId: "owner-only", stateDir: join(dir, "keys2") });
-    const cookie = samlSession(auth, "adminlite");
+    const cookie = await samlSession(auth, "adminlite");
     await expect(handleFindingsAccessTokenRequest(req("GET", cookie), new URL("/api/findings-access", origin), auth, store, async () => undefined)).rejects.toMatchObject({ statusCode: 403 });
   });
 });
 
 describe("the permission table is the only decision for a licensed role", () => {
-  it("lets ops-lead call what its permissions name and nothing the table refuses", () => {
+  it("lets ops-lead call what its permissions name and nothing the table refuses", async () => {
     restore = applyTestLicense(["rbac"]);
-    const auth = start();
-    const cookie = samlSession(auth, "viewer", "ops-lead");
-    const allowed = (method: string, path: string) => { try { authorizeTeamApi(auth, req(method, cookie), path); return true; } catch { return false; } };
-    expect(allowed("PATCH", "/api/console/settings")).toBe(true); // settings.write
-    expect(allowed("POST", "/api/console/sessions")).toBe(true); // threads.run
-    expect(allowed("GET", "/api/console/audit-log")).toBe(false); // no audit.read
-    expect(allowed("GET", "/api/brand-new-route")).toBe(false); // no rule
+    const auth = await start();
+    const cookie = await samlSession(auth, "viewer", "ops-lead");
+    const allowed = async (method: string, path: string) => { try { await authorizeTeamApi(auth, req(method, cookie), path); return true; } catch { return false; } };
+    expect(await allowed("PATCH", "/api/console/settings")).toBe(true); // settings.write
+    expect(await allowed("POST", "/api/console/sessions")).toBe(true); // threads.run
+    expect(await allowed("GET", "/api/console/audit-log")).toBe(false); // no audit.read
+    expect(await allowed("GET", "/api/brand-new-route")).toBe(false); // no rule
   });
 });

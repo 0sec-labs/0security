@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 const audit = vi.hoisted(() => vi.fn());
-vi.mock("@0/engine/storage", () => ({ recordAudit: audit }));
+vi.mock("@0/engine/storage", async importOriginal => ({ ...await importOriginal<typeof import("@0/engine/storage")>(), recordAudit: audit }));
 
 const { auditTriage, buildTriageRequest, triageLabel } = await import("../findings-triage.js");
 

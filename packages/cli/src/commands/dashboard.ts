@@ -59,7 +59,7 @@ import { handleWebConsoleApiRequest, handleApiRequest } from "../web/dashboard-a
 import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditActor, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus, setSiemHealth } from "../web/audit.js";
-import { openHaRuntime, type HaRuntimeHandle } from "../ha-bridge.js";
+import { openHaRuntime, openHaSessionStore, type HaRuntimeHandle } from "../ha-bridge.js";
 import { startAuditPush } from "../audit-push.js";
 import { startSiemPushFromEnv } from "../siem-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
@@ -198,7 +198,10 @@ export function registerDashboardCommand(program: Command): void {
       if (!Number.isInteger(timeCapMs) || timeCapMs < 1 || timeCapMs > 86_400_000 || !Number.isFinite(costCapUsd) || costCapUsd <= 0 || costCapUsd > 1000) throw new Error("Engine limits must be positive, with time at most 86400000 ms and cost at most $1000.");
       const controlToken = randomUUID();
       const publicOrigin = serverMode && publicUrl ? new URL(publicUrl).origin : origin;
-      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin });
+      // Sessions live in memory on one server. With a shared database they live there, so any replica can read them.
+      const haSessions = serverMode ? await openHaSessionStore(process.env) : null;
+      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store } : {}) });
+      if (haSessions) teamAuth.sessionStoreFactory = () => haSessions.store;
       let serverGuard: ServerModeGuard | undefined;
       let generatedAccess: { path?: string; token: string } | undefined;
       if (serverMode) {
@@ -211,7 +214,7 @@ export function registerDashboardCommand(program: Command): void {
           accessToken = secret.token;
           if (secret.generated) generatedAccess = secret;
         } else if (configured) console.error(chalk.yellow("  Team sign-in is configured, so the access token is ignored."));
-        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken });
+        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore } : {}) });
       }
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
@@ -242,7 +245,7 @@ export function registerDashboardCommand(program: Command): void {
       configureOutboundWebhooks(new OutboundWebhookDispatcher(new OutboundWebhookStore(homeStateDir()), new DeliveryLog(homeStateDir()), { warn: line => console.error(chalk.yellow(`  ${line}`)) }));
       // Team accounts live in the server database. Users in the team file are imported once; the database wins afterwards.
       if (teamAuth.enabled) {
-        const accounts = teamAuth.attachStore(new TeamUserTable(opts.dbPath));
+        const accounts = await teamAuth.attachStore(new TeamUserTable(opts.dbPath));
         if (accounts.imported > 0) console.error(chalk.dim(`  Imported ${accounts.imported} team account${accounts.imported === 1 ? "" : "s"} from the team file into the server database.`));
       }
       // Optional SIEM push (ZERO_AUDIT_SINK_URL, environment only). A refused setting stops the start: a feed the operator thinks is on must not be silently off.
@@ -428,14 +431,14 @@ export function registerDashboardCommand(program: Command): void {
             if (serverGuard && serverContext) {
               if (await serverGuard.handleAccessRoute(req, res, requestUrl.pathname, serverContext, teamAuth, () => readJson(req, 16_384))) return;
               const hasBearer = typeof req.headers.authorization === "string" && req.headers.authorization.startsWith("Bearer ");
-              if (!serverGuard.isAuthenticated(req, teamAuth)) {
+              if (!(await serverGuard.isAuthenticated(req, teamAuth))) {
                 const api = requestUrl.pathname.startsWith("/api/");
                 const sso = isTeamSsoRoute(req.method, requestUrl.pathname);
                 if (api && !sso && !hasBearer) { serverGuard.denyAnonymous(req, res, serverContext); return; }
                 if (!api) {
                   if (req.method !== "GET" && req.method !== "HEAD") { serverGuard.denyAnonymous(req, res, serverContext); return; }
                   if (STATIC_ASSET_EXTENSION.test(extname(requestUrl.pathname)) || requestUrl.pathname.startsWith("/assets/")) { json(res, 401, { code: "access_required", error: "Sign in to use this console." }); return; }
-                  serverGuard.sendLoginPage(req, res, serverContext, teamAuth); return;
+                  await serverGuard.sendLoginPage(req, res, serverContext, teamAuth); return;
                 }
               } else if (requestUrl.pathname.startsWith("/api/") && !hasBearer) {
                 const refusal = serverGuard.csrfDenial(req, serverContext);
@@ -478,9 +481,9 @@ export function registerDashboardCommand(program: Command): void {
                 } finally { if (setupResponse === res) setupResponse = undefined; }
               }
               if (setup.status().pending && requestUrl.pathname !== "/api/team/session") throw new WebRequestError("Workspace setup is in progress. Try again shortly.", 503);
-              const serviceAccountReply = await handleServiceAccountAdminRequest(req, requestUrl, engineRequest ? null : teamAuth.resolveSession(req), { store: serviceAccounts, policy: serviceAccountPolicy }, () => readJson(req, 16_384));
+              const serviceAccountReply = await handleServiceAccountAdminRequest(req, requestUrl, engineRequest ? null : await teamAuth.resolveSession(req), { store: serviceAccounts, policy: serviceAccountPolicy }, () => readJson(req, 16_384));
               if (serviceAccountReply) { json(res, serviceAccountReply.status, serviceAccountReply.data); return; }
-              if (handleTeamPresenceStream(req, res, requestUrl, teamAuth, collaboration)) return;
+              if (await handleTeamPresenceStream(req, res, requestUrl, teamAuth, collaboration)) return;
               const teamReply = await handleTeamRequest(req, requestUrl, teamAuth, collaboration, consoleGateway, () => readJson(req), async (kind, id) => {
                 if (kind === "report") { engagements.get(id); return; }
                 const definition = await workflows.handle(`/api/console/workflow-definitions/${encodeURIComponent(id)}`, "GET", undefined, new URLSearchParams());
@@ -493,15 +496,15 @@ export function registerDashboardCommand(program: Command): void {
                 else json(res, teamReply.status, teamReply.data);
                 return;
               }
-              const memberScope = engineRequest ? undefined : scopeFilterFor(teamAuth.resolveSession(req));
-              const enforceRouteAccess = (pathname: string, method: string): boolean => {
-                if (!engineRequest) authorizeTeamApi(teamAuth, req, pathname);
-                const privilegedDenial = privilegedRouteDenial(pathname, method, { engineRequest, teamEnabled: teamAuth.enabled, role: teamAuth.resolveSession(req)?.role });
+              const memberScope = engineRequest ? undefined : scopeFilterFor(await teamAuth.resolveSession(req));
+              const enforceRouteAccess = async (pathname: string, method: string): Promise<boolean> => {
+                if (!engineRequest) await authorizeTeamApi(teamAuth, req, pathname);
+                const privilegedDenial = privilegedRouteDenial(pathname, method, { engineRequest, teamEnabled: teamAuth.enabled, role: (await teamAuth.resolveSession(req))?.role });
                 if (privilegedDenial) { auditDenial(req, pathname, privilegedDenial.data.code, engineRequest ? "engine" : "browser"); json(res, privilegedDenial.status, privilegedDenial.data); return false; }
                 if (memberScope && scopedRouteDenied(pathname)) { auditDenial(req, pathname, "scope_restricted", "browser"); json(res, 403, { code: "scope_restricted", error: "Your role is limited to some repositories and cannot use this route." }); return false; }
                 return true;
               };
-              if (!enforceRouteAccess(requestUrl.pathname, req.method ?? "GET")) return;
+              if (!(await enforceRouteAccess(requestUrl.pathname, req.method ?? "GET"))) return;
               res.setHeader("X-0-Engine-ID", localHandshake.engineId);
               const expectedEngineId = req.headers["x-0-expected-engine-id"];
               if (expectedEngineId !== undefined && expectedEngineId !== localHandshake.engineId) throw new WebRequestError("Request belongs to a different engine identity.", 409);
@@ -509,7 +512,7 @@ export function registerDashboardCommand(program: Command): void {
               if (findingsAccessReply) { json(res, findingsAccessReply.status, findingsAccessReply.data); return; }
               const remoteSessionRoute = /^\/api\/console\/remote-sessions(?:\/([^/]+)\/(configuration|status))?$/.exec(requestUrl.pathname);
               if (remoteSessionRoute) {
-                const ownerId = engineRequest ? "engine" : teamAuth.resolveSession(req)?.userId ?? "local";
+                const ownerId = engineRequest ? "engine" : (await teamAuth.resolveSession(req))?.userId ?? "local";
                 try {
                   if (remoteSessionRoute[1] && remoteSessionRoute[2] === "status" && req.method === "GET") {
                     const backendId = BackendDescriptorSchema.shape.id.parse(requestUrl.searchParams.get("backendId"));
@@ -531,15 +534,15 @@ export function registerDashboardCommand(program: Command): void {
                 if (!engineRequest) throw new WebRequestError("Provider relay transport requires an authenticated engine connection.", 403);
                 if (await handleRemoteProviderRelayRequest(req, res, requestUrl, services.remoteProviderRelays, () => readJson(req))) return;
               }
-              const backendRoute = await handleBackendConnectionRequest(req, res, requestUrl, backends, (backendId, sessionId) => localProviderSessions.release(backendId, sessionId, engineRequest ? "engine" : teamAuth.resolveSession(req)?.userId ?? "local"));
+              const backendRoute = await handleBackendConnectionRequest(req, res, requestUrl, backends, async (backendId, sessionId) => localProviderSessions.release(backendId, sessionId, engineRequest ? "engine" : (await teamAuth.resolveSession(req))?.userId ?? "local"));
               if (backendRoute.handled) { modelBackends.reload(); return; }
               if (backendRoute.localPath) {
                 requestUrl = new URL(backendRoute.localPath, origin);
-                if (!enforceRouteAccess(requestUrl.pathname, req.method ?? "GET")) return;
+                if (!(await enforceRouteAccess(requestUrl.pathname, req.method ?? "GET"))) return;
               }
               const skillsRoute = requestUrl.pathname.match(/^\/api\/skills(?:\/(.*))?$/);
               if (skillsRoute) {
-                const member = teamAuth.resolveSession(req);
+                const member = await teamAuth.resolveSession(req);
                 const access = { allowHostEdits: !teamAuth.enabled || engineRequest || member?.role === "owner", canWrite: !teamAuth.enabled || engineRequest || member?.role !== "viewer" };
                 const path = skillsRoute[1] ?? "";
                 let decodedPath: string;
@@ -563,7 +566,7 @@ export function registerDashboardCommand(program: Command): void {
               }
               const engagementRoute = requestUrl.pathname.match(/^\/api\/engagements(?:\/([^/]+)(?:\/(report))?)?$/);
               if (engagementRoute) {
-                const member = teamAuth.resolveSession(req);
+                const member = await teamAuth.resolveSession(req);
                 const engagementActor = member ? { userId: member.userId, displayName: member.displayName } : undefined;
                 const id = engagementRoute[1] ? decodeURIComponent(engagementRoute[1]) : undefined;
                 if (engagementRoute[2]) {
@@ -671,14 +674,14 @@ export function registerDashboardCommand(program: Command): void {
                 if (!engine) throw new WebRequestError("This engine does not admit persistent workflow calls.", 403);
                 if (req.method !== "POST") throw new WebRequestError("Method not allowed.", 405);
                 const input = z.object({ name: z.string().min(1).max(128), args: z.record(z.string(), z.unknown()) }).strict().parse(await readJson(req));
-                if (!engineRequest && typeof input.args.sessionId === "string") assertTeamConsoleMutation(req, input.args.sessionId, teamAuth, collaboration, consoleGateway);
+                if (!engineRequest && typeof input.args.sessionId === "string") await assertTeamConsoleMutation(req, input.args.sessionId, teamAuth, collaboration, consoleGateway);
                 json(res, 200, await engine.invoke(input.name, input.args));
                 return;
               }
               const findingsDelete = parseFindingsDeletePath(req.method ?? "GET", requestUrl.pathname);
               if (findingsDelete) {
                 if (engineRequest) throw new WebRequestError("This action is only available from the browser console.", 403);
-                const account = teamAuth.enabled ? teamAuth.resolveSession(req) : null;
+                const account = teamAuth.enabled ? await teamAuth.resolveSession(req) : null;
                 if (teamAuth.enabled && !account) throw new TeamAuthError("Sign in to this workspace.");
                 const reply = await handleFindingsDeleteRequest(requestUrl, findingsDelete, { dbPath: opts.dbPath, account, actor: auditActor({ engineRequest, teamEnabled: teamAuth.enabled, ...(account ? { displayName: account.displayName, userId: account.userId } : {}) }) });
                 json(res, reply.status, reply.data); return;
@@ -708,17 +711,20 @@ export function registerDashboardCommand(program: Command): void {
               // Model scan history is kept in the state dir.
               if (requestUrl.pathname.startsWith("/api/redteam/")) {
                 const { handleRedteamRequest } = await import("../web/redteam-routes.js");
-                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, publicOrigin, stateDir: teamDirectory ?? homeStateDir(), actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName), teams: request => (engineRequest ? null : teamAuth.resolveSession(request)?.teams ?? null), teamNames: () => teamAuth.teamNames() })) return;
+                const redteamMember = engineRequest ? undefined : await teamAuth.resolveSession(req);
+                if (await handleRedteamRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), dbPath: opts.dbPath, publicOrigin, stateDir: teamDirectory ?? homeStateDir(), actor: () => redteamMember?.displayName, teams: () => (engineRequest ? null : redteamMember?.teams ?? null), teamNames: () => teamAuth.teamNames() })) return;
               }
               // Prompt files, versions and labels of the same project folder; `GET /api/prompts/<name>?label=` is the runtime read.
               if (requestUrl.pathname === "/api/prompts" || requestUrl.pathname.startsWith("/api/prompts/")) {
                 const { handlePromptsRequest } = await import("../web/prompts-routes.js");
-                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: request => (engineRequest ? undefined : teamAuth.resolveSession(request)?.displayName) })) return;
+                const promptsMember = engineRequest ? undefined : await teamAuth.resolveSession(req);
+                if (await handlePromptsRequest(req, res, requestUrl, { root: opts.engineWorkspace ?? process.cwd(), actor: () => promptsMember?.displayName })) return;
               }
               const consoleHandled = await handleWebConsoleApiRequest(req, res, requestUrl, consoleGateway, operator, workflows, github, sentinels, engineRequest ? undefined : { auth: teamAuth, collaboration }, skills, webhookConsole);
               if (consoleHandled) return;
+              const auditMember = engineRequest ? null : await teamAuth.resolveSession(req);
               const handled = await handleApiRequest(req, res, requestUrl.pathname, opts.dbPath, controlToken, engineBearer, engine ? id => engine!.resolveScanDatabase(id) : undefined, (() => {
-                const member = engineRequest ? null : teamAuth.resolveSession(req);
+                const member = engineRequest ? null : auditMember;
                 return { engineRequest, teamEnabled: teamAuth.enabled, ...(member ? { displayName: member.displayName, userId: member.userId } : {}) };
               })(), memberScope);
               if (!handled) json(res, 404, { error: "Not found" });
@@ -838,7 +844,7 @@ export function registerDashboardCommand(program: Command): void {
           void drained.then(() => {
           stopHostReconnect?.(); hostRepairAbort.abort();
           services.remoteProviderRelays.dispose();
-          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => ha?.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
+          void localProviderSessions.dispose().then(() => { modelBackends.dispose(); backends.dispose(); return engine?.dispose(); }).then(() => sentinels.dispose()).then(() => auditSink?.stop()).then(() => siemPush?.stop()).then(() => haDrain).then(() => ha?.close()).then(() => haSessions?.store.close()).then(() => consoleGateway.closeAll()).then(() => workflows.dispose()).finally(() => {
             operator.dispose();
             closeSharedDbs();
             github.dispose();

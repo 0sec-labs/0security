@@ -66,11 +66,11 @@ async function signIn(auth: TeamAuth) {
 }
 
 describe("SAML team config", () => {
-  it("is optional and does not change OIDC or password sign-in", () => {
+  it("is optional and does not change OIDC or password sign-in", async () => {
     const auth = new TeamAuth({ origin, config: { workspace: { id: "t", name: "T" }, users: [{ id: "a", name: "A", role: "owner", passwordHash }] } });
-    expect(auth.status(req())).toEqual({ enabled: true, workspace: { id: "t", name: "T" }, user: null, sso: false });
+    expect(await auth.status(req())).toEqual({ enabled: true, workspace: { id: "t", name: "T" }, user: null, sso: false });
   });
-  it("validates the ACS URL, metadata source and group mapping", () => {
+  it("validates the ACS URL, metadata source and group mapping", async () => {
     expect(() => new TeamAuth({ origin, config: config({ acsUrl: "https://evil.example.com/api/team/auth/saml/acs" }) })).toThrow(/engine origin/);
     expect(() => new TeamAuth({ origin, config: config({ acsUrl: `${origin}/other` }) })).toThrow(/acsUrl must be/);
     expect(() => new TeamAuth({ origin, config: config({ metadataFile: undefined }) })).toThrow(/exactly one/);
@@ -79,7 +79,7 @@ describe("SAML team config", () => {
     expect(() => new TeamAuth({ origin, config: config({ metadataFile: "relative.xml" }) })).toThrow(/absolute/);
     expect(() => new TeamAuth({ origin, config: config({ groupAttribute: "groups" }) })).toThrow(/go together/);
     expect(() => new TeamAuth({ origin, config: config({}, [{ id: "a", name: "A", role: "owner", samlNameId: "x" }, { id: "b", name: "B", role: "owner", samlNameId: "x" }]) })).toThrow(/unique/);
-    expect(new TeamAuth({ origin, config: config({ metadataFile: undefined, metadataUrl: "https://idp.test/m" }) }).status(req())).toMatchObject({ saml: true });
+    expect((await new TeamAuth({ origin, config: config({ metadataFile: undefined, metadataUrl: "https://idp.test/m" }) }).status(req()))).toMatchObject({ saml: true });
   });
 });
 
@@ -109,27 +109,27 @@ describe("sign-in flow", () => {
     expect(begin.setCookie).toContain("SameSite=Lax");
     expect(begin.setCookie).toContain("; Secure");
     expect(acs.redirect).toMatch(/^\/api\/team\/auth\/saml\/complete\?ticket=/);
-    const done = auth.samlComplete(ticketOf(acs.redirect), req(cookie));
+    const done = await auth.samlComplete(ticketOf(acs.redirect), req(cookie));
     expect(done.user).toMatchObject({ userId: "alex", role: "viewer" });
     expect(done.redirect).toBe("/");
-    expect(auth.resolveSessionId(done.sessionId)).toMatchObject({ userId: "alex", role: "viewer" });
+    expect(await auth.resolveSessionId(done.sessionId)).toMatchObject({ userId: "alex", role: "viewer" });
   });
 
   it("does not sign in a browser other than the one that began the flow", async () => {
     const auth = new TeamAuth({ origin, config: config() });
     const { acs } = await signIn(auth);
-    expect(() => auth.samlComplete(ticketOf(acs.redirect), req())).toThrow(TeamAuthError);
+    await expect(auth.samlComplete(ticketOf(acs.redirect), req())).rejects.toThrow(TeamAuthError);
     const second = await signIn(auth);
-    expect(() => auth.samlComplete(ticketOf(second.acs.redirect), req("zero_team_saml=attacker-cookie"))).toThrow(/Invalid or expired/);
+    await expect(auth.samlComplete(ticketOf(second.acs.redirect), req("zero_team_saml=attacker-cookie"))).rejects.toThrow(/Invalid or expired/);
     const third = await signIn(auth);
-    expect(() => auth.samlComplete(ticketOf(third.acs.redirect), req(`${third.cookie}; zero_team_saml=other`))).toThrow(/Invalid or expired/);
+    await expect(auth.samlComplete(ticketOf(third.acs.redirect), req(`${third.cookie}; zero_team_saml=other`))).rejects.toThrow(/Invalid or expired/);
   });
 
   it("spends the ticket and the sign-in", async () => {
     const auth = new TeamAuth({ origin, config: config() });
     const { acs, cookie, relay } = await signIn(auth);
-    auth.samlComplete(ticketOf(acs.redirect), req(cookie));
-    expect(() => auth.samlComplete(ticketOf(acs.redirect), req(cookie))).toThrow(/Invalid or expired/);
+    await auth.samlComplete(ticketOf(acs.redirect), req(cookie));
+    await expect(auth.samlComplete(ticketOf(acs.redirect), req(cookie))).rejects.toThrow(/Invalid or expired/);
     await expect(auth.samlAcs({ SAMLResponse: "x", RelayState: relay })).rejects.toMatchObject({ statusCode: 401, reason: "unknown-relay-state" });
     const again = await signIn(auth);
     await expect(auth.samlAcs({ SAMLResponse: "x", RelayState: again.relay })).rejects.toMatchObject({ statusCode: 401 });
@@ -140,7 +140,7 @@ describe("sign-in flow", () => {
     const auth = new TeamAuth({ origin, config: config(), now: () => now });
     const { acs, cookie } = await signIn(auth);
     now += 61_000;
-    expect(() => auth.samlComplete(ticketOf(acs.redirect), req(cookie))).toThrow(/Invalid or expired/);
+    await expect(auth.samlComplete(ticketOf(acs.redirect), req(cookie))).rejects.toThrow(/Invalid or expired/);
   });
 
   it("refuses a NameID that is not a configured member, and never reveals why a response failed", async () => {
@@ -167,15 +167,15 @@ describe("group to role mapping", () => {
     const auth = new TeamAuth({ origin, config: config(mapped) });
     mocks.identity = { ...mocks.identity, attributes: { groups: ["everyone", "sec-viewers", "sec-owners"] } };
     const { acs, cookie } = await signIn(auth);
-    const done = auth.samlComplete(ticketOf(acs.redirect), req(cookie));
+    const done = await auth.samlComplete(ticketOf(acs.redirect), req(cookie));
     expect(done.user.role).toBe("owner");
-    expect(auth.resolveSession(req(cookieOf(done.setCookie)))).toMatchObject({ userId: "alex", role: "owner" });
+    expect(await auth.resolveSession(req(cookieOf(done.setCookie)))).toMatchObject({ userId: "alex", role: "owner" });
   });
   it("can lower a role below the configured one", async () => {
     const auth = new TeamAuth({ origin, config: config(mapped) });
     mocks.identity = { ...mocks.identity, nameId: "sam@corp.test", attributes: { groups: ["sec-viewers"] } };
     const { acs, cookie } = await signIn(auth);
-    expect(auth.samlComplete(ticketOf(acs.redirect), req(cookie)).user.role).toBe("viewer");
+    expect((await auth.samlComplete(ticketOf(acs.redirect), req(cookie))).user.role).toBe("viewer");
   });
   it("refuses a member whose groups map to nothing", async () => {
     const auth = new TeamAuth({ origin, config: config(mapped) });
@@ -269,7 +269,7 @@ describe("custom roles on SAML sessions", () => {
   const signedIn = async (auth: TeamAuth, nameId: string, groups?: string[]) => {
     mocks.identity = { ...mocks.identity, nameId, attributes: groups ? { groups } : {} };
     const { acs, cookie } = await signIn(auth);
-    return auth.samlComplete(ticketOf(acs.redirect), req(cookie));
+    return await auth.samlComplete(ticketOf(acs.redirect), req(cookie));
   };
 
   it("keeps the permissions and scope of the member's own custom role", async () => {
@@ -278,7 +278,7 @@ describe("custom roles on SAML sessions", () => {
     const done = await signedIn(auth, "pat@corp.test");
     expect(done.user).toMatchObject({ userId: "pat", roleName: "payments-triager", scope: ["acme/pay-*"] });
     expect(done.user.permissions).toEqual(["findings.read", "findings.triage"]);
-    expect(auth.resolveSessionId(done.sessionId)).toMatchObject({ roleName: "payments-triager", permissions: ["findings.read", "findings.triage"] });
+    expect(await auth.resolveSessionId(done.sessionId)).toMatchObject({ roleName: "payments-triager", permissions: ["findings.read", "findings.triage"] });
   });
 
   it("maps a group to a custom role and takes the one that can do the most", async () => {
@@ -289,7 +289,7 @@ describe("custom roles on SAML sessions", () => {
     expect(one.user).toMatchObject({ roleName: "payments-triager", scope: ["acme/pay-*"] });
     const two = await signedIn(auth, "alex@corp.test", ["sec-viewers", "triage", "ops"]);
     expect(two.user.roleName).toBe("ops-lead");
-    expect(auth.resolveSessionId(two.sessionId)).toMatchObject({ roleName: "ops-lead", role: "editor" });
+    expect(await auth.resolveSessionId(two.sessionId)).toMatchObject({ roleName: "ops-lead", role: "editor" });
     // The session role does not change what the account is: the next sign-in without that group is a viewer again.
     expect((await signedIn(auth, "alex@corp.test", ["sec-viewers"])).user.roleName).toBe("viewer");
   });

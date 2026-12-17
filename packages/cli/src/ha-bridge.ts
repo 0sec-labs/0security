@@ -43,6 +43,8 @@ async function openPool(env: NodeJS.ProcessEnv, options: { schema?: string }): P
 
 export interface HaSessionStoreHandle {
   store: SessionStore;
+  /** Access-token gate sessions. Separate from team sessions so the two capacity limits stay apart. */
+  accessStore: SessionStore;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -59,7 +61,8 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   if (!opened) return null;
   // PostgresSessionStore has the same shape as SessionStore. This assignment is the compile-time proof.
   const store: SessionStore = new PostgresSessionStore(opened.pool, { ownsPool: true });
-  return { store, label: opened.label, migrated: opened.migrated };
+  const accessStore: SessionStore = new PostgresSessionStore(opened.pool, { table: "zero_ha_access_sessions" });
+  return { store, accessStore, label: opened.label, migrated: opened.migrated };
 }
 
 export interface HaJobsHandle {

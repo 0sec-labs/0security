@@ -45,7 +45,7 @@ async function fixture(oidc: Partial<NonNullable<TeamConfig["oidc"]>> = {}) {
     users: [{ id: "boss", name: "Boss", role: "owner", oidcSub: "boss-sub" }],
     oidc: { issuer: mock.issuer, clientId: "client", redirectUri: `${origin}/api/team/auth/callback`, jit: { role: "viewer" }, groupRoles: { "sec-admins": "owner", "sec-triage": "triager", "sec-audit": "auditor" }, ...oidc },
   };
-  const start = () => { const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth); auth.attachStore(new TeamUserTable(join(dir, "data.db"))); return auth; };
+  const start = async () => { const auth = new TeamAuth({ origin, config: cfg }); opened.push(auth); await auth.attachStore(new TeamUserTable(join(dir, "data.db"))); return auth; };
   const signIn = async (auth: TeamAuth) => {
     const begin = await auth.beginSSO(); const url = new URL(begin.url); mock.nonce(url.searchParams.get("nonce")!);
     return auth.callback(new URLSearchParams({ state: url.searchParams.get("state")!, code: "c" }), { headers: { cookie: begin.setCookie.split(";")[0]! } });
@@ -57,7 +57,7 @@ describe("OIDC group to role mapping", () => {
   it("gives a new user the role of the first mapped group, then follows the groups at each sign-in", async () => {
     restore = applyTestLicense(["rbac"]);
     const { mock, start, signIn } = await fixture();
-    const auth = start();
+    const auth = await start();
     mock.claims({ name: "Pat", groups: ["everyone", "sec-triage"] });
     const first = await signIn(auth);
     expect(first.provisioned).toBe(true); expect(first.user).toMatchObject({ roleName: "triager", role: "viewer" });
@@ -76,13 +76,13 @@ describe("OIDC group to role mapping", () => {
     mock.claims({ name: "Pat", groups: ["sec-audit", "sec-admins", "sec-triage"] });
     expect((await signIn(auth)).user.roleName).toBe("owner");
     auth.closeStore();
-    expect(start().lookupUser("oidc:person-1")?.roleName).toBe("owner");
+    expect((await start()).lookupUser("oidc:person-1")?.roleName).toBe("owner");
   });
 
   it("never changes an account an administrator set or the file lists", async () => {
     restore = applyTestLicense(["rbac"]);
     const { mock, start, signIn } = await fixture();
-    const auth = start();
+    const auth = await start();
     mock.subject("boss-sub"); mock.claims({ groups: ["sec-audit"] });
     const boss = await signIn(auth);
     expect(boss.user.roleName).toBe("owner"); expect(boss).not.toHaveProperty("roleChange");
@@ -98,14 +98,14 @@ describe("OIDC group to role mapping", () => {
   it("reads the claim named in groupsClaim and accepts a single group name", async () => {
     restore = applyTestLicense(["rbac"]);
     const { mock, start, signIn } = await fixture({ groupsClaim: "roles" });
-    const auth = start();
+    const auth = await start();
     mock.claims({ groups: ["sec-admins"], roles: "sec-audit" });
     expect((await signIn(auth)).user.roleName).toBe("auditor");
   });
 
   it("does nothing without the license: the mapping is ignored and unknown users are refused", async () => {
     const { mock, start, signIn } = await fixture();
-    const auth = start();
+    const auth = await start();
     mock.subject("boss-sub"); mock.claims({ groups: ["sec-audit"] });
     expect((await signIn(auth)).user.roleName).toBe("owner");
     mock.subject("stranger");
