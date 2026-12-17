@@ -37,7 +37,16 @@ const inStrings = (region: Region, test: (text: string) => boolean): { text: str
   return found ? { text: `'${found.text}'`, at: found.at } : undefined;
 };
 
-const HAS_CONCAT_OR_SLICE = /~|\[\s*-?\d*\s*:\s*-?\d*\s*\]/;
+/** Two string literals joined by `~` where the first ends and the second starts with an underscore ('a_' ~ '_init'). */
+const joinsUnderscores = (region: Region): { text: string; at: number } | undefined => {
+  for (let i = 0; i + 1 < region.strings.length; i++) {
+    const left = region.strings[i]!;
+    const right = region.strings[i + 1]!;
+    const end = left.at + left.text.length + 2;
+    if (left.text.endsWith("_") && right.text.startsWith("_") && /^\s*~\s*$/.test(region.code.slice(end, right.at))) return { text: `'${left.text}'`, at: left.at };
+  }
+  return undefined;
+};
 
 const RULES: Rule[] = [
   {
@@ -48,12 +57,13 @@ const RULES: Rule[] = [
   {
     id: "escaped-underscore", risk: "dangerous",
     reason: "hides an underscore in an escape sequence (\\x5f or \\N{LOW LINE}), so dunder names never appear in plain text; a known filter bypass",
-    find: region => match(/\\(?:x5f|u005f|U0000005f|137)/i, region.code) ?? match(/\\N\{[A-Za-z0-9 _-]+\}/, region.code),
+    // \N must be upper case (\n{ is a newline and a brace), but Python reads the character name in any case.
+    find: region => match(/\\(?:x5f|u005f|U0000005f|137)/i, region.code) ?? match(/\\N\{\s*[Ll][Oo][Ww][ _-]?[Ll][Ii][Nn][Ee]\s*\}/, region.code),
   },
   {
     id: "split-dunder", risk: "dangerous",
-    reason: "a string made of or containing double underscores builds dunder names out of pieces ('__cla' ~ 'ss__'); a known filter bypass",
-    find: region => inStrings(region, text => text.includes("__") || /^_+$/.test(text) || (HAS_CONCAT_OR_SLICE.test(region.bare) && (text.startsWith("_") || text.endsWith("_")))),
+    reason: "a string made of, containing or wrapped in underscores builds dunder names out of pieces ('__cla' ~ 'ss__', ('a_' ~ '_class_' ~ '_b')[1:-1]); a known filter bypass",
+    find: region => inStrings(region, text => text.includes("__") || /^_+$/.test(text) || /^_[A-Za-z0-9]+_$/.test(text)) ?? joinsUnderscores(region),
   },
   {
     id: "format-char", risk: "dangerous",
