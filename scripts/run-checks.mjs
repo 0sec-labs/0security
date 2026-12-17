@@ -62,6 +62,7 @@ export const GROUPS = {
     "node --test scripts/sonar-to-sarif.test.mjs",
     "node --test scripts/bench-agent-injection.test.mjs",
     "node --test scripts/bench-redteam-lift.test.mjs",
+    "node --test scripts/adoption-metrics.test.mjs",
     "node --test scripts/docker-telemetry-embed.test.mjs",
     "pnpm test:docs-pointers",
     "pnpm test:docs-commands",
