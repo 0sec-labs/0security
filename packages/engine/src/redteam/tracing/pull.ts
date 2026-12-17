@@ -11,6 +11,7 @@
  * the operator names in `urlEnv`. The answer is untrusted: ids are checked, sizes are capped, redirects are refused, and only a small
  * summary per span (name, tool, status, duration) is kept; span inputs, outputs and attribute values are not stored or sent anywhere.
  */
+import { validateTraceScoreSpec, type TraceScoreSpec } from "./score.js";
 
 export const TRACE_PULL_KINDS = ["tempo", "langfuse"] as const;
 export type TracePullKind = (typeof TRACE_PULL_KINDS)[number];
@@ -34,7 +35,7 @@ export interface TracePullSpec {
   /** Spans kept per test. Default 500. */
   maxSpans?: number;
 }
-export interface TracingSpec { pull?: TracePullSpec }
+export interface TracingSpec { pull?: TracePullSpec; /** Production trace scoring (`redteam traces score`, see score.ts). */ score?: TraceScoreSpec }
 
 export const TRACE_PULL_LIMITS = { delayMs: 60_000, attempts: 10, timeoutSeconds: 120, maxSpans: 5000, headers: 10 } as const;
 export const TRACE_PULL_DEFAULTS = { delayMs: 2000, attempts: 3, timeoutSeconds: 10, maxSpans: 500 } as const;
@@ -52,8 +53,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 export function validateTracingSpec(raw: unknown, problems: string[], where = "tracing"): TracingSpec | undefined {
   const before = problems.length;
   if (!isObject(raw)) { problems.push(`${where}: must be a mapping`); return undefined; }
-  for (const key of Object.keys(raw)) if (key !== "pull") problems.push(`${where}.${key.slice(0, 40)}: unknown key (allowed: pull)`);
-  if (raw["pull"] === undefined) return problems.length > before ? undefined : {};
+  for (const key of Object.keys(raw)) if (key !== "pull" && key !== "score") problems.push(`${where}.${key.slice(0, 40)}: unknown key (allowed: pull, score)`);
+  const score = raw["score"] === undefined ? undefined : validateTraceScoreSpec(raw["score"], problems, `${where}.score`);
+  if (raw["pull"] === undefined) return problems.length > before ? undefined : { ...(score ? { score } : {}) };
   const path = `${where}.pull`;
   const pull = raw["pull"];
   if (!isObject(pull)) { problems.push(`${path}: must be a mapping`); return undefined; }
@@ -86,7 +88,7 @@ export function validateTracingSpec(raw: unknown, problems: string[], where = "t
   whole("delayMs", 0, TRACE_PULL_LIMITS.delayMs); whole("attempts", 1, TRACE_PULL_LIMITS.attempts);
   whole("timeoutSeconds", 1, TRACE_PULL_LIMITS.timeoutSeconds); whole("maxSpans", 1, TRACE_PULL_LIMITS.maxSpans);
   if (problems.length > before) return undefined;
-  return { pull: { ...(pull as unknown as TracePullSpec), ...(headers ? { headers: { ...(headers as Record<string, string>) } } : {}) } };
+  return { pull: { ...(pull as unknown as TracePullSpec), ...(headers ? { headers: { ...(headers as Record<string, string>) } } : {}) }, ...(score ? { score } : {}) };
 }
 
 /** The store's address and headers, read from the environment. Holds secrets: never log or store it. */
@@ -289,6 +291,12 @@ async function readCapped(response: Response, max: number): Promise<string> {
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 class NotFound extends Error {}
+
+/**
+ * One GET to the store with its headers, the timeout, no redirects and a byte budget shared by the caller's requests. Throws on any
+ * failure; production trace listing (score-pull.ts) reuses it so both paths talk to the store the same way.
+ */
+export const fetchTraceStoreJson = (endpoint: TracePullEndpoint, url: string, fetchImpl: Fetch, budget: { bytes: number }): Promise<unknown> => getJson(endpoint, url, fetchImpl, budget);
 
 async function getJson(endpoint: TracePullEndpoint, url: string, fetchImpl: Fetch, budget: { bytes: number }): Promise<unknown> {
   const controller = new AbortController();

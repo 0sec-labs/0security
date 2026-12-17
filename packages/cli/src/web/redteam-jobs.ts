@@ -17,7 +17,8 @@ import { killTree, spawnOwned } from "../child-lifecycle.js";
 import { redact } from "../commands/redteam-run.js";
 import { clip, RUN_ID } from "./redteam-store.js";
 
-export type JobKind = "run" | "evals";
+/** `traces` runs `redteam traces score --pull` (production traces from the store tracing.pull names); only Sentinel watches start it. */
+export type JobKind = "run" | "evals" | "traces";
 export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";
 /** CLI refusals that the flag answers: no sandbox on this machine, or an evals/script opt-in. */
 const NEEDS_UNSAFE = /No agent sandbox on this machine|need(s)? --unsafe-no-isolation|[Pp]ass --unsafe-no-isolation|call run again with unsafeNoIsolation/;
@@ -205,7 +206,8 @@ export class RedteamJobs {
     this.jobs.set(view.id, job);
     this.prune();
     const launch = (this.options.launch ?? cliLaunch)();
-    const args = [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
+    // Production traces run no target and no script, so they take no isolation flag.
+    const args = input.kind === "traces" ? [...launch.prefix, "redteam", "traces", "score", "--config", basename(input.configPath), "--pull"] : [...launch.prefix, "redteam", input.kind, "--config", basename(input.configPath), ...(input.unsafeNoIsolation ? ["--unsafe-no-isolation"] : []),
       ...(input.onlyFailed !== undefined ? ["--only-failed", input.onlyFailed] : []), ...(input.resume !== undefined ? ["--resume", input.resume] : [])];
     const env = { ...(this.options.env ?? process.env), NO_COLOR: "1", FORCE_COLOR: "0", CI: "1" };
     if (!this.options.spawn) this.hookShutdown();
@@ -321,7 +323,7 @@ function savedJob(raw: unknown): { view: JobView; lines: string[]; truncated: bo
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   const statuses: readonly string[] = ["running", "passed", "failed", "inconclusive", "error", "cancelled"];
-  if (typeof r["id"] !== "string" || !JOB_ID.test(r["id"]) || (r["kind"] !== "run" && r["kind"] !== "evals") || typeof r["status"] !== "string" || !statuses.includes(r["status"])) return undefined;
+  if (typeof r["id"] !== "string" || !JOB_ID.test(r["id"]) || (r["kind"] !== "run" && r["kind"] !== "evals" && r["kind"] !== "traces") || typeof r["status"] !== "string" || !statuses.includes(r["status"])) return undefined;
   if (typeof r["config"] !== "string" || !r["config"] || typeof r["startedAt"] !== "string" || !ISO.test(r["startedAt"])) return undefined;
   const view: JobView = { id: r["id"], kind: r["kind"], status: r["status"] as JobStatus, config: clip(r["config"], 1024), startedAt: r["startedAt"], unsafeNoIsolation: r["unsafeNoIsolation"] === true };
   if (typeof r["endedAt"] === "string" && ISO.test(r["endedAt"])) view.endedAt = r["endedAt"];
@@ -358,6 +360,6 @@ export function configProblem(configPath: string): string | undefined {
 }
 
 /** The kind the console offers for a config: evals when it has a top-level `evals:` block, else run. */
-export function configKind(text: string): JobKind {
+export function configKind(text: string): "run" | "evals" {
   return /^evals\s*:/m.test(text) ? "evals" : "run";
 }

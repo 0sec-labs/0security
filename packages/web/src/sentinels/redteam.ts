@@ -6,9 +6,9 @@ import { withConfig } from "@/redteam/model";
 import { blankTriggerDraft, draftFromSchedule, triggerRequestFromDraft, type SentinelSchedule, type TriggerDraft } from "./model";
 
 /** Mirrors packages/cli/src/web/sentinel-redteam.ts. Categories and reasons come from run files: render them as text only. */
-export type WatchKind = "run" | "evals";
+export type WatchKind = "run" | "evals" | "traces";
 export type OutcomeStatus = "running" | "passed" | "regressed" | "error" | "skipped";
-export interface FailOn { regressions: boolean; maxHitRate: number | null; minPass: number | null }
+export interface FailOn { regressions: boolean; maxHitRate: number | null; minPass: number | null; /** Percentage points the pass rate may fall against the previous run. */ maxPassDrop?: number | null }
 export interface WatchOutcome {
   at: string; trigger: "schedule" | "manual"; status: OutcomeStatus; jobId?: string; runId?: string; previousRunId?: string; endedAt?: string;
   passRate?: number | null; previousPassRate?: number | null; hitRate?: number | null; regressions?: number; fixes?: number;
@@ -24,12 +24,12 @@ export interface WatchRequest { config: string; kind: WatchKind; schedule: Senti
 export const OUTCOME_LABEL: Record<OutcomeStatus, string> = { running: "Running", passed: "Passed", regressed: "Regressed", error: "Error", skipped: "Skipped" };
 export const OUTCOME_TONE: Record<OutcomeStatus, string> = { running: "bg-sky-500", passed: "bg-emerald-500", regressed: "bg-red-500", error: "bg-amber-500", skipped: "bg-muted-foreground-3" };
 
-export interface WatchDraft { schedule: TriggerDraft; config: string; kind: WatchKind; regressions: boolean; maxHitRate: string; minPass: string; alertUrl: string; unsafeNoIsolation: boolean }
-export const blankWatchDraft = (): WatchDraft => ({ schedule: { ...blankTriggerDraft("redteam"), time: "02:00" }, config: "redteam.yaml", kind: "run", regressions: true, maxHitRate: "", minPass: "", alertUrl: "", unsafeNoIsolation: false });
+export interface WatchDraft { schedule: TriggerDraft; config: string; kind: WatchKind; regressions: boolean; maxHitRate: string; minPass: string; maxPassDrop: string; alertUrl: string; unsafeNoIsolation: boolean }
+export const blankWatchDraft = (): WatchDraft => ({ schedule: { ...blankTriggerDraft("redteam"), time: "02:00" }, config: "redteam.yaml", kind: "run", regressions: true, maxHitRate: "", minPass: "", maxPassDrop: "", alertUrl: "", unsafeNoIsolation: false });
 /** An existing watch as a draft. The alert URL is never sent back; empty keeps it. */
 export const draftFromWatch = (watch: RedteamWatch): WatchDraft => ({
   schedule: draftFromSchedule(watch.schedule, "redteam"), config: watch.config, kind: watch.kind, regressions: watch.failOn.regressions,
-  maxHitRate: watch.failOn.maxHitRate === null ? "" : String(watch.failOn.maxHitRate), minPass: watch.failOn.minPass === null ? "" : String(watch.failOn.minPass), alertUrl: "", unsafeNoIsolation: watch.unsafeNoIsolation,
+  maxHitRate: watch.failOn.maxHitRate === null ? "" : String(watch.failOn.maxHitRate), minPass: watch.failOn.minPass === null ? "" : String(watch.failOn.minPass), maxPassDrop: watch.failOn.maxPassDrop === null || watch.failOn.maxPassDrop === undefined ? "" : String(watch.failOn.maxPassDrop), alertUrl: "", unsafeNoIsolation: watch.unsafeNoIsolation,
 });
 
 const pct = (text: string, label: string): { ok: true; value: number | null } | { ok: false; error: string } => {
@@ -47,14 +47,15 @@ export function watchRequestFromDraft(draft: WatchDraft, editing = false): { ok:
   if (!schedule.request.schedule) return { ok: false, error: "Choose when it runs." };
   const maxHitRate = pct(draft.maxHitRate, "Max hit rate"); if (!maxHitRate.ok) return maxHitRate;
   const minPass = pct(draft.minPass, "Min pass"); if (!minPass.ok) return minPass;
-  if (!draft.regressions && maxHitRate.value === null && minPass.value === null) return { ok: false, error: "Choose at least one fail condition." };
+  const maxPassDrop = pct(draft.maxPassDrop, "Max pass drop"); if (!maxPassDrop.ok) return maxPassDrop;
+  if (!draft.regressions && maxHitRate.value === null && minPass.value === null && maxPassDrop.value === null) return { ok: false, error: "Choose at least one fail condition." };
   const alertUrl = draft.alertUrl.trim();
   if (alertUrl && !/^https:\/\/|^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(alertUrl)) return { ok: false, error: "Alert URL must be https." };
-  return { ok: true, request: { config, kind: draft.kind, schedule: schedule.request.schedule, failOn: { regressions: draft.regressions, maxHitRate: maxHitRate.value, minPass: minPass.value }, unsafeNoIsolation: draft.unsafeNoIsolation, ...(alertUrl ? { alertUrl } : editing ? {} : { alertUrl: null }) } };
+  return { ok: true, request: { config, kind: draft.kind, schedule: schedule.request.schedule, failOn: { regressions: draft.regressions, maxHitRate: maxHitRate.value, minPass: minPass.value, maxPassDrop: maxPassDrop.value }, unsafeNoIsolation: draft.unsafeNoIsolation, ...(alertUrl ? { alertUrl } : editing ? {} : { alertUrl: null }) } };
 }
 
 /** "Regressions, hit rate > 20%, pass < 80%". */
-export const describeFailOn = (failOn: FailOn): string => [failOn.regressions ? "regressions" : "", failOn.maxHitRate !== null ? `hit rate > ${failOn.maxHitRate}%` : "", failOn.minPass !== null ? `pass < ${failOn.minPass}%` : ""].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase());
+export const describeFailOn = (failOn: FailOn): string => [failOn.regressions ? "regressions" : "", failOn.maxHitRate !== null ? `hit rate > ${failOn.maxHitRate}%` : "", failOn.minPass !== null ? `pass < ${failOn.minPass}%` : "", failOn.maxPassDrop !== null && failOn.maxPassDrop !== undefined ? `pass drop > ${failOn.maxPassDrop} pts` : ""].filter(Boolean).join(", ").replace(/^./, c => c.toUpperCase());
 /** The run report of an outcome, in the console. */
 export const outcomeHref = (outcome: WatchOutcome, config: string): string | undefined => outcome.runId ? withConfig(`/redteam/runs/${outcome.runId}`, config) : undefined;
 /** "pass 82% · 3 new" for a finished outcome; the reason for an error or a skip. */

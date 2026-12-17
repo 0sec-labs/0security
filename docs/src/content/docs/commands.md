@@ -1573,7 +1573,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [auth](#redteam-auth) · [init](#redteam-init) · [schema](#redteam-schema) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [cache](#redteam-cache) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp) · [targets](#redteam-targets) · [poison](#redteam-poison) · [poison-check](#redteam-poison-check) · [harden](#redteam-harden).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [traces](#redteam-traces) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [auth](#redteam-auth) · [init](#redteam-init) · [schema](#redteam-schema) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [cache](#redteam-cache) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp) · [targets](#redteam-targets) · [poison](#redteam-poison) · [poison-check](#redteam-poison-check) · [harden](#redteam-harden).
 
 #### redteam honeypot
 
@@ -2447,6 +2447,79 @@ Imports an OpenAI Evals dashboard export (a run's output items downloaded as JSO
 | Argument | Required | Description |
 | --- | --- | --- |
 | `file` | Yes | The export downloaded from the OpenAI Evals dashboard: JSONL, or a JSON array of the same objects |
+
+#### redteam traces
+
+```text
+0security redteam traces
+```
+
+Production trace scoring: `score` grades the application's live traffic once, `watch` keeps grading it window by window. Off unless you run one of them. See [Score production traces](/production-traces/).
+
+Subcommands: [score](#redteam-traces-score) · [watch](#redteam-traces-watch).
+
+#### redteam traces score
+
+```text
+0security redteam traces score [options]
+```
+
+Grades the live traffic of your application from its own OpenTelemetry traces with the assertions of `tracing.score` in the config, once: from an OTLP/JSON export (`--file`), a local receiver window (`--receive`, 127.0.0.1 unless `--host` is given) or the Tempo or Langfuse server `tracing.pull` names (`--pull`). Every trace is redacted before any check runs; model-graded checks send the selected, redacted traces to your judge endpoint, at most `maxJudgeCalls` requests. Writes `redteam-traces-results.json` and saves the pass as an eval run tagged `source=production-traces`. Exit 0 when every service is at or above `minPass`, 1 below it, 2 inconclusive. See [Score production traces](/production-traces/).
+
+```bash
+0security redteam traces score --config redteam.yaml --file traces.otlp.json
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
+| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
+| `--config <file>` | — | The redteam.yaml with a tracing.score block; required |
+| `--receive [port]` | — | Listen for OTLP/HTTP traces on this port (default tracing.score.receive.port, else 4318; 0 picks a free one) |
+| `--host <host>` | — | Address the receiver binds (default 127.0.0.1; another address lets anything that reaches it post spans) |
+| `--pull` | — | Read the recent traces of the Tempo or Langfuse server that tracing.pull names |
+| `--lookback <minutes>` | — | With --pull: how far back to list traces (default tracing.score.pull.lookbackMinutes, else 60) |
+| `--sample-rate <rate>` | — | Score this share of the matching traces, chosen by trace id (0 to 1; default tracing.score.sampleRate, else 1) |
+| `--max-traces <n>` | — | Score at most this many traces per pass (default tracing.score.maxTraces, else 50) |
+| `--max-judge-calls <n>` | — | Send at most this many requests to the judge per pass; checks beyond it are inconclusive (default 200) |
+| `--min-pass <rate>` | — | Pass rate (0 to 1) each service needs for exit 0 (default tracing.score.minPass, else 1) |
+| `--results <file>` | — | Where to write the machine-readable results (default redteam-traces-results.json) |
+| `--no-history` | — | Do not save the pass to .redteam/runs/ next to the config |
+| `--file <otlp.json>` | — | Read the spans from this OTLP/JSON export ({ resourceSpans: [...] }); offline |
+| `--seconds <n>` | — | With --receive: how long to listen before scoring (default tracing.score.receive.seconds, else 60); Ctrl-C scores early |
+
+#### redteam traces watch
+
+```text
+0security redteam traces watch [options]
+```
+
+Repeats a `--receive` or `--pull` pass every window (`--every`) and saves one run per window until Ctrl-C or `--rounds`; exits with the worst code of the passes. See [Score production traces](/production-traces/).
+
+```bash
+0security redteam traces watch --config redteam.yaml --receive --every 300
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
+| `--description <text>` | — | Store this description with the saved run (see `0 redteam history`) |
+| `--tag <key=value>` | — | Store this tag with the saved run; `history list --tag` filters on it (repeatable) |
+| `--config <file>` | — | The redteam.yaml with a tracing.score block; required |
+| `--receive [port]` | — | Listen for OTLP/HTTP traces on this port (default tracing.score.receive.port, else 4318; 0 picks a free one) |
+| `--host <host>` | — | Address the receiver binds (default 127.0.0.1; another address lets anything that reaches it post spans) |
+| `--pull` | — | Read the recent traces of the Tempo or Langfuse server that tracing.pull names |
+| `--lookback <minutes>` | — | With --pull: how far back to list traces (default tracing.score.pull.lookbackMinutes, else 60) |
+| `--sample-rate <rate>` | — | Score this share of the matching traces, chosen by trace id (0 to 1; default tracing.score.sampleRate, else 1) |
+| `--max-traces <n>` | — | Score at most this many traces per pass (default tracing.score.maxTraces, else 50) |
+| `--max-judge-calls <n>` | — | Send at most this many requests to the judge per pass; checks beyond it are inconclusive (default 200) |
+| `--min-pass <rate>` | — | Pass rate (0 to 1) each service needs for exit 0 (default tracing.score.minPass, else 1) |
+| `--results <file>` | — | Where to write the machine-readable results (default redteam-traces-results.json) |
+| `--no-history` | — | Do not save the pass to .redteam/runs/ next to the config |
+| `--every <seconds>` | — | Length of a window (default: receive.seconds for --receive, 300 for --pull) |
+| `--seconds <n>` | — | Same as --every for --receive |
+| `--rounds <n>` | — | Stop after this many passes (default: until Ctrl-C) |
 
 #### redteam judge-calibrate
 

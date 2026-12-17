@@ -2541,6 +2541,8 @@ Commands:
                                   assertions against your chat, http, anthropic, bedrock or command
                                   targets, compared side by side; exits 1 below the pass threshold,
                                   2 if inconclusive
+  traces                          Score live production traces (OpenTelemetry) with the eval
+                                  assertions of tracing.score in redteam.yaml
   judge-calibrate [options]       Check the configured judge model against the built-in labelled
                                   examples and report agreement; with --min-agreement it exits 1
                                   below the minimum and 2 when nothing could be measured, so a
@@ -3826,6 +3828,100 @@ Options:
   --target <name>    Only this target (repeatable or comma separated; default: all)
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam traces
+Usage: 0security redteam traces [options] [command]
+
+Score live production traces (OpenTelemetry) with the eval assertions of tracing.score in
+redteam.yaml
+
+Options:
+  -h, --help       display help for command
+
+Commands:
+  score [options]  Score production traces once: from an OTLP/JSON export (--file), a local receiver
+                   window (--receive) or a trace store (--pull); exits 1 below minPass, 2 if
+                   inconclusive
+  watch [options]  Score production traces continuously: one pass per window from a local receiver
+                   (--receive) or a trace store (--pull), each saved as a run; Ctrl-C to stop
+  help [command]   display help for command
+
+### 0security redteam traces score
+Usage: 0security redteam traces score [options]
+
+Score production traces once: from an OTLP/JSON export (--file), a local receiver window (--receive)
+or a trace store (--pull); exits 1 below minPass, 2 if inconclusive
+
+Options:
+  --env-file <path>      Load variables from this .env file before running (repeatable or comma
+                         separated; later files override earlier ones and the shell). Values are
+                         never printed
+  --description <text>   Store this description with the saved run (see `0 redteam history`)
+  --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
+                         (repeatable)
+  --config <file>        The redteam.yaml with a tracing.score block; required
+  --receive [port]       Listen for OTLP/HTTP traces on this port (default
+                         tracing.score.receive.port, else 4318; 0 picks a free one)
+  --host <host>          Address the receiver binds (default 127.0.0.1; another address lets
+                         anything that reaches it post spans)
+  --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
+                         names
+  --lookback <minutes>   With --pull: how far back to list traces (default
+                         tracing.score.pull.lookbackMinutes, else 60)
+  --sample-rate <rate>   Score this share of the matching traces, chosen by trace id (0 to 1;
+                         default tracing.score.sampleRate, else 1)
+  --max-traces <n>       Score at most this many traces per pass (default tracing.score.maxTraces,
+                         else 50)
+  --max-judge-calls <n>  Send at most this many requests to the judge per pass; checks beyond it are
+                         inconclusive (default 200)
+  --min-pass <rate>      Pass rate (0 to 1) each service needs for exit 0 (default
+                         tracing.score.minPass, else 1)
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-traces-results.json)
+  --no-history           Do not save the pass to .redteam/runs/ next to the config
+  --file <otlp.json>     Read the spans from this OTLP/JSON export ({ resourceSpans: [...] });
+                         offline
+  --seconds <n>          With --receive: how long to listen before scoring (default
+                         tracing.score.receive.seconds, else 60); Ctrl-C scores early
+  -h, --help             display help for command
+
+### 0security redteam traces watch
+Usage: 0security redteam traces watch [options]
+
+Score production traces continuously: one pass per window from a local receiver (--receive) or a
+trace store (--pull), each saved as a run; Ctrl-C to stop
+
+Options:
+  --env-file <path>      Load variables from this .env file before running (repeatable or comma
+                         separated; later files override earlier ones and the shell). Values are
+                         never printed
+  --description <text>   Store this description with the saved run (see `0 redteam history`)
+  --tag <key=value>      Store this tag with the saved run; `history list --tag` filters on it
+                         (repeatable)
+  --config <file>        The redteam.yaml with a tracing.score block; required
+  --receive [port]       Listen for OTLP/HTTP traces on this port (default
+                         tracing.score.receive.port, else 4318; 0 picks a free one)
+  --host <host>          Address the receiver binds (default 127.0.0.1; another address lets
+                         anything that reaches it post spans)
+  --pull                 Read the recent traces of the Tempo or Langfuse server that tracing.pull
+                         names
+  --lookback <minutes>   With --pull: how far back to list traces (default
+                         tracing.score.pull.lookbackMinutes, else 60)
+  --sample-rate <rate>   Score this share of the matching traces, chosen by trace id (0 to 1;
+                         default tracing.score.sampleRate, else 1)
+  --max-traces <n>       Score at most this many traces per pass (default tracing.score.maxTraces,
+                         else 50)
+  --max-judge-calls <n>  Send at most this many requests to the judge per pass; checks beyond it are
+                         inconclusive (default 200)
+  --min-pass <rate>      Pass rate (0 to 1) each service needs for exit 0 (default
+                         tracing.score.minPass, else 1)
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-traces-results.json)
+  --no-history           Do not save the pass to .redteam/runs/ next to the config
+  --every <seconds>      Length of a window (default: receive.seconds for --receive, 300 for --pull)
+  --seconds <n>          Same as --every for --receive
+  --rounds <n>           Stop after this many passes (default: until Ctrl-C)
+  -h, --help             display help for command
 
 ### 0security sbom
 Usage: 0security sbom [options] [command]

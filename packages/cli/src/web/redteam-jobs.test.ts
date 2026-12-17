@@ -87,7 +87,7 @@ describe("job table", () => {
   let root: string;
   beforeEach(() => { root = project(); });
   afterEach(() => { vi.useRealTimers(); });
-  const start = (jobs: RedteamJobs, config = "redteam.yaml", kind: "run" | "evals" = "run", unsafeNoIsolation = false) =>
+  const start = (jobs: RedteamJobs, config = "redteam.yaml", kind: "run" | "evals" | "traces" = "run", unsafeNoIsolation = false) =>
     jobs.start({ root, configPath: join(root, config), runsDir: join(root, config, "..", ".redteam", "runs"), kind, unsafeNoIsolation });
 
   it("runs the CLI itself with a fixed argv in the config's folder", async () => {
@@ -99,6 +99,13 @@ describe("job table", () => {
     expect(fake.started[0]!.env).toMatchObject({ PATH: "/bin", NO_COLOR: "1" });
     start(jobs);
     expect(fake.started[1]!.args).toEqual(["/cli/0.js", "redteam", "run", "--config", "redteam.yaml"]);
+  });
+
+  it("runs production trace scoring from the trace store, without an isolation flag", () => {
+    const fake = fakeSpawner();
+    const jobs = new RedteamJobs({ spawn: fake.spawn, launch: () => ({ command: "/bin/node", prefix: ["/cli/0.js"] }), env: { PATH: "/bin" } });
+    start(jobs, "redteam.yaml", "traces", true);
+    expect(fake.started[0]!.args).toEqual(["/cli/0.js", "redteam", "traces", "score", "--config", "redteam.yaml", "--pull"]);
   });
 
   it("finds the saved run from the output, else from the new run file", async () => {
