@@ -6,7 +6,7 @@ import { queryKeys } from "@/queries";
 import { withConfig } from "./model";
 
 /** Mirrors packages/cli/src/web/redteam-jobs.ts. Output lines came from a child process: render them as text only. */
-export type JobKind = "run" | "evals" | "proof";
+export type JobKind = "run" | "evals" | "proof" | "traces";
 /** Kind proof: `redteam proof reproduce|verify` on one finding; `run` and `result` start a new proof. */
 export interface ProofJob { action: "reproduce" | "verify"; id?: string; run?: string; result?: string; control?: boolean }
 export type JobStatus = "running" | "passed" | "failed" | "inconclusive" | "error" | "cancelled";

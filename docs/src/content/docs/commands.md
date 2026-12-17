@@ -2552,6 +2552,13 @@ Writes new eval cases with your own generation model, the one the config's `gene
 | `--seed <value>` | — | Variation seed (default 0): picks the example cases shown to the model and is part of the request, so another seed asks for other cases |
 | `--cache-file <file>` | — | Where replies are cached (default redteam-eval-cases-cache.json next to the config) |
 | `--no-cache` | — | Neither read nor write the cache |
+| `--from-docs <path>` | — | Write cases from documents instead: a file, folder or glob of Markdown, text or HTML (PDF is skipped); each case has a question, the expected answer, the source passages as context and their file and line range |
+| `--max-cases <n>` | — | With --from-docs: how many cases, 1 to 200, one model call each (default 20) |
+| `--chunk-size <chars>` | — | With --from-docs: chunk size in characters, 200 to 1800 (default 1000) |
+| `--chunk-overlap <chars>` | — | With --from-docs: characters shared by neighbouring chunks, below half the chunk size (default 150) |
+| `--variants <list>` | — | With --from-docs: comma-separated, from simple, multi-hop, reasoning, out-of-scope, conflicting (default simple,multi-hop,reasoning) |
+| `--assert <list>` | — | With --from-docs: checks on each answerable case, from factuality, answer-relevance, context-faithfulness, context-recall, or none (default factuality,answer-relevance,context-faithfulness) |
+| `--dry-run` | — | With --from-docs: list the chunks each case would ask about and send nothing |
 
 #### redteam evals generate-assertions
 
