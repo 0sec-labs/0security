@@ -3,7 +3,7 @@ title: Red team from a Jupyter notebook
 description: Run prompt evals and red-team runs from Jupyter or any Python notebook through the CLI, then load the result files into pandas to compare targets, strategies and judge verdicts.
 ---
 
-A notebook is a good place to explore results: which strategies work against your app, which cases fail on which model, whether the judge agrees with you. The notebook runs the `0security` CLI as a subprocess and reads the JSON result files it writes. There is no Python package to install and nothing extra is sent anywhere: the CLI talks only to the targets, judge and attacker your `redteam.yaml` names.
+A notebook is a good place to explore results: which strategies work against your app, which cases fail on which model, whether the judge agrees with you. The notebook runs the `0security` CLI as a subprocess and reads the JSON result files it writes. This page needs no Python package (the [`0security` Python package](/python/) wraps the same CLI calls in typed functions) and nothing extra is sent anywhere: the CLI talks only to the targets, judge and attacker your `redteam.yaml` names.
 
 You need the CLI ([install](/#install)), Python 3 with `pandas`, and a `redteam.yaml` next to the notebook. The examples use the [CI gate example](https://github.com/0sec-labs/0security/tree/main/examples/redteam-ci) (a command target, no model).
 
