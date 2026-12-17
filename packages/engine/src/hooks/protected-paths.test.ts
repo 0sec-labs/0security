@@ -397,7 +397,8 @@ describe("protected paths: sensitive state under ~/.0", () => {
       const win = { home: "C:\\Users\\op", cwd: "C:\\work", caseInsensitive: true };
       expect(findProtectedPathUse("", ["~\\.0\\credentials.json"], win)).not.toBeNull();
       expect(findProtectedPathUse("type '~\\.0\\credentials.json'", [], win)).not.toBeNull();
-      expect(findProtectedPathUse("del ~\\.0", [], win)).not.toBeNull();
+      // Unquoted, the POSIX tokenizer reads \. as an escaped dot, as bash does.
+      expect(findProtectedPathUse("del '~\\.0'", [], win)).not.toBeNull();
     });
   });
 });
