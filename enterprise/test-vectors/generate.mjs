@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { FEATURE_REGISTRY } from "../tools/feature-registry.mjs";
+import { buildV2Payload } from "../tools/license-lib.mjs";
 
 const out = fileURLToPath(new URL("./license-vectors.json", import.meta.url));
 const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
@@ -42,6 +43,13 @@ const tamper = (token) => {
   return `${p}.${b.toString("base64url")}`;
 };
 const wrongKid = (over) => v2({ kid: "nope", ...over });
+// Tenant binding (#3775): a token the issuing tool builds today, bound to one organisation or hub tenant. Built with the
+// tool's own payload builder, so the vectors and the issuer cannot drift apart.
+const TENANT = "org_vector_a";
+const issued = (over = {}) => buildV2Payload(
+  { customer: "Vector Customer", tenant: TENANT, plan: "team", seats: 25, aud: ["cli", "hub", "runner"], entitlements: { saml: {}, "bb-runner": { repos: 20 } }, expires: "2027-12-01T00:00:00Z", rid: "rid_bound", ...over },
+  { issuedAt: "2026-12-01T00:00:00Z", id: "lic_bound", kid: "t1" },
+);
 
 const cases = [
   { name: "v1 valid", token: mint(v1()), expect: { ok: true, state: "valid", reason: null, features: ["findings-server", "rbac"], unknownFeatures: [], entitlements: { "findings-server": {}, rbac: {} }, expires: "2027-12-01T00:00:00Z" } },
@@ -75,10 +83,23 @@ const cases = [
   { name: "v2 negative limit is malformed", token: mint(v2({ entitlements: { saml: { repos: -1 } } })), expect: { ok: false, state: "invalid", reason: "malformed" } },
   { name: "v2 empty audience is malformed", token: mint(v2({ aud: [] })), expect: { ok: false, state: "invalid", reason: "malformed" } },
   { name: "unsupported version", token: mint({ ...v2(), v: 3 }), expect: { ok: false, state: "invalid", reason: "unsupported-version" } },
+  // v2 tenant binding. `tenant` on a case is the organisation or hub tenant asking; `expect.tenant` is the token's binding (or null).
+  { name: "v2 bound token for its own tenant", audience: "hub", tenant: TENANT, token: mint(issued()), expect: { ok: true, state: "valid", reason: null, features: ["saml", "bb-runner"], entitlements: { saml: {}, "bb-runner": { repos: 20 } }, rid: "rid_bound", tenant: TENANT, binding: "bound" } },
+  { name: "v2 bound token for another tenant is refused", audience: "hub", tenant: "org_vector_b", token: mint(issued()), expect: { ok: false, state: "invalid", reason: "tenant-mismatch", features: [], binding: null } },
+  { name: "v2 bound token is refused by another tenant also in grace", now: "2027-12-10T00:00:00Z", audience: "runner", tenant: "org_vector_b", token: mint(issued()), expect: { ok: false, state: "invalid", reason: "tenant-mismatch" } },
+  { name: "v2 bound token without an asking tenant reports the binding", audience: "cli", token: mint(issued()), expect: { ok: true, state: "valid", reason: null, tenant: TENANT, binding: "bound" } },
+  { name: "v2 bound token expired past grace", now: "2028-02-01T00:00:00Z", tenant: TENANT, token: mint(issued()), expect: { ok: false, state: "expired", reason: null, tenant: TENANT, binding: "bound" } },
+  { name: "v2 unbound token stays valid with a warning", audience: "hub", tenant: TENANT, token: mint(v2()), expect: { ok: true, state: "valid", reason: null, tenant: null, binding: "unbound" } },
+  { name: "v2 unbound token expires like any other", now: "2028-02-01T00:00:00Z", tenant: TENANT, token: mint(v2()), expect: { ok: false, state: "expired", reason: null, binding: "unbound" } },
+  { name: "v2 tenant is compared exactly", audience: "hub", tenant: "ORG_VECTOR_A", token: mint(issued()), expect: { ok: false, state: "invalid", reason: "tenant-mismatch" } },
+  { name: "v2 empty tenant is malformed", token: mint(v2({ tenant: "" })), expect: { ok: false, state: "invalid", reason: "malformed" } },
+  { name: "v2 non-string tenant is malformed", token: mint(v2({ tenant: 42 })), expect: { ok: false, state: "invalid", reason: "malformed" } },
+  { name: "v2 bound trial key", audience: "hub", tenant: TENANT, token: mint(trial({ tenant: TENANT })), expect: { ok: true, state: "valid", features: ALL, plan: "trial", tenant: TENANT, binding: "bound" } },
+  { name: "v1 carries no binding and is not compared", tenant: TENANT, token: mint(v1()), expect: { ok: true, state: "valid", reason: null, tenant: null, binding: null } },
 ];
 
 const doc = {
-  description: "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with and `registry` the full feature registry (name, label, gates, honouredBy, limits) both implementations must carry unchanged; any other name must land in unknownFeatures and be otherwise ignored. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
+  description: "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` and `tenant` (the organisation or hub tenant asking) when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with and `registry` the full feature registry (name, label, gates, honouredBy, limits) both implementations must carry unchanged; any other name must land in unknownFeatures and be otherwise ignored. `expect.tenant` is the token's tenant binding (null when it names none) and `expect.binding` is bound, unbound (a v2 token issued before binding, valid until it expires, with a warning) or null (no genuine v2 token); a v2 token bound to another tenant than the one asking is refused with tenant-mismatch. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
   defaultNow: NOW,
   keys: { t1: pubB64 },
   known: FEATURE_REGISTRY.map((f) => f.name),

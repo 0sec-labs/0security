@@ -32,15 +32,30 @@ function setup() {
   writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string, { mode: 0o600 });
   const ledger = join(dir, "trial-ledger.jsonl");
   const run = (args: string[], env: NodeJS.ProcessEnv = {}) =>
-    spawnSync(process.execPath, [tool, "--key", keyFile, "--kid", "t1", ...args], { encoding: "utf8", timeout: 15_000, env: { ...process.env, ZERO_TRIAL_LEDGER: "", ...env } });
+    spawnSync(process.execPath, [tool, "--key", keyFile, "--kid", "t1", ...(args.includes("--trial") && !args.includes("--tenant") && !args.includes("--no-tenant") ? ["--tenant", "org_example"] : []), ...args.filter((a) => a !== "--no-tenant")], { encoding: "utf8", timeout: 15_000, env: { ...process.env, ZERO_TRIAL_LEDGER: "", ...env } });
   const lines = () => (existsSync(ledger) ? readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
   return { dir, keyFile, ledger, run, lines };
 }
 
-const trialArgs = (org: string, extra: string[] = []) => ["--trial", "--org", org, "--issued", ISSUED, ...extra];
+const trialArgs = (org: string, extra: string[] = []) => ["--trial", "--org", org, "--tenant", "org_example", "--issued", ISSUED, ...extra];
 const payloadOf = (stdout: string) => verifyLicense(stdout.trim(), NOW, KEYS).payload as LicensePayloadV2;
 
 describe("issue-license --trial", { timeout: 30_000 }, () => {
+  it("binds every trial to an organisation or hub tenant and refuses one without --tenant", () => {
+    const t = setup();
+    const missing = t.run(["--trial", "--no-tenant", "--org", "Example Org", "--issued", ISSUED]);
+    expect(missing.status).toBe(2);
+    expect(missing.stdout).toBe("");
+    expect(missing.stderr).toContain("--tenant is required");
+    expect(t.lines()).toEqual([]);
+    const r = t.run(trialArgs("Example Org"));
+    expect(r.status, r.stderr).toBe(0);
+    expect(verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub", tenant: "org_example" })).toMatchObject({ ok: true, binding: "bound" });
+    expect(verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub", tenant: "org_other" })).toMatchObject({ ok: false, reason: "tenant-mismatch" });
+    expect(r.stderr).toContain("tenant:   org_example");
+    expect(t.lines()).toEqual([expect.objectContaining({ kind: "trial", tenant: "org_example" })]);
+  });
+
   it("issues a 30 day all-feature trial that the verifier accepts and shows as a trial", () => {
     const t = setup();
     const r = t.run(trialArgs("Example Org"));

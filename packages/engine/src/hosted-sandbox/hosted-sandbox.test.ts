@@ -428,7 +428,12 @@ describe("boxd adapter against a fake SDK", () => {
     const dir = temp();
     writeFileSync(join(dir, "a.txt"), "a");
     const started = Date.now();
-    await expect(runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "sleep 999", lifetimeMs: 1500 })).rejects.toThrow(/cancelled/);
+    // Without a command timeout, the command is given what remains of the lifetime, so the command timer and the lifetime
+    // timer fall due at the same moment. Either may fire first (a loaded runner decides), so either outcome is the cap
+    // being enforced: a cancellation, or a result marked timed out. The E2B test above accepts the same two.
+    const outcome = await runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "sleep 999", lifetimeMs: 1500 }).then(r => r, e => e as Error);
+    if (outcome instanceof Error) expect(outcome.message).toMatch(/cancelled/);
+    else expect(outcome).toMatchObject({ timedOut: true, exitCode: 124 });
     expect(Date.now() - started).toBeLessThan(8000);
     expect(f.created[0]!.deleteAfter).toBe(2);
     expect(f.closed).toBe(1);

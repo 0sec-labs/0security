@@ -11,6 +11,15 @@ import { FEATURE_REGISTRY } from "./feature-registry.mjs";
 export const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 export const AUDIENCES = ["cli", "hub", "brain", "runner"];
 export const NAME = /^[a-z][a-z0-9-]{0,62}$/;
+/** An organisation or hub tenant id a token is bound to (the hub organisation id). */
+export const TENANT = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/;
+
+/** Check the organisation or hub tenant binding every new token carries (#3775). Returns it or throws ToolError. */
+export function checkTenant(tenant, where = "tenant") {
+  if (tenant === undefined || tenant === null || tenant === "") throw new ToolError(`${where} is required: the organisation or hub tenant id this license is bound to (every new license is bound; a token bound to another organisation is refused)`);
+  if (typeof tenant !== "string" || !TENANT.test(tenant)) throw new ToolError(`${where} must be 1 to 128 characters of letters, digits and _ . : @ - (the hub organisation id)`);
+  return tenant;
+}
 /** Days a token lives for each billing term. Short terms are the only mitigation for an offline token that cannot be revoked. */
 export const TERM_DAYS = { monthly: 35, annual: 400 };
 const DAY_MS = 86400000;
@@ -201,6 +210,7 @@ const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 export function buildV2Payload(c, defaults, options = {}) {
   if (!isObject(c)) throw new ToolError("the customer file must hold a JSON object");
   const customer = c.customer;
+  const tenant = checkTenant(c.tenant);
   if (typeof customer !== "string" || customer.trim() === "") throw new ToolError("customer is required");
   if (typeof c.plan !== "string" || c.plan === "") throw new ToolError("plan is required (for example team)");
   if (!Number.isInteger(c.seats) || c.seats < 1) throw new ToolError("seats must be a whole number of 1 or more");
@@ -236,7 +246,7 @@ export function buildV2Payload(c, defaults, options = {}) {
   const rid = c.rid ?? id;
   for (const [k, v] of [["id", id], ["rid", rid], ["kid", c.kid ?? defaults.kid]]) if (typeof v !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(v)) throw new ToolError(`bad ${k}`);
   // Fixed key order, no whitespace: the signature covers exactly these bytes.
-  return { v: 2, id, customer, plan: c.plan, seats: c.seats, aud: [...new Set(c.aud)], entitlements, issuedAt, nbf, expires, kid: c.kid ?? defaults.kid, rid };
+  return { v: 2, id, customer, plan: c.plan, seats: c.seats, aud: [...new Set(c.aud)], entitlements, issuedAt, nbf, expires, kid: c.kid ?? defaults.kid, rid, tenant };
 }
 
 /** Build a revocation list payload. `entries` is a list of { rid, effective }. */

@@ -11,7 +11,7 @@ vi.mock("@0/engine", async importOriginal => ({
 }));
 import { assertPublicBundleUrl } from "./load.js";
 import { stateTestHooks } from "./state.js";
-import { acceptPolicyBundle, configuredKeys, loadPolicyBundle, parseTrustedKey, policyBundleStatePath, verifyPolicyBundle, BUNDLE_FORMAT, signedBytes } from "./index.js";
+import { acceptPolicyBundle, checkLegacyPolicyPullUrl, configuredKeys, isLegacyPolicyPullUrl, LEGACY_PULL_SUNSET, loadPolicyBundle, parseTrustedKey, policyBundleStatePath, verifyPolicyBundle, BUNDLE_FORMAT, signedBytes } from "./index.js";
 
 const pair = () => generateKeyPairSync("ed25519");
 const pem = (k: KeyObject) => k.export({ format: "pem", type: "spki" }).toString();
@@ -299,6 +299,43 @@ describe("bundle fetch authentication", () => {
     await expect(loadPolicyBundle({ policyBundle: "https://user:secret@policy.example.com/b.json", policyBundleKey: [key] }, home, {}))
       .rejects.toThrow("Policy bundle URLs must not contain credentials.");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  describe("the deprecated token-in-path URL (/api/policy/pull/<token>)", () => {
+    const legacy = "https://hub.example.com/api/policy/pull/0pol_secretpathtoken";
+    const before = () => new Date("2027-03-30T23:59:59Z");
+    const after = () => new Date(LEGACY_PULL_SUNSET);
+
+    it("still works before 2027-03-31 with a deprecation warning that never shows the token", async () => {
+      fetch.mockResolvedValue(new Response(bundle(kp.privateKey, 1)));
+      const warnings: string[] = [];
+      await expect(loadPolicyBundle({ policyBundle: legacy, policyBundleKey: [key] }, home, {}, { now: before, warn: m => warnings.push(m) }))
+        .resolves.toMatchObject({ version: 1 });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(/deprecated and stops working on 2027-03-31/);
+      expect(warnings[0]).toContain("ZERO_POLICY_BUNDLE_TOKEN");
+      expect(warnings[0]).not.toContain("0pol_secretpathtoken");
+    });
+
+    it("is refused from 2027-03-31 before any request is made", async () => {
+      const warnings: string[] = [];
+      const err = await loadPolicyBundle({ policyBundle: legacy, policyBundleKey: [key] }, home, {}, { now: after, warn: m => warnings.push(m) }).catch(e => e as Error);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toMatch(/retired on 2027-03-31/);
+      expect((err as Error).message).not.toContain("0pol_secretpathtoken");
+      expect(fetch).not.toHaveBeenCalled();
+      expect(warnings).toEqual([]);
+    });
+
+    it("leaves the header form and other paths alone", () => {
+      const warnings: string[] = [];
+      for (const url of ["https://hub.example.com/api/policy/pull?format=fix", "https://hub.example.com/api/policy/pull", "https://policy.example.com/b.json"]) {
+        expect(isLegacyPolicyPullUrl(new URL(url))).toBe(false);
+        expect(() => checkLegacyPolicyPullUrl(new URL(url), { now: after, warn: m => warnings.push(m) })).not.toThrow();
+      }
+      expect(warnings).toEqual([]);
+      expect(isLegacyPolicyPullUrl(new URL(`${legacy}?format=fix`))).toBe(true);
+    });
   });
 
   it("keeps credentials out of authenticated transport errors", async () => {

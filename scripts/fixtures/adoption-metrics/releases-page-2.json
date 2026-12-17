@@ -1,0 +1,38 @@
+[
+  {
+    "tag_name": "v0.48.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-03T17:23:18Z",
+    "assets": [
+      {
+        "name": "0security-linux-x64",
+        "download_count": 130
+      },
+      {
+        "name": "0security-windows-x64.exe",
+        "download_count": 15
+      },
+      {
+        "name": "checksums.txt",
+        "download_count": 227
+      },
+      {
+        "name": "foxguard-linux-x64",
+        "download_count": 471
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.50.0-draft",
+    "draft": true,
+    "prerelease": false,
+    "published_at": null,
+    "assets": [
+      {
+        "name": "checksums.txt",
+        "download_count": 3
+      }
+    ]
+  }
+]

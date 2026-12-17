@@ -6,6 +6,31 @@ import { MAX_BUNDLE_BYTES, PolicyBundleError, parseTrustedKey, verifyPolicyBundl
 
 export interface PolicyBundleOptions { policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; scanRoots?: string[] }
 export interface LoadedBundle { policyText: string; version: number; keyId: string; source: string }
+/** Clock and warning output, injectable for tests. */
+export interface PolicyBundleRuntime { now?: () => Date; warn?: (message: string) => void }
+
+/**
+ * The hub's old pull URL carries the read token in the path (/api/policy/pull/<token>), so proxy and access logs keep it.
+ * It works with a deprecation warning until this instant (the hub's `Sunset` header) and is refused from then on.
+ */
+export const LEGACY_PULL_SUNSET = "2027-03-31T00:00:00Z";
+const LEGACY_PULL_PATH = /\/api\/policy\/pull\/[^/]+\/?$/;
+const LEGACY_PULL_FIX = "Use https://<hub>/api/policy/pull?format=fix and put the read token in ZERO_POLICY_BUNDLE_TOKEN (sent as an Authorization: Bearer header).";
+
+/** True for the deprecated token-in-path pull URL. The token itself is never echoed. */
+export function isLegacyPolicyPullUrl(url: URL): boolean {
+  return LEGACY_PULL_PATH.test(url.pathname);
+}
+
+/** Warn about the token-in-path URL before the sunset, refuse it from then on. */
+export function checkLegacyPolicyPullUrl(url: URL, runtime: PolicyBundleRuntime = {}): void {
+  if (!isLegacyPolicyPullUrl(url)) return;
+  const now = (runtime.now ?? (() => new Date()))();
+  if (now.getTime() >= Date.parse(LEGACY_PULL_SUNSET)) {
+    throw new PolicyBundleError(`The policy bundle URL carries the read token in its path (/api/policy/pull/<token>). That form was retired on 2027-03-31. ${LEGACY_PULL_FIX}`);
+  }
+  (runtime.warn ?? ((m: string) => process.stderr.write(`warning: ${m}\n`)))(`The policy bundle URL carries the read token in its path (/api/policy/pull/<token>), where proxy and access logs keep it. This form is deprecated and stops working on 2027-03-31. ${LEGACY_PULL_FIX}`);
+}
 
 const MAX_KEY_BYTES = 16 * 1024;
 
@@ -58,13 +83,14 @@ export function assertPublicBundleUrl(url: URL): void {
   if (host === "localhost" || host.endsWith(".localhost") || isPrivateAddress(host)) throw new PolicyBundleError(`Policy bundle URL points at a local or private address: ${url.hostname}`);
 }
 
-async function readSource(source: string, env: NodeJS.ProcessEnv): Promise<string> {
+async function readSource(source: string, env: NodeJS.ProcessEnv, runtime: PolicyBundleRuntime): Promise<string> {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) {
     let url: URL;
     try { url = new URL(source); } catch { throw new PolicyBundleError("Policy bundle URL is not valid."); }
     if (url.protocol !== "https:") throw new PolicyBundleError("Policy bundle URLs must use https.");
     assertPublicBundleUrl(url);
     if (url.username || url.password) throw new PolicyBundleError("Policy bundle URLs must not contain credentials. Use ZERO_POLICY_BUNDLE_TOKEN.");
+    checkLegacyPolicyPullUrl(url, runtime);
     const token = env.ZERO_POLICY_BUNDLE_TOKEN?.trim();
     if (token && !/^[A-Za-z0-9._~+/=-]+$/.test(token)) throw new PolicyBundleError("ZERO_POLICY_BUNDLE_TOKEN is not a valid bearer token.");
     const headers: Record<string, string> = { accept: "application/json" };
@@ -86,10 +112,10 @@ async function readSource(source: string, env: NodeJS.ProcessEnv): Promise<strin
 }
 
 /** Fetch, verify against the configured keys, check the version floor, and return the policy text. Nothing is recorded or used on failure. */
-export async function loadPolicyBundle(options: PolicyBundleOptions, home?: string, env: NodeJS.ProcessEnv = process.env): Promise<LoadedBundle | undefined> {
+export async function loadPolicyBundle(options: PolicyBundleOptions, home?: string, env: NodeJS.ProcessEnv = process.env, runtime: PolicyBundleRuntime = {}): Promise<LoadedBundle | undefined> {
   if (!options.policyBundle) return undefined;
   const keys = configuredKeys(options.policyBundleKey, options.policyBundleKeyFile, env, [process.cwd(), ...(options.scanRoots ?? [])]);
-  const verified = verifyPolicyBundle(await readSource(options.policyBundle, env), keys);
+  const verified = verifyPolicyBundle(await readSource(options.policyBundle, env, runtime), keys);
   acceptPolicyBundle(verified, home);
   return { policyText: verified.policyText, version: verified.version, keyId: verified.keyId, source: options.policyBundle };
 }

@@ -1,0 +1,7 @@
+{
+  "last-week/0sec-cli": { "status": 200, "body": { "downloads": 296, "start": "2026-12-09", "end": "2026-12-15", "package": "0sec-cli" } },
+  "last-month/0sec-cli": { "status": 200, "body": { "downloads": 1369, "start": "2026-11-16", "end": "2026-12-15", "package": "0sec-cli" } },
+  "last-week/@0sec/zero": { "status": 200, "body": { "downloads": 18, "start": "2026-12-09", "end": "2026-12-15", "package": "@0sec/zero" } },
+  "last-month/@0sec/zero": { "status": 200, "body": { "downloads": 77, "start": "2026-11-16", "end": "2026-12-15", "package": "@0sec/zero" } },
+  "last-week/0security": { "status": 404, "body": { "error": "package 0security not found" } }
+}
