@@ -58,6 +58,14 @@ describe("egress policy strict", () => {
     const meta = createEgressPolicy({ scope: ["169.254.169.254", "169.254.0.0/16"] });
     expect(meta.checkAddresses("169.254.169.254", 80, ["169.254.169.254"])).toMatchObject({ allowed: false, code: "metadata" });
   });
+  it("denies 6to4/local-NAT64 metadata as metadata and rejects private answers on allowHosts suffixes in strict mode", () => {
+    const strict = createEgressPolicy({ scope: ["app.test"], allowHosts: ["*.registry.test", "exact-internal.test"] });
+    expect(strict.checkAddresses("x.test", 80, ["2002:a9fe:a9fe::1"])).toMatchObject({ allowed: false, code: "metadata" });
+    expect(strict.checkAddresses("x.test", 80, ["64:ff9b:1::169.254.169.254"])).toMatchObject({ allowed: false, code: "metadata" });
+    expect(strict.checkAddresses("pkg.registry.test", 443, ["10.0.0.1"])).toMatchObject({ allowed: false, code: "out-of-scope" });
+    expect(strict.checkAddresses("pkg.registry.test", 443, ["93.184.216.34"]).allowed).toBe(true);
+    expect(strict.checkAddresses("exact-internal.test", 80, ["10.0.0.1"]).allowed).toBe(true);
+  });
   it("an exact host entry authorises every answer, a CIDR-only match needs each answer inside", () => {
     expect(policy.checkAddresses("app.test", 80, ["10.1.0.1", "93.184.216.34"]).allowed).toBe(true);
     expect(policy.checkAddresses("cidr-only.test", 80, ["10.1.0.1", "93.184.216.34"]).allowed).toBe(false);

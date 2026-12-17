@@ -392,7 +392,7 @@ Options:
 ### 0security computers sandbox (hidden)
 Usage: 0security computers sandbox [options] [command]
 
-Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this
+Run a command in an opt-in hosted sandbox (E2B, Vercel or boxd). Code and workspace files leave this
 machine
 
 Options:
@@ -434,11 +434,12 @@ Usage: 0security computers sandbox setup [options]
 Choose the hosted sandbox provider for this machine (operator setting; a repository cannot set it)
 
 Options:
-  --provider <name>       Provider: e2b or vercel
-  --api-key-env <name>    Environment variable that holds the provider API key (default E2B_API_KEY
-                          or VERCEL_TOKEN)
+  --provider <name>       Provider: e2b, vercel, boxd
+  --api-key-env <name>    Environment variable that holds the provider API key (default E2B_API_KEY,
+                          VERCEL_TOKEN or BOXD_API_KEY)
   --lifetime-minutes <n>  Vendor-side lifetime cap in minutes (default 15, at most 60)
-  --image <name>          Vendor template (E2B) or image (Vercel); default is the vendor's own
+  --image <name>          Vendor template (E2B), image (Vercel) or snapshot (boxd); default is the
+                          vendor's own
   -h, --help              display help for command
 
 ### 0security computers stop
