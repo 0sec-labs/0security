@@ -21,6 +21,7 @@ import { loadFrameworkPacks } from "./redteam-packs.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamCacheCommands } from "./redteam-cache.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
+import { registerRedteamTracesCommands } from "./redteam-traces.js";
 import { registerRedteamJudgeCalibrateCommand } from "./redteam-judge-calibrate.js";
 import { registerRedteamServeCommand } from "./redteam-serve.js";
 import { registerRedteamPrCommentCommand } from "./redteam-pr-comment.js";
@@ -383,6 +384,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
   registerRedteamRunCommand(redteam);
   registerRedteamEvalsCommand(redteam);
+  registerRedteamTracesCommands(redteam);
   registerRedteamJudgeCalibrateCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);

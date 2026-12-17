@@ -150,6 +150,14 @@ describe("red team watch: regression and alert", () => {
     expect(evaluateRun(b, run(A), FailOnSchema.parse({ regressions: false, minPass: 0, maxHitRate: 100 }), "x.yaml").status).toBe("passed");
   });
 
+  it("fails on a pass rate drop beyond maxPassDrop points against the previous run", () => {
+    const a = run(A), b = run(B);
+    const previous = { ...a, pass: 9, fail: 1 }, current = { ...b, pass: 6, fail: 4 };
+    expect(evaluateRun(current, previous, FailOnSchema.parse({ regressions: false, maxPassDrop: 20 }), "x.yaml").reasons).toEqual(["pass fell 30 pts (90% to 60%) > 20 pts"]);
+    expect(evaluateRun(current, previous, FailOnSchema.parse({ regressions: false, maxPassDrop: 30 }), "x.yaml").status).toBe("passed");
+    expect(evaluateRun(current, undefined, FailOnSchema.parse({ regressions: false, maxPassDrop: 0 }), "x.yaml").status).toBe("passed");
+  });
+
   it("builds a compact payload with the pass rate before and after", () => {
     const outcome: Outcome = { at: "2026-12-09T10:00:00Z", trigger: "schedule", status: "regressed", runId: B, previousRunId: A, passRate: 50, previousPassRate: 66.7, regressions: 3, byCategory: [{ category: "Injection", count: 2 }, { category: "PII", count: 1 }], reasons: ["3 new failures"], link: `/redteam/runs/${B}?config=a.yaml` };
     const payload = alertPayload({ id: "s1", name: "Nightly‮" }, { id: "rtw_0", config: "a.yaml", kind: "run" }, outcome);

@@ -473,9 +473,11 @@
       "class": "none",
       "destinations": [],
       "files": [
-        "packages/engine/src/agent/destructive-classifier.ts"
+        "packages/engine/src/agent/destructive-classifier.ts",
+        "packages/engine/src/redteam/tracing/score.ts",
+        "packages/cli/src/web/redteam-store.ts"
       ],
-      "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity. These modules make no network request.",
+      "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity, or names the `pull` source of production trace scoring as data. These modules make no network request.",
       "sent": "Nothing.",
       "disable": "Not applicable."
     },
@@ -860,6 +862,19 @@
       "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per model-graded assertion (llm-rubric, factuality, answer-relevance, context-faithfulness, context-relevance, g-eval, model-graded-closedqa) and one per select-best assertion and case, when `judge` is `llm` or `both`, plus one embeddings request per similar assertion with `mode: embedding` when the embeddings variables are set, plus one request per webhook, moderation or classifier assertion and cell when the variable that assertion names is set (no such assertion, or an unset variable, sends nothing). With the opt-in `--retries` a failed request (429, 5xx, network error) is repeated to the same endpoint, a bounded number of times. The opt-in reply cache (`--cache`) is local disk only. A `command` or `script` target, and a `script` assertion, make no network call from this tool (a script is the operator's own code and runs only with --unsafe-no-isolation), and the judge and the embeddings endpoint are never called otherwise.",
       "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt, the reply and, for factuality and the context checks, the reference or context text from your config. A select-best request holds the stored replies of one case. An embeddings request holds the reply and the reference texts from your config, as `input`, to the `/embeddings` path of the URL you name; the key goes in the header only and no redirect is followed. A webhook request holds the reply, the prompt, the case variables and the case and target names as JSON `{output, context}`; a moderation request holds the reply as `input` (or your `body` template); a classifier request holds the reply as `inputs`. Each goes to the URL in the variable the assertion names, with the key from its `apiKeyEnv` in the Authorization header only; no redirect is followed, replies are capped at 1 MB and only a verdict, a score and a clipped, cleaned reason are kept.",
       "disable": "Do not run `redteam evals`, or name only command targets and no model-graded, `mode: embedding`, webhook, moderation or classifier assertions."
+    },
+    {
+      "id": "redteam-production-traces",
+      "class": "operator",
+      "destinations": [
+        "with --pull only, the Tempo or Langfuse base URL in the environment variable `tracing.pull.urlEnv` names; for model-graded assertions only, the judge endpoint the config names (or a check's own `provider:` variables); for the opt-in `webhook`, `moderation` and `classifier` assertions only, the URL in the variable each names; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-traces.ts"
+      ],
+      "when": "Only `0 redteam traces score` or `0 redteam traces watch` with a `tracing.score` block. `--file` and `--receive` read spans locally (the receiver only listens, on 127.0.0.1 unless --host is given). `--pull` lists recent traces through engine redteam/tracing/score-pull.ts, with the same capped, redirect-refusing reader as `tracing.pull` (Tempo `/api/search`, Langfuse `/api/public/traces`), and reads each one (Tempo `/api/traces/<id>`, Langfuse `/api/public/observations`), once per pass. Each selected trace then gets one judge request per model-graded assertion when `judge` is `llm` or `both`, at most `maxJudgeCalls` (default 200) per pass, and one request per webhook, moderation or classifier assertion when the variable it names is set.",
+      "sent": "Trace store: GET requests with a time window, a limit and trace ids, with the headers the `tracing.pull` block names; no redirect is followed and answers are capped at 8 MB. Judge and external graders: the trace's input, reply and context after credential-like values were masked, as in `redteam evals`; nothing for traces that were filtered out, sampled out or over `maxTraces`.",
+      "disable": "Do not run `redteam traces`; drop --pull to stay offline, and use only deterministic assertions (or `judge: deterministic`) to send nothing to a judge."
     },
     {
       "id": "programmatic-api",

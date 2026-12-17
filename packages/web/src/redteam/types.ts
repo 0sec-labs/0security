@@ -111,6 +111,16 @@ export interface RunView extends RunMeta {
   metrics?: MetricsView;
   /** Runs with local targets: sandbox or none; absent in runs saved before it was recorded and in runs with remote targets only. */
   isolation?: IsolationView;
+  /** Production trace runs (`redteam traces score`): how the traces were chosen and one row per scored trace. */
+  production?: ProductionView;
+}
+/** One scored production trace (cli web/redteam-store.ts productionView). Untrusted text: render as text only. */
+export interface ProductionTraceView { traceId: string; service?: string; name: string; startedAt?: string; durationMs?: number; model?: string; spanCount: number; errorCount: number; toolCalls: string[]; hasSpans: boolean }
+export interface ProductionView {
+  mode: "file" | "receive" | "pull"; from: string;
+  stats: { seen: number; selected: number; noOutput: number; filtered: number; sampledOut: number; overCap: number };
+  sampleRate: number | null; maxTraces: number | null; judgeCalls: number; maxJudgeCalls: number | null; judgeRefused: number;
+  traces: ProductionTraceView[];
 }
 /** The target context of a run (engine history/context.ts). */
 export interface ContextRule { id: string; text: string; severity: string }

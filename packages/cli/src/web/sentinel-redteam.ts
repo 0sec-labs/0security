@@ -34,11 +34,14 @@ export const FailOnSchema = z.strictObject({
   maxHitRate: percent.default(null),
   /** Pass share below this percentage. */
   minPass: percent.default(null),
+  /** Pass share fell by more than this many percentage points against the previous run of the config (production traces drift). */
+  maxPassDrop: percent.default(null),
 });
 export type FailOn = z.output<typeof FailOnSchema>;
 const body = {
   config: z.string().trim().min(1).max(1024),
-  kind: z.enum(["run", "evals"]),
+  /** `traces`: `redteam traces score --pull`, the production traces of the store tracing.pull names. */
+  kind: z.enum(["run", "evals", "traces"]),
   schedule: SentinelScheduleSchema,
   failOn: FailOnSchema.prefault({}),
   alertUrl: z.string().trim().max(2000).nullable().default(null),
@@ -90,6 +93,8 @@ export function alertTarget(raw: string): URL {
 const share = (part: number, whole: number): number | null => (whole === 0 ? null : Math.round((part / whole) * 1000) / 10);
 export const passRateOf = (run: Pick<RunView, "pass" | "fail">): number | null => share(run.pass, run.pass + run.fail);
 export const hitRateOf = (run: Pick<RunView, "pass" | "fail">): number | null => share(run.fail, run.pass + run.fail);
+/** Production trace runs (tag source=production-traces) are compared only with each other, never with the config's eval runs. */
+const sameSource = (a: Pick<RunView, "tags">, b: Pick<RunView, "tags">): boolean => (a.tags?.["source"] ?? "") === (b.tags?.["source"] ?? "");
 export const runLink = (runId: string, config: string): string => `/redteam/runs/${runId}?config=${encodeURIComponent(config)}`;
 
 /** Compares a finished run with the previous run of its config and applies the watch's conditions. Pure. */
@@ -109,6 +114,8 @@ export function evaluateRun(current: RunView, previous: RunView | undefined, fai
   if (failOn.regressions && regressions.length) reasons.push(`${regressions.length} new failure${regressions.length === 1 ? "" : "s"}`);
   if (failOn.maxHitRate !== null && hitRate !== null && hitRate > failOn.maxHitRate) reasons.push(`hit rate ${hitRate}% > ${failOn.maxHitRate}%`);
   if (failOn.minPass !== null && passRate !== null && passRate < failOn.minPass) reasons.push(`pass ${passRate}% < ${failOn.minPass}%`);
+  const previousRate = previous ? passRateOf(previous) : null;
+  if (failOn.maxPassDrop !== null && passRate !== null && previousRate !== null && previousRate - passRate > failOn.maxPassDrop) reasons.push(`pass fell ${Math.round((previousRate - passRate) * 10) / 10} pts (${previousRate}% to ${passRate}%) > ${failOn.maxPassDrop} pts`);
   return {
     status: reasons.length ? "regressed" : "passed", runId: current.id, ...(previous ? { previousRunId: previous.id, previousPassRate: passRateOf(previous) } : {}),
     passRate, hitRate, regressions: regressions.length, fixes: comparison?.fixes.length ?? 0, byCategory, reasons, link: runLink(current.id, config),
@@ -330,9 +337,9 @@ export class SentinelRedteam {
   #previous(runsDir: string, current: RunView, previousId: string | undefined): RunView | undefined {
     if (previousId && previousId !== current.id) {
       const loaded = loadRun(runsDir, previousId);
-      if ("run" in loaded && loaded.run.configFile === current.configFile && loaded.run.kind === current.kind) return loaded.run;
+      if ("run" in loaded && loaded.run.configFile === current.configFile && loaded.run.kind === current.kind && sameSource(loaded.run, current)) return loaded.run;
     }
-    const earlier = listRuns(runsDir).runs.find(run => run.id < current.id && run.kind === current.kind && run.configFile === current.configFile);
+    const earlier = listRuns(runsDir).runs.find(run => run.id < current.id && run.kind === current.kind && run.configFile === current.configFile && sameSource(run, current));
     if (!earlier) return undefined;
     const loaded = loadRun(runsDir, earlier.id);
     return "run" in loaded ? loaded.run : undefined;

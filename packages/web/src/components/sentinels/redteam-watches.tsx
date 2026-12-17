@@ -23,7 +23,7 @@ export function RedteamWatchFields({ draft, setDraft, editing, hasAlert }: { dra
   const setSchedule = <K extends keyof TriggerDraft>(key: K, value: TriggerDraft[K]) => setDraft(current => ({ ...current, schedule: { ...current.schedule, [key]: value } }));
   return <>
     <Row label="Config" htmlFor="rt-watch-config"><Input id="rt-watch-config" placeholder="redteam.yaml" value={draft.config} onChange={event => set("config", event.target.value)} /></Row>
-    <Row label="Kind"><Select aria-label="Kind" value={draft.kind} onValueChange={value => set("kind", value as WatchDraft["kind"])} options={[{ value: "run", label: "Attack run" }, { value: "evals", label: "Evals" }]} /></Row>
+    <Row label="Kind"><Select aria-label="Kind" value={draft.kind} onValueChange={value => set("kind", value as WatchDraft["kind"])} options={[{ value: "run", label: "Attack run" }, { value: "evals", label: "Evals" }, { value: "traces", label: "Production traces (tracing.pull)" }]} /></Row>
     <ScheduleFields draft={draft.schedule} set={setSchedule} idPrefix="rt-watch" />
     <Row label="Fail on">
       <div className="space-y-2">
@@ -31,6 +31,7 @@ export function RedteamWatchFields({ draft, setDraft, editing, hasAlert }: { dra
         <div className="grid grid-cols-2 gap-2">
           <Input aria-label="Max hit rate (%)" type="number" min={0} max={100} placeholder="Max hit rate %" value={draft.maxHitRate} onChange={event => set("maxHitRate", event.target.value)} />
           <Input aria-label="Min pass (%)" type="number" min={0} max={100} placeholder="Min pass %" value={draft.minPass} onChange={event => set("minPass", event.target.value)} />
+          <Input aria-label="Max pass drop (points)" type="number" min={0} max={100} placeholder="Max pass drop (pts)" value={draft.maxPassDrop} onChange={event => set("maxPassDrop", event.target.value)} />
         </div>
       </div>
     </Row>
@@ -80,7 +81,7 @@ function WatchRow({ sentinel, watch, readOnly }: { sentinel: Sentinel; watch: Re
     <div className="flex items-center gap-2.5">
       <ShieldAlert aria-hidden="true" className="size-3.5 shrink-0 text-icon-muted" />
       <button type="button" aria-expanded={open} onClick={() => setOpen(current => !current)} className="min-w-0 flex-1 rounded-md text-left outline-none focus-visible:outline-ring-inset">
-        <span className="block truncate text-sm">{watch.config} · {watch.kind === "evals" ? "evals" : "run"}</span>
+        <span className="block truncate text-sm">{watch.config} · {watch.kind === "evals" ? "evals" : watch.kind === "traces" ? "production traces" : "run"}</span>
         <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground-1">{last && <span aria-label={OUTCOME_LABEL[last.status]} className={cn("size-1.5 shrink-0 rounded-full", OUTCOME_TONE[last.status])} />}{watch.summary} · {when}</span>
       </button>
       <Switch aria-label={`${watch.enabled ? "Turn off" : "Turn on"} red team ${watch.config}`} checked={watch.enabled} disabled={locked || update.isPending}
