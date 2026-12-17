@@ -180,6 +180,7 @@ export class ConsoleGateway {
     const windowMeta = options ? { window: { messages: messages.length, messagesTotal: allMessages.length, firstMessageIndex: allMessages.length ? allMessages.length - messages.length : null, events: events.length, eventsTotal: managed.events.length, workers: summaryWorkers ? "summary" as const : "full" as const }, toolsOmitted: true as const } : {};
     return {
       session: this.#summary(managed), title: managed.title, cursor: managed.sequence,
+      ...(managed.messagesCursor !== undefined ? { messagesCursor: managed.messagesCursor } : {}),
       messages, events,
       pendingDecisions: [...managed.pending.values()].map((pending) => structuredClone(pending.decision)),
       ...windowMeta,

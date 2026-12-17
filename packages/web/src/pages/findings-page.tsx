@@ -17,6 +17,7 @@ import {
 import { listMemory, useFindingsView } from "@/components/findings/use-findings-view";
 import { useFindingMutations } from "@/components/findings/use-finding-mutations";
 import { CopyButton } from "@/console/panel/views/evidence";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbActions, useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import type { DashboardResponse, FindingGroup, FindingWorkflowStatus } from "@/types";
 import { toast } from "@/ui/components/toast";
@@ -57,6 +58,7 @@ function FindingFullPage({ dashboard, fingerprint }: { dashboard: DashboardRespo
   const next = index !== -1 && index < navigable.length - 1 ? navigable[index + 1] : undefined;
   listMemory.lastOpened = fingerprint;
 
+  useRecordVisit("Finding", pagePath(fingerprint), group?.latest.title);
   useBreadcrumbLabel(findingCode(fingerprint));
   const exportId = group?.latest.id;
   const actions = useMemo(() => (
@@ -216,7 +218,7 @@ function FindingsWorkspace({ dashboard }: { dashboard: DashboardResponse }) {
       />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {groups.length === 0 ? (
-          <EmptyState variant="fill" title={<>No findings yet. Start a thread with <code className="font-mono">0security threads start</code>.</>} />
+          <EmptyState variant="fill" title={<>No findings yet. Start a conversation with <code className="font-mono">0security threads start</code>.</>} />
         ) : visible.length === 0 ? (
           <EmptyState variant="fill" title="Nothing matches" body={hasFilters ? "No findings match the current search or filters." : "Nothing needs attention here right now."} action={hasFilters ? <Button size="sm" variant="outline" onClick={clearAll}>Clear filters</Button> : undefined} />
         ) : display.layout === "board" ? (

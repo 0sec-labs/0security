@@ -9,8 +9,10 @@
  */
 import { createHash, type Hash } from "node:crypto";
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeSync } from "node:fs";
+import { isIP } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { classifyAddress } from "../policy/scoped-target.js";
 import { modelScanRole } from "./scan.js";
 import { signV4, uriEncode } from "./sigv4.js";
 
@@ -62,6 +64,53 @@ const MAX_PATH_DEPTH = 32;
 
 const megabytes = (bytes: number): string => (bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0);
 const LOCAL_HOST = /^(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])(?::\d+)?$/i;
+const MAX_REDIRECTS = 5;
+const METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "metadata", "instance-data", "instance-data.ec2.internal", "metadata.azure.internal", "metadata.tencentyun.com"]);
+
+const bareHost = (url: URL): string => url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+
+/** A host that only exists inside the operator's own network: a non-public address, localhost, .internal, .local or a single label. */
+function isInternalHost(url: URL): boolean {
+  const host = bareHost(url);
+  if (isIP(host)) return classifyAddress(host) !== "public";
+  return host === "localhost" || /\.(?:localhost|internal|local)$/.test(host) || !host.includes(".");
+}
+
+/**
+ * May a redirect or a token realm send us to target, when the user asked for from?
+ * Never to a metadata or link-local address, https only (http stays on localhost), and an internal host only when the user already pointed at one.
+ */
+function isSafeHop(target: URL, from: URL): boolean {
+  if (target.protocol === "http:") { if (!LOCAL_HOST.test(target.host) || !LOCAL_HOST.test(from.host)) return false; }
+  else if (target.protocol !== "https:") return false;
+  const host = bareHost(target);
+  if (METADATA_HOSTS.has(host) || (isIP(host) && classifyAddress(host) === "blocked")) return false;
+  return !isInternalHost(target) || isInternalHost(from);
+}
+
+/** Registries whose token service lives on another domain. */
+const REGISTRY_REALMS: Record<string, string> = { "nvcr.io": "authn.nvidia.com", "registry.redhat.io": "sso.redhat.com" };
+
+/** Does the token realm belong to the registry? The same host, a known pair, or a host under the registry's parent domain (registry-1.docker.io and auth.docker.io, registry.gitlab.example.com and gitlab.example.com). */
+function isRegistryRealm(registry: URL, realm: URL): boolean {
+  const reg = bareHost(registry);
+  const host = bareHost(realm);
+  if (host === reg || REGISTRY_REALMS[reg] === host) return true;
+  if (isIP(reg) || isIP(host)) return false;
+  const parent = reg.split(".").slice(1);
+  if (parent.length < 2) return false;
+  const domain = parent.join(".");
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const filtered: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower !== "authorization" && lower !== "proxy-authorization" && lower !== "cookie") filtered[key] = value;
+  }
+  return filtered;
+}
 
 /** Parse hf://, s3://, gs:// and oci:// specs. Undefined for anything else (a local path). Throws on a malformed remote spec. */
 export function parseRemoteSource(spec: string): RemoteSource | undefined {
@@ -155,11 +204,28 @@ export class DownloadSession {
   }
 
   async request(url: string, headers: Record<string, string> = {}, download = false): Promise<Response> {
-    try {
-      return await this.fetch(url, { headers, redirect: "follow", signal: this.signalFor(download ? DOWNLOAD_TIMEOUT_MS : METADATA_TIMEOUT_MS) });
-    } catch (error) {
-      if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
-      throw new RemoteSourceError(`Could not reach ${new URL(url).host}: ${(error as Error).message}`);
+    let initialUrl: URL;
+    try { initialUrl = new URL(url); } catch (error) { throw new RemoteSourceError(`Invalid URL '${url}': ${(error as Error).message}`); }
+    let currentUrl = initialUrl;
+    let currentHeaders = { ...headers };
+    for (let redirects = 0; ; redirects++) {
+      let response: Response;
+      try {
+        response = await this.fetch(currentUrl.href, { headers: currentHeaders, redirect: "manual", signal: this.signalFor(download ? DOWNLOAD_TIMEOUT_MS : METADATA_TIMEOUT_MS) });
+      } catch (error) {
+        if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
+        throw new RemoteSourceError(`Could not reach ${currentUrl.host}: ${(error as Error).message}`);
+      }
+      if (response.status < 300 || response.status >= 400) return response;
+      const location = response.headers.get("location");
+      if (!location) return response;
+      await response.body?.cancel().catch(() => undefined);
+      if (redirects >= MAX_REDIRECTS) throw new RemoteSourceError(`Too many redirects from ${initialUrl.host}.`);
+      let nextUrl: URL;
+      try { nextUrl = new URL(location, currentUrl); } catch { throw new RemoteSourceError(`The server redirected to an invalid URL.`); }
+      if (!isSafeHop(nextUrl, initialUrl)) throw new RemoteSourceError(`Refused redirect to unsafe target ${nextUrl.origin}.`);
+      if (nextUrl.origin !== currentUrl.origin) currentHeaders = stripSensitiveHeaders(currentHeaders);
+      currentUrl = nextUrl;
     }
   }
 
@@ -187,11 +253,12 @@ export class DownloadSession {
       await response.body?.cancel().catch(() => undefined);
       throw new RemoteSizeLimitError(`${rel} is ${megabytes(declared)} MB, which passes the download limit of ${megabytes(this.maxBytes)} MB. Raise --max-download.`);
     }
-    mkdirSync(dirname(target), { recursive: true });
-    const fd = openSync(target, "wx", 0o600);
     const hash: Hash | undefined = verify ? createHash(verify.algorithm) : undefined;
     let size = 0;
+    let fd: number | undefined;
     try {
+      mkdirSync(dirname(target), { recursive: true });
+      fd = openSync(target, "wx", 0o600);
       for await (const chunk of streamOf(response)) {
         size += chunk.length;
         this.bytes += chunk.length;
@@ -204,7 +271,7 @@ export class DownloadSession {
       if (this.signal?.aborted) throw new RemoteSourceError("The download was cancelled.");
       throw new RemoteSourceError(`Reading ${rel} failed: ${(error as Error).message}`);
     } finally {
-      closeSync(fd);
+      if (fd !== undefined) closeSync(fd);
     }
     if (hash && verify && hash.digest("hex") !== verify.hex.toLowerCase()) throw new RemoteSourceError(`${rel} does not match its ${verify.algorithm} digest; the source changed or was tampered with.`);
     const file = { path: rel, size };
@@ -428,11 +495,16 @@ async function downloadOci(source: Extract<RemoteSource, { kind: "oci" }>, sessi
     await response.body?.cancel().catch(() => undefined);
     const bearer = parseBearerChallenge(challenge);
     if (bearer) {
-      const realm = new URL(bearer.realm);
-      if (realm.protocol !== "https:" && !(realm.protocol === "http:" && LOCAL_HOST.test(realm.host))) throw new RemoteSourceError(`The registry asked for a token from ${realm.origin}, which is not https; refused.`);
+      let realm: URL;
+      try { realm = new URL(bearer.realm); } catch { throw new RemoteSourceError("The registry returned an invalid Bearer realm URL."); }
+      const registryUrl = new URL(base);
+      if (!isSafeHop(realm, registryUrl)) throw new RemoteSourceError(`The registry asked for a token from ${realm.origin}, which is not https or is an unsafe destination; refused.`);
       if (bearer.service) realm.searchParams.set("service", bearer.service);
       realm.searchParams.set("scope", bearer.scope ?? `repository:${source.repository}:pull`);
-      const tokenResponse = await session.request(realm.href, basic ? { authorization: basic } : {});
+      // OCI_USERNAME and OCI_PASSWORD go only to the registry's own token service; any other realm gets an anonymous token request.
+      const withheld = Boolean(basic) && !isRegistryRealm(registryUrl, realm);
+      const tokenResponse = await session.request(realm.href, basic && !withheld ? { authorization: basic } : {});
+      if (!tokenResponse.ok && withheld) throw new RemoteSourceError(`${source.registry} asked for a token from ${realm.host}, which is not part of the registry, so OCI_USERNAME and OCI_PASSWORD were not sent and the anonymous request failed (${tokenResponse.status}). Set OCI_TOKEN to pull from this registry.`);
       if (!tokenResponse.ok) throw failed("Getting a registry token", tokenResponse);
       let body: { token?: unknown; access_token?: unknown };
       try { body = JSON.parse(await session.text(tokenResponse, 1024 * 1024)) as typeof body; } catch { throw new RemoteSourceError("The registry token answer is not JSON."); }
@@ -460,9 +532,24 @@ async function downloadOci(source: Extract<RemoteSource, { kind: "oci" }>, sessi
   const layers = (Array.isArray(manifest.layers) ? manifest.layers : []).filter(layer => typeof layer.digest === "string" && /^sha256:[a-f0-9]{64}$/.test(layer.digest));
   if (!layers.length) throw new RemoteSourceError(`${source.repository}:${source.reference} has no layers to scan.`);
   const named: Array<{ layer: OciDescriptor; name: string; size: number }> = [];
+  const usedNames = new Set<string>();
+  // Two layers may carry the same title (or differ only in case): prefix the later one with its short digest, keeping the extension the scan goes by.
+  const uniquify = (rawName: string, digest: string): string => {
+    if (!usedNames.has(rawName.toLowerCase())) return rawName;
+    const short = digest.replace(/^sha256:/, "").slice(0, 12);
+    const slash = rawName.lastIndexOf("/");
+    const dir = rawName.slice(0, slash + 1);
+    const base = rawName.slice(slash + 1);
+    for (let n = 1; ; n++) {
+      const candidate = `${dir}${short}${n > 1 ? `-${n}` : ""}-${base}`;
+      if (!usedNames.has(candidate.toLowerCase())) return candidate;
+    }
+  };
   for (const layer of layers) {
-    const name = ociLayerName(layer);
-    if (!name || !session.wants(name)) { if (!name) session.skipped++; continue; }
+    const rawName = ociLayerName(layer);
+    if (!rawName || !session.wants(rawName)) { if (!rawName) session.skipped++; continue; }
+    const name = uniquify(rawName, layer.digest!);
+    usedNames.add(name.toLowerCase());
     named.push({ layer, name, size: typeof layer.size === "number" ? layer.size : 0 });
   }
   session.plan(named);

@@ -1,5 +1,5 @@
-// Threads share the sidebar with any existing sentinels, with New thread at the top and destinations in the footer.
-// Check the row layout with long titles and folder names, waiting threads and missing folders.
+// The sidebar shows workspace destinations and recent conversations, even with configured profiles.
+// Check the row layout with long titles and folder names, waiting conversations and missing folders.
 // API lists are mocked. The engine serves the dashboard.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,7 @@ const agent = (id, name, patch = {}) => ({ id, name, mission: `Watch ${name}`, a
 const session = (id, title, workspacePath, status = 'ready') => ({ id, title, titleSource: 'user', target: '', status, messageCount: 4, workspacePath, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
 const lastMonth = new Date(Date.now() - 30 * 86400_000).toISOString();
 const sessions = [
-  session('t1', 'A remarkably long thread title that cannot possibly fit in the sidebar width', '/work/an-extremely-long-folder-name-for-a-project'),
+  session('t1', 'A remarkably long conversation title that cannot possibly fit in the sidebar width', '/work/an-extremely-long-folder-name-for-a-project'),
   session('t2', 'Short', '/work/app'),
   session('t3', 'Needs an answer about the deploy key rotation schedule', '/work/app', 'waiting'),
   session('t4', 'No folder', undefined),
@@ -47,7 +47,27 @@ try {
     await page.route('**/api/console/saved', route => route.fulfill({ json: { sessions: [] } }));
     await page.goto(origin, { waitUntil: 'load' });
     const nav = page.getByRole('navigation', { name: 'Command Center navigation' });
-    await nav.locator('#navigation-chat-history [data-sidebar-row]').first().waitFor({ timeout: 15000 });
+    const historyRows = nav.locator('#navigation-chat-history [data-sidebar-row][href*="/chats/"]');
+    const link = name => nav.getByRole('link', { name, exact: true });
+    const switcher = workspace => page.getByRole('button', { name: `Switch workspace: ${workspace}`, exact: true });
+    const checkBrand = async workspace => {
+      const trigger = switcher(workspace);
+      const logo = await trigger.locator('[data-brand-mark="compact"]').boundingBox();
+      const label = trigger.getByText(workspace, { exact: true });
+      const name = await label.boundingBox();
+      assert.ok(await label.evaluate(node => node.scrollWidth <= node.clientWidth), 'workspace label fits beside logo');
+      assert.ok(logo && name && logo.x + logo.width <= name.x, 'brand sits before the workspace label');
+      assert.equal(await nav.locator('footer [data-brand-mark]').count(), 0);
+    };
+    const switchWorkspace = async (from, to) => {
+      await switcher(from).click();
+      await page.getByRole('menuitem', { name: new RegExp(to) }).click();
+      await switcher(to).waitFor();
+    };
+    await page.waitForURL(url => (url.pathname === '/chats' && url.searchParams.get('new') === '1') || /^\/chats\/[^/]+$/.test(url.pathname));
+    await switcher('AppSec').waitFor();
+    await checkBrand('AppSec');
+    await historyRows.first().waitFor({ timeout: 15000 });
     assert.equal(await page.getByRole('dialog').count(), 0, 'release notes never interrupt startup');
     const releaseCard = nav.getByRole('region', { name: "What's new" });
     if (!agents.length && await releaseCard.isVisible()) {
@@ -63,42 +83,53 @@ try {
       await page.keyboard.press('Escape');
       await notes.waitFor({ state: 'hidden' });
     }
-    const sentinelList = nav.locator('#navigation-agents');
-    if (agents.length) await sentinelList.locator('[data-sidebar-row]').first().waitFor({ timeout: 15000 });
     assert.equal(await nav.locator('[aria-label="Sidebar list"]').count(), 0, 'no list mode switch');
-    assert.equal(await sentinelList.locator('[data-sidebar-row]').count(), agents.length);
-    assert.equal(await sentinelList.count(), agents.length ? 1 : 0);
-    assert.equal(await nav.getByRole('button', { name: 'Create an agent' }).count(), 0);
-    if (agents.length) {
-      await nav.getByRole('button', { name: 'Search agents' }).click();
-      const filter = nav.getByRole('textbox', { name: 'Search agents' });
-      await filter.fill('Dependency');
-      assert.equal(await sentinelList.locator('[data-sidebar-row]').count(), 1);
-      await filter.fill('No sentinel by this name');
-      assert.ok(await sentinelList.getByText('No matches').isVisible());
-      await filter.press('Escape');
-      assert.equal(await sentinelList.locator('[data-sidebar-row]').count(), agents.length);
+    assert.equal(await nav.locator('#navigation-agents').count(), 0, 'profiles stay out of the sidebar');
+    assert.equal(await nav.getByRole('heading', { name: /^(Agents|Profiles)$/ }).count(), 0);
+    for (const profile of agents) assert.equal(await nav.getByText(profile.name, { exact: true }).count(), 0);
+    const heading = nav.getByRole('heading', { level: 2, name: 'Recent', exact: true });
+    const bounds = await heading.boundingBox();
+    assert.ok(bounds?.width > 1 && bounds.height > 1, 'Recent heading is visible');
+    const header = heading.locator('..');
+    assert.equal(await header.getByRole('button').count(), 2);
+    for (const name of ['Search conversations', 'Recent options']) {
+      const button = header.getByRole('button', { name, exact: true });
+      assert.ok(await button.locator('svg').isVisible(), `${name} icon is visible`);
     }
-    for (const [title, singular] of [['Agents', 'agent'], ['Threads', 'thread']]) {
-      const heading = nav.getByRole('heading', { level: 2, name: title, exact: true });
-      if (!agents.length && title === 'Agents') {
-        assert.equal(await heading.count(), 0, 'empty sentinel section is omitted');
-        continue;
-      }
-      const bounds = await heading.boundingBox();
-      assert.ok(bounds?.width > 1 && bounds.height > 1, `${title} heading is visible`);
-      const header = heading.locator('..');
-      assert.equal(await header.getByRole('button').count(), 3);
-      for (const name of [`Search ${title.toLowerCase()}`, `New ${singular}`, `${title} options`]) {
-        const button = header.getByRole('button', { name, exact: true });
-        assert.ok(await button.locator('svg').isVisible(), `${name} icon is visible`);
-      }
+    for (const name of ['New chat', 'Repositories', 'Findings', 'Reports', 'Automations', 'Runs']) {
+      assert.ok(await link(name).isVisible(), name);
     }
-    assert.ok(await nav.locator('header [aria-label="New thread"] svg').isVisible(), 'New thread icon in the header');
-    for (const name of ['Repositories', 'Findings', 'Automations']) {
-      assert.ok(await nav.getByRole('link', { name, exact: true }).isVisible(), name);
+    assert.equal(await link('Evaluations').count(), 0);
+    await link('Reports').click();
+    await page.waitForURL(url => url.pathname === '/reports');
+    await switchWorkspace('AppSec', 'AI Security');
+    for (const name of ['Evaluations', 'Datasets', 'Reports', 'Model scans']) {
+      assert.ok(await link(name).isVisible(), name);
     }
-    await nav.getByRole('link', { name: 'Evaluations', exact: true }).click();
+    assert.equal(await link('Repositories').count(), 0);
+    assert.equal(await link('New chat').count(), 0);
+    assert.equal(await nav.getByRole('button', { name: 'Search conversations' }).count(), 0);
+    await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
+    assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
+    const tools = nav.getByRole('group', { name: 'Evaluation tools' });
+    const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
+    await toggleTools.click();
+    assert.equal(await tools.getByRole('link').count(), 3);
+    await toggleTools.click();
+    assert.equal(await tools.count(), 0);
+    await link('Evaluations').click();
+    assert.ok(await tools.getByRole('link', { name: 'Red teaming setup' }).isVisible());
+    for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
+      await link(name).click();
+      await page.getByRole('heading', { name, exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await link(name).getAttribute('aria-current'), 'page');
+      assert.equal(await link('Evaluations').getAttribute('data-active'), null);
+    }
+    await link('Evaluations').click();
+    await page.getByRole('heading', { name: 'No runs yet' }).waitFor();
+    assert.equal(await page.getByLabel('Changed verdicts only').count(), 0, 'sample stays out of project history');
+    await page.getByRole('link', { name: 'View example' }).click();
     const changed = page.getByLabel('Changed verdicts only');
     await changed.check();
     const candidate = page.getByLabel('Candidate 2', { exact: true });
@@ -114,7 +145,32 @@ try {
     const box = await candidate.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 390, 'candidate is visible without horizontal scrolling');
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.getByRole("link", { name: "Local reports", exact: true }).click();
+    await link('Reports').click();
+    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.getByRole('button', { name: 'New conversation' }).count(), 0);
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await nav.getByRole('button', { name: /^Account:/ }).click();
+    await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
+    await page.keyboard.press('Escape');
+    await checkBrand('AI Security');
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
+    await toggleTools.click();
+    await link('Prompt library').click();
+    await page.waitForURL(url => url.pathname === '/redteam/prompts');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
+    await link('Reports').click();
+    await page.waitForURL(url => url.pathname === '/redteam/reports');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await switcher('AI Security').locator('[data-brand-mark]').click();
+    await page.getByRole('menuitem', { name: /AppSec/ }).click();
+    await page.waitForURL(url => url.pathname === '/reports');
+    await page.getByRole('button', { name: 'Open navigation', exact: true }).waitFor();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await historyRows.first().waitFor();
+    await switchWorkspace('AppSec', 'AI Security');
+    await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('link', { name: /^Evaluation Compare/ }).click();
     await page.getByRole('heading', { name: 'Example · Evaluation' }).waitFor();
     const back = page.getByRole('button', { name: 'All reports' });
@@ -143,18 +199,21 @@ try {
     await page.getByRole('link', { name: /^Agent v2/ }).click();
     await page.getByLabel('Compare with').selectOption({ label: 'Agent v1' });
     await page.getByText('Suite passed').waitFor();
+    await nav.getByRole('link', { name: 'Agent v2 Report' }).waitFor({ timeout: 5000 });
     await page.getByText('Suite failed').waitFor();
     await page.getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
     await page.getByText('Saved in this browser').waitFor();
     assert.equal(await page.getByText('Agent v2').count(), 0);
+    await switchWorkspace('AI Security', 'AppSec');
+    await historyRows.first().waitFor();
     const destinations = nav.locator('footer [aria-label="Workspace tools"] a');
     assert.deepEqual(await destinations.evaluateAll(links => links.map(link => link.getAttribute('aria-label'))),
       ['Skills', 'Computers', 'Extensions']);
     for (const link of await destinations.all()) {
       assert.ok(await link.locator('svg').isVisible(), 'each footer destination has an icon');
     }
-    const rows = await page.evaluate(() => [...document.querySelectorAll('#navigation-chat-history [data-sidebar-row]')].map(row => {
+    const rows = await historyRows.evaluateAll(links => links.map(row => {
       const r = row.getBoundingClientRect(), line2 = row.querySelector('[data-slot="thread-line2"]')?.getBoundingClientRect();
       const tile = row.querySelector('[data-slot="thread-folder-tile"]')?.getBoundingClientRect();
       const computer = row.querySelector('[data-slot="thread-computer"]');
@@ -174,11 +233,67 @@ try {
       }
     }
     const waiting = rows.find(row => row.title.startsWith('Needs an answer'));
-    assert.ok(waiting.accent && waiting.tileLeft != null && waiting.computerRight == null, 'a waiting thread shows the accent line with the folder tile');
+    assert.ok(waiting.accent && waiting.tileLeft != null && waiting.computerRight == null, 'a waiting conversation shows the accent line with the folder tile');
     assert.equal(rows.find(row => row.title === 'No folder').tileLeft, undefined, 'no folder, no tile');
-    const olderThreads = nav.getByRole('group', { name: 'Older threads' });
-    await olderThreads.getByRole('button').click();
-    assert.ok(await olderThreads.getByText('Prior review', { exact: true }).isVisible());
+    const olderConversations = nav.getByRole('group', { name: 'Older conversations' });
+    await olderConversations.getByRole('button').click();
+    assert.ok(await olderConversations.getByText('Prior review', { exact: true }).isVisible());
+    await nav.getByRole('link', { name: 'Runs', exact: true }).click();
+    await page.getByRole('heading', { name: 'Runs', exact: true }).waitFor({ timeout: 8000 });
+    await nav.getByRole('link', { name: 'Automations', exact: true }).click();
+    if (agents.length) {
+      await page.getByRole('button', { name: 'New automation', exact: true }).click({ timeout: 8000 });
+      await page.getByRole('dialog').getByLabel('Profile', { exact: true }).waitFor({ timeout: 5000 });
+    } else {
+      await page.getByRole('button', { name: 'Create profile', exact: true }).click({ timeout: 8000 });
+      await page.getByRole('dialog', { name: 'New profile' }).waitFor({ timeout: 5000 });
+    }
+    const runs = ['Routing check', 'Baseline'].map((description, i) => ({
+      id: 'run-' + i, kind: 'eval', description, createdAt: '2026-11-0' + (2-i) + 'T09:00:00Z',
+      targets: ['model-' + i], configFile: 'routing.yaml', configHash: 'test', total: 10,
+      pass: 8+i, fail: 2-i, rate: (2-i)/10, inconclusive: 0, team: 'Support',
+    }));
+    await page.route('**/api/redteam/runs*', route => route.fulfill({ json: {
+      runs, skipped: [], truncated: false, dir: '.', configPath: '', configExists: false,
+    } }));
+    await page.setViewportSize({ width: 2294, height: 1261 });
+    await page.goto(new URL('/redteam', origin).href);
+    const run = page.getByRole('link', { name: /Routing check/ });
+    await run.waitFor();
+    assert.ok((await run.boundingBox()).width < 900, 'runs stay readable on wide displays');
+    await page.setViewportSize({ width: 390, height: 844 });
+    const score = await run.getByText('2 failed (20%)').boundingBox();
+    assert.ok(score && score.x >= 0 && score.x + score.width <= 390);
+    await page.getByRole('searchbox', { name: 'Search runs' }).fill('missing');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await run.waitFor();
+    await page.route('**/api/redteam/runs/run-0', route => route.fulfill({ json: {
+      ...runs[0], rows: [], coverage: [], warnings: [],
+    } }));
+    await run.click();
+    const details = page.getByRole('button', { name: 'Run details' });
+    await details.waitFor({ timeout: 8000 });
+    assert.equal(await details.getAttribute('aria-expanded'), 'false');
+    await details.click();
+    await page.getByText(/routing.yaml/).first().waitFor({ timeout: 5000 });
+    await details.click();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false');
+    const matrix = page.getByRole('search').filter({ has: page.getByRole('searchbox', { name: 'Search tests' }) });
+    assert.ok(await matrix.evaluate(el => el.scrollWidth <= el.clientWidth), 'matrix controls fit on a phone');
+    await page.goto(new URL('/redteam/models', origin).href);
+    const form = page.getByRole('form', { name: 'Scan models' });
+    const scan = form.getByRole('button', { name: 'Scan', exact: true });
+    await scan.waitFor();
+    assert.ok(await scan.isDisabled());
+    await form.getByRole('textbox', { name: 'File or folder in this project' }).fill('models/');
+    assert.ok(await scan.isEnabled());
+    const options = form.getByRole('button', { name: /Scan options/ });
+    assert.equal(await options.getAttribute('aria-expanded'), 'false');
+    await options.click();
+    await form.getByRole('switch', { name: 'Weight statistics' }).click();
+    await options.click();
+    assert.match(await options.textContent(), /Custom/);
+    assert.ok(await form.evaluate(el => el.scrollWidth <= el.clientWidth));
     await context.close();
   }
   console.log('sidebar layout ok');

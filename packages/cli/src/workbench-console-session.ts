@@ -297,6 +297,7 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       if (autonomyRevision === 0) { if (state.approvals === "ask" || state.approvals === "auto") approvals = state.approvals; }
       if (typeof state.webSearchEnabled === "boolean") webSearchEnabled = state.webSearchEnabled;
       checkpoint = state.checkpoint ? mapWorkbenchCheckpoint(state.checkpoint as ConsoleSessionCheckpoint, workspace, true) : undefined;
+      if (state.userMessageCommitted === true) render?.onUserMessageCommitted?.();
     } else if (frame.type === "event") {
       if (!EVENTS.has(String(frame.name)) || !Array.isArray(frame.args)) throw new Error("Invalid guest render callback");
       const callback = render?.[frame.name as keyof ConsoleRenderCallbacks] as ((...args: unknown[]) => void) | undefined; callback?.(...frame.args);

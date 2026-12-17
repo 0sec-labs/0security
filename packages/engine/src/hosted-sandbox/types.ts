@@ -2,7 +2,7 @@
  * Hosted sandbox provider contract. A hosted sandbox is a remote machine run by a third party. Only tool execution
  * happens there: the agent loop and model calls stay on this host, and no model credential is ever passed in.
  */
-export const HOSTED_SANDBOX_PROVIDERS = ["e2b", "vercel"] as const;
+export const HOSTED_SANDBOX_PROVIDERS = ["e2b", "vercel", "boxd"] as const;
 export type HostedSandboxProviderId = (typeof HOSTED_SANDBOX_PROVIDERS)[number];
 
 export interface HostedSandboxExecRequest {
@@ -55,4 +55,5 @@ export const DEFAULT_LIFETIME_MS = 15 * 60 * 1000;
 export const HOSTED_SANDBOX_NETWORK_NOTES: Readonly<Record<HostedSandboxProviderId, string>> = {
   e2b: "allow_internet_access=false (documented as denyOut 0.0.0.0/0): outbound traffic from the sandbox is denied. The vendor still sees everything you upload and every command output.",
   vercel: "networkPolicy=deny-all (documented: all outbound access including DNS is denied). The vendor still sees everything you upload and every command output.",
+  boxd: "isolated machine with egress allowlist none (documented: the machine reaches nothing, DNS included). The vendor still sees everything you upload and every command output.",
 };

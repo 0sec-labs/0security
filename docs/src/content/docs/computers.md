@@ -87,7 +87,7 @@ Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSO
 
 ## Hosted sandboxes (opt-in)
 
-Off by default. E2B or Vercel Sandbox runs one command on a copy of your workspace files on a third party's machine: those files go to the vendor.
+Off by default. E2B, Vercel Sandbox or boxd runs one command on a copy of your workspace files on a third party's machine: those files go to the vendor.
 
 ```bash
 0security computers sandbox setup --provider e2b          # stored in ~/.0/hosted-sandbox.json
@@ -103,7 +103,8 @@ Every run needs an operator `setup` (private 0600 file) and `--allow-hosted-sand
 - Network: 0 requests deny-all outbound, so dependency downloads fail. Inbound traffic through the vendor is not restricted.
 - Lifetime: destroyed on finish, failure or interrupt; cap 15 minutes by default, max 60.
 - Vercel needs `@vercel/sandbox` plus `VERCEL_TOKEN`, `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID`.
-- Only the command you give runs there; agent tools do not. Neither adapter has been tested against a live vendor.
+- boxd needs `@boxd-sh/sdk` plus `BOXD_API_KEY`; `BOXD_ORG` and `BOXD_REGION` (a boxd region such as `fra`) are optional. Each run gets a new isolated machine with the egress allowlist set to `none` and a delete timer at the lifetime cap, all set in the create call; a machine without both is deleted before anything is uploaded. `--image` names a boxd snapshot to start from; the machine then starts with that snapshot's disk.
+- Only the command you give runs there; agent tools do not. The E2B and Vercel adapters have not been tested against a live vendor. The boxd adapter has a gated live test against boxd in the engine package.
 
 ## Work lifecycle
 

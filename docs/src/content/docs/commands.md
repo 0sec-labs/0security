@@ -4824,7 +4824,7 @@ List SSH host aliases from `~/.ssh/config`, with their resolved host and user. I
 
 #### computers sandbox
 
-Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this machine.
+Run a command in an opt-in hosted sandbox (E2B, Vercel or boxd). Code and workspace files leave this machine.
 
 ```text
 0security computers sandbox
@@ -4834,7 +4834,7 @@ Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-
 
 #### computers sandbox setup
 
-Choose the hosted sandbox provider (E2B or Vercel Sandbox) for this machine. This is an operator setting stored in a private file in your home folder. A repository cannot set it. Nothing is sent until a run passes `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+Choose the hosted sandbox provider (E2B, Vercel Sandbox or boxd) for this machine. This is an operator setting stored in a private file in your home folder. A repository cannot set it. Nothing is sent until a run passes `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
 
 ```text
 0security computers sandbox setup [options]
@@ -4842,10 +4842,10 @@ Choose the hosted sandbox provider (E2B or Vercel Sandbox) for this machine. Thi
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--provider <name>` **required** | — | Provider: e2b or vercel |
-| `--api-key-env <name>` | — | Environment variable that holds the provider API key (default E2B_API_KEY or VERCEL_TOKEN) |
+| `--provider <name>` **required** | — | Provider: e2b, vercel, boxd |
+| `--api-key-env <name>` | — | Environment variable that holds the provider API key (default E2B_API_KEY, VERCEL_TOKEN or BOXD_API_KEY) |
 | `--lifetime-minutes <n>` | — | Vendor-side lifetime cap in minutes (default 15, at most 60) |
-| `--image <name>` | — | Vendor template (E2B) or image (Vercel); default is the vendor's own |
+| `--image <name>` | — | Vendor template (E2B), image (Vercel) or snapshot (boxd); default is the vendor's own |
 
 #### computers sandbox manifest
 

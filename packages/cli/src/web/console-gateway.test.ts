@@ -2161,6 +2161,48 @@ describe("confirmed mode changes and pending tool actions", () => {
   });});
 
 describe("ConsoleGateway windowed snapshots, long-poll and resume reuse", () => {
+  it("reports the message cursor until the repeated prompt is committed", async () => {
+    const commit = Promise.withResolvers<void>();
+    const committed = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const instance = gateway(input => {
+      const fixture = engine(input);
+      let sends = 0;
+      return { ...fixture, async send(text, callbacks) {
+        if (++sends === 1) return fixture.send(text, callbacks);
+        await commit.promise;
+        fixture.messages.push({ role: "user", content: [{ type: "text", text }] });
+        callbacks?.onUserMessageCommitted?.();
+        committed.resolve();
+        await finish.promise;
+        fixture.messages.push({ role: "assistant", content: [{ type: "text", text: "Second reply." }] });
+        return outcome("Second reply.");
+      } };
+    });
+    const chat = instance.create({});
+    try {
+      await instance.send(chat.id, "Same prompt");
+      await idle(instance, chat.id);
+      await instance.send(chat.id, "Same prompt");
+
+      const pending = instance.getWindowed(chat.id, { window: 10, workers: "full" });
+      const prompt = pending.events.findLast(event => event.type === "user");
+      expect(prompt).toBeDefined();
+      expect(pending.messages).toHaveLength(2);
+      expect(pending.messagesCursor).toBe(prompt!.sequence - 1);
+
+      commit.resolve();
+      await committed.promise;
+      const current = instance.getWindowed(chat.id, { window: 10, workers: "full" });
+      expect(current.messages).toHaveLength(3);
+      expect(current.messagesCursor).toBeUndefined();
+    } finally {
+      commit.resolve();
+      finish.resolve();
+    }
+    await idle(instance, chat.id);
+  });
+
   async function bigChat() {
     const instance = gateway();
     const chat = instance.create({});

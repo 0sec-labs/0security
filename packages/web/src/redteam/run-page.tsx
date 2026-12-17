@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Check, Download, Link2, Printer } from "lucide-react";
+import { Check, ChevronDown, Download, Link2, Printer } from "lucide-react";
 import { PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { NotFound } from "@/ui/components/not-found";
 import { StatusBadge } from "@/ui/components/status-badge";
 import { IsolationBadge } from "./isolation";
 import { ApiError } from "@/lib/api-error";
+import { useRecordVisit } from "@/components/recent-work";
 import { useBreadcrumbLabel } from "@/lib/breadcrumbs";
 import { displayTime } from "@/lib/display-time";
 import { cn } from "@/lib/utils";
@@ -49,8 +50,13 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
   const { id = "" } = useParams();
   const config = useRedteamConfig();
   const query = useRedteamRun(id, config);
+  const detailsId = useId();
+  const [detailsRun, setDetailsRun] = useState<string>();
+  const expanded = detailsRun === id;
   const [search, setSearch] = useSearchParams();
-  useBreadcrumbLabel(query.data ? query.data.description || displayTime(query.data.createdAt) : undefined);
+  const recordTitle = query.data ? query.data.description || displayTime(query.data.createdAt) : undefined;
+  useBreadcrumbLabel(recordTitle);
+  useRecordVisit("Evaluation", withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config), recordTitle);
   if (query.isLoading) return <RedteamFrame><LoadingState label="Loading run" variant="detail" /></RedteamFrame>;
   if (query.error || !query.data) {
     const missing = query.error instanceof ApiError && query.error.status === 404;
@@ -73,21 +79,31 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
   const title = run.description || displayTime(run.createdAt);
   return <RedteamFrame>
     <PageHeader title={title}
-      summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{run.kind === "eval" ? "Eval run" : "Attack run"} · <span className="font-mono text-xs">{run.id}</span> · {run.configFile || "no config file"} · targets: {run.targets.join(", ") || "none"}
+      summary={<span className="break-words">{run.description ? <>{displayTime(run.createdAt)} · </> : null}{run.kind === "eval" ? "Evaluation" : "Red team"}{run.targets.length ? " · " + run.targets.join(", ") : ""}
         {run.isolation ? <> <IsolationBadge isolation={run.isolation} /></> : null}
         {run.totals?.budget?.exceeded ? <> <StatusBadge tone="warning" title={`maxCostUsd ${run.totals.budget.maxCostUsd}`}>Stopped at budget{run.totals.budget.skipped ? ` · ${run.totals.budget.skipped} skipped` : ""}</StatusBadge></> : null}</span>}
-      actions={<div className="flex flex-wrap items-start justify-end gap-2">
+      actions={<div className="flex flex-wrap items-start gap-2 sm:justify-end">
         {typeof headerActions === "function" ? headerActions(run) : headerActions}
-        <RunSwitcher run={run} config={config} />
-        <ConfigButton run={run} />
-        <ShareButton />
-        <PrintButton run={run} title={title} />
         <ExportMenu run={run} config={config} />
-        <RenameRunButton run={run} config={config} />
-        <DeleteRunButton run={run} config={config} />
+        <Button variant="outline" size="sm" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setDetailsRun(expanded ? undefined : id)}>
+          Run details<ChevronDown aria-hidden="true" className={expanded ? "rotate-180" : ""} />
+        </Button>
       </div>} />
     <div className="flex min-w-0 flex-col gap-6 px-6">
       <RedteamJobsStrip config={config} sameConfig runningOnly />
+      <div id={detailsId} hidden={!expanded} className="space-y-3 rounded-md border border-border-1 bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 break-all text-xs text-muted-foreground-1">Run <span className="font-mono">{run.id}</span>{run.configFile && <> · {run.configFile}</>}</p>
+          <RunSwitcher run={run} config={config} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <ConfigButton run={run} />
+          <ShareButton />
+          <PrintButton run={run} title={title} />
+          <RenameRunButton run={run} config={config} />
+          <DeleteRunButton run={run} config={config} />
+        </div>
+      </div>
       <RunContextBar context={run.context} />
       <ReportSummary run={run} />
       {run.warnings.length ? <p role="status" className="text-sm text-warning-foreground">{run.warnings.join(" ")}</p> : null}
@@ -145,7 +161,7 @@ function RunSwitcher({ run, config }: { run: RunMeta; config: string | undefined
   const navigate = useNavigate();
   const list = runs.data?.runs ?? [];
   if (list.length < 2 || !list.some(item => item.id === run.id)) return null;
-  return <Select aria-label="Switch run" size="sm" className="w-64" value={run.id} onValueChange={id => { if (id !== run.id) navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }}
+  return <Select aria-label="Switch run" size="sm" className="w-64 max-w-full" value={run.id} onValueChange={id => { if (id !== run.id) navigate(withConfig(`/redteam/runs/${encodeURIComponent(id)}`, config)); }}
     options={list.map(item => ({ value: item.id, label: runLabel(item) }))} />;
 }
 

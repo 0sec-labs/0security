@@ -243,6 +243,101 @@ describe("OCI", () => {
     await expect(downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: root })).rejects.toThrow("sha256 digest");
     expect(readdirSync(root)).toEqual([]);
   });
+
+  it("disambiguates OCI layers that share identical title annotations instead of throwing EEXIST", async () => {
+    const blob1 = evilPickle;
+    const blob2 = Buffer.from("cbuiltins\neval\n.");
+    const d1 = `sha256:${sha256(blob1)}`;
+    const d2 = `sha256:${sha256(blob2)}`;
+    const manifest = JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", layers: [
+      { mediaType: "application/octet-stream", digest: d1, size: blob1.length, annotations: { "org.opencontainers.image.title": "model.pkl" } },
+      { mediaType: "application/octet-stream", digest: d2, size: blob2.length, annotations: { "org.opencontainers.image.title": "model.pkl" } },
+    ] });
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/v2/org/model/manifests/v1") return send(res, 200, manifest);
+      if (url.pathname === `/v2/org/model/blobs/${d1}`) return send(res, 200, blob1);
+      if (url.pathname === `/v2/org/model/blobs/${d2}`) return send(res, 200, blob2);
+      send(res, 404, "");
+    });
+    const download = await downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files).toHaveLength(2);
+    expect(download.files[0]!.path).toBe("model.pkl");
+    expect(download.files[1]!.path).toBe(`${d2.slice(7, 19)}-model.pkl`);
+    expect(scanModelPath(download.dir).files).toHaveLength(2);
+  });
+
+  it("keeps the extension when the digest-prefixed name is taken too", async () => {
+    const blobs = [evilPickle, Buffer.from("cbuiltins\neval\n."), Buffer.from("cos\nsystem\n.")];
+    const digests = blobs.map(blob => `sha256:${sha256(blob)}`);
+    const short = digests[1]!.slice(7, 19);
+    // The third layer collides with the first, and its digest-prefixed name is already the second layer's title.
+    const layers = [[0, "model.pkl"], [2, `${short}-model.pkl`], [1, "Model.pkl"]] as const;
+    const manifest = JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.manifest.v1+json", layers: layers.map(([i, title]) => ({
+      mediaType: "application/octet-stream", digest: digests[i], size: blobs[i]!.length, annotations: { "org.opencontainers.image.title": title },
+    })) });
+    const mock = await serve((req, res, url) => {
+      if (url.pathname === "/v2/org/model/manifests/v1") return send(res, 200, manifest);
+      const at = digests.findIndex(digest => url.pathname === `/v2/org/model/blobs/${digest}`);
+      if (at >= 0) return send(res, 200, blobs[at]!);
+      send(res, 404, "");
+    });
+    const download = await downloadRemoteModel(parseRemoteSource(`oci://${mock.host}/org/model:v1`)!, { fetch, env: {}, tempRoot: tmp() });
+    cleanups.push(download.cleanup);
+    expect(download.files.map(item => item.path)).toEqual(["model.pkl", `${short}-model.pkl`, `${short}-2-Model.pkl`]);
+    expect(scanModelPath(download.dir).files).toHaveLength(3);
+  });
+
+  it("sends OCI credentials only to the registry's own token service and refuses unsafe realms", async () => {
+    const seen: Array<{ url: string; auth?: string }> = [];
+    const registry = (realm: string) => (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      seen.push({ url, ...(auth ? { auth } : {}) });
+      return new Response("", { status: 401, headers: { "www-authenticate": `Bearer realm="${realm}",service="svc"` } });
+    }) as typeof fetch;
+    const env = { OCI_USERNAME: "alice", OCI_PASSWORD: "secret" };
+    const basic = `Basic ${Buffer.from("alice:secret").toString("base64")}`;
+
+    await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: registry("https://attacker.example/collect"), env, tempRoot: tmp() })).rejects.toThrow("were not sent");
+    const toAttacker = seen.filter(request => request.url.startsWith("https://attacker.example/"));
+    expect(toAttacker).toHaveLength(1);
+    expect(toAttacker[0]!.auth).toBeUndefined();
+
+    seen.length = 0;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://registry.gitlab.example.com/model:v1")!, { fetch: registry("https://gitlab.example.com/jwt/auth"), env, tempRoot: tmp() })).rejects.toThrow("Getting a registry token");
+    expect(seen.find(request => request.url.startsWith("https://gitlab.example.com/"))?.auth).toBe(basic);
+
+    seen.length = 0;
+    await expect(downloadRemoteModel(parseRemoteSource("oci://10.0.0.5/model:v1")!, { fetch: registry("https://10.0.0.5/token"), env, tempRoot: tmp() })).rejects.toThrow("Getting a registry token");
+    expect(seen.find(request => request.url.startsWith("https://10.0.0.5/token"))?.auth).toBe(basic);
+
+    for (const realm of ["https://169.254.169.254/latest", "https://metadata.google.internal/token", "https://10.0.0.5/token", "http://untrusted.example/token"]) {
+      seen.length = 0;
+      await expect(downloadRemoteModel(parseRemoteSource("oci://untrusted.example/model:v1")!, { fetch: registry(realm), env, tempRoot: tmp() })).rejects.toThrow("unsafe destination");
+      expect(seen).toHaveLength(1);
+    }
+  });
+
+  it("follows redirects manually, dropping credentials across origins and refusing internal targets", async () => {
+    const seen: Array<{ url: string; auth?: string }> = [];
+    const redirectTo = (target: string) => (async (url: string, init?: RequestInit) => {
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      seen.push({ url, ...(auth ? { auth } : {}) });
+      if (url.startsWith("https://hf.example/")) return new Response("", { status: 302, headers: { location: target } });
+      return new Response(JSON.stringify([]), { status: 200 });
+    }) as typeof fetch;
+    const env = { HF_ENDPOINT: "https://hf.example", HF_TOKEN: "hf_secret" };
+    await downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch: redirectTo("https://cdn.other.example/tree"), env, tempRoot: tmp() });
+    expect(seen).toEqual([
+      { url: "https://hf.example/api/models/org/model/tree/main?recursive=true", auth: "Bearer hf_secret" },
+      { url: "https://cdn.other.example/tree" },
+    ]);
+    for (const target of ["http://169.254.169.254/latest/meta-data/", "https://169.254.169.254/", "https://127.0.0.1/", "https://10.1.2.3/", "http://cdn.other.example/tree"]) {
+      seen.length = 0;
+      await expect(downloadRemoteModel(parseRemoteSource("hf://org/model")!, { fetch: redirectTo(target), env, tempRoot: tmp() })).rejects.toThrow("Refused redirect");
+      expect(seen).toHaveLength(1);
+    }
+  });
 });
 
 describe("DVC pointers", () => {

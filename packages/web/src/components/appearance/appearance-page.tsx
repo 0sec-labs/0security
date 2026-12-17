@@ -47,7 +47,7 @@ export function AppearancePage({ compact, onCompact }: { compact?: boolean; onCo
     <Section id="setting-web-accent" title="Accent">
       <AccentSwatches value={settings.accent} themeId={settings.theme} onChange={set.accent} />
     </Section>
-    <Section id="setting-web-background" title="Background" description="Behind a new thread.">
+    <Section id="setting-web-background" title="Background" description="Behind a new conversation.">
       <BackdropTiles value={settings.background} onChange={set.background} />
     </Section>
     <Section id="setting-web-font-size" title="Text and layout">

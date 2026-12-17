@@ -1,4 +1,5 @@
-import { ChevronDown, CodeXml, FileChartColumn, GitPullRequest } from "lucide-react";
+import { useWorkspaceMode } from "@/components/workspace-mode";
+import { Database, FileText, ChevronDown, CodeXml, FileChartColumn, GitPullRequest } from "lucide-react";
 import type { ConsoleSessionSnapshot } from "@0/engine/shared";
 import { useBackendApi } from "@/api";
 import { useTeamAccess } from "@/components/team-access";
@@ -17,6 +18,7 @@ import type { ProjectResponse } from "@/components/console-control/contracts";
 export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSnapshot; canWrite: boolean }) {
   const { client, webFetchJson } = useBackendApi();
   const team = useTeamAccess();
+  const mode = useWorkspaceMode();
   const path = selectedWorkspacePath(snapshot);
   const project = useQuery({
     queryKey: queryKeys.chatHomeProject(
@@ -26,7 +28,7 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
       snapshot.session.id,
       path,
     ),
-    enabled: Boolean(path) && !snapshot.focusedFinding,
+    enabled: mode === "appsec" && Boolean(path) && !snapshot.focusedFinding,
     staleTime: 15000,
     retry: false,
     queryFn: ({ signal }) =>
@@ -39,7 +41,7 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
   return (
     <div className="@container pt-3" role="group" aria-label="Quick actions">
       <div className="mx-auto grid max-w-md grid-cols-2 gap-2 @max-[300px]:grid-cols-1 @max-2xl:[&_button]:min-h-9 @2xl:flex @2xl:max-w-none @2xl:justify-center">
-        {canWrite && <>
+        {mode === "appsec" && canWrite && <>
           <DropdownMenu>
             <DropdownMenu.Trigger render={<Button variant="chip" size="sm" className="w-full @2xl:w-fit" />}>
               <CodeXml aria-hidden="true" />{snapshot.focusedFinding ? "Finding" : "Code review"}<ChevronDown aria-hidden="true" />
@@ -58,12 +60,14 @@ export function HomeActions({ snapshot, canWrite }: { snapshot: ConsoleSessionSn
             </Button>
           </Tooltip>
         </>}
-        <Tooltip content="Review evaluations and red-team results">
-          <Button type="button" variant="chip" size="sm" className="w-full @2xl:w-fit" render={<Link to="/redteam" />}>
-            <FileChartColumn aria-hidden="true" />Evaluations
-          </Button>
-        </Tooltip>
-        <AgentOnboarding />
+        {mode === "ai" ? <>
+          <Button variant="chip" size="sm" render={<Link to="/redteam" />}><FileChartColumn />Evaluations</Button>
+          <Button variant="chip" size="sm" render={<Link to="/redteam/datasets" />}><Database />Datasets</Button>
+          <Button variant="chip" size="sm" render={<Link to="/redteam/reports" />}><FileText />Reports</Button>
+        </> : <>
+          <Button variant="chip" size="sm" render={<Link to="/reports" />}><FileText />Reports</Button>
+          <AgentOnboarding />
+        </>}
       </div>
     </div>
   );
