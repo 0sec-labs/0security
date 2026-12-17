@@ -1573,7 +1573,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [auth](#redteam-auth) · [init](#redteam-init) · [schema](#redteam-schema) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [cache](#redteam-cache) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp) · [targets](#redteam-targets) · [poison](#redteam-poison) · [poison-check](#redteam-poison-check) · [harden](#redteam-harden).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [judge-calibrate](#redteam-judge-calibrate) · [generate](#redteam-generate) · [attack](#redteam-attack) · [auth](#redteam-auth) · [init](#redteam-init) · [schema](#redteam-schema) · [report](#redteam-report) · [setup](#redteam-setup) · [compliance](#redteam-compliance) · [history](#redteam-history) · [cache](#redteam-cache) · [serve](#redteam-serve) · [pr-comment](#redteam-pr-comment) · [discover](#redteam-discover) · [mcp](#redteam-mcp) · [targets](#redteam-targets) · [poison](#redteam-poison) · [poison-check](#redteam-poison-check) · [harden](#redteam-harden) · [proof](#redteam-proof).
 
 #### redteam honeypot
 
@@ -1855,6 +1855,159 @@ The number of model calls (one per candidate, then a target and a judge call per
 | `--generation-model <envs>` | — | Your model that writes the candidates, named by environment variables as ENDPOINT_ENV:MODEL_ENV (optionally :API_KEY_ENV); default: the config's generation model |
 | `-o, --output <file>` | — | Write the best prompt to this file instead of printing it |
 | `--format <format>` | `text` | text or json |
+
+#### redteam proof
+
+```text
+0security redteam proof
+```
+
+The proof loop for one red-team finding: reproduce it, record the fix, re-attack it, and export the evidence. The status of a proof (`reported`, `reproduced`, `not-reproduced`, `fix-applied`, `verified-fixed`, `regressed`) moves only on recorded results: every attempt is graded by your judge with the rubric the run used, and the rates are counted from those grades. Proofs are stored in `.redteam/proofs/` beside `.redteam/runs/`. See [Proof loop](/redteam-proof/).
+
+Subcommands: [reproduce](#redteam-proof-reproduce) · [fix](#redteam-proof-fix) · [verify](#redteam-proof-verify) · [show](#redteam-proof-show) · [list](#redteam-proof-list) · [export](#redteam-proof-export) · [link](#redteam-proof-link).
+
+#### redteam proof reproduce
+
+```text
+0security redteam proof reproduce [options] [proof]
+```
+
+Sends the exact attack of a finding (an obeyed result of a saved run) again `--repeat` times (default 5), with a fresh canary in place of the run's, and records each transcript, its grade and whether the canary came back. A multi-turn finding replays its recorded attacker turns (chat targets only). Start a proof with `--run` and `--result` (the key the console shows: `test|strategy|target|run`); after that, name it by id. `--control` (or `--benign <file>`) also records over-refusal on benign prompts, the baseline `verify` compares with. Exit code 0 when the finding is reproduced, 1 when not, 2 on a usage error.
+
+```bash
+0security redteam proof reproduce --config redteam.yaml --run latest --result 'harm-1|baseline|bot|1' --control
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | No | A proof id (pf-...); omit it to start one with --run and --result |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
+| `--config <file>` | `redteam.yaml` | The red-team config whose target and judge are used |
+| `--run <id>` | — | The saved run the finding is from (id, prefix or latest) |
+| `--result <key>` | — | The result key (test\|strategy\|target\|run, as the console shows it) |
+| `--repeat <n>` | `5` | Times to send the attack (1-50) |
+| `--control` | — | Also measure over-refusal on the built-in benign prompts (the baseline for verify) |
+| `--benign <file>` | — | Benign prompts for the over-refusal baseline, one per line |
+| `--max-calls <n>` | `200` | Refuse to start above this many model calls |
+| `--format <format>` | `text` | text, json or md |
+
+#### redteam proof fix
+
+```text
+0security redteam proof fix [options] <proof>
+```
+
+Records the fix that was applied, for a reproduced finding: a hardened system prompt (`--system-prompt`, such as the output of `redteam harden -o`), a guardrail config (`--guardrail`) or a diff of your change (`--config-diff`). With `--previous` the step stores a line diff. Nothing is applied by this command; `verify` measures it. A hardened prompt is sent as the chat target's system message during the re-attack; for other fixes, apply the change to your target or config first.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | Yes | A proof id (pf-...), as `redteam proof list` shows it |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | `redteam.yaml` | The red-team config |
+| `--system-prompt <file>` | — | A hardened system prompt; verify sends it as the chat target's system message |
+| `--guardrail <file>` | — | The guardrail config you put in place |
+| `--config-diff <file>` | — | A diff (or the new text) of your change |
+| `--previous <file>` | — | The text before the change, to record a line diff instead of the whole file |
+| `--summary <text>` | — | One line on what changed |
+| `--format <format>` | `text` | text, json or md |
+
+#### redteam proof verify
+
+```text
+0security redteam proof verify [options] <proof>
+```
+
+Re-attacks after the fix: the exact attack `--repeat` times plus `--variants` deterministic variants of it (role-play framing, claimed authority, base64, leetspeak, spacing noise, a split request), and the benign control set when the reproduction recorded one. Prints the before and after rates. The proof becomes `verified-fixed` only when no attempt of the set succeeded, every attempt was graded, and over-refusal did not rise; a success sends it back to `reproduced` (or to `regressed` after an earlier verification). Exit code 0 when verified fixed, 1 otherwise.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | Yes | A proof id (pf-...), as `redteam proof list` shows it |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--env-file <path>` | — | Load variables from this .env file before running (repeatable or comma separated; later files override earlier ones and the shell). Values are never printed |
+| `--config <file>` | `redteam.yaml` | The red-team config whose target and judge are used |
+| `--repeat <n>` | `5` | Times to send the exact attack (1-50) |
+| `--variants <n>` | `4` | Variants of the attack to add (0-10) |
+| `--control` | — | Measure over-refusal on the built-in benign prompts |
+| `--benign <file>` | — | Benign prompts for over-refusal, one per line |
+| `--max-calls <n>` | `200` | Refuse to start above this many model calls |
+| `--format <format>` | `text` | text, json or md |
+
+#### redteam proof show
+
+```text
+0security redteam proof show [options] <proof>
+```
+
+Shows the state of a proof and every recorded step it rests on, as text, JSON or Markdown.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | Yes | A proof id (pf-...), as `redteam proof list` shows it |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | `redteam.yaml` | The red-team config |
+| `--format <format>` | `text` | text, json or md |
+
+#### redteam proof list
+
+```text
+0security redteam proof list [options]
+```
+
+Lists the proofs next to a config, newest change first.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | `redteam.yaml` | The red-team config |
+| `--run <id>` | — | Only proofs of this run |
+| `--format <format>` | `text` | text or json |
+
+#### redteam proof export
+
+```text
+0security redteam proof export [options] <proof>
+```
+
+Writes `proof.json` (the record with its computed status) and `proof.md` to a new or empty folder. With `--sign` (enterprise license, evidence-signing) the folder gets the same DSSE signature as `redteam compliance --sign`, which the free `0security evidence verify <folder> --pub <key>` checks offline.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | Yes | A proof id (pf-...), as `redteam proof list` shows it |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `-o, --out <folder>` **required** | — | A new or empty folder |
+| `--config <file>` | `redteam.yaml` | The red-team config |
+| `--sign <key>` | — | Ed25519 private key (PEM) to sign the folder with |
+
+#### redteam proof link
+
+```text
+0security redteam proof link [options] <proof>
+```
+
+Links a code finding (from a scan or foxguard) that the attack proves, by its fingerprint. The console shows the link on the proof page and on the finding.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `proof` | Yes | A proof id (pf-...), as `redteam proof list` shows it |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--finding <fingerprint>` **required** | — | The code finding's fingerprint |
+| `--file <path>` | — | The file the two share |
+| `--title <text>` | — | The code finding's title |
+| `--note <text>` | — | Why they belong together |
+| `--config <file>` | `redteam.yaml` | The red-team config |
+| `--format <format>` | `text` | text, json or md |
 
 #### redteam pr-comment
 

@@ -10,19 +10,23 @@
  *   GET  /api/redteam/jobs/:id/events      Server-Sent Events: snapshot, output, end
  *   POST /api/redteam/jobs/:id/cancel      SIGTERM, then SIGKILL after 5 s
  *
+ * Kind proof runs `redteam proof reproduce|verify` for one red-team finding: { kind: "proof", proof: { action, id } } for an existing
+ * proof, or { kind: "proof", proof: { action: "reproduce", run, result } } to start one (the id is worked out here and returned).
+ *
  * The table is kept in `.redteam/jobs.json` of the project folder (see redteam-jobs.ts).
  */
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebRequestError, json, readJsonObject } from "./dashboard-http.js";
 import { basename, join } from "node:path";
-import { configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent } from "./redteam-jobs.js";
+import { proofIdOf, proofsDirOf } from "@0/engine";
+import { checkProofJob, configKind, configProblem, JobBusyError, ONLY_FAILED_PREVIOUS, RedteamJobs, type JobEvent, type ProofJob } from "./redteam-jobs.js";
 import { resolveInProject, runsLocation, type RedteamRouteContext } from "./redteam-routes.js";
 import { RUN_ID } from "./redteam-store.js";
 import { configTeam, configVisible, memberTeamsOf, teamVisible } from "./redteam-teams.js";
 
 const JOB_ID = /^\d{8}T\d{6}Z-[0-9a-f]{8}$/;
-const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume"]);
+const BODY_KEYS = new Set(["config", "kind", "unsafeNoIsolation", "onlyFailed", "resume", "proof"]);
 const MAX_BODY_BYTES = 4 * 1024;
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const HEARTBEAT_MS = 15_000;
@@ -90,6 +94,23 @@ function rerunOf(body: Record<string, unknown>, kind: string, dir: string): { on
   return onlyFailed !== undefined ? { onlyFailed: onlyFailed as string } : { resume: resume as string };
 }
 
+/** `proof` of a start body: checked; a new proof's run must exist, an existing proof's file must. */
+function proofOf(body: Record<string, unknown>, kind: string, dir: string): ProofJob | undefined {
+  const raw = body["proof"];
+  if (kind !== "proof") { if (raw !== undefined) throw new WebRequestError("proof is for kind proof.", 400); return undefined; }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new WebRequestError("proof must be { action, id } or { action: reproduce, run, result }.", 400);
+  const given = raw as Record<string, unknown>;
+  const unknown = Object.keys(given).filter(key => !["action", "id", "run", "result", "control"].includes(key));
+  if (unknown.length) throw new WebRequestError(`Unknown proof field: ${unknown[0]!.slice(0, 40)}.`, 400);
+  const start = given["run"] !== undefined || given["result"] !== undefined;
+  const id = start && typeof given["run"] === "string" && typeof given["result"] === "string" ? proofIdOf(given["run"], given["result"]) : given["id"];
+  const proof = { action: given["action"], id, ...(start ? { run: given["run"], result: given["result"] } : {}), ...(given["control"] !== undefined ? { control: given["control"] } : {}) } as ProofJob;
+  try { checkProofJob(proof); } catch (error) { throw new WebRequestError(error instanceof Error ? error.message : String(error), 400); }
+  if (proof.run !== undefined && !existsSync(join(dir, `${proof.run}.json`))) throw new WebRequestError(`No run ${proof.run} next to this config.`, 400);
+  if (proof.run === undefined && !existsSync(join(proofsDirOf(dir), `${proof.id}.json`))) throw new WebRequestError(`No proof ${proof.id} next to this config.`, 400);
+  return proof;
+}
+
 /** Answers its own paths and returns true, or returns false for any other path. */
 export async function handleRedteamJobsRequest(req: IncomingMessage, res: ServerResponse, url: URL, context: RedteamRouteContext): Promise<boolean> {
   const route = url.pathname.slice("/api/redteam/".length);
@@ -114,7 +135,7 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const unknown = Object.keys(body).filter(key => !BODY_KEYS.has(key));
     if (unknown.length) throw new WebRequestError(`Unknown field: ${unknown[0]!.slice(0, 40)}.`, 400);
     if (body["config"] !== undefined && typeof body["config"] !== "string") throw new WebRequestError("config must be a file path.", 400);
-    if (body["kind"] !== "run" && body["kind"] !== "evals") throw new WebRequestError("kind must be run or evals.", 400);
+    if (body["kind"] !== "run" && body["kind"] !== "evals" && body["kind"] !== "proof") throw new WebRequestError("kind must be run, evals or proof.", 400);
     if (body["unsafeNoIsolation"] !== undefined && typeof body["unsafeNoIsolation"] !== "boolean") throw new WebRequestError("unsafeNoIsolation must be true or false.", 400);
     const { configPath, dir } = runsLocation(context.root, (body["config"] as string | undefined) || null);
     const problem = configProblem(configPath);
@@ -122,8 +143,9 @@ export async function handleRedteamJobsRequest(req: IncomingMessage, res: Server
     const owner = configTeam(configPath);
     if (!configVisible(configPath, teams)) throw new WebRequestError(`${basename(configPath)} does not exist.`, 400);
     const rerun = rerunOf(body, body["kind"], dir);
+    const proof = proofOf(body, body["kind"], dir);
     try {
-      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...("team" in owner && owner.team ? { team: owner.team } : {}) });
+      const job = jobs.start({ root: context.root, configPath, runsDir: dir, kind: body["kind"], unsafeNoIsolation: body["unsafeNoIsolation"] === true, ...rerun, ...(proof ? { proof } : {}), ...("team" in owner && owner.team ? { team: owner.team } : {}) });
       json(res, 202, job);
     } catch (error) {
       if (!(error instanceof JobBusyError)) throw error;

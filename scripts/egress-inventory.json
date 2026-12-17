@@ -1148,6 +1148,19 @@
       "disable": "Do not run redteam harden."
     },
     {
+      "id": "redteam-proof",
+      "class": "operator",
+      "destinations": [
+        "the same destinations a run of that target would use (the URLs in the environment variables your config's chat or remote reply target names, see redteam-chat-target and redteam-targets-test), and your config's judge; no default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-proof.ts"
+      ],
+      "when": "Only `0 redteam proof reproduce` and `0 redteam proof verify`, which you run by hand or start from the console's proof page. Each makes at most --max-calls model calls (default 200), counted before anything is sent.",
+      "sent": "To your target, the attack text of one saved finding (or its recorded attacker turns) with a fresh canary, repeated --repeat times, and on verify its deterministic variants and, with --control or --benign, the benign prompts; on verify of a hardened-prompt fix the prompt goes as the system message. To your judge, each attack and the target's reply. Keys go in the Authorization header only.",
+      "disable": "Do not run redteam proof reproduce or verify."
+    },
+    {
       "id": "redteam-targets-test",
       "class": "operator",
       "destinations": [

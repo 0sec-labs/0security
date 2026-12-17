@@ -31,6 +31,7 @@ import { applyEnvProxyForCommand } from "../env-proxy.js";
 import { registerRedteamTargetsCommand as registerRedteamTargetsTestCommand } from "./redteam-targets-test.js";
 import { registerRedteamPoisonCommands } from "./redteam-poison.js";
 import { registerRedteamHardenCommand } from "./redteam-harden.js";
+import { registerRedteamProofCommands } from "./redteam-proof.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -398,4 +399,5 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamTargetsTestCommand(redteam);
   registerRedteamPoisonCommands(redteam);
   registerRedteamHardenCommand(redteam);
+  registerRedteamProofCommands(redteam);
 }

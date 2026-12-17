@@ -224,6 +224,7 @@ export default defineConfig({
             { label: "Custom scripts", slug: "custom-scripts" },
             { label: "Red-team providers", slug: "redteam-providers" },
             { label: "Red-team run history", slug: "redteam-history" },
+            { label: "Proof loop", slug: "redteam-proof" },
             { label: "Browse red-team runs", slug: "redteam-ui" },
             { label: "Red-team CI gate", slug: "redteam-ci" },
             { label: "Red-team results in a hub", slug: "redteam-hub" },

@@ -26,7 +26,7 @@ import { ConfigButton } from "./config-dialog";
 import { RunContextBar } from "./context-header";
 import { RedteamJobsStrip } from "./jobs";
 import { DeleteRunButton, RenameRunButton, RunTags } from "./manage";
-import { CompareMatrix, PRINT_CSS, PrintReport, ReportOverview, ReportSummary, ReportView, type Focus, type RenderCellExtra } from "./report-view";
+import { CompareMatrix, PRINT_CSS, PrintReport, ReportOverview, ReportSummary, ReportView, type Focus, type RenderCellExtra, type RenderTestBadge } from "./report-view";
 import { defaultBaseline, exportFormats, runLabel, shareLink, withConfig } from "./model";
 import { controlKey, runCards, visibleControls, type ControlStatusFilter } from "./frameworks";
 import type { Change, FrameworkCard, RunKind, RunMeta, RunView, Verdict } from "./types";
@@ -39,6 +39,8 @@ export interface RedteamRunPageProps {
   headerActions?: ReactNode | ((run: RunView) => ReactNode);
   /** Slot: per-result panels in the matrix cell sheet (triage). */
   renderCellExtra?: RenderCellExtra;
+  /** Slot: a badge under each test of the findings list (proof status). */
+  renderTestBadge?: RenderTestBadge;
 }
 
 /**
@@ -46,7 +48,7 @@ export interface RedteamRunPageProps {
  * mitigations), the matrix, frameworks and compare. Eval: the matrix, an overview and compare. Print renders PrintReport only.
  * Rename (description and tags) and Delete ask for confirmation and use the same console guards as triage.
  */
-export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPageProps = {}) {
+export function RedteamRunPage({ headerActions, renderCellExtra, renderTestBadge }: RedteamRunPageProps = {}) {
   const { id = "" } = useParams();
   const config = useRedteamConfig();
   const query = useRedteamRun(id, config);
@@ -109,7 +111,7 @@ export function RedteamRunPage({ headerActions, renderCellExtra }: RedteamRunPag
       {run.warnings.length ? <p role="status" className="text-sm text-warning-foreground">{run.warnings.join(" ")}</p> : null}
       <Tabs value={tab} onValueChange={value => update(value as Tab)}>
         <TabsList aria-label="Run views">{tabs.map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
-        <TabsContent value="overview" className="pt-3"><ReportOverview run={run} onFocus={next => update("results", next)} /></TabsContent>
+        <TabsContent value="overview" className="pt-3"><ReportOverview run={run} onFocus={next => update("results", next)} {...(renderTestBadge ? { renderTestBadge } : {})} /></TabsContent>
         <TabsContent value="results" className="pt-3"><ReportView key={`${run.id}|${FOCUS_KEYS.map(key => focus[key] ?? "").join("|")}`} run={run} focus={focus} onFocus={next => update("results", next)} {...(renderCellExtra ? { renderExtra: renderCellExtra } : {})} /></TabsContent>
         {eval_ ? null : <TabsContent value="frameworks" className="pt-3"><FrameworksTab run={run} config={config} onFocus={next => update("results", next)} /></TabsContent>}
         <TabsContent value="compare" className="pt-3"><CompareTab run={run} config={config} /></TabsContent>

@@ -64,6 +64,8 @@ export const ROUTE_RULES: readonly Rule[] = [
   rule("write", /^\/api\/redteam\/reviews(?:\/|$)/, "findings.triage"),
   // Editing eval datasets (.redteam/datasets next to the config) is test content, like managed prompts.
   rule("write", /^\/api\/redteam\/datasets(?:\/|$)/, "prompts.write"),
+  // Recording the fix of a red-team proof is triage too; reproduce and re-attack run as jobs (redteam.run).
+  rule("write", /^\/api\/redteam\/proofs\/[^/]+\/fix$/, "findings.triage"),
   // Starting and cancelling red-team jobs, starting a model scan and uploading a run made elsewhere (CI service accounts).
   rule("write", /^\/api\/redteam\/jobs(?:\/[^/]+\/cancel)?$/, "redteam.run"),
   rule("write", /^\/api\/redteam\/model-scans\/?$/, "redteam.run"),

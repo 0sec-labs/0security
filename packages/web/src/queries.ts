@@ -92,6 +92,7 @@ export const queryKeys = {
   redteamSetupLoad: key("redteam-setup-load"),
   redteamJobs: key("redteam-jobs"),
   redteamReviews: key("redteam-reviews"),
+  redteamProofs: key("redteam-proofs"),
   redteamLibrary: key("redteam-library"),
   redteamDatasets: key("redteam-datasets"),
   redteamDataset: key("redteam-dataset"),
