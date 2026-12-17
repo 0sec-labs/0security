@@ -1,18 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { sep } from "node:path";
 import { listRuns, readRun, saveRun, type HistoryFs } from "../index.js";
 import { readRunContext, runContext } from "./context.js";
+
+/** The store joins paths with node:path; keys use "/" so the tests read the same on Windows. */
+const n = (p: string): string => p.replaceAll("\\", "/");
 
 function memFs(): HistoryFs {
   const files = new Map<string, string>(); const dirs = new Set<string>();
   return {
-    mkdirp: dir => { dirs.add(dir); },
-    readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}${sep}`)).map(p => p.slice(dir.length + 1)),
-    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
-    writeFile: (p, t) => { files.set(p, t); },
-    rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); },
-    remove: p => { files.delete(p); },
-    exists: p => dirs.has(p) || files.has(p),
+    mkdirp: dir => { dirs.add(n(dir)); },
+    readdir: dir => [...files.keys()].filter(p => p.startsWith(`${n(dir)}/`)).map(p => p.slice(n(dir).length + 1)),
+    readText: p => { const t = files.get(n(p)); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(n(p), t); },
+    rename: (a, b) => { files.set(n(b), files.get(n(a))!); files.delete(n(a)); },
+    remove: p => { files.delete(n(p)); },
+    exists: p => dirs.has(n(p)) || files.has(n(p)),
   };
 }
 

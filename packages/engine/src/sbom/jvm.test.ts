@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { analyzeMaven, checkBomAgainstOsv, generateSbom, parseCatalog, parseGradleBuild, parseVersionCatalog, parseXml } from "./index.js";
 
@@ -53,7 +53,7 @@ describe("Maven pom.xml", () => {
     const pom = (body: string) => `<project><modelVersion>4.0.0</modelVersion>${body}</project>`;
     const managedDep = (scope: string) => `<dependencyManagement><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>1</version>${scope}</dependency></dependencies></dependencyManagement>`;
     const bare = "<dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId></dependency></dependencies>";
-    const components = (inputs: Array<{ rel: string; source: string }>) => analyzeMaven(inputs.map(input => ({ path: `/r/${input.rel}`, rel: input.rel, source: input.source }))).files.find(file => file.path === "/r/pom.xml")!.components;
+    const components = (inputs: Array<{ rel: string; source: string }>) => analyzeMaven(inputs.map(input => ({ path: `/r/${input.rel}`, rel: input.rel, source: input.source }))).files.find(file => file.path === resolve("/r/pom.xml"))!.components;
     const app = (body: string) => pom(`<groupId>g</groupId><artifactId>app</artifactId><version>1</version>${body}`);
 
     it("a dependency without a scope inherits test from the same pom, so it is a dev component", () => {

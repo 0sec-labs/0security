@@ -1,7 +1,7 @@
 import { createHash, createHmac, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadTlsMaterial, readRequestSignature, readTargetTls, requestSigner, signatureHeaderNames, signingString, TargetTlsError, targetFilePath } from "./tls.js";
 import { validateConfig } from "../config/schema.js";
@@ -78,7 +78,8 @@ describe("loading and signing", () => {
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
   it("resolves file paths against the config folder, the home folder or as given", () => {
-    expect(targetFilePath("/cfg", "certs/ca.pem")).toBe("/cfg/certs/ca.pem");
+    // resolve(): on Windows a rooted path gains the current drive letter.
+    expect(targetFilePath("/cfg", "certs/ca.pem")).toBe(resolve("/cfg", "certs/ca.pem"));
     expect(targetFilePath("/cfg", "/etc/ca.pem")).toBe("/etc/ca.pem");
     expect(targetFilePath("/cfg", "~/ca.pem")).toBe(join(homedir(), "ca.pem"));
   });

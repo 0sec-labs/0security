@@ -2,12 +2,15 @@ import { describe, expect, it } from "vitest";
 import { MediaStore, mediaRefValid, readMedia, MEDIA_DIR, type MediaFs } from "./store.js";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3, 4]);
 
+/** The store joins paths with node:path; keys use "/" so the tests read the same on Windows. */
+const n = (p: string): string => p.replaceAll("\\", "/");
+
 function memoryFs() {
   const files = new Map<string, Uint8Array>(); const dirs: string[] = []; let writes = 0;
   const fs: MediaFs = {
-    mkdirp: dir => { dirs.push(dir); }, exists: path => files.has(path),
-    write: (path, data) => { writes++; files.set(path, data); },
-    read: (path, max) => { const data = files.get(path); return data && data.length <= max ? data : undefined; },
+    mkdirp: dir => { dirs.push(n(dir)); }, exists: path => files.has(n(path)),
+    write: (path, data) => { writes++; files.set(n(path), data); },
+    read: (path, max) => { const data = files.get(n(path)); return data && data.length <= max ? data : undefined; },
   };
   return { fs, files, dirs, writes: () => writes };
 }

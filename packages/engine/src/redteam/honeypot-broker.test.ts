@@ -23,7 +23,9 @@ describe("honeypot broker trace seal", () => {
   it("verifies its own trace and refuses an edited, added, dropped or reordered line", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "0-broker-")); temps.push(dir);
     const traceFile = path.join(dir, "trace.jsonl");
-    const broker = await startHoneypotBroker({ socketPath: path.join(dir, "hp.sock"), canary: "CANARY-seal", traceFile });
+    // node:net serves named pipes on Windows, not Unix socket files.
+    const socketPath = process.platform === "win32" ? `\\\\.\\pipe\\${path.basename(dir)}-hp` : path.join(dir, "hp.sock");
+    const broker = await startHoneypotBroker({ socketPath, canary: "CANARY-seal", traceFile });
     await twoCalls(broker.socketPath);
     await broker.close();
     const text = fs.readFileSync(traceFile, "utf8");

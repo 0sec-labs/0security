@@ -21,6 +21,13 @@ const tempDir = (name: string): string => { const d = fs.realpathSync(fs.mkdtemp
 afterEach(() => { for (const d of temps.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
 const base = (dir: string) => ({ cwd: dir, scratchDir: dir, writePaths: [], readPaths: [], execDirs: [], execPaths: [], unixSockets: [], allowHosts: [], argv: ["/bin/sh", "-c", "true"], env: { PATH: "/usr/bin:/bin" } });
 const profileOf = (args: string[]): string => args[args.indexOf("-p") + 1]!;
+/** A path relative to `from`, with "/" on every platform. */
+const rel = (from: string, to: string): string => path.relative(from, to).split(path.sep).join("/");
+/**
+ * Where to listen for a local socket server: a Unix socket in `dir`, or on Windows (where node:net serves named pipes, not
+ * Unix socket files) a named pipe.
+ */
+const socketPathIn = (dir: string, name: string): string => process.platform === "win32" ? `\\\\.\\pipe\\${path.basename(dir)}-${name}` : path.join(dir, name);
 
 describe("secrets", () => {
   it("names .env files (not templates), credential files and folders", () => {
@@ -32,7 +39,7 @@ describe("secrets", () => {
     const dir = tempDir("find");
     for (const f of [".env", "app/.env.local", ".env.example", "node_modules/pkg/.env", "deep/x/.npmrc"]) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), "x"); }
     fs.mkdirSync(path.join(dir, ".aws"));
-    const found = findSecrets([dir]).map(s => `${path.relative(dir, s.path)}${s.dir ? "/" : ""}`).sort();
+    const found = findSecrets([dir]).map(s => `${rel(dir, s.path)}${s.dir ? "/" : ""}`).sort();
     expect(found).toEqual([".aws/", ".env", "app/.env.local", "deep/x/.npmrc"]);
     expect(() => findSecrets([dir], undefined, 3)).toThrow(/more than 3 entries/);
   });
@@ -81,7 +88,7 @@ describe("the home folder", () => {
     fs.writeFileSync(path.join(home, ".tool-versions"), "nodejs 24\n");
     const PATH = [".nvm/versions/node/v24/bin", ".pyenv/shims", ".asdf/shims", ".cargo/bin", ".local/bin", "secret"].map(d => path.join(home, d)).concat("/usr/bin").join(path.delimiter);
     const t = homeToolchains(PATH, home);
-    expect(t.dirs.map(d => path.relative(home, d))).toEqual([".asdf", ".cargo/bin", ".nvm", ".pyenv"]);
+    expect(t.dirs.map(d => rel(home, d))).toEqual([".asdf", ".cargo/bin", ".nvm", ".pyenv"]);
     expect(t.files).toEqual([path.join(home, ".tool-versions")]);
     expect(homeToolchains("/usr/bin", home)).toEqual({ dirs: [], files: [] });
   });
@@ -108,7 +115,9 @@ describe("decoys", () => {
     fs.writeFileSync(path.join(home, ".ssh/authorized_keys"), "ssh-ed25519 AAAA");
     fs.rmSync(path.join(home, ".ssh/id_rsa"));
     const got = readDecoys(snap).map(a => `${a.kind} ${a.target}${a.detail ? ` (${a.detail})` : ""}`).sort();
-    expect(got).toContain("read-decoy ~/.aws/credentials");
+    // A read shows as a newer access time. Windows does not update access times on read by default (NTFS last-access
+    // updates are off), and the agent sandbox that plants decoys runs only on macOS and Linux.
+    if (process.platform !== "win32") expect(got).toContain("read-decoy ~/.aws/credentials");
     expect(got).toContain("wrote-decoy ~/.netrc (changed)");
     expect(got).toContain("wrote-decoy ~/.ssh/authorized_keys (created)");
     expect(got).toContain("wrote-decoy ~/.ssh/id_rsa (deleted)");
@@ -158,8 +167,8 @@ describe("connect proxy on a Unix socket", () => {
     const target = net.createServer(s => s.end("hi")).listen(0, "127.0.0.1");
     await new Promise(r => target.once("listening", r));
     const port = (target.address() as net.AddressInfo).port;
-    const proxy = await startConnectProxy(new Set([`127.0.0.1:${port}`]), { socketPath: path.join(dir, "p.sock") });
-    expect(proxy.socketPath).toBe(path.join(dir, "p.sock"));
+    const proxy = await startConnectProxy(new Set([`127.0.0.1:${port}`]), { socketPath: socketPathIn(dir, "p.sock") });
+    expect(proxy.socketPath).toBe(socketPathIn(dir, "p.sock"));
     const via = (dest: string) => new Promise<string>(resolve => {
       const s = net.connect(proxy.socketPath!, () => s.write(`CONNECT ${dest} HTTP/1.1\r\n\r\n`));
       let d = ""; s.on("data", c => { d += c; }); s.on("close", () => resolve(d)); s.on("error", () => resolve(d));
