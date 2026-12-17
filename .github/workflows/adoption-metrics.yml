@@ -1,0 +1,46 @@
+name: "0: Adoption metrics"
+
+# Weekly snapshot of the adoption metrics from #1135: GitHub release downloads, npm downloads and
+# GitHub Action usage (code search and the dependency graph). Runs scripts/adoption-metrics.mjs and
+# uploads the JSON and markdown as an artifact. Read-only: no write permission and no secret other
+# than the job's own GITHUB_TOKEN (used for the rate limit and for code search). The dated baseline
+# is docs/design/adoption-baseline-2026-12-16.md.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 0-adoption-metrics
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Measure adoption
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/adoption-metrics.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Collect the metrics
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/adoption-metrics.mjs --json adoption-metrics.json --md adoption-metrics.md
+          cat adoption-metrics.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: adoption-metrics-${{ github.run_id }}
+          path: |
+            adoption-metrics.json
+            adoption-metrics.md
+          retention-days: 90
