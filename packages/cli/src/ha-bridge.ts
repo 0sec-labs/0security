@@ -3,6 +3,8 @@ import {
   HaConfigError,
   HaRuntime,
   JobWorker,
+  PostgresAuthStateStore,
+  PostgresCounterStore,
   PostgresJobQueue,
   PostgresSessionStore,
   createHaPool,
@@ -12,7 +14,7 @@ import {
   runMigrations,
   setHaSchema,
 } from "@0/enterprise";
-import type { SessionStore } from "@0/engine/storage";
+import type { AuthStateStore, CounterStore, SessionStore } from "@0/engine/storage";
 import type { HaRuntimeOptions, Job, JobHandler, JobQueue, JobWorkerOptions, StopResult } from "@0/enterprise";
 
 export { HaConfigError };
@@ -45,6 +47,10 @@ export interface HaSessionStoreHandle {
   store: SessionStore;
   /** Access-token gate sessions. Separate from team sessions so the two capacity limits stay apart. */
   accessStore: SessionStore;
+  /** OIDC and SAML in-flight state, SAML tickets and the SAML replay cache. */
+  state: AuthStateStore;
+  /** Login counters and SCIM failed-token counters. */
+  counters: CounterStore;
   /** Where the sessions live, safe to print: host and database. */
   label: string;
   /** Migration versions this call applied. */
@@ -62,7 +68,9 @@ export async function openHaSessionStore(env: NodeJS.ProcessEnv = process.env, o
   // PostgresSessionStore has the same shape as SessionStore. This assignment is the compile-time proof.
   const store: SessionStore = new PostgresSessionStore(opened.pool, { ownsPool: true });
   const accessStore: SessionStore = new PostgresSessionStore(opened.pool, { table: "zero_ha_access_sessions" });
-  return { store, accessStore, label: opened.label, migrated: opened.migrated };
+  const state: AuthStateStore = new PostgresAuthStateStore(opened.pool);
+  const counters: CounterStore = new PostgresCounterStore(opened.pool);
+  return { store, accessStore, state, counters, label: opened.label, migrated: opened.migrated };
 }
 
 export interface HaJobsHandle {

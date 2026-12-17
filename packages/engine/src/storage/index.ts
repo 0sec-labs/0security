@@ -131,3 +131,4 @@ export {
   DB_ROLE_ENV, AGENT_CHILD_ROLE, ALLOW_SECOND_WRITER_ENV, JOURNAL_MODE_ENV,
   type DatabaseIntegrity,
 } from "./database-concurrency-policy.js";
+export { MemoryAuthStateStore, MemoryCounterStore, authStateKey, type AuthStateEntry, type AuthStateKind, type AuthStateStore, type CounterKind, type CounterRow, type CounterStore } from "./auth-state-store.js";

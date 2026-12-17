@@ -20,7 +20,7 @@ import { throttleKey } from "./client-key.js";
 import { htmlSecurityHeaders } from "./dashboard-csp.js";
 import { WebRequestError, json } from "./dashboard-http.js";
 import { TeamAuth, TeamAuthError, parseCookies } from "./team-auth.js";
-import { MemorySessionStore, type SessionStore } from "@0/engine/storage";
+import { MemoryCounterStore, MemorySessionStore, type CounterStore, type SessionStore } from "@0/engine/storage";
 import { loginPageHtml } from "./standalone-page.js";
 import { isCrossSiteSignInReturn, isSamlAcsPost } from "./team-sso-routes.js";
 
@@ -121,29 +121,37 @@ interface Attempt { fails: number; lockedUntil: number; seen: number }
 
 /** Per-client exponential backoff plus a global ceiling against distributed guessing. */
 export class LoginThrottle {
-  private readonly clients = new Map<string, Attempt>();
-  private readonly global: Attempt = { fails: 0, lockedUntil: 0, seen: 0 };
-  constructor(private readonly now: () => number = Date.now, private readonly freeAttempts = 5) {}
+  private readonly clients: CounterStore;
+  constructor(private readonly now: () => number = Date.now, private readonly freeAttempts = 5, counters?: CounterStore) {
+    this.clients = counters ?? new MemoryCounterStore();
+  }
   /** Seconds until another attempt is admitted; 0 when allowed. */
-  retryAfter(key: string): number {
+  async retryAfter(key: string): Promise<number> {
     const t = this.now();
-    const wait = Math.max(this.global.lockedUntil, this.clients.get(key)?.lockedUntil ?? 0) - t;
+    const global = await this.clients.get("access-login-global", "global");
+    const client = await this.clients.get("access-login", key);
+    const wait = Math.max(global?.lockedUntil ?? 0, client?.lockedUntil ?? 0) - t;
     return wait > 0 ? Math.ceil(wait / 1000) : 0;
   }
-  fail(key: string): void {
+  async fail(key: string): Promise<void> {
     const t = this.now();
-    if (this.clients.size >= 10_000) for (const [id, row] of this.clients) if (t - row.seen > 15 * 60_000) this.clients.delete(id);
-    if (this.clients.size >= 10_000) this.clients.clear();
-    let row = this.clients.get(key);
-    if (!row || t - row.seen > 15 * 60_000) row = { fails: 0, lockedUntil: 0, seen: t };
-    row.fails++; row.seen = t;
-    if (row.fails > this.freeAttempts) row.lockedUntil = t + Math.min(2 ** (row.fails - this.freeAttempts) * 1000, 15 * 60_000);
-    this.clients.set(key, row);
-    if (t - this.global.seen > 60_000) { this.global.fails = 0; }
-    this.global.fails++; this.global.seen = t;
-    if (this.global.fails > 100) this.global.lockedUntil = t + 30_000;
+    if (await this.clients.size("access-login") >= 10_000) await this.clients.deleteEnded("access-login", t - 15 * 60_000 - 1);
+    if (await this.clients.size("access-login") >= 10_000) await this.clients.clearKind("access-login");
+    await this.clients.update("access-login", key, current => {
+      const row = !current || t - current.windowEnd > 15 * 60_000 ? { count: 0, windowEnd: t, lockedUntil: 0 } : { ...current };
+      row.count++; row.windowEnd = t;
+      if (row.count > this.freeAttempts) row.lockedUntil = t + Math.min(2 ** (row.count - this.freeAttempts) * 1000, 15 * 60_000);
+      return row;
+    });
+    await this.clients.update("access-login-global", "global", current => {
+      const row = current ? { ...current } : { count: 0, windowEnd: t, lockedUntil: 0 };
+      if (t - row.windowEnd > 60_000) row.count = 0;
+      row.count++; row.windowEnd = t;
+      if (row.count > 100) row.lockedUntil = t + 30_000;
+      return row;
+    });
   }
-  success(key: string): void { this.clients.delete(key); }
+  async success(key: string): Promise<void> { await this.clients.update("access-login", key, () => null); }
 }
 
 // ---------------------------------------------------------------- guard
@@ -160,6 +168,8 @@ export interface ServerGuardOptions {
   now?: () => number;
   /** Where gate sessions live. Memory by default; the shared database when one is named. */
   sessions?: SessionStore;
+  /** Where login counters live. Memory by default; the shared database when one is named. */
+  counters?: CounterStore;
 }
 
 const same = (a: string, b: string): boolean => {
@@ -191,7 +201,7 @@ export class ServerModeGuard {
     this.proxies = parseTrustedProxies(options.trustedProxies);
     this.trustsProxy = options.trustedProxies.some(entry => entry.trim() !== "");
     this.accessToken = options.accessToken;
-    this.throttle = new LoginThrottle(this.now);
+    this.throttle = new LoginThrottle(this.now, 5, options.counters);
     this.sessions = options.sessions ?? new MemorySessionStore();
   }
 
@@ -285,7 +295,7 @@ export class ServerModeGuard {
     }
     // Limits count per client network (an IPv6 /64), not per address: one host can send from any address in its /64.
     const rateKey = throttleKey(ctx.clientIp);
-    const wait = this.throttle.retryAfter(rateKey);
+    const wait = await this.throttle.retryAfter(rateKey);
     if (wait > 0) {
       this.fail(req, ctx, "access.throttled", "backoff", 429);
       res.setHeader("Retry-After", String(wait)); json(res, 429, { error: `Too many attempts. Try again in ${wait} seconds.` }); return true;
@@ -294,23 +304,23 @@ export class ServerModeGuard {
     if (team.enabled) {
       try {
         const login = await team.login(body, rateKey);
-        this.throttle.success(rateKey);
+        await this.throttle.success(rateKey);
         audit({ actor: login.user.displayName, action: "access.login", subject: "console", outcome: "ok", detail: { kind: "team", role: login.user.role, client: ctx.clientIp } });
         res.setHeader("Set-Cookie", login.setCookie); json(res, 200, { ok: true }); return true;
       } catch (error) {
         if (!(error instanceof TeamAuthError)) throw error;
-        if (error.statusCode === 401) this.throttle.fail(rateKey);
+        if (error.statusCode === 401) await this.throttle.fail(rateKey);
         this.fail(req, ctx, "access.login_failed", error.statusCode === 429 ? "rate_limited" : "bad_credentials", error.statusCode);
         json(res, error.statusCode, { error: error.statusCode === 401 ? "Invalid user ID or password." : error.message }); return true;
       }
     }
     const parsed = z.object({ token: z.string().min(1).max(4096) }).strict().safeParse(body);
     if (!parsed.success || !this.accessToken || !same(parsed.data.token, this.accessToken)) {
-      this.throttle.fail(rateKey);
+      await this.throttle.fail(rateKey);
       this.fail(req, ctx, "access.login_failed", "bad_token", 401);
       json(res, 401, { error: "That access token is not valid." }); return true;
     }
-    this.throttle.success(rateKey);
+    await this.throttle.success(rateKey);
     const t = this.now();
     await this.sessions.deleteExpired(t);
     if (await this.sessions.count(t) >= MAX_SESSIONS) { json(res, 503, { error: "Too many active sessions." }); return true; }

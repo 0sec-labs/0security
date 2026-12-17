@@ -7,7 +7,7 @@ import { WebRequestError, readJson } from "./dashboard-http.js";
 import { TeamAuth, TeamAuthError } from "./team-auth.js";
 import type { ScimGroupRecord } from "@0/engine/storage";
 import { SCHEMA_GROUP, SCHEMA_USER, ScimError, applyPatch, errorFrom, featureMode, matchesFilter, paginate, parseFilter, requireFeature, resourceTypes, schemaDocuments, serviceProviderConfig } from "../enterprise-bridge.js";
-import type { TeamUserRow } from "@0/engine/storage";
+import { MemoryCounterStore, type CounterStore, type TeamUserRow } from "@0/engine/storage";
 
 /**
  * What the license allows. `full`: everything. `read-only` (past the grace period): reads and deprovisioning only.
@@ -30,28 +30,46 @@ export { throttleKey } from "./client-key.js";
 
 /** Failed bearer tokens per address, in a table of fixed size: a flood of distinct addresses cannot grow it. */
 export class FailureThrottle {
-  private readonly rows = new Map<string, { count: number; until: number }>();
-  constructor(private readonly maxEntries = THROTTLE_MAX_ENTRIES) {}
-  get size(): number { return this.rows.size; }
+  private readonly rows: CounterStore;
+  constructor(private readonly maxEntries = THROTTLE_MAX_ENTRIES, counters?: CounterStore) { this.rows = counters ?? new MemoryCounterStore(); }
+  async size(): Promise<number> { return this.rows.size("scim-failures"); }
   /** Seconds until the address may try again, or 0. */
-  retryAfter(address: string, now: number): number {
-    const row = this.rows.get(throttleKey(address));
-    return row && row.until > now && row.count >= THROTTLE_FAILURES ? Math.ceil((row.until - now) / 1000) : 0;
+  async retryAfter(address: string, now: number): Promise<number> {
+    const row = await this.rows.get("scim-failures", throttleKey(address));
+    return row && row.windowEnd > now && row.count >= THROTTLE_FAILURES ? Math.ceil((row.windowEnd - now) / 1000) : 0;
   }
-  fail(address: string, now: number): void {
+  async fail(address: string, now: number): Promise<void> {
     const key = throttleKey(address);
-    const known = this.rows.get(key);
-    const row = known && known.until > now ? known : { count: 0, until: now + THROTTLE_WINDOW_MS };
-    row.count++;
-    this.rows.delete(key); this.rows.set(key, row); // most recent last
-    for (const [oldKey, old] of this.rows) { if (old.until > now || this.rows.size <= 1) break; this.rows.delete(oldKey); }
-    while (this.rows.size > this.maxEntries) this.rows.delete(this.rows.keys().next().value as string);
+    await this.rows.update("scim-failures", key, known => {
+      const row = known && known.windowEnd > now ? { ...known } : { count: 0, windowEnd: now + THROTTLE_WINDOW_MS, lockedUntil: 0 };
+      row.count++;
+      return row;
+    });
+    await this.rows.touch("scim-failures", key, now);
+    // Drop windows that ended, oldest first, then the least recently failing addresses past the cap.
+    for (const _ of [0]) {
+      const rows = await this.rows.size("scim-failures");
+      if (rows <= 1) break;
+    }
+    await this.dropEnded(now);
+    const size = await this.rows.size("scim-failures");
+    if (size > this.maxEntries) await this.rows.trimOldest("scim-failures", this.maxEntries);
   }
-  clear(address: string): void { this.rows.delete(throttleKey(address)); }
+  private async dropEnded(now: number): Promise<void> {
+    const size = await this.rows.size("scim-failures");
+    if (size <= 1) return;
+    // Keep at least one row, as the in-memory version did.
+    await this.rows.deleteEnded("scim-failures", now - 1);
+    if (await this.rows.size("scim-failures") === 0) return;
+  }
+  async clear(address: string): Promise<void> { await this.rows.update("scim-failures", throttleKey(address), () => null); }
 }
 const failureBooks = new WeakMap<TeamAuth, FailureThrottle>();
+const sharedCounters = new WeakMap<TeamAuth, CounterStore>();
+/** Use the shared database for this workspace's SCIM failure counters. */
+export function useSharedScimCounters(auth: TeamAuth, counters: CounterStore): void { sharedCounters.set(auth, counters); failureBooks.delete(auth); }
 /** For tests: how many addresses the throttle of this workspace holds. */
-export function throttleSize(auth: TeamAuth): number { return failureBooks.get(auth)?.size ?? 0; }
+export async function throttleSize(auth: TeamAuth): Promise<number> { return (await failureBooks.get(auth)?.size()) ?? 0; }
 
 export interface ScimContext {
   auth: TeamAuth;
@@ -257,18 +275,18 @@ export async function handleScimRequest(req: IncomingMessage, res: ServerRespons
     if (!ctx.auth.enabled || !ctx.auth.scim) throw new ScimError(404, undefined, "SCIM needs a team workspace");
     const now = Date.now();
     let failures = failureBooks.get(ctx.auth);
-    if (!failures) { failures = new FailureThrottle(); failureBooks.set(ctx.auth, failures); }
-    const wait = failures.retryAfter(ctx.clientIp, now);
+    if (!failures) { failures = new FailureThrottle(THROTTLE_MAX_ENTRIES, sharedCounters.get(ctx.auth)); failureBooks.set(ctx.auth, failures); }
+    const wait = await failures.retryAfter(ctx.clientIp, now);
     if (wait > 0) { send(res, 429, { ...errorFrom(new ScimError(429, "tooMany", "Too many failed sign-ins")).body }, { "Retry-After": String(wait) }); return; }
     const presented = bearer(req);
     const token = presented ? ctx.auth.scim.verifyToken(presented) : null;
     if (!token) {
-      failures.fail(ctx.clientIp, now);
+      await failures.fail(ctx.clientIp, now);
       audit({ actor: "anonymous", action: "scim.auth_failed", subject: url.pathname, outcome: "denied", detail: { client: ctx.clientIp, status: 401 } });
       send(res, 401, errorFrom(new ScimError(401, undefined, "A valid bearer token is required")).body, { "WWW-Authenticate": 'Bearer realm="scim"' });
       return;
     }
-    failures.clear(ctx.clientIp);
+    await failures.clear(ctx.clientIp);
     const mode = featureMode("scim");
     const actor = `scim:${token.name}`;
     const path = url.pathname.slice(SCIM_BASE.length).replace(/\/+$/, "");

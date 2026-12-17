@@ -137,8 +137,8 @@ export class TeamSetupService {
         workspace: { id: randomUUID(), name: data.workspaceName },
         users: [{ id: data.userId, name: data.displayName, role: "owner", passwordHash: await hashTeamPassword(data.password) }],
       };
-      const sessions = this.options.currentAuth().sessionStoreFactory?.();
-      const auth = new TeamAuth({ config, origin: this.options.origin(), ...(sessions ? { sessions } : {}) });
+      const shared = this.options.currentAuth().sessionStoreFactory?.();
+      const auth = new TeamAuth({ config, origin: this.options.origin(), ...(shared ?? {}) });
       const session = await auth.login({ userId: data.userId, password: data.password });
       const paths = isolatedTeamPaths(config.workspace.id, this.stateRoot);
       mkdirSync(dirname(this.configPath), { recursive: true, mode: 0o700 });

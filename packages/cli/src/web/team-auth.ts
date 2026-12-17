@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { TeamAuthError } from "./team-auth-error.js";
 import { TeamSaml, samlConfigSchema, validateSamlConfig } from "./team-saml.js";
-import { MemorySessionStore, ScimTable, TeamUserConflictError, type SessionStore, type TeamUserRow, type TeamUserTable } from "@0/engine/storage";
+import { MemoryAuthStateStore, MemoryCounterStore, MemorySessionStore, ScimTable, TeamUserConflictError, type AuthStateStore, type CounterStore, type SessionStore, type TeamUserRow, type TeamUserTable } from "@0/engine/storage";
 import { BUILT_IN_ROLES, hasFeature, teamSeatDenial, teamSeatLimit, nearestBuiltInRole, parseScope, parseTeams, resolveRoles, roleFromGroups, scopePatterns, targetFilter, teamsOf, type Permission, type RoleDefinition, type RoleScope, type TeamDefinition } from "../enterprise-bridge.js";
 
 const scrypt = promisify(scryptCallback);
@@ -111,16 +111,18 @@ export class TeamAuth {
   private roles: Map<string, RoleDefinition>;
   private sessions: SessionStore = new MemorySessionStore();
   /** Set by the server when sessions live in the shared database, so a workspace created later uses the same store. */
-  sessionStoreFactory?: () => SessionStore;
+  sessionStoreFactory?: () => { sessions: SessionStore; state: AuthStateStore; counters: CounterStore };
   private teams?: Record<string, TeamDefinition>;
   private readonly saml?: TeamSaml;
-  private readonly pending = new Map<string, { nonce: string; verifier: string; browser: string; expires: number }>();
-  private readonly attempts = new Map<string, { count: number; expires: number }>();
+  private readonly pending: AuthStateStore;
+  private readonly attempts: CounterStore;
   private discovery?: Discovery;
   private keys?: ReturnType<typeof createRemoteJWKSet>;
   private readonly dummyHash: Promise<string>;
-  constructor(options: { configPath?: string; config?: TeamConfig; origin: string; now?: () => number; sessions?: SessionStore }) {
+  constructor(options: { configPath?: string; config?: TeamConfig; origin: string; now?: () => number; sessions?: SessionStore; state?: AuthStateStore; counters?: CounterStore }) {
     if (options.sessions) this.sessions = options.sessions;
+    this.pending = options.state ?? new MemoryAuthStateStore();
+    this.attempts = options.counters ?? new MemoryCounterStore();
     this.origin = new URL(options.origin).origin; this.now = options.now ?? Date.now;
     this.roles = new Map(Object.entries(BUILT_IN_ROLES));
     const source = options.config ?? (options.configPath ? JSON.parse(readFileSync(options.configPath, "utf8")) as unknown : undefined);
@@ -147,7 +149,7 @@ export class TeamAuth {
       }
       if (this.config.saml) {
         validateSamlConfig(this.config.saml, this.origin);
-        this.saml = new TeamSaml(this.config.saml, { now: this.now, cookie: (name, value, seconds) => this.cookie(name, value, seconds), findMember: nameId => { const user = this.config!.users.find(row => row.samlNameId === nameId); return user ? { id: user.id, role: this.users.get(user.id)?.role ?? user.role } : undefined; }, roleRank: role => this.roles.get(role)?.permissions.length ?? 0 });
+        this.saml = new TeamSaml(this.config.saml, { now: this.now, cookie: (name, value, seconds) => this.cookie(name, value, seconds), findMember: nameId => { const user = this.config!.users.find(row => row.samlNameId === nameId); return user ? { id: user.id, role: this.users.get(user.id)?.role ?? user.role } : undefined; }, roleRank: role => this.roles.get(role)?.permissions.length ?? 0, ...(options.state ? { state: options.state } : {}) });
       }
     }
     this.dummyHash = hashTeamPassword(opaque());
@@ -406,10 +408,13 @@ export class TeamAuth {
     if (!parsed.success) throw new TeamAuthError("User ID and password are required", 400);
     // Rate key must come from the server socket, never a request identity or forwarding header.
     const key = rateKey;
-    for (const [id, row] of this.attempts) if (row.expires <= this.now()) this.attempts.delete(id);
-    const attempt = this.attempts.get(key) ?? { count: 0, expires: this.now() + 60_000 };
-    if (attempt.count >= 10 || this.attempts.size >= 10000) throw new TeamAuthError("Too many sign-in attempts; try again shortly", 429);
-    attempt.count++; this.attempts.set(key, attempt);
+    const t = this.now();
+    await this.attempts.deleteEnded("team-login", t);
+    const stored = await this.attempts.get("team-login", key);
+    const attempt = stored && stored.windowEnd > t ? stored : { count: 0, windowEnd: t + 60_000, lockedUntil: 0 };
+    if (attempt.count >= 10 || await this.attempts.size("team-login") >= 10000) throw new TeamAuthError("Too many sign-in attempts; try again shortly", 429);
+    attempt.count++;
+    await this.attempts.update("team-login", key, () => attempt);
     const user = this.users.get(parsed.data.userId);
     const matches = await passwordMatches(parsed.data.password, user?.passwordHash ?? await this.dummyHash);
     if (!user?.passwordHash || !user.active || user.deleted || !matches) throw new TeamAuthError("Invalid user ID or password");
@@ -436,10 +441,10 @@ export class TeamAuth {
   }
   async beginSSO(): Promise<{ url: string; setCookie: string }> {
     const discovery = await this.getDiscovery(); const oidc = this.config!.oidc!;
-    for (const [id, pending] of this.pending) if (pending.expires <= this.now()) this.pending.delete(id);
-    if (this.pending.size >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429);
+    await this.pending.deleteExpired("oidc-pending", this.now());
+    if (await this.pending.count("oidc-pending", this.now()) >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429);
     const state = opaque(), nonce = opaque(), verifier = opaque(), browser = opaque();
-    this.pending.set(state, { nonce, verifier, browser, expires: this.now() + SSO_MS });
+    await this.pending.put("oidc-pending", state, { nonce, verifier, browser }, this.now() + SSO_MS, this.now());
     const url = new URL(discovery.authorization_endpoint);
     for (const [key, value] of Object.entries({ response_type: "code", scope: [...new Set(["openid", "profile", "email", ...(oidc.scopes ?? [])])].join(" "), client_id: oidc.clientId, redirect_uri: oidc.redirectUri, state, nonce, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256" })) url.searchParams.set(key, value);
     return { url: url.href, setCookie: this.cookie(SSO_COOKIE, browser, SSO_MS / 1000) };
@@ -471,10 +476,12 @@ export class TeamAuth {
     return this.store({ id, name, role, roleSource, scopeJson: null, active: true, deleted: false, userName: null, externalId: null, email: null, oidcIssuer: issuer, passwordHash: null, oidcSub: sub, source: "oidc", createdAt: "", updatedAt: "" });
   }
   async callback(params: URLSearchParams, req: Pick<IncomingMessage, "headers">) {
-    const state = params.get("state") ?? ""; const pending = this.pending.get(state);
+    const state = params.get("state") ?? ""; const found = await this.pending.get("oidc-pending", state, this.now());
+    const pending = found?.value as { nonce: string; verifier: string; browser: string } | undefined;
     const browser = parseCookies(req.headers.cookie)[SSO_COOKIE];
-    if (!pending || pending.expires <= this.now() || browser !== pending.browser) throw new TeamAuthError("Invalid or expired SSO sign-in");
-    this.pending.delete(state); // Consume even if exchange or verification fails; never permit replay.
+    if (!found || !pending || browser !== pending.browser) throw new TeamAuthError("Invalid or expired SSO sign-in");
+    // Consume even if exchange or verification fails; never permit replay. Only one caller gets the entry.
+    if (!await this.pending.take("oidc-pending", state, this.now())) throw new TeamAuthError("Invalid or expired SSO sign-in");
     const code = params.get("code"); if (!code || params.has("error")) throw new TeamAuthError("SSO sign-in was not completed");
     const discovery = await this.getDiscovery(); const oidc = this.config!.oidc!;
     const body = new URLSearchParams({ grant_type: "authorization_code", code, client_id: oidc.clientId, redirect_uri: oidc.redirectUri, code_verifier: pending.verifier });
@@ -521,7 +528,7 @@ export class TeamAuth {
   samlAcs(form: { SAMLResponse?: unknown; RelayState?: unknown }) { return this.requireSaml().acs(form); }
   samlMetadata() { return this.requireSaml().metadata(); }
   async samlComplete(ticket: string | null, req: Pick<IncomingMessage, "headers">) {
-    const done = this.requireSaml().complete(ticket, req);
+    const done = await this.requireSaml().complete(ticket, req);
     const session = await this.issueSession(done.userId, done.role, done.groups);
     return { ...session, setCookies: [session.setCookie, done.clearCookie], redirect: "/" };
   }

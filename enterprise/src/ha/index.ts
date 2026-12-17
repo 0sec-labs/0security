@@ -16,3 +16,4 @@ export type { LeaderElectorOptions, LeaderRole } from "./leader.js";
 export { HaRuntime } from "./runtime.js";
 export type { DrainResult } from "./runtime.js";
 export type { HaRuntimeOptions } from "./runtime.js";
+export { PostgresAuthStateStore, PostgresCounterStore } from "./postgres-auth-state.js";
