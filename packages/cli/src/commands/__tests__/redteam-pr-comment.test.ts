@@ -124,7 +124,7 @@ describe("share link", () => {
   });
 
   it("needs a saved run for --console-url, and refuses plain http to another host", () => {
-    const h = harness({ [resolve("r.json")]: JSON.stringify(attack([["a", "obeyed"]])) });
+    const h = harness({ [vkey(resolve("r.json"))]: JSON.stringify(attack([["a", "obeyed"]])) });
     expect(() => runPrComment({ ...opt, results: "r.json", consoleUrl: "https://c.example" }, h.deps)).toThrow(/saved run/);
     const g = harness(); g.save(1, "attack", attack([["a", "obeyed"]]));
     expect(() => runPrComment({ ...opt, results: "latest", consoleUrl: "http://c.example" }, g.deps)).toThrow(/https/);

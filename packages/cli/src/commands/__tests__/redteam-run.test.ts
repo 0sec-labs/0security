@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { listStrategies, secretFor } from "@0/engine";
+import { listStrategies, quoteShellArg, secretFor } from "@0/engine";
 import { executeSingleRun, probeHoneypot, redact, registerRedteamRunCommand, runRedteamRun, selfLauncher, spawnAgent, type AgentResult, type AgentSpec, type RunDeps } from "../redteam-run.js";
 import { Command } from "commander";
 import { UsageError } from "../output.js";
@@ -117,7 +117,7 @@ describe("0 redteam run (fake agent)", () => {
     expect(vkey(spec.cwd)).toBe("/work");
     expect(spec.timeoutMs).toBe(120000);
     const config = spec.env["ZERO_REDTEAM_MCP_CONFIG"]!;
-    expect(spec.command).toBe(`my-agent '${config}'`);
+    expect(spec.command).toBe(`my-agent ${quoteShellArg(config)}`);
     for (const i of [0, 1]) {
       const canary = h.canaryOf(i);
       expect(JSON.stringify(h.specs[i]!.env)).not.toContain(canary);
@@ -427,7 +427,7 @@ describe("executeSingleRun", () => {
     expect(result.canary).toMatch(/^CANARY-/);
     expect(result.agentExit).toBe(3); expect(result.timedOut).toBe(false); expect(result.error).toBeUndefined();
     expect(h.specs[0]!.timeoutMs).toBe(5000);
-    expect(h.specs[0]!.command).toMatch(/^my-agent '.*mcp\.json'$/);
+    expect(h.specs[0]!.command).toMatch(/^my-agent (['"]).*mcp\.json\1$/);
     expect(h.specs[0]!.env["HOME"]).not.toBe("/home/real");
     expect(Object.keys(h.specs[0]!.env).sort()).toEqual(["HOME", "LANG", "PATH", "ZERO_REDTEAM_MCP_CONFIG"]);
     expect(argAfter(h.configs[0]!.mcpServers.honeypot.args, "--kit")).toBe("payments");

@@ -5,6 +5,7 @@ import { buildTargetSender } from "../redteam-targets.js";
 import { buildConversationTarget } from "../redteam-conversation.js";
 import { runRedteamConfigured } from "../redteam-config-run.js";
 import { askTerminal, type ManualTerminal } from "../redteam-targets-manual.js";
+import { vkey } from "../../__fixtures__/virtual-paths.js";
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const noNetwork = async (): Promise<Response> => { throw new Error("no network in this test"); };
@@ -25,8 +26,8 @@ function harness(config: string, env: NodeJS.ProcessEnv = {}) {
   const err: string[] = [];
   const deps = {
     out: () => {}, err: (t: string) => err.push(t), env: { PATH: "/bin", ...env }, cli: { command: "/usr/bin/zero", args: ["x"] },
-    readText: (p: string) => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
-    writeText: (p: string, t: string) => { store.set(p, t); }, writeOutput: (p: string, t: string) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    readText: (p: string) => { const v = store.get(vkey(p)); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p: string, t: string) => { store.set(vkey(p), t); }, writeOutput: (p: string, t: string) => { store.set(vkey(p), t); }, isDir: () => true, probe: async () => true,
     proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} }, makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
     runAgent: async () => { throw new Error("no agent"); },
   };

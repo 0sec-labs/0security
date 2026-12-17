@@ -33,6 +33,9 @@ function fixture(path = "example.js", crlf = false, extra: boolean | string = fa
   const git = async (cwd: string, args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return (async () => {
     await git(repo, ["init", "-q"]);
+    // Windows runners set core.autocrlf=true globally, which would check the fixtures out with CRLF; the tests
+    // compare LF bytes (and opt into CRLF through .gitattributes when they want it).
+    await git(repo, ["config", "core.autocrlf", "false"]);
     if (crlf) {
       writeFileSync(join(repo, ".gitattributes"), "*.mjs text eol=crlf\n");
       await git(repo, ["add", ".gitattributes"]);
