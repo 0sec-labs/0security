@@ -45,6 +45,7 @@ async function runGuest(cli: boolean): Promise<number> {
   let initialized = false;
   let closing = false;
   let turn: AbortController | undefined;
+  let userMessageCommitted = false;
   const decisions = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
   const providers = new Map<string, import("node:http").ServerResponse>();
   const callback = (name: string, args: unknown[]): Promise<unknown> => {
@@ -78,7 +79,8 @@ async function runGuest(cli: boolean): Promise<number> {
     await mkdir("/home/zero/.0/controller", { recursive: true, mode: 0o700 });
     await writeFile("/home/zero/.0/controller/session.json", JSON.stringify(scrub(snapshot)), { mode: 0o600 });
     // Source context is live UI state, never part of persisted session artifacts.
-    emit({ type: "state", snapshot: { ...snapshot, ...(checkpoint?.harnessRoot ? { checkpoint: undefined } : {}), sourceContext: session.sourceContext } });
+    emit({ type: "state", snapshot: { ...snapshot, ...(checkpoint?.harnessRoot ? { checkpoint: undefined } : {}), sourceContext: session.sourceContext, ...(userMessageCommitted ? { userMessageCommitted } : {}) } });
+    userMessageCommitted = false;
     const db = new osecDB("/home/zero/.0/controller.sqlite");
     try { const rows = db.getFindings(session.scanId); if (rows.length > 1000) throw new Error("Finding export limit reached"); emit({ type: "findings", findings: rows.map(findingFromRow) }); } finally { db.close(); }
   };
@@ -199,7 +201,11 @@ async function runGuest(cli: boolean): Promise<number> {
         switch (frame.op) {
           case "send": {
             if (typeof frame.text !== "string") throw new Error("Invalid operator message"); turn = new AbortController();
-            const callbacks = Object.fromEntries(EVENTS.map(name => [name, (...args: unknown[]) => emit({ type: "event", name, args })]));
+            userMessageCommitted = false;
+            const callbacks = {
+              ...Object.fromEntries(EVENTS.map(name => [name, (...args: unknown[]) => emit({ type: "event", name, args })])),
+              onUserMessageCommitted: () => { userMessageCommitted = true; },
+            };
             try {
               const policy = frame.workflowPolicy as WorkflowAuditExecutionPolicy | undefined;
               const result = withWorkflowAuditExecutionPolicy(policy, () => session!.send(frame.text as string, callbacks, {

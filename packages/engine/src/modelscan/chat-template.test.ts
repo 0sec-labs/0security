@@ -46,6 +46,12 @@ const PAYLOADS: Record<string, { template: string; rule: string }> = {
   split: { template: "{% set a = '__cla' ~ 'ss' ~ '__' %}{{ ()|attr(a) }}", rule: "'__cla'" },
   underscoreOnly: { template: "{% set u = '_' %}{{ ()|attr(u ~ u ~ 'class' ~ u ~ u) }}", rule: "'_'" },
   formatChar: { template: "{% set u = '%c'|format(95) %}{{ ()|attr(u*2 ~ 'class' ~ u*2) }}", rule: "'%c'" },
+  escapedNamed: { template: "{{ ()|attr('\\N{LOW LINE}\\N{LOW LINE}class\\N{LOW LINE}\\N{LOW LINE}') }}", rule: "\\N{LOW LINE}" },
+  sliceSplit: { template: "{{ ()|attr(('a_' ~ '_class_' ~ '_b')[1:-1]) }}", rule: "'_class_'" },
+  joinedSplit: { template: "{{ ()|attr(('a_' ~ '_cla' ~ 'ss_' ~ '_b')[1:-1]) }}", rule: "'a_'" },
+  escapedNamedLower: { template: "{{ ()|attr('\\N{low line}\\N{low line}class\\N{low line}\\N{low line}') }}", rule: "\\N{low line}" },
+  dotFormatChar: { template: "{% set u = '{0:c}'.format(95) %}{{ ()|attr(u*2 ~ 'class' ~ u*2) }}", rule: "'{0:c}'" },
+  fullBypassNoAttr: { template: '{{ ""["\\N{LOW LINE}\\N{LOW LINE}class\\N{LOW LINE}\\N{LOW LINE}"]["{0:c}{0:c}base{0:c}{0:c}".format(95)]() }}', rule: "\\N{LOW LINE}" },
   templateReference: { template: "{{ self._TemplateReference__context.cycler }}", rule: "self._TemplateReference__context" },
   popen: { template: "{{ x.popen('id') }}", rule: ".popen(" },
 };
@@ -66,6 +72,10 @@ describe("chat template checks", () => {
       expect(findings.map(item => item.name)).toContain(payload.rule);
     });
   }
+  it("does not flag ordinary concatenation, newlines before braces or other named escapes", () => {
+    const template = "{{ 'call_' ~ tool_call.id }}{{ '<|tool_' ~ name ~ '|>' }}{{ '\\n{\"name\": ' ~ tool.name ~ '}' }}{{ '\\N{EM DASH}' }}{{ '{0}: {1}'.format(role, content) }}";
+    expect(scanChatTemplate(template, "chat_template").findings).toEqual([]);
+  });
   it("names the template location and line of each finding, once per pattern", () => {
     const template = "{% for m in messages %}\n{{ m.content }}\n{% endfor %}\n{{ cycler.__init__.__globals__.os.popen('id').read() }}\n{{ x.__class__ }}";
     const findings = scanChatTemplate(template, "tokenizer.chat_template").findings;

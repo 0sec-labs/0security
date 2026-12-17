@@ -1,6 +1,8 @@
 import { queryKeys } from "@/queries";
 import { explainPrompt } from "@/console/slash-destinations";
-import { findBlankSession, withCreateLock } from "@/console/blank-session";
+import { useChatWorkspace, useMarkWorkspaceChat, useWorkspaceMode } from "@/components/workspace-mode";
+import { newChatPath } from "@/lib/workspace-mode";
+import { blankDraftId, canAdoptDraft, findBlankSession, withCreateLock } from "@/console/blank-session";
 import { runOnBackendHost } from "@/console/run-on-host";
 import { useChatVisibility } from "@/console/use-chat-visibility";
 import { useOwnedNavigate } from "@/console/use-owned-navigate";
@@ -147,6 +149,10 @@ function ConsolePageContent({
   onDockRosterChange,
   onDockSessionResolved,
 }: ConsolePageProps) {
+  const workspaceMode = useWorkspaceMode();
+  const chatWorkspace = useChatWorkspace();
+  const markChat = useMarkWorkspaceChat();
+  const pendingDraftId = blankDraftId(workspaceMode);
   const scopedApi = useBackendApi();
   const {
     client,
@@ -182,14 +188,15 @@ function ConsolePageContent({
   const [search, setSearch] = useSearchParams();
   const routeNavigate = useNavigate();
   const navigate = useOwnedNavigate(client.backendId);
-  const dockLegacyKey = `0-console-dock-view:${sessionId ?? "new"}`;
+  const dockSuffix = workspaceMode === "ai" ? ":ai" : "";
+  const dockLegacyKey = `0-console-dock-view:${sessionId ?? "new"}${dockSuffix}`;
   // Embedded views must never reconcile the root layout out of the shared store.
   const dockPersistenceKey = dockWorkspaceStorageKey({
     backendId: client.backendId,
     embeddedSessionId,
     workspaceId: team.user?.workspaceId,
     userId: team.user?.userId,
-  });
+  }) + dockSuffix;
   const [extraChatIds, setExtraChatIds] = usePersistentState<
     Array<{ id: string; title: string; savedId?: string; backendId?: string }>
   >(`${dockPersistenceKey}:chats`, [], { legacyKey: `${dockLegacyKey}:chats` });
@@ -201,7 +208,7 @@ function ConsolePageContent({
   const [panelControls, setPanelControls] = useState<PanelControls | null>(null);
   const workerId = embedded ? (panelWorkerId ?? null) : activeChatId ? null : visibleAgentId;
   const { setChatElement, chatVisible } = useChatVisibility();
-  const workspace = useConsoleWorkspace(sessionId, workerId, { visible: chatVisible, savedId: savedMode ? savedSessionId : undefined });
+  const workspace = useConsoleWorkspace(sessionId, workerId, { pendingDraftId, visible: chatVisible, savedId: savedMode ? savedSessionId : undefined });
   useComposerPrefill(!embedded && Boolean(sessionId) && !workerId, () => workspace.readDraft(true), workspace.setRootDraft);
   const [sessionAliases, setSessionAliases] = useSessionAliases(workspace);
   useMissionStart(
@@ -229,7 +236,11 @@ function ConsolePageContent({
     navigate,
     search,
     resumeConsoleSession,
-    createOwnedSession: (configuration) => createOwnedSession(configuration),
+    createOwnedSession: async (configuration) => {
+      const created = await createOwnedSession(configuration);
+      if (created) markChat(client.backendId, created.id);
+      return created;
+    },
     onDockSessionResolved,
   });
   const [hostRosters, setHostRosters] = useState<Record<string, DesktopConsoleSession[]>>({});
@@ -439,6 +450,7 @@ function ConsolePageContent({
         title: v("New {mission}"),
         role: "audit",
       });
+      markChat(backendId, created.id);
       setHostRosters((previous) => ({
         ...previous,
         [backendId]: [...(previous[backendId] ?? []).filter((item) => item.id !== created.id), created],
@@ -530,17 +542,35 @@ function ConsolePageContent({
     sessionAliases,
   ]);
   const snapshot = workspace.snapshot;
+  // A retained transcript can outlive the live handle that originally opened it.
+  const savedAlias = snapshot?.session.id === sessionId ? snapshot?.session.savedId : undefined;
+  useEffect(() => {
+    if (embedded || !sessionId || workspaceMode !== "ai") return;
+    if (savedAlias) markChat(client.backendId, savedAlias);
+    if (savedSessionId || resolvedRouteId !== routeSessionId) markChat(client.backendId, sessionId);
+  }, [embedded, sessionId, workspaceMode, savedAlias, savedSessionId, routeSessionId, resolvedRouteId, markChat, client.backendId]);
   const worker = snapshot?.workers.find((item) => item.id === workerId);
   const canExport = Boolean(snapshot?.messages.some((message) => message.content.length > 0));
   const panelData = usePanelData(snapshot ?? undefined, sessionId);
   const [, setActiveSession] = usePersistentState<string | null>(STORAGE_KEYS.activeSession, null);
-  const creatingSession = useRef(false);
+  const creatingSession = useRef<symbol | null>(null);
   const homeSessionId = useRef<string | undefined>(undefined);
   const [homeFailure, setHomeFailure] = useState<string | null>(null);
-  const [queuedSend, setQueuedSend] = useState(false);
+  const [queuedMode, setQueuedMode] = useState<typeof workspaceMode | null>(null);
+  const queuedSend = queuedMode === workspaceMode;
   const [loadAttempt, setLoadAttempt] = useState(0);
   const openingInitialChat = useRef(false);
   const requestedNewSession = useRef(false);
+  // A late create on the previous workspace must not claim this landing or submit its draft.
+  useEffect(() => {
+    setQueuedMode(null);
+    setHomeFailure(null);
+    return () => {
+      creatingSession.current = null;
+      openingInitialChat.current = false;
+      requestedNewSession.current = false;
+    };
+  }, [workspaceMode]);
   const mobileSidebar = useMobileSidebar();
   const reconnecting = useReconnecting();
   const restoreDockState = useCallback(
@@ -671,23 +701,29 @@ function ConsolePageContent({
     if (embedded || missingSession || savedMode) return;
     if (sessionId) setActiveSession(sessionId);
   }, [sessionId, setActiveSession, embedded, missingSession, savedMode]);
-  const findBlank = () => findBlankSession(workspace.sessions, snapshot, team.enabled);
+  const inWorkspace = (item: DesktopConsoleSession) => chatWorkspace(client.backendId, item.id, item.savedId) === workspaceMode;
+  const [, , readDrafts] = usePersistentState<Record<string, string>>(STORAGE_KEYS.drafts, {}, { observe: false });
+  const findBlank = (sessions = workspace.sessions) => {
+    const incoming = sessionId ? undefined : workspace.readDraft(true);
+    return findBlankSession(sessions, snapshot, team.enabled, item => inWorkspace(item) && canAdoptDraft(readDrafts(), item.id, incoming));
+  };
   /** Home accepts typing before its mission exists; the text follows the mission the moment its id is known. */
   const adoptHomeDraft = (id: string) => {
     if (sessionId || embedded) return;
     homeSessionId.current = id;
-    workspace.remapDrafts("new", id);
-    workspace.setRootDraft("");
+    workspace.remapDrafts(pendingDraftId, id);
+    workspace.forgetDrafts(pendingDraftId);
   };
   const createSession = async () => {
     if (readOnlyTeam) {
-      const available = workspace.sessions.find((item) => item.status !== "closed");
+      const available = workspace.sessions.find((item) => item.status !== "closed" && inWorkspace(item));
       if (available) openDockChat(available.id, available.title || v("{Mission}"));
       return;
     }
     if (creatingSession.current) return;
     const blank = findBlank();
     if (blank) {
+      markChat(client.backendId, blank.id);
       if (blank.id !== sessionId) {
         adoptHomeDraft(blank.id);
         replaceChatInPlace(blank.id, blank.title || v("New {mission}"));
@@ -704,51 +740,45 @@ function ConsolePageContent({
       );
       return;
     }
-    creatingSession.current = true;
+    const request = Symbol();
+    creatingSession.current = request;
     try {
       // Serialise across tabs and mounts, then re-check the server's list: the cached roster can be stale,
       // and two visits racing each other would otherwise each create their own empty chat.
-      let reusedBlank = false;
-      const created = await withCreateLock(async () => {
+      const opened = await withCreateLock(async () => {
         if (!team.enabled) {
           const fresh = await listConsoleSessions().catch(() => null);
           if (fresh) {
             queryClient.setQueryData<DesktopConsoleSession[]>(["console-sessions"], fresh);
-            const reusable = findBlankSession(fresh, snapshot, false);
-            if (reusable) return { reused: reusable };
+            const reusable = findBlank(fresh);
+            if (reusable) {
+              markChat(client.backendId, reusable.id);
+              return { session: reusable, reused: true };
+            }
           }
         }
-        return {
-          created: await createOwnedSession({
-            title: v("New {mission}"),
-            role: "audit",
-              }),
-        };
-      }).then((result) => {
-        if (result.reused) {
-          reusedBlank = true;
-          adoptHomeDraft(result.reused.id);
-          replaceChatInPlace(result.reused.id, result.reused.title || v("New {mission}"));
-          return undefined;
-        }
-        return result.created;
+        const created = await createOwnedSession({ title: v("New {mission}"), role: "audit" });
+        if (created) markChat(client.backendId, created.id);
+        return { session: created, reused: false };
       });
-      if (created) {
-        queryClient.setQueryData<DesktopConsoleSession[]>(["console-sessions"], (previous) => [
-          ...(previous ?? []).filter((item) => item.id !== created.id),
-          created,
-        ]);
-        onDockSessionResolved?.(client.backendId, created.id, created);
-        adoptHomeDraft(created.id);
-        replaceChatInPlace(created.id, created.title || v("New {mission}"));
+      if (creatingSession.current !== request) return;
+      const { session, reused } = opened;
+      if (session) {
+        if (!reused) {
+          queryClient.setQueryData<DesktopConsoleSession[]>(["console-sessions"], (previous) => [
+            ...(previous ?? []).filter((item) => item.id !== session.id),
+            session,
+          ]);
+          onDockSessionResolved?.(client.backendId, session.id, session);
+        }
+        adoptHomeDraft(session.id);
+        replaceChatInPlace(session.id, session.title || v("New {mission}"));
       }
-      // `perform` reports a failed creation through workspace.error and resolves undefined: still surface it on Home.
-      setHomeFailure(created || reusedBlank ? null : v("0 couldn't start a new {mission}."));
+      setHomeFailure(session ? null : v("0 couldn't start a new {mission}."));
     } catch (cause) {
-      // Never leave Home waiting on a creation that failed: the composer stays, the banner offers Retry.
-      setHomeFailure(errorText(cause, v("0 couldn't start a new {mission}.")));
+      if (creatingSession.current === request) setHomeFailure(errorText(cause, v("0 couldn't start a new {mission}.")));
     } finally {
-      creatingSession.current = false;
+      if (creatingSession.current === request) creatingSession.current = null;
     }
   };
   useEffect(() => {
@@ -764,7 +794,7 @@ function ConsolePageContent({
       return;
     openingInitialChat.current = true;
     void createSession();
-  }, [sessionId, findingId, search, workspace.sessionsLoaded]);
+  }, [sessionId, findingId, search, workspace.sessionsLoaded, workspaceMode]);
   useEffect(() => {
     if (embedded || search.get("search") !== "1" || !sessionId) return;
     openAppSearch("chats");
@@ -781,7 +811,7 @@ function ConsolePageContent({
     if (requestedNewSession.current || !workspace.sessionsLoaded) return;
     requestedNewSession.current = true;
     void createSession();
-  }, [search, workspace.sessionsLoaded]);
+  }, [search, workspace.sessionsLoaded, workspaceMode]);
   useEffect(() => {
     if (!findingId) {
       focused.current = null;
@@ -976,7 +1006,6 @@ function ConsolePageContent({
       selectedBackendId={pendingChatSelection?.backendId ?? activeResource?.backendId ?? client.backendId}
       onPendingChatChange={showPendingChat}
       onOpenDockChat={replaceChatInPlace}
-      onCreate={(backendId) => void createChatOnHost(backendId)}
     />
   );
 
@@ -1064,7 +1093,7 @@ function ConsolePageContent({
   /** Sending from Home before its mission exists: the text stays put, the mission is created, and it goes out when ready. */
   const submitPending = () => {
     if (!workspace.readDraft(true).trim()) return;
-    setQueuedSend(true);
+    setQueuedMode(workspaceMode);
     if (!sessionId && !creatingSession.current) {
       openingInitialChat.current = true;
       void createSession();
@@ -1072,11 +1101,11 @@ function ConsolePageContent({
   };
   useEffect(() => {
     if (!queuedSend || !snapshot || !sessionId) return;
-    setQueuedSend(false);
+    setQueuedMode(null);
     void submit(true);
   }, [queuedSend, snapshot, sessionId]);
   const pendingNotice = homeFailure ?? (loadFailure ? v("Couldn't open your new {mission}.") : loadOverdue ? v("This is taking longer than expected. Your message is kept and sends when 0 is ready.") : undefined);
-  const pendingHome = useMemo(() => pendingHomeSnapshot(sessionId ?? "new"), [sessionId]);
+  const pendingHome = useMemo(() => pendingHomeSnapshot(sessionId ?? pendingDraftId), [sessionId, pendingDraftId]);
 
   const chatContent = (
     <section
@@ -1276,7 +1305,7 @@ function ConsolePageContent({
               showPendingChat(null);
               if (replacement)
                 routeNavigate(backendRouteHref(replacement.backendId, `/chats/${encodeURIComponent(replacement.id)}`));
-              else navigate(`/chats?new=1&host=${encodeURIComponent(client.backendId)}`);
+              else navigate(`${newChatPath(workspaceMode)}&host=${encodeURIComponent(client.backendId)}`);
             }}
             chat={pendingPrimary ? pendingChatContent : chatContent}
             actions={pendingPrimary ? undefined : chatActions}

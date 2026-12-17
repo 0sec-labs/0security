@@ -11,6 +11,7 @@ interface Mirror {
   scanId: string; systemPrompt: string; tools: ConsoleSession["tools"]; messages: NativeMessage[];
   approvals: ApprovalsChoice; webSearchEnabled?: boolean;
   sourceContext?: ConsoleSession["sourceContext"]; checkpoint?: ConsoleSessionCheckpoint; active?: boolean;
+  userMessageCommitted?: boolean;
 }
 const DIRECT_CALLBACKS = ["approveTool", "askOperator"] as const;
 const UNSUPPORTED = ["mcpHost", "extensionRuns", "developmentSourceRoot"] as const;
@@ -142,7 +143,9 @@ export function createHostConsoleSession(options: HostConsoleSessionOptions): Ho
       if (fenced || !value || typeof value !== "object") return;
       const next = value as Mirror;
       if (next.scanId !== config.scanId || !Array.isArray(next.messages) || !Array.isArray(next.tools)) throw new Error("Invalid host session mirror");
-      mirror = structuredClone({ ...next, approvals: autonomyControlled ? mirror.approvals : next.approvals ?? mirror.approvals }); options.onSnapshot?.(value);
+      mirror = structuredClone({ ...next, approvals: autonomyControlled ? mirror.approvals : next.approvals ?? mirror.approvals });
+      if (next.userMessageCommitted === true) render?.onUserMessageCommitted?.();
+      options.onSnapshot?.(value);
     },
     onCallback: async (name, args) => {
       if (fenced || !callbacks[name] || !HOST_CONSOLE_CALLBACKS.includes(name as typeof HOST_CONSOLE_CALLBACKS[number])) throw new Error("Host callback is not granted");

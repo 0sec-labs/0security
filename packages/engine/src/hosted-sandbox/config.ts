@@ -14,7 +14,7 @@ export interface HostedSandboxConfig {
   provider: HostedSandboxProviderId;
   apiKeyEnv: string;
   lifetimeMs: number;
-  /** Vendor template (E2B) or image (Vercel). Unset uses the vendor default. */
+  /** Vendor template (E2B), image (Vercel) or snapshot (boxd). Unset uses the vendor default. */
   image?: string;
   /** Test and proxy override for the vendor API. HTTPS, or HTTP on loopback only. */
   apiUrl?: string;
@@ -75,7 +75,7 @@ export interface HostedSandboxAdmission { config: HostedSandboxConfig; apiKey: s
  */
 export function admitHostedSandbox(input: { config: HostedSandboxConfig | undefined; acknowledged: string | undefined; env?: Readonly<NodeJS.ProcessEnv> }): HostedSandboxAdmission {
   const { config, acknowledged } = input;
-  if (!config) throw new Error("No hosted sandbox is configured. An operator opts in with `0security computers sandbox setup --provider <e2b|vercel>`; a repository cannot.");
+  if (!config) throw new Error("No hosted sandbox is configured. An operator opts in with `0security computers sandbox setup --provider <e2b|vercel|boxd>`; a repository cannot.");
   if (!acknowledged) throw new Error(`A hosted sandbox sends the code and workspace files to ${config.provider}. Re-run with --allow-hosted-sandbox ${config.provider} to accept that for this run. Nothing was sent.`);
   if (acknowledged !== config.provider) throw new Error(`--allow-hosted-sandbox ${acknowledged} does not match the configured provider ${config.provider}. Nothing was sent.`);
   const apiKey = (input.env ?? process.env)[config.apiKeyEnv];
