@@ -100,7 +100,7 @@ export function tokenize(command: string): Array<{ word: string } | { op: string
 }
 
 const expandHome = (text: string, home: string): string =>
-  text.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home).replace(/(^|[=:,'"(\s])~(?=\/|$)/g, (_m, pre: string) => `${pre}${home}`);
+  text.replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, home).replace(/(^|[=:,'"(\s])~(?=[/\\]|$)/g, (_m, pre: string) => `${pre}${home}`);
 
 const GLOB = /[*?[]/;
 const globRegex = (segment: string, caseInsensitive = false): RegExp => {
@@ -152,11 +152,33 @@ function protectedReason(path: string, states: readonly string[], allowExtension
 
 const EXTENSION_ROOT_FILES = new Set(["state.json", "audit.jsonl", "connections.json"]);
 const WRITING_VERBS = /^(tee|sed|install|dd|touch)$/;
-const DESTRUCTIVE = /^(rm|mv|chmod|chown|ln|cp|rsync|tar|find|truncate|shred|unlink|rmdir)$/;
+const DESTRUCTIVE = /^(rm|mv|chmod|chown|ln|cp|rsync|tar|find|truncate|shred|unlink|rmdir|del|erase)$/;
 const WRITE_OPS = new Set([">", ">>", ">|", "<>"]);
+const MAX_SPLIT_STRING_DEPTH = 4;
+
+type CommandToken = { word: string } | { op: string };
+
+/** Unwrap leading `VAR=val` assignments and command wrappers (`env`, `sudo`, `command`, `exec`, `nohup`, `time`) to find the real verb and any nested `env -S` payloads. */
+function unwrapSegmentCommand(tokens: readonly CommandToken[], startIdx: number): { verb: string; nested: string[] } {
+  const words: string[] = [];
+  for (let idx = startIdx; idx < tokens.length; idx++) {
+    const tok = tokens[idx]!;
+    if ("op" in tok) {
+      if (WRITE_OPS.has(tok.op) || tok.op === "<") {
+        if (idx + 1 < tokens.length && "word" in tokens[idx + 1]!) idx++;
+        continue;
+      }
+      break;
+    }
+    words.push(tok.word);
+  }
+  const { rest: cursor, nested } = stripWrappers(words);
+  const verb = (cursor[0] ?? "").replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+  return { verb, nested };
+}
 
 /** Find the first protected location the command names, or null. */
-export function findProtectedPathUse(command: string, extraPaths: readonly string[], ctx: ProtectedPathContext): ProtectedHit | null {
+export function findProtectedPathUse(command: string, extraPaths: readonly string[], ctx: ProtectedPathContext, depth = 0): ProtectedHit | null {
   const real = ctx.real ?? (p => p);
   const caseInsensitive = ctx.caseInsensitive ?? (process.platform === "win32" || process.platform === "darwin");
   const baseState = resolve(ctx.home, ".0");
@@ -195,7 +217,19 @@ export function findProtectedPathUse(command: string, extraPaths: readonly strin
       continue;
     }
     const wasWriteOp = afterWriteOp;
-    if (atStart && !wasWriteOp) { verb = t.word.replace(/^.*\//, ""); atStart = false; cdSeenDashDash = false; cdApplied = false; }
+    if (atStart && !wasWriteOp) {
+      const resolved = unwrapSegmentCommand(tokens, i);
+      verb = resolved.verb;
+      atStart = false;
+      cdSeenDashDash = false;
+      cdApplied = false;
+      if (depth < MAX_SPLIT_STRING_DEPTH) {
+        for (const payload of resolved.nested) {
+          const hit = findProtectedPathUse(payload, [], { ...ctx, cwd }, depth + 1);
+          if (hit) return hit;
+        }
+      }
+    }
     const word = expandHome(t.word, ctx.home);
     // The word itself, then every path-like piece inside it (python -c "open('~/.0/extensions/x')").
     const pieces = new Set<string>([word, ...word.split(/[\s'"`=:,;()[\]{}<>|&!]+/).filter(p => p.length > 0)]);
@@ -228,8 +262,43 @@ const APPROVAL_SUBCOMMANDS = new Set(["add", "enable", "disable", "update", "imp
 const SKILLS_APPROVAL_SUBCOMMANDS = new Set(["add", "import", "link", "remove", "delete", "edit", "copy"]);
 
 const WRAPPERS = new Set(["env", "sudo", "command", "exec", "nohup", "time"]);
-/** Options of env/sudo/exec that consume the next word (`env -u NAME`, `sudo -u user`, `exec -a NAME`). */
-const WRAPPER_FLAG_VALUE = new Set(["-u", "--unset", "-C", "--chdir", "-g", "--group", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-S", "--split-string"]);
+/** Options of each wrapper that consume the next word (`env -u NAME`, `sudo -u user`, `exec -a NAME`, `time -o file`). Other options (`time -p`, `command -p`) take none. */
+const WRAPPER_FLAG_VALUE: Record<string, ReadonlySet<string>> = {
+  env: new Set(["-u", "--unset", "-C", "--chdir"]),
+  sudo: new Set(["-u", "--user", "-g", "--group", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-C", "--close-from", "-D", "--chdir", "-R", "--chroot", "-T", "--command-timeout"]),
+  exec: new Set(["-a"]),
+  time: new Set(["-f", "--format", "-o", "--output"]),
+};
+
+/**
+ * Strip leading `VAR=val` assignments and wrappers (`env`, `sudo`, `command`, `exec`, `nohup`, `time`) with their options.
+ * Returns the remaining words, starting at the real command, and every `env -S`/`--split-string` payload seen on the way.
+ */
+function stripWrappers(words: readonly string[]): { rest: string[]; nested: string[] } {
+  const nested: string[] = [];
+  let rest = [...words];
+  while (rest.length) {
+    const first = rest[0]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) { rest = rest.slice(1); continue; }
+    const wrapper = first.replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
+    if (!WRAPPERS.has(wrapper)) break;
+    rest = rest.slice(1);
+    const valued = WRAPPER_FLAG_VALUE[wrapper];
+    while (rest.length && rest[0]!.startsWith("-") && rest[0] !== "--") {
+      const flag = rest[0]!;
+      rest = rest.slice(1);
+      if (wrapper === "env" && (flag === "-S" || flag === "--split-string")) {
+        if (rest.length) { nested.push(rest[0]!); rest = rest.slice(1); }
+      } else if (wrapper === "env" && (flag.startsWith("--split-string=") || (flag.startsWith("-S") && flag.length > 2))) {
+        nested.push(flag.startsWith("--split-string=") ? flag.slice("--split-string=".length) : flag.slice(2));
+      } else if (valued?.has(flag) && rest.length) {
+        rest = rest.slice(1);
+      }
+    }
+    if (rest[0] === "--") rest = rest.slice(1);
+  }
+  return { rest, nested };
+}
 /** Runtime flags (node/bun) that consume a separate following argument before the script path. */
 const RUNTIME_FLAG_VALUE = new Set(["-r", "--require", "--import", "--preload", "-e", "--eval", "-p", "--print", "-C", "--conditions", "--env-file", "--loader", "--experimental-loader", "--max-old-space-size", "--tsconfig-override"]);
 
@@ -238,28 +307,9 @@ export function findApprovalCommand(command: string): string | null {
   for (const t of tokenize(command)) { if ("op" in t) { if (cur.length) segments.push(cur); cur = []; } else cur.push(t.word); }
   if (cur.length) segments.push(cur);
   for (const raw of segments) {
-    let words = raw;
-    while (words.length) {
-      const first = words[0]!;
-      const wrapperBase = first.replace(/^.*[/\\]/, "");
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(first)) { words = words.slice(1); continue; }
-      if (!WRAPPERS.has(wrapperBase)) break;
-      words = words.slice(1);
-      // `env -u ZERO_AGENT_SESSION node ...`: skip the wrapper's own options (and inspect `-S`/`--split-string`).
-      while (words.length && words[0]!.startsWith("-") && words[0] !== "--") {
-        const flag = words[0]!; words = words.slice(1);
-        if (flag === "-S" || flag === "--split-string") {
-          if (words.length) { const nested = findApprovalCommand(words[0]!); if (nested) return nested; words = words.slice(1); }
-        } else if (flag.startsWith("--split-string=") || (flag.startsWith("-S") && flag.length > 2)) {
-          const payload = flag.startsWith("--split-string=") ? flag.slice("--split-string=".length) : flag.slice(2);
-          const nested = findApprovalCommand(payload);
-          if (nested) return nested;
-        } else if (((wrapperBase === "exec" && flag === "-a") || WRAPPER_FLAG_VALUE.has(flag)) && words.length) {
-          words = words.slice(1);
-        }
-      }
-      if (words[0] === "--") words = words.slice(1);
-    }
+    const stripped = stripWrappers(raw);
+    for (const payload of stripped.nested) { const nested = findApprovalCommand(payload); if (nested) return nested; }
+    const words = stripped.rest;
     const exe = (words[0] ?? "").replace(/^.*[/\\]/, "").replace(/\.exe$/i, "");
     if (!["0", "0security", "zero", "node", "bun"].includes(exe) && !/^0(security)?(\.js)?$/i.test(exe)) continue;
     let tail = words.slice(1);

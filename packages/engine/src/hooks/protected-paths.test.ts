@@ -372,5 +372,33 @@ describe("protected paths: sensitive state under ~/.0", () => {
         expect(findApprovalCommand(command), command).not.toBeNull();
       }
     });
+
+    it("unwraps env/sudo/time wrappers and inline ENV=val assignments", () => {
+      for (const command of [
+        "env rm -rf ~/.0",
+        "FOO=1 rm -rf ~/.0",
+        "/usr/bin/env -u HOME rm -rf ~/.0",
+        "sudo env FOO=1 tee ~/.0/extensions/ext/v1/run.sh",
+        'env -S "rm -rf ~/.0"',
+        "time -p rm -rf ~/.0",
+        "command -p rm -rf ~/.0",
+        "sudo -S rm -rf ~/.0",
+        "nohup /bin/rm -rf ~/.0",
+        "> /dev/null env FOO=1 rm -rf ~/.0",
+      ]) {
+        expect(findProtectedPathUse(command, [], extCtx), command).not.toBeNull();
+      }
+      expect(findApprovalCommand("time -p 0security skills enable foo --yes")).not.toBeNull();
+      expect(findApprovalCommand("sudo -S 0security skills enable foo --yes")).not.toBeNull();
+    });
+
+    // node:path resolves Windows paths only on Windows; the nightly Windows suite runs this.
+    it.runIf(process.platform === "win32")("expands Windows ~\\ paths and treats del/erase as destructive", () => {
+      const win = { home: "C:\\Users\\op", cwd: "C:\\work", caseInsensitive: true };
+      expect(findProtectedPathUse("", ["~\\.0\\credentials.json"], win)).not.toBeNull();
+      expect(findProtectedPathUse("type '~\\.0\\credentials.json'", [], win)).not.toBeNull();
+      // Unquoted, the POSIX tokenizer reads \. as an escaped dot, as bash does.
+      expect(findProtectedPathUse("del '~\\.0'", [], win)).not.toBeNull();
+    });
   });
 });
