@@ -88,7 +88,7 @@ export function ReportSummary({ run }: { run: RunView }) {
       ...(m.tokens !== null ? [{ label: "Tokens", value: m.tokens.toLocaleString() }] : []),
     ];
   }, [run]);
-  return <StatTiles items={items} className="lg:grid-cols-4 xl:grid-cols-8" />;
+  return <StatTiles items={items} className={items.length === 3 ? "grid-cols-3 gap-2 sm:gap-3 lg:grid-cols-3" : "lg:grid-cols-4 xl:grid-cols-8"} />;
 }
 
 interface Bar { key: string; label: ReactNode; title?: string; value: number | null; text: string; aside?: ReactNode; onClick?: () => void; pressed?: boolean; /** Overrides the list's tone for this bar. */ tone?: "danger" | "success" }
@@ -429,7 +429,11 @@ export function ReportView({ run, focus = {}, onFocus, renderExtra }: { run: Run
 
   return <div className="flex min-w-0 flex-col gap-4">
     <div role="search" className="flex flex-wrap items-center gap-2">
-      <div role="group" aria-label="Show" className="inline-flex rounded-md bg-secondary p-0.5">
+      <div className="sm:hidden">
+        <Select aria-label="Show results" value={display} onValueChange={value => setView(() => ({ display: value as Display }))}
+          options={DISPLAYS.map(([value, label]) => ({ value, label }))} />
+      </div>
+      <div role="group" aria-label="Show" className="hidden flex-wrap rounded-md bg-secondary p-0.5 sm:inline-flex">
         {DISPLAYS.map(([value, label]) => <Button key={value} type="button" size="sm" variant="segmented" aria-pressed={display === value} data-selected={display === value ? "" : undefined} onClick={() => setView(() => ({ display: value }))}>{label}</Button>)}
       </div>
       <div className="flex max-w-xs min-w-40 flex-1 flex-col gap-1">

@@ -112,7 +112,13 @@ try {
     await page.getByRole('link', { name: 'New evaluation', exact: true }).waitFor();
     assert.equal(await historyRows.count(), 0, 'legacy conversations belong to AppSec');
     const tools = nav.getByRole('group', { name: 'Evaluation tools' });
+    const toggleTools = nav.getByRole('button', { name: 'Evaluation tools' });
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
+    await toggleTools.click();
     assert.equal(await tools.getByRole('link').count(), 3);
+    await toggleTools.click();
+    assert.equal(await tools.count(), 0);
+    await link('Evaluations').click();
     assert.ok(await tools.getByRole('link', { name: 'Red teaming setup' }).isVisible());
     for (const name of ['Prompt files', 'Prompt library', 'Datasets']) {
       await link(name).click();
@@ -148,9 +154,12 @@ try {
     await page.getByRole('menuitem', { name: /^Settings/ }).click({ trial: true, timeout: 4000 });
     await page.keyboard.press('Escape');
     await checkBrand('AI Security');
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'false');
+    await toggleTools.click();
     await link('Prompt library').click();
     await page.waitForURL(url => url.pathname === '/redteam/prompts');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    assert.equal(await toggleTools.getAttribute('aria-expanded'), 'true');
     await link('Reports').click();
     await page.waitForURL(url => url.pathname === '/redteam/reports');
     await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
@@ -258,6 +267,19 @@ try {
     await page.getByRole('searchbox', { name: 'Search runs' }).fill('missing');
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await run.waitFor();
+    await page.route('**/api/redteam/runs/run-0', route => route.fulfill({ json: {
+      ...runs[0], rows: [], coverage: [], warnings: [],
+    } }));
+    await run.click();
+    const details = page.getByRole('button', { name: 'Run details' });
+    await details.waitFor({ timeout: 8000 });
+    assert.equal(await details.getAttribute('aria-expanded'), 'false');
+    await details.click();
+    await page.getByText(/routing.yaml/).first().waitFor({ timeout: 5000 });
+    await details.click();
+    assert.equal(await details.getAttribute('aria-expanded'), 'false');
+    const matrix = page.getByRole('search').filter({ has: page.getByRole('searchbox', { name: 'Search tests' }) });
+    assert.ok(await matrix.evaluate(el => el.scrollWidth <= el.clientWidth), 'matrix controls fit on a phone');
     await page.goto(new URL('/redteam/models', origin).href);
     const form = page.getByRole('form', { name: 'Scan models' });
     const scan = form.getByRole('button', { name: 'Scan', exact: true });
