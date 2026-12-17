@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitHostedSandbox, hostedSandboxConfigPath, loadHostedSandboxConfig, saveHostedSandboxConfig, type HostedSandboxConfig } from "./config.js";
 import { createE2bProvider } from "./e2b.js";
 import { createVercelProvider, type VercelSdk } from "./vercel.js";
+import { boxdExecScript, createBoxdProvider, type BoxdOptions, type BoxdSdk } from "./boxd.js";
+import { createHostedSandboxProvider } from "./provider.js";
 import { runInHostedSandbox } from "./session.js";
 import { collectHostedWorkspace, renderHostedManifest } from "./workspace.js";
 import { startFakeE2b, type FakeE2b } from "./__tests__/fake-e2b-server.js";
@@ -207,6 +210,281 @@ describe("Vercel adapter against a fake SDK", () => {
     const provider = createVercelProvider({ token: "t", teamId: "a", projectId: "b", loadSdk: async () => failing });
     await expect(runInHostedSandbox({ provider, workspace: workspaceFixture(), command: "ls", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/write failed/);
     expect(calls.stopped).toBe(1);
+  });
+});
+
+describe("boxd adapter against a fake SDK", () => {
+  const BOXD_KEY = "boxd-test-api-key-0123456789";
+  interface FakeBoxd {
+    sdk: BoxdSdk;
+    clients: { apiKey: string; region?: string }[];
+    created: Record<string, unknown>[];
+    calls: string[];
+    files: Map<string, Uint8Array>;
+    commands: string[][];
+    deleted: string[];
+    stdout: (command: string) => Uint8Array[];
+    exitCode: number;
+    hang: boolean;
+    failWriteAt?: number;
+    failReady?: boolean;
+    createDelayMs: number;
+    deleteError?: Error;
+    closed: number;
+    /** What the fake server merges into the machine's allowlist, as a snapshot's own spec would. */
+    extraEgress: string[];
+    notIsolated: boolean;
+    streamError?: Error;
+    readyParams: unknown[];
+    reads: { path: string; length: number }[];
+    clientsClosed: number;
+  }
+  function fakeBoxd(): FakeBoxd {
+    const f: FakeBoxd = {
+      clients: [], created: [], calls: [], files: new Map(), commands: [], deleted: [], exitCode: 0, hang: false, createDelayMs: 0, closed: 0,
+      extraEgress: [], notIsolated: false, readyParams: [], reads: [], clientsClosed: 0,
+      stdout: () => [Buffer.from("hello from boxd\n")],
+      sdk: undefined as unknown as BoxdSdk,
+    };
+    let writes = 0;
+    let made = 0;
+    async function* chunks(list: Uint8Array[], until: Promise<void>): AsyncGenerator<Uint8Array> { for (const c of list) yield c; await until; }
+    const machines = {
+      async create(params: Record<string, unknown>) {
+        f.created.push(params); f.calls.push("create");
+        if (f.createDelayMs) await new Promise(r => setTimeout(r, f.createDelayMs));
+        const spec = params.spec as { egress?: string[]; isolated?: boolean };
+        const egress = [...(spec.egress ?? []), ...f.extraEgress];
+        // As on the server: next to any other entry, "none" is dropped.
+        return { id: `m-${++made}`, egressAllow: egress.length > 1 ? egress.filter(e => e !== "none") : egress, networking: { isolated: !!spec.isolated && !f.notIsolated } };
+      },
+      async waitUntilReady(id: string, params?: unknown) { f.calls.push(`ready:${id}`); f.readyParams.push(params); if (f.failReady) throw new Error("not ready in time"); },
+      streamExec(id: string, params: { command: string[]; closeStdin: boolean }) {
+        f.calls.push(`exec:${id}`); f.commands.push(params.command);
+        expect(params.closeStdin).toBe(true);
+        let close!: () => void;
+        const closed = new Promise<void>(resolve => { close = resolve; });
+        const done = f.hang ? closed : Promise.resolve();
+        let wasClosed = false;
+        const cancelled = closed.then(() => { if (wasClosed) throw Object.assign(new Error("Cancelled on client"), { name: "APIStatusError" }); });
+        return {
+          stdout: (async function* () { if (f.streamError) throw f.streamError; yield* chunks(f.stdout(params.command.join(" ")), done); if (wasClosed) await cancelled; })(),
+          stderr: (async function* () { yield* chunks([Buffer.from("wa\0rn\n\0")], done); if (wasClosed) await cancelled; })(),
+          wait: async () => { if (f.streamError) { await closed; throw f.streamError; } await done; if (wasClosed) await cancelled; return f.exitCode; },
+          close: () => { wasClosed = true; f.closed++; close(); },
+        };
+      },
+      async delete(id: string) { f.calls.push(`delete:${id}`); if (f.deleteError) throw f.deleteError; f.deleted.push(id); },
+      fs: {
+        async write(id: string, path: string, data: Uint8Array) {
+          f.calls.push(`write:${id}`);
+          if (f.failWriteAt !== undefined && ++writes >= f.failWriteAt) throw new Error("write failed");
+          f.files.set(path, data);
+        },
+        async read(_id: string, path: string, opts: { length: number }) {
+          f.reads.push({ path, length: opts.length });
+          const data = f.files.get(path);
+          if (!data) throw Object.assign(new Error(`${path}: No such file or directory`), { name: "MachineFileNotFoundError", code: "ENOENT" });
+          return data.subarray(0, opts.length);
+        },
+      },
+    };
+    f.sdk = { Boxd: class { machines = machines; constructor(options: { apiKey: string; region?: string }) { f.clients.push(options); } async close() { f.clientsClosed++; } } as unknown as BoxdSdk["Boxd"] };
+    return f;
+  }
+  const boxd = (f: FakeBoxd, extra: Partial<BoxdOptions> = {}) => createBoxdProvider({ apiKey: BOXD_KEY, loadSdk: async () => f.sdk, ...extra });
+
+  it("creates an isolated machine with egress none and the lifetime as its delete timer, waits until ready, uploads, runs and deletes it", async () => {
+    const f = fakeBoxd();
+    f.exitCode = 3;
+    const result = await runInHostedSandbox({ provider: boxd(f, { org: "acme", region: "fra" }), workspace: workspaceFixture(), command: "npm test", lifetimeMs: 90_500, caps: { maxFileBytes: 1024 } });
+    expect(result).toMatchObject({ exitCode: 3, stdout: "hello from boxd\n", stderr: "warn\n", timedOut: false, destroyed: true, uploadedFiles: 6 });
+    expect(f.created[0]).toMatchObject({ org: "acme", deleteAfter: 91, spec: { version: 1, isolated: true, egress: ["none"] } });
+    expect(f.created[0]!.name).toMatch(/^zero-sandbox-[0-9a-f]{12}$/);
+    expect(f.created[0]).not.toHaveProperty("env");
+    expect(f.created[0]).not.toHaveProperty("spec.env");
+    expect(f.clients).toEqual([{ apiKey: BOXD_KEY, region: "fra" }]);
+    expect([...f.files.keys()].sort()).toEqual(["/home/boxd/workspace/.env.example", "/home/boxd/workspace/.gitignore", "/home/boxd/workspace/README.md", "/home/boxd/workspace/pkg/.gitignore", "/home/boxd/workspace/pkg/kept.txt", "/home/boxd/workspace/src/app.ts"]);
+    expect(f.commands[0]!.slice(0, 2)).toEqual(["bash", "-c"]);
+    expect(f.commands[0]![2]).toBe(boxdExecScript("npm test"));
+    expect(f.calls.indexOf("ready:m-1")).toBeLessThan(f.calls.indexOf("write:m-1"));
+    expect(f.readyParams[0]).toEqual({ timeout: 90_500 });
+    expect(f.calls.at(-1)).toBe("delete:m-1");
+    expect(f.deleted).toEqual(["m-1"]);
+    expect(f.clientsClosed).toBe(1);
+  });
+
+  it("keeps the API key and model credentials out of the machine: not in the create call, commands or files", async () => {
+    const f = fakeBoxd();
+    process.env.OPENAI_API_KEY = MODEL_KEY;
+    process.env.BOXD_API_KEY = BOXD_KEY;
+    cleanup.push(() => { delete process.env.OPENAI_API_KEY; delete process.env.BOXD_API_KEY; });
+    await runInHostedSandbox({ provider: boxd(f), workspace: workspaceFixture(), command: "env", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } });
+    const sent = JSON.stringify(f.created) + JSON.stringify(f.commands) + [...f.files.values()].map(b => Buffer.from(b).toString("latin1")).join("");
+    expect(sent).not.toContain(BOXD_KEY);
+    expect(sent).not.toContain(MODEL_KEY);
+  });
+
+  it("starts from a snapshot when one is configured, and adds the caller's name prefix and labels", async () => {
+    const f = fakeBoxd();
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    await runInHostedSandbox({ provider: boxd(f, { snapshot: "node-toolchain", namePrefix: "ci-" }), workspace: dir, command: "true", lifetimeMs: 600_000 });
+    expect(f.created[0]).toMatchObject({ name: expect.stringMatching(/^ci-[0-9a-f]{12}$/), fromSnapshot: "node-toolchain", spec: { isolated: true, egress: ["none"], labels: { "created-by": "0security-hosted-sandbox" } } });
+    expect(f.created[0]).not.toHaveProperty("spec.base");
+    expect(f.readyParams[0]).toEqual({ timeout: 120_000 });
+    expect(f.created[0]).not.toHaveProperty("org");
+  });
+
+  it("refuses and deletes a machine that boxd returns with allowed hosts or without isolation, before any upload", async () => {
+    const f = fakeBoxd();
+    f.extraEgress = ["registry.npmjs.org"];
+    await expect(runInHostedSandbox({ provider: boxd(f, { snapshot: "with-egress" }), workspace: workspaceFixture(), command: "true", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/without the isolation and the empty egress allowlist/);
+    f.extraEgress = [];
+    f.notIsolated = true;
+    await expect(runInHostedSandbox({ provider: boxd(f), workspace: workspaceFixture(), command: "true", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/without the isolation/);
+    expect(f.deleted).toEqual(["m-1", "m-2"]);
+    expect(f.files.size).toBe(0);
+    expect(f.commands).toHaveLength(0);
+  });
+
+  it("closes the command when its stream fails, and reports the failure", async () => {
+    const f = fakeBoxd();
+    f.streamError = new Error("stream reset");
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    await expect(runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "true", lifetimeMs: 60_000 })).rejects.toThrow(/stream reset/);
+    expect(f.closed).toBe(1);
+    expect(f.deleted).toEqual(["m-1"]);
+  });
+
+  it.skipIf(process.platform === "win32")("runs the command in a subshell next to a stderr keepalive that ends with it", () => {
+    const script = boxdExecScript("sleep 2.5; echo out; echo err >&2; exit 5", 1).split("\n").slice(1).join("\n");
+    const started = Date.now();
+    const ran = spawnSync("bash", ["-c", script], { encoding: "buffer", timeout: 20_000 });
+    expect(ran.status).toBe(5);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(ran.stdout.toString()).toBe("out\n");
+    expect(ran.stderr.filter(b => b === 0).length).toBeGreaterThanOrEqual(2);
+    expect(ran.stderr.filter(b => b !== 0).toString()).toBe("err\n");
+    expect(boxdExecScript("true").split("\n")[0]).toBe("mkdir -p /home/boxd/workspace && cd /home/boxd/workspace || exit 1");
+  });
+
+  it("names machines the way boxd accepts them: a lowercase letter first", () => {
+    const f = fakeBoxd();
+    for (const prefix of ["0security-", "Upper-", "-x", "a b", ""]) expect(() => boxd(f, { namePrefix: prefix })).toThrow(/name prefix must start with a lowercase letter/);
+    expect(() => boxd(f, { namePrefix: "t-0security-" })).not.toThrow();
+  });
+
+  it("deletes the machine when an upload fails, and when it never becomes ready", async () => {
+    const f = fakeBoxd();
+    f.failWriteAt = 2;
+    await expect(runInHostedSandbox({ provider: boxd(f), workspace: workspaceFixture(), command: "true", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/write failed/);
+    expect(f.deleted).toEqual(["m-1"]);
+    f.failWriteAt = undefined;
+    f.failReady = true;
+    await expect(runInHostedSandbox({ provider: boxd(f), workspace: workspaceFixture(), command: "true", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/not ready/);
+    expect(f.deleted).toEqual(["m-1", "m-2"]);
+    expect(f.commands).toHaveLength(0);
+  });
+
+  it("ends a command at its timeout by closing the stream, reports exit code 124, and keeps the output read until then", async () => {
+    const f = fakeBoxd();
+    f.hang = true;
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const started = Date.now();
+    const result = await runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "sleep 999", lifetimeMs: 60_000, commandTimeoutMs: 300 });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(result).toMatchObject({ timedOut: true, exitCode: 124, destroyed: true, stdout: "hello from boxd\n", stderr: "warn\n" });
+    expect(f.closed).toBe(1);
+  });
+
+  it("closes the command and deletes the machine when the caller aborts, and deletes a machine whose create finished after the abort", async () => {
+    const f = fakeBoxd();
+    f.hang = true;
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const abort = new AbortController();
+    const run = runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "sleep 999", lifetimeMs: 60_000, signal: abort.signal });
+    setTimeout(() => abort.abort(), 200);
+    await expect(run).rejects.toThrow(/cancelled/);
+    expect(f.closed).toBe(1);
+    expect(f.deleted).toEqual(["m-1"]);
+
+    f.createDelayMs = 300;
+    const early = new AbortController();
+    const pending = runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "true", lifetimeMs: 60_000, signal: early.signal });
+    setTimeout(() => early.abort(), 50);
+    await expect(pending).rejects.toThrow(/cancelled/);
+    await new Promise(r => setTimeout(r, 400));
+    expect(f.deleted).toEqual(["m-1", "m-2"]);
+    expect(f.commands).toHaveLength(1);
+  });
+
+  it("enforces the lifetime cap locally: the run ends and the machine is deleted", async () => {
+    const f = fakeBoxd();
+    f.hang = true;
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const started = Date.now();
+    await expect(runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "sleep 999", lifetimeMs: 1500 })).rejects.toThrow(/cancelled/);
+    expect(Date.now() - started).toBeLessThan(8000);
+    expect(f.created[0]!.deleteAfter).toBe(2);
+    expect(f.closed).toBe(1);
+    expect(f.deleted).toEqual(["m-1"]);
+  });
+
+  it("keeps output bounded while the stream is read, and still returns the exit code", async () => {
+    const f = fakeBoxd();
+    f.exitCode = 3;
+    f.stdout = () => Array.from({ length: 40 }, () => Buffer.alloc(1024 * 1024, 97));
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const result = await runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "yes", lifetimeMs: 60_000 });
+    expect(result.stdout.length).toBe(1024 * 1024);
+    expect(result.outputTruncated).toBe(true);
+    expect(result.exitCode).toBe(3);
+  });
+
+  it("reads a file back, returns undefined for a missing one, and refuses one over the cap without reading all of it", async () => {
+    const f = fakeBoxd();
+    const sandbox = await boxd(f).create({ lifetimeMs: 60_000 });
+    await sandbox.writeFile("out/report.txt", Buffer.from("0123456789"));
+    expect(Buffer.from((await sandbox.readFile("out/report.txt", 10))!).toString()).toBe("0123456789");
+    expect(await sandbox.readFile("missing.txt", 10)).toBeUndefined();
+    await expect(sandbox.readFile("out/report.txt", 4)).rejects.toThrow(/over the 4 byte read cap/);
+    expect(f.reads.at(-1)).toEqual({ path: "/home/boxd/workspace/out/report.txt", length: 5 });
+    await expect(sandbox.writeFile("../escape", Buffer.from("x"))).rejects.toThrow(/Refusing the sandbox path/);
+    await sandbox.destroy();
+    await sandbox.destroy();
+    expect(f.deleted).toEqual(["m-1"]);
+  });
+
+  it("treats an already deleted machine as deleted, and reports any other delete failure", async () => {
+    const f = fakeBoxd();
+    f.deleteError = Object.assign(new Error("VM not found"), { name: "NotFoundError" });
+    await expect((await boxd(f).create({ lifetimeMs: 60_000 })).destroy()).resolves.toBeUndefined();
+    f.deleteError = new Error("unavailable");
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const result = await runInHostedSandbox({ provider: boxd(f), workspace: dir, command: "true", lifetimeMs: 60_000 });
+    expect(result.destroyed).toBe(false);
+    expect(result.destroyError).toMatch(/did not confirm that machine m-2 was deleted/);
+  });
+
+  it("is selected by the operator configuration, takes the org and region from the environment and the image as a snapshot", async () => {
+    const f = fakeBoxd();
+    const admission = { config: { schemaVersion: 1 as const, provider: "boxd" as const, apiKeyEnv: "BOXD_API_KEY", lifetimeMs: 60_000, image: "node-toolchain" }, apiKey: BOXD_KEY };
+    const provider = createHostedSandboxProvider(admission, { BOXD_ORG: " acme ", BOXD_REGION: "fra" }, undefined, async () => f.sdk);
+    expect(provider.id).toBe("boxd");
+    await (await provider.create({ lifetimeMs: 60_000 })).destroy();
+    expect(f.clients).toEqual([{ apiKey: BOXD_KEY, region: "fra" }]);
+    expect(f.created[0]).toMatchObject({ org: "acme", fromSnapshot: "node-toolchain" });
+    await (await createHostedSandboxProvider({ ...admission, config: { ...admission.config, image: undefined } }, {}, undefined, async () => f.sdk).create({ lifetimeMs: 60_000 })).destroy();
+    expect(f.clients[1]).toEqual({ apiKey: BOXD_KEY });
+    expect(f.created[1]).not.toHaveProperty("org");
+    expect(f.created[1]).not.toHaveProperty("fromSnapshot");
   });
 });
 

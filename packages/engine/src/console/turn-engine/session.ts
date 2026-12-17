@@ -554,6 +554,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     }
     const operatorMessage: NativeMessage = { role: "user", content: [{ type: "text", text: userText }, ...(opts?.images ?? []).map(image => ({ type: "image" as const, ...image }))] };
     messages.push(operatorMessage);
+    callbacks?.onUserMessageCommitted?.();
 
     // Derive/emit the session objective from the first message (no-op on later
     // turns once seeded). Synchronous + cheap for the heuristic; the optional

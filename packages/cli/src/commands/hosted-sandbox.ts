@@ -7,7 +7,7 @@ import {
 } from "@0/engine";
 import { sinks, type ConsoleCommandDeps } from "./console-support.js";
 
-const DEFAULT_KEY_ENV: Record<HostedSandboxProviderId, string> = { e2b: "E2B_API_KEY", vercel: "VERCEL_TOKEN" };
+const DEFAULT_KEY_ENV: Record<HostedSandboxProviderId, string> = { e2b: "E2B_API_KEY", vercel: "VERCEL_TOKEN", boxd: "BOXD_API_KEY" };
 
 export interface HostedSandboxRunCommandOptions {
   workspace?: string;
@@ -73,17 +73,17 @@ export async function runHostedSandboxCommand(commandWords: readonly string[], o
 }
 
 export function registerHostedSandboxCommands(computers: Command): void {
-  const sandbox = computers.command("sandbox").description("Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this machine");
+  const sandbox = computers.command("sandbox").description("Run a command in an opt-in hosted sandbox (E2B, Vercel or boxd). Code and workspace files leave this machine");
 
   sandbox
     .command("setup")
     .description("Choose the hosted sandbox provider for this machine (operator setting; a repository cannot set it)")
-    .requiredOption("--provider <name>", `Provider: ${HOSTED_SANDBOX_PROVIDERS.join(" or ")}`)
-    .option("--api-key-env <name>", "Environment variable that holds the provider API key (default E2B_API_KEY or VERCEL_TOKEN)")
+    .requiredOption("--provider <name>", `Provider: ${HOSTED_SANDBOX_PROVIDERS.join(", ")}`)
+    .option("--api-key-env <name>", "Environment variable that holds the provider API key (default E2B_API_KEY, VERCEL_TOKEN or BOXD_API_KEY)")
     .option("--lifetime-minutes <n>", "Vendor-side lifetime cap in minutes (default 15, at most 60)")
-    .option("--image <name>", "Vendor template (E2B) or image (Vercel); default is the vendor's own")
+    .option("--image <name>", "Vendor template (E2B), image (Vercel) or snapshot (boxd); default is the vendor's own")
     .action((opts: { provider: string; apiKeyEnv?: string; lifetimeMinutes?: string; image?: string }) => {
-      if (!HOSTED_SANDBOX_PROVIDERS.includes(opts.provider as HostedSandboxProviderId)) throw new Error(`--provider must be ${HOSTED_SANDBOX_PROVIDERS.join(" or ")}.`);
+      if (!HOSTED_SANDBOX_PROVIDERS.includes(opts.provider as HostedSandboxProviderId)) throw new Error(`--provider must be one of ${HOSTED_SANDBOX_PROVIDERS.join(", ")}.`);
       const provider = opts.provider as HostedSandboxProviderId;
       const minutes = opts.lifetimeMinutes === undefined ? 15 : Number(opts.lifetimeMinutes);
       saveHostedSandboxConfig({ schemaVersion: 1, provider, apiKeyEnv: opts.apiKeyEnv ?? DEFAULT_KEY_ENV[provider], lifetimeMs: Math.round(minutes * 60_000), ...(opts.image ? { image: opts.image } : {}) });

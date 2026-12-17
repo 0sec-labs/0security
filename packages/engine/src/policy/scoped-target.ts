@@ -57,11 +57,18 @@ function expandV6(address: string): number[] | undefined {
   return groups.length === 8 && groups.every(group => Number.isInteger(group) && group >= 0 && group <= 0xffff) ? groups : undefined;
 }
 
-function unmap(address: string): string {
-  // IPv4-mapped (::ffff:0:0/96), IPv4-compatible and NAT64 (64:ff9b::/96) addresses, in any spelling, are judged by the IPv4 inside.
+export function unmapIp(address: string): string {
+  // IPv4-mapped (::ffff:0:0/96), IPv4-compatible, NAT64 (64:ff9b::/96 and 64:ff9b:1::/48) and 6to4 (2002::/16) addresses are judged by the IPv4 inside.
   if (isIP(address) === 6) {
     const g = expandV6(address);
-    if (g && ((g.slice(0, 5).every(x => x === 0) && g[5] === 0xffff) || (g.slice(0, 6).every(x => x === 0) && (g[6]! > 0 || g[7]! > 1)) || (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every(x => x === 0)))) return `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`;
+    if (g) {
+      if (
+        (g.slice(0, 5).every(x => x === 0) && g[5] === 0xffff) ||
+        (g.slice(0, 6).every(x => x === 0) && (g[6]! > 0 || g[7]! > 1)) ||
+        (g[0] === 0x64 && g[1] === 0xff9b && (g.slice(2, 6).every(x => x === 0) || g[2] === 1))
+      ) return `${g[6]! >> 8}.${g[6]! & 255}.${g[7]! >> 8}.${g[7]! & 255}`;
+      if (g[0] === 0x2002) return `${g[1]! >> 8}.${g[1]! & 255}.${g[2]! >> 8}.${g[2]! & 255}`;
+    }
   }
   const lower = address.toLowerCase();
   const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
@@ -73,7 +80,7 @@ function unmap(address: string): string {
 
 /** Where an IP address sits. `blocked` is never allowed. */
 export function classifyAddress(raw: string): NetworkClass | "blocked" {
-  const address = unmap(raw.replace(/^\[|\]$/g, ""));
+  const address = unmapIp(raw.replace(/^\[|\]$/g, ""));
   const family = isIP(address);
   if (!family) return "blocked";
   const kind = family === 4 ? "ipv4" : "ipv6";

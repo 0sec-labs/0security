@@ -210,7 +210,8 @@
       "destinations": [
         "api.e2b.app",
         "sandbox.e2b.app",
-        "Vercel Sandbox, through the official SDK the operator installs"
+        "Vercel Sandbox, through the official SDK the operator installs",
+        "boxd (boxd.sh), through the official SDK the operator installs"
       ],
       "files": [
         "packages/engine/src/hosted-sandbox/e2b.ts"

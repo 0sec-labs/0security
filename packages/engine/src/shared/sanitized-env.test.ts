@@ -51,6 +51,7 @@ describe("newly covered credential shapes", () => {
     ["QWEN_API_KEY", "qwen-secret"],
     ["NVD_API_KEY", "nvd-secret"],
     ["E2B_API_KEY", "e2b-secret"],
+    ["BOXD_API_KEY", "boxd-secret"],
     ["ZERO_LLM_TARGET_KEY", "target-secret"],
   ])("screens %s out of caller extras", (name, value) => {
     const env = allowlistedChildEnv({ [name]: value }, { PATH: "/bin" });
@@ -64,6 +65,7 @@ describe("newly covered credential shapes", () => {
       QWEN_API_KEY: "q",
       NVD_API_KEY: "n",
       E2B_API_KEY: "e",
+      BOXD_API_KEY: "b",
       "ZERO_LLM_TARGET_KEY": "t",
     });
     expect(Object.keys(env)).toEqual(["PATH", "ZERO_AGENT_SESSION"]);

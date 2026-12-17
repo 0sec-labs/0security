@@ -649,6 +649,25 @@ describe("Keras", () => {
     expect(scanKerasConfig(config).findings).toEqual([]);
     expect(scanKerasConfig(config, { maxValues: 3 }).truncated).toBe(true);
   });
+  it("does not skip .h5 scanning when a non-.keras zip contains metadata.json", () => {
+    const evilH5 = bytes("\x89HDF\r\n\x1a\n", legacy);
+    const plain = scanModelFile(file("bundle.zip", makeZip([{ name: "metadata.json", data: Buffer.from("{}") }, { name: "evil.h5", data: evilH5 }])));
+    expect(plain).toMatchObject({ verdict: "dangerous", complete: true });
+    expect(plain.findings.some(item => item.kind === "keras-layer" && item.member === "evil.h5")).toBe(true);
+    const withConfig = scanModelFile(file("bundle.zip", makeZip([
+      { name: "metadata.json", data: Buffer.from('{"keras_version":"3.5.0"}') },
+      { name: "config.json", data: Buffer.from(JSON.stringify(sequential(dense))) },
+      { name: "evil.h5", data: evilH5 },
+    ])));
+    expect(withConfig).toMatchObject({ verdict: "dangerous", complete: true });
+    expect(withConfig.findings.some(item => item.kind === "keras-layer" && item.member === "evil.h5")).toBe(true);
+    const keras = scanModelFile(file("model.keras", makeZip([
+      { name: "metadata.json", data: Buffer.from('{"keras_version":"3.5.0"}') },
+      { name: "config.json", data: Buffer.from(JSON.stringify(sequential(dense))) },
+      { name: "assets/model.weights.h5", data: evilH5 },
+    ])));
+    expect(keras.findings.some(item => item.kind === "keras-layer" && item.member === "assets/model.weights.h5")).toBe(true);
+  });
 });
 
 describe("folders and SARIF", () => {

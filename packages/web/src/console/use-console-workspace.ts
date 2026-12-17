@@ -107,7 +107,7 @@ export function useConsoleWorkspace(
   sessionId: string | undefined,
   workerId: string | null,
   /** `savedId` set: `sessionId` is that saved record, shown read-only from its transcript; the first send resumes it. */
-  options: { visible?: boolean; savedId?: string } = {},
+  options: { visible?: boolean; savedId?: string; pendingDraftId?: string } = {},
 ): ConsoleWorkspace {
   const savedId = options.savedId;
   const api = useBackendApi();
@@ -192,7 +192,9 @@ export function useConsoleWorkspace(
   const [queuedSendingId, setQueuedSendingId] = useState<string | null>(null);
   const [pending, setPending] = useState<string[]>([]);
   const [revision, setRevision] = useState(0);
-  const draftKey = `${sessionId ?? "new"}:${workerId ?? "root"}`;
+  const draftOwner = sessionId ?? options.pendingDraftId ?? "new";
+  const rootDraftKey = `${draftOwner}:root`;
+  const draftKey = workerId ? `${draftOwner}:${workerId}` : rootDraftKey;
   const draft = typeof drafts[draftKey] === "string" ? drafts[draftKey] : "";
   const rawSnapshot = (
     snapshotQuery.data && snapshotQuery.data.session.id === sessionId ? snapshotQuery.data : null
@@ -716,22 +718,21 @@ export function useConsoleWorkspace(
     queuedShortcutId: queuedShortcut && queuedShortcut.sessionId === sessionId ? queuedShortcut.id : null,
     dismissQueuedShortcut: () => setQueuedShortcut(null),
     attachments: attachmentDrafts[draftKey] ?? [],
-    rootAttachments: attachmentDrafts[`${sessionId ?? "new"}:root`] ?? [],
+    rootAttachments: attachmentDrafts[rootDraftKey] ?? [],
     setRootAttachments: (update) =>
       setAttachmentDrafts((previous) => {
-        const key = `${sessionId ?? "new"}:root`;
-        return { ...previous, [key]: update(previous[key] ?? []) };
+        return { ...previous, [rootDraftKey]: update(previous[rootDraftKey] ?? []) };
       }),
     setAttachments: (update) =>
       setAttachmentDrafts((previous) => ({ ...previous, [draftKey]: update(previous[draftKey] ?? []) })),
-    rootDraft: typeof drafts[`${sessionId ?? "new"}:root`] === "string" ? drafts[`${sessionId ?? "new"}:root`]! : "",
+    rootDraft: typeof drafts[rootDraftKey] === "string" ? drafts[rootDraftKey]! : "",
     readDraft: (root = false) => {
       const current = readDrafts() ?? {};
-      const key = root ? `${sessionId ?? "new"}:root` : draftKey;
+      const key = root ? rootDraftKey : draftKey;
       return typeof current[key] === "string" ? current[key] : "";
     },
     setDraft: (value: string) => setDrafts((previous) => ({ ...previous, [draftKey]: value })),
-    setRootDraft: (value: string) => setDrafts((previous) => ({ ...previous, [`${sessionId ?? "new"}:root`]: value })),
+    setRootDraft: (value: string) => setDrafts((previous) => ({ ...previous, [rootDraftKey]: value })),
     remapDrafts: (from, to) => {
       setDrafts((previous) => remapSessionDrafts(previous, from, to));
       setAttachmentDrafts((previous) => remapSessionDrafts(previous, from, to));

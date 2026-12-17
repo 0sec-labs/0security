@@ -80,7 +80,6 @@ function appendTextSegment(turn: ReducedTurn, type: "assistant" | "reasoning", t
 
 function appendToolSegment(turn: ReducedTurn, id: string) {
   const segments = turn.segments ??= [];
-  if (segments.some(segment => segment.type === "tools" && segment.toolIds.includes(id))) return;
   const last = segments.at(-1);
   if (last?.type === "tools") last.toolIds.push(id);
   else segments.push({ type: "tools", toolIds: [id] });
@@ -185,12 +184,45 @@ function reconcileStatus(turns: ReducedTurn[], status?: DesktopConsoleSessionSta
   }
 }
 
-function findTool(turns: ReducedTurn[], id: string): ToolCallState | undefined {
-  for (let index = turns.length - 1; index >= 0; index--) {
-    const tool = turns[index].toolCalls.find((candidate) => candidate.id === id);
-    if (tool) return tool;
+// Starts are scoped to the current turn, but a late result can refer to an older turn.
+class ReplayTools {
+  private readonly latest = new Map<string, { turn: ReducedTurn; tool: ToolCallState }>();
+
+  private segmentTurn?: ReducedTurn;
+  private readonly segmentIds = new Set<string>();
+
+  constructor(turns: ReducedTurn[] = []) {
+    for (const turn of turns) {
+      for (const tool of turn.toolCalls) {
+        if (!this.find(tool.id, turn)) this.latest.set(tool.id, { turn, tool });
+      }
+    }
   }
-  return undefined;
+
+  find(id: string, turn?: ReducedTurn) {
+    const match = this.latest.get(id);
+    return !turn || match?.turn === turn ? match?.tool : undefined;
+  }
+
+  add(turn: ReducedTurn, tool: ToolCallState) {
+    turn.toolCalls.push(tool);
+    if (!this.find(tool.id, turn)) this.latest.set(tool.id, { turn, tool });
+    this.appendSegment(turn, tool.id);
+  }
+
+  appendSegment(turn: ReducedTurn, id: string) {
+    // A restored snapshot can have a partial display chronology.
+    if (this.segmentTurn !== turn) {
+      this.segmentTurn = turn;
+      this.segmentIds.clear();
+      for (const segment of turn.segments ?? []) {
+        if (segment.type === "tools") for (const saved of segment.toolIds) this.segmentIds.add(saved);
+      }
+    }
+    if (this.segmentIds.has(id)) return;
+    this.segmentIds.add(id);
+    appendToolSegment(turn, id);
+  }
 }
 
 export function reduceTurns(
@@ -198,6 +230,7 @@ export function reduceTurns(
   status?: DesktopConsoleSessionStatus,
 ): ReducedTurn[] {
   let turns: ReducedTurn[] = [];
+  let tools = new ReplayTools();
   let current: ReducedTurn | undefined;
   let eventStatus: DesktopConsoleSessionStatus | undefined;
   let separateReasoning = false;
@@ -217,12 +250,14 @@ export function reduceTurns(
       }
       case "snapshot": {
         turns = reduceConversation(event.snapshot);
+        tools = new ReplayTools(turns);
         current = turns[turns.length - 1];
         eventStatus = event.snapshot.session.status;
         break;
       }
       case "clear": {
         turns = [];
+        tools = new ReplayTools();
         current = undefined;
         break;
       }
@@ -257,25 +292,25 @@ export function reduceTurns(
         const turn = ensureTurn(event.sequence);
         turn.retry = undefined;
         const id = event.call.id ?? `tool-${event.sequence}`;
-        const existing = turn.toolCalls.find((tool) => tool.id === id);
+        const existing = tools.find(id, turn);
         if (existing) {
           existing.name = event.call.name;
           existing.arguments = event.call.arguments;
+          tools.appendSegment(turn, id);
         } else {
-          turn.toolCalls.push({
+          tools.add(turn, {
             id,
             name: event.call.name,
             arguments: event.call.arguments,
             isRunning: true,
           });
         }
-        appendToolSegment(turn, id);
         break;
       }
       case "tool-result": {
         const turn = ensureTurn(event.sequence);
         const tool = event.call.id
-          ? findTool(turns, event.call.id)
+          ? tools.find(event.call.id)
           : turn.toolCalls.find(
               (candidate) => candidate.name === event.call.name && candidate.isRunning,
             );
@@ -284,14 +319,13 @@ export function reduceTurns(
           tool.isRunning = false;
         } else {
           // A retained journal may start after tool-start; retain its full output.
-          turn.toolCalls.push({
+          tools.add(turn, {
             id: event.call.id ?? `tool-${event.sequence}`,
             name: event.call.name,
             arguments: event.call.arguments,
             result: event.result,
             isRunning: false,
           });
-          appendToolSegment(turn, event.call.id ?? `tool-${event.sequence}`);
         }
         break;
       }
@@ -371,6 +405,39 @@ function appendStreamedText(committed: string, streamed: string): string {
   return committed + streamed.slice(overlap);
 }
 
+function matchTools(saved: ToolCallState[], incoming: ToolCallState[]) {
+  const matches = new Map<ToolCallState, ToolCallState>();
+  if (!incoming.length || !saved.length) return matches;
+  const byId = new Map(saved.map(tool => [tool.id, tool]));
+  const fallbackNames = new Set<string>();
+  for (const tool of incoming) {
+    const exact = byId.get(tool.id);
+    if (exact) matches.set(tool, exact);
+    else fallbackNames.add(tool.name);
+  }
+  if (!fallbackNames.size) return matches;
+
+  // Reserve exact matches before consuming the newest remaining occurrence.
+  const reserved = new Set(matches.values());
+  const byName = new Map<string, Map<string | undefined, ToolCallState[]>>();
+  for (const tool of saved) {
+    if (reserved.has(tool) || !fallbackNames.has(tool.name)) continue;
+    let byArgs = byName.get(tool.name);
+    if (!byArgs) byName.set(tool.name, byArgs = new Map());
+    const key = JSON.stringify(tool.arguments);
+    const calls = byArgs.get(key) ?? [];
+    calls.push(tool);
+    byArgs.set(key, calls);
+  }
+  for (let i = incoming.length - 1; i >= 0; i--) {
+    const tool = incoming[i];
+    if (matches.has(tool)) continue;
+    const match = byName.get(tool.name)?.get(JSON.stringify(tool.arguments))?.pop();
+    if (match) matches.set(tool, match);
+  }
+  return matches;
+}
+
 function mergeTurnSegments(turn: ReducedTurn, entry: ReducedTurn, matchedTools: Map<ToolCallState, ToolCallState>) {
   mergeToolAndTextSegments(turn, entry, matchedTools);
 }
@@ -443,6 +510,7 @@ function mergeToolAndTextSegments(turn: ReducedTurn, entry: ReducedTurn, matched
 
 export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTurn[] {
   const turns: ReducedTurn[] = [];
+  const tools = new ReplayTools();
   let current: ReducedTurn | undefined;
   const ensureTurn = (index: number) => {
     if (!current) {
@@ -477,12 +545,12 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
         appendTextSegment(ensureTurn(index), "assistant", block.text);
       } else if (block.type === "tool_use") {
         const turn = ensureTurn(index);
-        const tool = turn.toolCalls.find((candidate) => candidate.id === block.id);
+        const tool = tools.find(block.id, turn);
         if (tool) {
           tool.name = block.name;
           tool.arguments = block.input;
         } else {
-          turn.toolCalls.push({
+          tools.add(turn, {
             id: block.id,
             name: block.name,
             arguments: block.input,
@@ -490,23 +558,21 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
             queued: true,
           });
         }
-        appendToolSegment(turn, block.id);
       } else if (block.type === "tool_result") {
         const result = block.is_error ? { content: block.content, is_error: true } : block.content;
-        const tool = findTool(turns, block.tool_use_id);
+        const tool = tools.find(block.tool_use_id);
         if (tool) {
           tool.result = result;
           tool.isRunning = false;
           tool.queued = false;
         } else {
-          ensureTurn(index).toolCalls.push({
+          tools.add(ensureTurn(index), {
             id: block.tool_use_id,
             name: block.tool_use_id,
             arguments: null,
             result,
             isRunning: false,
           });
-          appendToolSegment(ensureTurn(index), block.tool_use_id);
         }
       }
     }
@@ -525,6 +591,8 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
     for (let index = journal.length - 1; index >= 0; index--) {
       const entry = journal[index];
       if (!entry.id.startsWith("leading-")) {
+        // A prompt received after the message snapshot is a new turn, even if its text repeats.
+        if (snapshot.messagesCursor !== undefined && entry.user.sequence > snapshot.messagesCursor) continue;
         for (let candidate = before - 1; candidate >= 0; candidate--) {
           const turn = turns[candidate];
           if (!turn.id.startsWith("leading-") && turn.user.text === entry.user.text) {
@@ -592,19 +660,7 @@ export function reduceConversation(snapshot: ConsoleSessionSnapshot): ReducedTur
       // Native history uses provider call IDs; live events may use gateway IDs.
       // Match occurrences one-to-one, newest first for a truncated event journal.
       // Never collapse repeated calls within either source.
-      const matchedTools = new Map<ToolCallState, ToolCallState>();
-      const available = new Set(turn.toolCalls);
-      const journalIds = new Set(entry.toolCalls.map(tool => tool.id));
-      for (const tool of [...entry.toolCalls].reverse()) {
-        const exact = turn.toolCalls.find(candidate => candidate.id === tool.id);
-        const existing = exact ?? [...available].reverse().find(candidate =>
-          !journalIds.has(candidate.id) && candidate.name === tool.name &&
-          JSON.stringify(candidate.arguments) === JSON.stringify(tool.arguments));
-        if (existing) {
-          matchedTools.set(tool, existing);
-          available.delete(existing);
-        }
-      }
+      const matchedTools = matchTools(turn.toolCalls, entry.toolCalls);
       for (const tool of entry.toolCalls) {
         const existing = matchedTools.get(tool);
         if (existing) {

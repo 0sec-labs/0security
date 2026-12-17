@@ -50,7 +50,7 @@ export function AgentConversation({ sentinel, readOnly }: { sentinel: Sentinel; 
     if (readOnly) { setMissionId(sentinel.homeMissionId); return; }
     let live = true;
     setMissionId(null);
-    sentinels.thread(sentinel.id).then(result => { if (live) { setMissionId(result.missionId); setError(""); } }).catch(cause => { if (live) setError(errorText(cause, "Couldn't open this thread.")); });
+    sentinels.thread(sentinel.id).then(result => { if (live) { setMissionId(result.missionId); setError(""); } }).catch(cause => { if (live) setError(errorText(cause, "Couldn't open this conversation.")); });
     return () => { live = false; };
   }, [sentinel.id, readOnly, attempt, sentinels]);
 
@@ -97,11 +97,11 @@ export function AgentConversation({ sentinel, readOnly }: { sentinel: Sentinel; 
       </span>
     </header>
     {(paused || archived) && <div className="shrink-0 border-b-[0.5px] border-border-1 px-4 py-2 text-xs text-muted-foreground">
-      {archived ? "Archived. It does not wake on its own. Its thread stays here."
+      {archived ? "Archived. It does not wake on its own. Its conversation stays here."
         : "Paused. Schedules and triggers are off. You can still talk to it."}
     </div>}
     {error && !snapshot ? <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-sm text-muted-foreground"><p>{error}</p><Button size="sm" variant="secondary" onClick={() => setAttempt(count => count + 1)}>Try again</Button></div>
-      : !missionId ? (readOnly ? <p className="p-6 text-sm text-muted-foreground">It has no thread yet.</p> : <ConversationSkeleton />)
+      : !missionId ? (readOnly ? <p className="p-6 text-sm text-muted-foreground">No conversation yet.</p> : <ConversationSkeleton />)
       : !snapshot ? (workspace.error ? <div role="alert" className="p-6 text-sm text-destructive">{workspace.error}</div> : <ConversationSkeleton />)
       : <AgentTurnsContext value={byNonce}>
         <div className="relative flex min-h-0 flex-1 flex-col">
