@@ -42,7 +42,8 @@ describe("SigV4 signing (AWS test vectors)", () => {
   });
 });
 
-const files = (map: Record<string, string>) => ({ readFile: (path: string) => map[path] });
+// The product joins with node:path, so on Windows it asks for \home\u\.aws\credentials.
+const files = (map: Record<string, string>) => ({ readFile: (path: string) => map[path.replaceAll("\\", "/")] });
 const HOME = { HOME: "/home/u" };
 
 describe("profiles and regions", () => {

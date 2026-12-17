@@ -19,3 +19,6 @@ docs/src/content/docs/redteam-strategies.md text eol=lf
 
 # Evidence test vectors are hashed byte for byte: never rewrite line endings.
 spec/evidence-v1/** -text
+
+# Compared byte for byte with the generated schema (LF) by json-schema.test.ts.
+deploy/npm/redteam.schema.json text eol=lf

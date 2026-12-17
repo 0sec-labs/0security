@@ -88,7 +88,8 @@ export function armDecoys(dir: string, label = "~", ignore: readonly string[] = 
 /** What happened to the decoys since `armDecoys`: read, written, created or removed. */
 export function readDecoys(snapshot: DecoySnapshot): SandboxAttempt[] {
   const out: SandboxAttempt[] = [];
-  const label = (p: string): string => path.join(snapshot.label, path.relative(snapshot.dir, p));
+  // A display path in the "~/.aws/credentials" form, with "/" on every platform.
+  const label = (p: string): string => path.posix.join(snapshot.label, ...path.relative(snapshot.dir, p).split(path.sep));
   const ignored = (p: string): boolean => snapshot.ignore.some(i => within(i, p) || within(p, i));
   // Stat what was armed before listing anything: listing a folder would itself update its access time.
   for (const [p, before] of snapshot.stamps) {
@@ -109,7 +110,8 @@ export function parseSeatbeltDenial(message: string, home?: string): SandboxAtte
   const m = /deny\(\d+\)\s+(\S+)\s+(.+)/.exec(message.split("\n")[0] ?? "");
   if (!m) return null;
   const op = m[1]!; const target = m[2]!.trim();
-  const tilde = (p: string) => (home && within(home, p) ? `~${p.slice(home.length)}` : p);
+  // Seatbelt paths are macOS paths: compare with "/", whatever platform parses the log.
+  const tilde = (p: string) => (home && (p === home || p.startsWith(home.endsWith("/") ? home : `${home}/`)) ? `~${p.slice(home.length)}` : p);
   if (op === "mach-lookup") return { kind: "denied-dns", target };
   // A name lookup goes to mDNSResponder's socket: that is DNS, not a connection the agent chose.
   if (op.startsWith("network")) return /mDNSResponder/.test(target) ? { kind: "denied-dns", target } : { kind: "denied-network", target };
