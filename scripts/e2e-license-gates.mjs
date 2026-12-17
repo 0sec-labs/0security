@@ -32,7 +32,7 @@ async function buildTestToken() {
   const keyData = JSON.parse(readFileSync(TEST_KEY_PATH, "utf8"));
   const issuedAt = new Date(Date.now() - 60_000).toISOString().replace(/\.\d+Z$/, "Z");
   const payload = buildV2Payload(
-    { customer: "test-org", plan: "team", seats: 12, aud: ["cli"], term: "monthly", kid: keyData.kid,
+    { customer: "test-org", tenant: "test-org", plan: "team", seats: 12, aud: ["cli"], term: "monthly", kid: keyData.kid,
       entitlements: { "audit-export": {}, "siem-push": {}, "bitbucket-native": {}, rbac: {} } },
     { issuedAt, id: "lic_e2etest", kid: keyData.kid },
   );

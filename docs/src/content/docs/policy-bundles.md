@@ -12,6 +12,8 @@ For an authenticated HTTPS endpoint, set `ZERO_POLICY_BUNDLE_TOKEN` in the envir
 
 When the bundle comes from a 0security Cloud policy hub, point `0security findings fix --policy-bundle` at the pull URL with `?format=fix`, for example `https://<hub>/api/policy/pull?format=fix`. The plain `/api/policy/pull` serves the central policy format for runners configured with `ZERO_POLICY_URL`, which `--policy-bundle` does not read.
 
+The old hub URL that carried the read token in its path, `https://<hub>/api/policy/pull/<token>`, is deprecated, because proxies and access logs store the path. Until 2027-03-31 it still works and the CLI prints a warning on every run; from 2027-03-31 00:00 UTC the CLI refuses it before sending anything, and the hub answers it with `410 Gone`. Switch to `https://<hub>/api/policy/pull?format=fix` with `ZERO_POLICY_BUNDLE_TOKEN`, then revoke the token that was in the URL and create a new one.
+
 ## Keys
 
 Repeat either option for several keys; neither falls back to the other.

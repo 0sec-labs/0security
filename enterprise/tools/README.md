@@ -5,7 +5,7 @@ Offline tools for issuing and revoking 0security enterprise licenses. They open 
 | Tool | Purpose |
 |---|---|
 | `generate-keypair.mjs <private-key-file>` | Create an Ed25519 signing keypair (private PEM, mode 0600, and a base64 public key). |
-| `issue-license.mjs` | Sign a v2 token from a customer file (or a v1 token from flags), or a trial key with `--trial`. |
+| `issue-license.mjs` | Sign a v2 token from a customer file, or a trial key with `--trial`. Every new token is bound to an organisation or hub tenant; v1 tokens are no longer issued. |
 | `sign-revocations.mjs` | Sign a revocation list, or check one against a public key. |
 | `sign-framework-pack.mjs` | Sign a framework pack (regulatory red-team presets), or check one against a public key. |
 
@@ -13,17 +13,19 @@ Offline tools for issuing and revoking 0security enterprise licenses. They open 
 
 `payload.signature`, both base64url. The signature is Ed25519 over the exact payload bytes. The verifier is `enterprise/src/license.ts`; the contract is `enterprise/test-vectors/license-vectors.json`.
 
-v2 payload: `v, id, customer, plan, seats, aud, entitlements, issuedAt, nbf, expires, kid, rid`.
+v2 payload: `v, id, customer, plan, seats, aud, entitlements, issuedAt, nbf, expires, kid, rid, tenant`.
 
 - `aud` lists the components that may honour the token: `cli`, `hub`, `brain`, `runner`.
 - `entitlements` maps a name to its limits, for example `{"saml": {}, "bb-managed": {"repos": 200}}`. Limits are whole numbers. Builds ignore names they do not know. The names and limit keys are listed in [FEATURES.md](../FEATURES.md).
 - `rid` is the revocation id; it defaults to `id`.
+- `tenant` binds the token to one organisation or hub tenant (the hub organisation id). The hub, and any component that knows its tenant, refuses a token bound to another one with `tenant-mismatch`, so one customer's key cannot be installed in another organisation. Every token issued since 2026-12-16 carries it and the tool refuses a customer file or trial without it. A token issued before then has no `tenant`: it stays valid until it expires, and the CLI, the hub and the runner show a warning (`binding: unbound`) until it is renewed with a bound token. Old verifiers ignore the field.
+- v1 tokens (`features` instead of `entitlements`, no audience) are no longer issued, because they cannot carry the binding. Existing v1 tokens keep working in the CLI until they expire.
 - Terms: monthly customers get 35 days, annual customers 400 days. Give `term` in the customer file, or an explicit `expires`.
 
 Customer file:
 
 ```json
-{ "customer": "Acme", "plan": "team", "seats": 25, "aud": ["cli", "hub"],
+{ "customer": "Acme", "tenant": "<hub organisation id>", "plan": "team", "seats": 25, "aud": ["cli", "hub"],
   "entitlements": { "saml": {}, "bb-managed": { "repos": 200 } }, "term": "annual" }
 ```
 
@@ -36,7 +38,7 @@ Tokens carry no secrets. Anyone holding one can use it until it expires or is re
 The signing key lives on an offline machine (or in a hardware token), never on a laptop that browses, never in CI, never in this repository.
 
 1. On the offline machine, check out a clean copy of this repository at a reviewed commit.
-2. Write the customer file. A second person reads it against the order: customer, plan, seats, audiences, entitlements, limits, term.
+2. Write the customer file. A second person reads it against the order: customer, tenant (the organisation id from the order or the hub), plan, seats, audiences, entitlements, limits, term.
 3. Run `issue-license.mjs --key <private-key-file> --customer-file acme.json`. Keep the token. Do not paste the key path or key anywhere else.
 4. Check the token with `0security config get license` using `ZERO_LICENSE_FILE`.
 5. Append `id`, `rid`, customer, plan, issuedAt, expires and the operator to the ledger kept outside this repository. The ledger is the only way to find a `rid` to revoke.
@@ -70,14 +72,14 @@ A trial key is a normal v2 token with every feature and three optional marker fi
 
 ```bash
 # New trial: 30 days, every feature in the registry
-node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --org "Example Org" > trial.token
+node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --tenant <org id> --org "Example Org" > trial.token
 # The one extension: +30 days, reason required
-node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --extend --org "Example Org" --reason "security review slipped" > trial.token
+node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --tenant <org id> --extend --org "Example Org" --reason "security review slipped" > trial.token
 # Exception: a second trial or a second extension; the reason is written to the ledger
-node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --org "Example Org" --force --reason "<why>" > trial.token
+node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --tenant <org id> --org "Example Org" --force --reason "<why>" > trial.token
 ```
 
-The token goes to stdout; a one-screen summary (org, issued, expires, seats, features, ledger path) goes to stderr. The private key is never printed. Optional flags: `--seats <n>` (default 10), `--kid`, `--id`, `--issued`, `--operator <name>` (recorded in the ledger), `--ledger <file>`.
+`--tenant` is required: the organisation or hub tenant id the trial is bound to. The token goes to stdout; a one-screen summary (org, tenant, issued, expires, seats, features, ledger path) goes to stderr. The private key is never printed. Optional flags: `--seats <n>` (default 10), `--kid`, `--id`, `--issued`, `--operator <name>` (recorded in the ledger), `--ledger <file>`.
 
 Payload of a trial key (v2, every other field as for any v2 token):
 
@@ -87,7 +89,7 @@ Payload of a trial key (v2, every other field as for any v2 token):
 - `org` (optional) names the organisation the key is for. The offline verifier only displays it; it is the ledger key for the rules below (case and extra spaces are ignored).
 - `trialExtension` (`{ "reason": "<text>", "at": "<iso time>" }`) is present on the one extended key and records why.
 
-The ledger: `trial-ledger.jsonl` next to the private key, or the path in `--ledger` or `ZERO_TRIAL_LEDGER`. It is append-only JSON Lines, mode 0600, one line per issued trial token (kind, id, rid, org, issuedAt, expires, extension reason, force reason, operator). Back it up with the key. The tool refuses any ledger or `--key` path (and the keypair path of `generate-keypair.mjs`) inside this repository or any Git working copy of it, however it is spelled: links, dangling links, linked parent directories, `..` and case differences are resolved first. A key or ledger whose final component is a symbolic link is refused outright, and any path with a Windows drive prefix (`C:foo`, `C:\foo`), a UNC prefix or a backslash is refused on every platform: use an absolute POSIX path outside any working copy. The ledger and the new private key are opened without following links, then checked again: the opened file must be the one the path names (same device and inode) and the path must still be outside every working copy, or nothing is written. A line it cannot read stops issuing and leaves the file untouched; repair it by hand or restore the backup. An entry is written before the token is printed, so a token that is not in the ledger does not exist. A trial without `--org` is recorded but cannot be rate limited; always pass `--org`.
+The ledger: `trial-ledger.jsonl` next to the private key, or the path in `--ledger` or `ZERO_TRIAL_LEDGER`. It is append-only JSON Lines, mode 0600, one line per issued trial token (kind, id, rid, org, tenant, issuedAt, expires, extension reason, force reason, operator). Back it up with the key. The tool refuses any ledger or `--key` path (and the keypair path of `generate-keypair.mjs`) inside this repository or any Git working copy of it, however it is spelled: links, dangling links, linked parent directories, `..` and case differences are resolved first. A key or ledger whose final component is a symbolic link is refused outright, and any path with a Windows drive prefix (`C:foo`, `C:\foo`), a UNC prefix or a backslash is refused on every platform: use an absolute POSIX path outside any working copy. The ledger and the new private key are opened without following links, then checked again: the opened file must be the one the path names (same device and inode) and the path must still be outside every working copy, or nothing is written. A line it cannot read stops issuing and leaves the file untouched; repair it by hand or restore the backup. An entry is written before the token is printed, so a token that is not in the ledger does not exist. A trial without `--org` is recorded but cannot be rate limited; always pass `--org`.
 
 Rules the tool enforces from the ledger:
 

@@ -353,6 +353,23 @@ describe("license v2", () => {
     expect(licenseStatus({ ZERO_LICENSE: mint(payload()) }, NOW, KEYS)).toMatchObject({ plan: null, rid: "lic_test" });
   });
 
+  it("refuses a token bound to another tenant and warns about an unbound one (#3775)", () => {
+    const bound = mint({ ...payload2(), tenant: "org_a" });
+    expect(verifyLicense(bound, NOW, KEYS, { tenant: "org_a" })).toMatchObject({ ok: true, binding: "bound" });
+    expect(verifyLicense(bound, NOW, KEYS, { tenant: "org_b" })).toMatchObject({ ok: false, state: "invalid", reason: "tenant-mismatch", features: [] });
+    expect(loadLicense({ ZERO_LICENSE: bound }, NOW, KEYS, { tenant: "org_b" }).reason).toBe("tenant-mismatch");
+    const unbound = mint(payload2());
+    expect(verifyLicense(unbound, NOW, KEYS, { tenant: "org_a" })).toMatchObject({ ok: true, binding: "unbound" });
+    expect(verifyLicense(mint(payload()), NOW, KEYS, { tenant: "org_a" })).toMatchObject({ ok: true, binding: null });
+    const status = licenseStatus({ ZERO_LICENSE: unbound }, NOW, KEYS);
+    expect(status).toMatchObject({ tenant: null, binding: "unbound" });
+    expect(formatLicenseStatus(status).join("\n")).toContain("not bound to an organisation");
+    const boundStatus = licenseStatus({ ZERO_LICENSE: bound }, NOW, KEYS);
+    expect(boundStatus).toMatchObject({ tenant: "org_a", binding: "bound" });
+    expect(formatLicenseStatus(boundStatus)).toContain("Bound to: org_a");
+    expect(formatLicenseStatus(boundStatus).join("\n")).not.toContain("not bound");
+  });
+
   it("refuses a token whose audience omits the asking component", () => {
     const token = mint(payload2());
     expect(verifyLicense(token, NOW, KEYS, { audience: "hub" }).ok).toBe(true);
@@ -389,13 +406,13 @@ describe("license v2", () => {
     const file = fileURLToPath(new URL("../test-vectors/license-vectors.json", import.meta.url));
     const doc = JSON.parse(readFileSync(file, "utf8")) as {
       defaultNow: string; keys: Record<string, string>; known: string[];
-      cases: { name: string; token: string; now?: string; audience?: string; expect: Record<string, unknown> }[];
+      cases: { name: string; token: string; now?: string; audience?: string; tenant?: string; expect: Record<string, unknown> }[];
     };
     expect(doc.known).toEqual([...ENTERPRISE_FEATURES]);
     expect(doc.cases.length).toBeGreaterThanOrEqual(15);
     for (const c of doc.cases) {
-      const v = verifyLicense(c.token, new Date(c.now ?? doc.defaultNow), doc.keys, c.audience === undefined ? {} : { audience: c.audience }) as unknown as Record<string, unknown> & { payload: Record<string, unknown> | null };
-      const seen = { ...v, rid: v.payload ? (v.payload.v === 2 ? v.payload.rid : v.payload.id) : null, plan: v.payload?.plan ?? null };
+      const v = verifyLicense(c.token, new Date(c.now ?? doc.defaultNow), doc.keys, { ...(c.audience === undefined ? {} : { audience: c.audience }), ...(c.tenant === undefined ? {} : { tenant: c.tenant }) }) as unknown as Record<string, unknown> & { payload: Record<string, unknown> | null };
+      const seen = { ...v, rid: v.payload ? (v.payload.v === 2 ? v.payload.rid : v.payload.id) : null, plan: v.payload?.plan ?? null, tenant: v.payload?.tenant ?? null };
       for (const [k, want] of Object.entries(c.expect)) expect(seen[k], `${c.name}: ${k}`).toEqual(want);
     }
   });
@@ -475,11 +492,14 @@ describe("issue-license tool", () => {
     writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
     const tool = fileURLToPath(new URL("../tools/issue-license.mjs", import.meta.url));
     try {
-      const out = execFileSync(process.execPath, [tool, "--key", keyFile, "--customer", "Acme Test", "--seats", "10", "--features", "rbac,audit-chain", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
+      const file = join(dir, "c.json");
+      writeFileSync(file, JSON.stringify({ customer: "Acme Test", tenant: "org_acme", plan: "team", seats: 10, aud: ["cli"], entitlements: { rbac: {}, "audit-chain": {} }, expires: "2027-12-01T00:00:00Z" }));
+      const out = execFileSync(process.execPath, [tool, "--key", keyFile, "--customer-file", file, "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
+      unlinkSync(file);
       const v = verify(out.trim());
-      expect(v).toMatchObject({ ok: true, state: "valid" });
+      expect(v).toMatchObject({ ok: true, state: "valid", binding: "bound" });
       expect(v.features).toEqual(["rbac", "audit-chain"]);
-      expect(v.payload).toMatchObject({ customer: "Acme Test", seats: 10, kid: "t1" });
+      expect(v.payload).toMatchObject({ customer: "Acme Test", seats: 10, kid: "t1", tenant: "org_acme" });
       expect(out).not.toContain("PRIVATE KEY");
     } finally {
       unlinkSync(keyFile);
@@ -503,7 +523,7 @@ describe("issuing and revoking tools", () => {
     };
     return { dir, keyFile, write, done: () => rmSync(dir, { recursive: true, force: true }) };
   };
-  const customer = { customer: "Acme Test", plan: "team", seats: 10, aud: ["cli", "hub"], entitlements: { saml: {}, ha: { nodes: 3 }, "bb-managed": { repos: 200 } }, term: "annual" };
+  const customer = { customer: "Acme Test", tenant: "org_acme", plan: "team", seats: 10, aud: ["cli", "hub"], entitlements: { saml: {}, ha: { nodes: 3 }, "bb-managed": { repos: 200 } }, term: "annual" };
 
   it("issues a v2 token from a customer file that the verifier accepts", () => {
     const t = setup();
@@ -512,7 +532,10 @@ describe("issuing and revoking tools", () => {
       expect(r.status, r.stderr).toBe(0);
       const v = verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub" });
       expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha", "bb-managed"], unknownFeatures: [], expires: "2028-01-05T00:00:00Z" });
-      expect(v.payload).toMatchObject({ v: 2, id: "lic_x", rid: "lic_x", plan: "team", nbf: "2026-12-01T00:00:00Z", aud: ["cli", "hub"] });
+      expect(v.payload).toMatchObject({ v: 2, id: "lic_x", rid: "lic_x", plan: "team", nbf: "2026-12-01T00:00:00Z", aud: ["cli", "hub"], tenant: "org_acme" });
+      expect(v.binding).toBe("bound");
+      expect(verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub", tenant: "org_acme" }).ok).toBe(true);
+      expect(verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub", tenant: "org_other" })).toMatchObject({ ok: false, state: "invalid", reason: "tenant-mismatch" });
       expect(entitlementLimit(v, "ha", "nodes")).toBe(3);
       expect(r.stdout + r.stderr).not.toContain("PRIVATE KEY");
     } finally {
@@ -532,13 +555,28 @@ describe("issuing and revoking tools", () => {
     }
   });
 
-  it("still issues v1 tokens, now including ha", () => {
+  it("no longer issues v1 tokens, which cannot carry the organisation binding", () => {
     const t = setup();
     try {
       const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer", "Old Co", "--seats", "3", "--features", "ha,rbac", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(r.status, r.stderr).toBe(0);
-      expect(verify(r.stdout.trim())).toMatchObject({ ok: true, features: ["ha", "rbac"] });
-      expect(verify(r.stdout.trim()).payload?.v).toBe(1);
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toContain("v1 tokens are no longer issued");
+    } finally {
+      t.done();
+    }
+  });
+
+  it("refuses a customer file without a valid tenant binding", () => {
+    const t = setup();
+    try {
+      for (const tenant of [undefined, "", "has space", 42, "x".repeat(129)]) {
+        const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("t.json", { ...customer, tenant }), "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
+        expect(r.status, String(tenant)).toBe(2);
+        expect(r.stdout).toBe("");
+        expect(r.stderr).toContain("tenant");
+      }
+      expect(run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("t.json", customer), "--tenant", "org_x"]).status).toBe(2);
     } finally {
       t.done();
     }
@@ -636,9 +674,6 @@ describe("issuing and revoking tools", () => {
       const allowed = run("issue-license.mjs", [...base, "--customer-file", unknownName, "--allow-unknown"]);
       expect(allowed.status, allowed.stderr).toBe(0);
       expect(verify(allowed.stdout.trim())).toMatchObject({ ok: true, features: ["saml"], unknownFeatures: ["future-thing"] });
-      const v1 = run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,future-thing", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(v1.status).toBe(2);
-      expect(run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,fleet", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]).status).toBe(0);
     } finally {
       t.done();
     }

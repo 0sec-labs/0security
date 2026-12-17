@@ -7,7 +7,7 @@ import { closeSync, constants as fsConstants, lstatSync, writeSync } from "node:
 import { dirname, join, resolve } from "node:path";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
-import { AUDIENCES, ISO, ToolError, addDays, assertOutsideRepo, openGuarded, readFileNoFollow } from "./license-lib.mjs";
+import { AUDIENCES, ISO, ToolError, addDays, assertOutsideRepo, checkTenant, openGuarded, readFileNoFollow } from "./license-lib.mjs";
 
 export const TRIAL_DAYS = 30;
 export const TRIAL_SEATS = 10;
@@ -97,10 +97,12 @@ export function resolveLedgerPath({ flag, env = process.env, keyFile }) {
 
 /**
  * Decide what to issue. Returns { payload, entry } or throws ToolError.
- * `req`: { org, customer, seats, extend, force, reason, issuedAt, id, kid, operator }.
+ * `req`: { org, tenant, customer, seats, extend, force, reason, issuedAt, id, kid, operator }. `tenant` (the organisation or hub
+ * tenant id the key is bound to) is required: every new key is bound (#3775).
  */
 export function planTrial(ledger, req) {
   const { org, extend, force, reason, issuedAt, id } = req;
+  const tenant = checkTenant(req.tenant, "--tenant");
   if (!ISO.test(issuedAt)) throw new ToolError("--issued must be an ISO UTC time");
   if (reason !== undefined && reason.trim() === "") throw new ToolError("--reason must not be empty");
   if (reason !== undefined && !extend && !force) throw new ToolError("--reason only goes with --extend or --force");
@@ -146,7 +148,8 @@ export function planTrial(ledger, req) {
     kid: req.kid,
     rid: id,
     ...marks,
+    tenant,
   };
-  const entry = { kind, id, rid: id, org: org ?? null, issuedAt, expires, ...(kind === "extension" ? { reason } : {}), ...(forced ? { forced: true, forceReason: reason } : {}), ...(req.operator ? { operator: req.operator } : {}) };
+  const entry = { kind, id, rid: id, org: org ?? null, tenant, issuedAt, expires, ...(kind === "extension" ? { reason } : {}), ...(forced ? { forced: true, forceReason: reason } : {}), ...(req.operator ? { operator: req.operator } : {}) };
   return { payload, entry };
 }
