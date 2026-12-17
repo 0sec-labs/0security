@@ -1,0 +1,53 @@
+[project]
+name = "0security"
+version = "0.49.0"
+description = "Run 0security prompt evals and red-team configs from Python, check single replies, and assert on them in pytest."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [{ name = "0 Labs" }]
+keywords = ["llm", "evals", "red-team", "pytest", "security", "testing"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Pytest",
+    "Topic :: Security",
+    "Topic :: Software Development :: Testing",
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+]
+# Standard library only: the package drives the installed 0security CLI.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]
+
+[project.entry-points.pytest11]
+zerosecurity = "zerosecurity.pytest_plugin"
+
+[project.urls]
+Homepage = "https://github.com/0sec-labs/0security/tree/main/packages/python"
+Documentation = "https://docs.0.security/python/"
+Issues = "https://github.com/0sec-labs/0security/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zerosecurity"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RET", "C4", "PTH", "RUF"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

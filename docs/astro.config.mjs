@@ -235,6 +235,7 @@ export default defineConfig({
             { label: "Run Inspect benchmarks", slug: "inspect-benchmarks" },
             { label: "Programmatic API", slug: "programmatic-api" },
             { label: "Test matchers", slug: "test-matchers" },
+            { label: "Python and pytest", slug: "python" },
             { label: "Threat model and policies", slug: "threat-model-and-policy" },
             { label: "Pull request checks", slug: "ci" },
             { label: "Plan the cost of a large estate", slug: "cost" },
