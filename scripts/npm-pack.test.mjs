@@ -79,11 +79,10 @@ test("buildPackages tags every package from the registry's latest", () => {
 test("copyLicenses throws when a license file is missing", () => {
   const root = mkdtempSync(join(tmpdir(), "lic-root-"));
   const dir = mkdtempSync(join(tmpdir(), "lic-dir-"));
-  writeFileSync(join(root, "LICENSE-MIT"), "mit");
-  assert.throws(() => copyLicenses(dir, root), /LICENSE-APACHE/);
-  writeFileSync(join(root, "LICENSE-APACHE"), "apache");
+  assert.throws(() => copyLicenses(dir, root), /LICENSE/);
+  writeFileSync(join(root, "LICENSE"), "apache");
   copyLicenses(dir, root);
-  assert.equal(readFileSync(join(dir, "LICENSE-APACHE"), "utf8"), "apache");
+  assert.equal(readFileSync(join(dir, "LICENSE"), "utf8"), "apache");
 });
 
 test("checksums.txt parsing handles both sha256sum spellings", () => {
@@ -107,7 +106,7 @@ test("every package is stamped with the version and has no install-time code", (
     assert.equal(manifest.version, VERSION);
     assert.equal("scripts" in manifest, false, `${pkg.name} has scripts`);
     assert.deepEqual(manifest.publishConfig, { access: "public", provenance: true });
-    assert.equal(manifest.license, "MIT OR Apache-2.0");
+    assert.equal(manifest.license, "Apache-2.0");
     assert.match(manifest.repository.url, /0sec-labs\/0security/);
   }
 });

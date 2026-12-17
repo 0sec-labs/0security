@@ -50,7 +50,7 @@ Logos and avatars are bundled with the app and served from the same origin. The 
 
 ## Foxguard
 
-The foxguard binary, built from `packages/foxguard`, is available under MIT OR Apache-2.0. It bundles tree-sitter grammars and Rust crates.
+The foxguard binary, built from `packages/foxguard`, is available under Apache-2.0. It bundles tree-sitter grammars and Rust crates.
 
 The grammars are vendored in `packages/foxguard/vendor`. Each keeps its own MIT `LICENSE` file.
 

@@ -118,4 +118,4 @@ Rules live in `rules/` and native rules in `src/rules/`. Run `cargo test` in `pa
 
 ## License
 
-MIT OR Apache-2.0, see `LICENSE` and `LICENSE-APACHE` in this folder and the repository `docs/legal/NOTICE`.
+Apache-2.0, see `LICENSE` in this folder and the repository `docs/legal/NOTICE`.
