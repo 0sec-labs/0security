@@ -66,6 +66,7 @@ export const RedteamPromptsPage = lazyRoute(() => loaders.redteamLibrary().then(
 export const RedteamPromptPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamPromptPage));
 export const RedteamDatasetsPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamDatasetsPage));
 export const RedteamDatasetPage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamDatasetPage));
+export const RedteamDatasetFilePage = lazyRoute(() => loaders.redteamLibrary().then((m) => m.RedteamDatasetFilePage));
 export const ModelScansPage = lazyRoute(() => loaders.modelScans().then((m) => m.ModelScansPage));
 export const ModelScanPage = lazyRoute(() => loaders.modelScans().then((m) => m.ModelScanPage));
 export const PromptsPage = lazyRoute(() => loaders.prompts().then((m) => m.PromptsPage));

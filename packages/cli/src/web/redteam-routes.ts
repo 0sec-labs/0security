@@ -240,6 +240,10 @@ export async function handleRedteamRequest(req: IncomingMessage, res: ServerResp
     const { handleModelScanRequest } = await import("./model-scan-routes.js");
     if (await handleModelScanRequest(req, res, url, context)) return true;
   }
+  if (route === "datasets" || route.startsWith("datasets/")) {
+    const { handleRedteamDatasetRequest } = await import("./redteam-dataset-routes.js");
+    if (await handleRedteamDatasetRequest(req, res, url, context)) return true;
+  }
   if (route === "reviews" || route.startsWith("reviews/")) {
     const { handleRedteamReviewRequest } = await import("./redteam-review-routes.js");
     if (await handleRedteamReviewRequest(req, res, url, context)) return true;

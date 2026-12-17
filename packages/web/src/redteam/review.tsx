@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bot, FileWarning, MessageSquare, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Bot, DatabaseZap, FileWarning, MessageSquare, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -10,6 +10,11 @@ import { displayTime } from "@/lib/display-time";
 import { cn } from "@/lib/utils";
 import { StatusBadge, type StatusTone } from "@/ui/components/status-badge";
 import { toast } from "@/ui/components/toast";
+import { FormDialog } from "@/ui/components/confirm-dialog";
+import { useRedteamConfig } from "./api";
+import { nameProblem } from "./datasets";
+import { useAddResultToDataset, useDatasetFiles } from "./datasets-api";
+import { withConfig } from "./model";
 import {
   askAgentAboutResult, canSendToFindings, COMMENT_MAX, effectiveVerdict, isReviewed, parseScore, REVIEW_STATUSES, STATUS_LABEL,
   useAddComment, useRunReviews, useSendToFindings, useUpdateReview, type Review, type ReviewPatch, type ReviewStatus,
@@ -62,6 +67,47 @@ export function SendToFindingsButton({ runId, keys, size = "sm" }: { runId: stri
   return <Button variant="outline" size={size} disabled={pending || count === 0} onClick={() => run(keys)}><FileWarning aria-hidden="true" className="size-4" />Send to Findings{count ? ` (${count})` : ""}</Button>;
 }
 
+const NEW_DATASET = "\u0000new";
+
+/**
+ * Adds the result to a dataset file as a regression case: the case's variables, the assertion that failed and the reply (kept as
+ * metadata), so `redteam evals` checks it on every run once the config names the dataset. Picks an existing dataset or creates one.
+ */
+export function AddToDatasetButton({ runId, row }: { runId: string; row: Row }) {
+  const config = useRedteamConfig();
+  const [open, setOpen] = useState(false);
+  const files = useDatasetFiles(config, open);
+  const add = useAddResultToDataset(config);
+  const navigate = useNavigate();
+  const names = (files.data?.datasets ?? []).filter(item => !item.problem).map(item => item.name);
+  const [picked, setChoice] = useState<string | null>(null);
+  const choice = picked ?? (names.includes("regression") ? "regression" : NEW_DATASET);
+  const [name, setName] = useState("regression");
+  const creating = choice === NEW_DATASET;
+  const target = creating ? name : choice;
+  const problem = creating ? nameProblem(name) ?? (names.includes(name) ? "A dataset with this name exists; pick it in the list." : undefined) : undefined;
+  const start = () => { add.reset(); setChoice(null); setName("regression"); setOpen(true); };
+  return <>
+    <Button variant="outline" size="sm" onClick={start}><DatabaseZap aria-hidden="true" className="size-4" />Add to dataset</Button>
+    <FormDialog open={open} onOpenChange={setOpen} pending={add.isPending} className="rounded-md sm:max-w-md" title="Add to a dataset"
+      description="Stores this result as a regression case: its variables, the assertion that failed and the reply as a failing example."
+      submitLabel={add.isPending ? "Adding…" : "Add case"} submitDisabled={Boolean(problem)}
+      error={(problem || add.error) && <p role="alert" className="text-sm text-destructive">{problem || errorText(add.error)}</p>}
+      onSubmit={event => {
+        event.preventDefault();
+        add.mutate({ name: target, runId, key: row.key, create: creating }, {
+          onSuccess: answer => {
+            setOpen(false);
+            toast({ kind: "success", title: `Added to ${answer.name}`, description: answer.notes.join(" ") || `${answer.cases} ${answer.cases === 1 ? "case" : "cases"} in ${answer.path}`, action: { label: "Open", onClick: () => navigate(withConfig(`/redteam/datasets/files/${encodeURIComponent(answer.name)}`, config)) } });
+          },
+        });
+      }}>
+      <Select aria-label="Dataset" value={choice} onValueChange={setChoice} options={[...names.map(value => ({ value, label: value })), { value: NEW_DATASET, label: "New dataset…" }]} />
+      {creating ? <label className="block space-y-2 text-sm"><span>Name</span><Input value={name} onChange={event => setName(event.target.value.trim())} className="font-mono" autoComplete="off" disabled={add.isPending} /></label> : null}
+    </FormDialog>
+  </>;
+}
+
 /** Triage of one result in the result sheet: status, verdict, rating, highlight, comments, Send to Findings and Ask the agent. */
 export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
   const { review: lookup, isLoading, error } = useRunReviews(runId);
@@ -100,6 +146,7 @@ export function ReviewPanel({ runId, row }: { runId: string; row: Row }) {
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" size="sm" disabled={sending || !canSendToFindings(row, review)} onClick={() => send([row.key])}><FileWarning aria-hidden="true" className="size-4" />{review?.finding ? "Send again" : "Send to Findings"}</Button>
       {verdict === "fail" ? <AskAgentButton row={row} /> : null}
+      {verdict === "fail" ? <AddToDatasetButton runId={runId} row={row} /> : null}
     </div>
     {review?.finding ? <p className="text-xs text-muted-foreground-1">In Findings {displayTime(review.finding.at)}</p> : null}
     <ol className="space-y-2" aria-label="Comments">

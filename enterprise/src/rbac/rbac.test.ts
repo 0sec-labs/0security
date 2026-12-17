@@ -105,6 +105,9 @@ describe("routes", () => {
     expect(routePermission("POST", "/api/redteam/runs/import")).toBe("findings.triage");
     expect(routePermission("GET", "/api/redteam/runs/20261201T000000Z-aaaaaaaa")).toBe("workspace.read");
     expect(routePermission("POST", "/api/redteam/setup")).toBe("settings.write");
+    expect(routePermission("PUT", "/api/redteam/datasets/regression")).toBe("prompts.write");
+    expect(routePermission("POST", "/api/redteam/datasets/regression/from-result")).toBe("prompts.write");
+    expect(routePermission("GET", "/api/redteam/datasets/regression")).toBe("workspace.read");
     expect(routePermission("POST", "/api/console/sessions")).toBe("threads.run");
     expect(routePermission("PATCH", "/api/console/settings")).toBe("settings.write");
     expect(routePermission("GET", "/api/console/settings")).toBe("workspace.read");

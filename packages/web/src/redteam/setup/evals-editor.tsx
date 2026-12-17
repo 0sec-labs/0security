@@ -9,7 +9,7 @@ import type { Assertion, FormEvals } from "./types";
 type Case = FormEvals["cases"][number];
 const numberOrNull = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 
-function AssertionRow({ assertion, types, onChange, onRemove }: { assertion: Assertion; types: { value: string; label: string }[]; onChange: (next: Assertion) => void; onRemove: () => void }) {
+export function AssertionRow({ assertion, types, onChange, onRemove }: { assertion: Assertion; types: { value: string; label: string }[]; onChange: (next: Assertion) => void; onRemove: () => void }) {
   const field = ASSERTION_VALUE[baseType(assertion.type)];
   const raw = field ? assertion[field.key] : undefined;
   const text = Array.isArray(raw) ? raw.join(", ") : raw === undefined ? "" : String(raw);
