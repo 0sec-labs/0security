@@ -4,6 +4,9 @@ import { diag, type DiagnosticEvent } from "../../diagnostics/channel.js";
 import { PiAiRuntime } from "./runtime.js";
 import type { NativeRuntimeResult } from "../types.js";
 
+// Captured before any test installs fake timers, so settle() can yield to real I/O.
+const realSetImmediate = setImmediate;
+
 // A transient empty-stream outcome exactly as consumeResponsesStream shapes it.
 function transient(message: string): NativeRuntimeResult {
   return {
@@ -144,11 +147,18 @@ describe("executeNative bounded retry loop (wire level)", () => {
     return { events, release };
   }
 
-  async function settle<T>(pending: Promise<T>): Promise<T> {
-    // The model catalog loads lazily on the first call; keep advancing until the backoff timers have all fired.
+  async function settle<T>(pending: Promise<T>, events: DiagnosticEvent[]): Promise<T> {
+    // Move the fake clock only by each backoff the loop announces, never blindly. Stepping it while real work (the lazy
+    // catalog load, stream parsing) was still pending let a slow runner pass the call's 5 s timeout, which is a fake timer
+    // too, and the loop stopped after two attempts. Between backoffs, wait on the real event loop.
     let done = false;
-    void pending.finally(() => { done = true; });
-    for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(100);
+    void pending.finally(() => { done = true; }).catch(() => {});
+    let handled = 0;
+    while (!done) {
+      const retry = events.filter((e) => e.code === "stream_retry")[handled];
+      if (retry) { handled++; await vi.advanceTimersByTimeAsync(Number(retry.fields["backoff_ms"])); }
+      else await new Promise<void>((resolve) => realSetImmediate(resolve));
+    }
     return pending;
   }
 
@@ -158,7 +168,7 @@ describe("executeNative bounded retry loop (wire level)", () => {
     const fetch = vi.fn().mockImplementationOnce(async () => emptyStream()).mockImplementationOnce(async () => emptyStream()).mockImplementationOnce(async () => recovered());
     vi.stubGlobal("fetch", fetch);
     const { events, release } = captureDiag();
-    const result = await settle(run(newRuntime()));
+    const result = await settle(run(newRuntime()), events);
     release();
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(result.stopReason).toBe("end_turn");
@@ -172,7 +182,7 @@ describe("executeNative bounded retry loop (wire level)", () => {
     const fetch = vi.fn().mockImplementation(async () => emptyStream());
     vi.stubGlobal("fetch", fetch);
     const { events, release } = captureDiag();
-    const result = await settle(run(newRuntime()));
+    const result = await settle(run(newRuntime()), events);
     release();
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(result.stopReason).toBe("error");
