@@ -24,6 +24,16 @@ describe("lockfile parsers", () => {
     expect(names(parseNpmLock(v1Alias))).toEqual(["lodash@4.17.21"]);
     expect(parseNpmLock("not json")).toEqual([]);
   });
+  it("npm: workspaces keep their package name and their links to each other", () => {
+    // As npm 11 writes it: no `name` for a workspace whose folder has the same name.
+    const lock = JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "root", workspaces: ["packages/*"] }, "node_modules/@demo/core": { resolved: "packages/core", link: true }, "node_modules/api": { resolved: "packages/api", link: true }, "node_modules/lodash": { version: "4.17.21" }, "packages/api": { version: "1.0.0", dependencies: { "@demo/core": "*" } }, "packages/core": { name: "@demo/core", version: "2.0.0", dependencies: { lodash: "^4" } } } });
+    const parsed = parseNpmLock(lock);
+    expect(parsed.map(item => [item.name, item.version, item.local, item.dependsOn])).toEqual([
+      ["lodash", "4.17.21", undefined, []],
+      ["api", "1.0.0", "workspace", [{ name: "@demo/core", version: "2.0.0" }]],
+      ["@demo/core", "2.0.0", "workspace", [{ name: "lodash", version: "4.17.21" }]],
+    ]);
+  });
   it("pnpm: v9 keys with peer suffixes, v6 leading slash, v5 slash versions", () => {
     const lock = "lockfileVersion: '9.0'\npackages:\n  '@scope/name@1.2.3':\n    resolution: {integrity: x}\n  react-dom@18.2.0(react@18.2.0):\n    dev: true\n  /left-pad@1.3.0:\n    resolution: {integrity: y}\n  /old-style/2.0.1:\n    resolution: {integrity: z}\n";
     expect(names(parsePnpmLock(lock))).toEqual(["@scope/name@1.2.3", "left-pad@1.3.0", "old-style@2.0.1", "react-dom@18.2.0"]);
