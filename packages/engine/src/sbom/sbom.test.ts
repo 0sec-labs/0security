@@ -193,4 +193,11 @@ describe("checkBomAgainstOsv", () => {
     await expect(checkBomAgainstOsv({ components: [] })).rejects.toThrow("no components");
     await expect(checkBomAgainstOsv(bom, { fetch: (async () => new Response("x", { status: 503 })) as typeof fetch })).rejects.toThrow("503");
   });
+  it("ignores extra OSV querybatch results beyond the queried slice length", async () => {
+    const res = await checkBomAgainstOsv({ components: [{ purl: "pkg:npm/safe@1.0.0" }] }, {
+      baseUrl: "https://osv.test",
+      fetch: (async () => new Response(JSON.stringify({ results: [{ vulns: [] }, { vulns: [{ id: "GHSA-extra" }] }] }))) as typeof fetch,
+    });
+    expect(res).toMatchObject({ checked: 1, advisories: [], withoutDetails: 0 });
+  });
 });

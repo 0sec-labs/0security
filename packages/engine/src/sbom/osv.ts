@@ -89,10 +89,13 @@ export async function checkBomAgainstOsv(bom: unknown, options: OsvOptions = {})
     const answer = await post(fetcher, `${base}/v1/querybatch`, { queries: slice.map(purl => ({ package: { purl } })) });
     const results = isObject(answer) && Array.isArray(answer.results) ? answer.results : [];
     results.forEach((result, index) => {
+      if (index >= slice.length) return;
+      const purl = slice[index];
+      if (!purl) return;
       const vulns = isObject(result) && Array.isArray(result.vulns) ? result.vulns : [];
       for (const vuln of vulns) {
         const id = isObject(vuln) ? clean(vuln.id, 80) : "";
-        if (id) hits.set(id, (hits.get(id) ?? new Set()).add(slice[index]!));
+        if (id) hits.set(id, (hits.get(id) ?? new Set()).add(purl));
       }
     });
   }
