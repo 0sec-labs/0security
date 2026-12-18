@@ -37,7 +37,8 @@ export function scanSkopsSchema(schema: unknown, options: Partial<SkopsLimits> =
   while (stack.length) {
     const { value, depth } = stack.pop()!;
     if (!value || typeof value !== "object") continue;
-    if (++nodes > limits.maxNodes || depth > limits.maxDepth) { truncated = true; break; }
+    if (++nodes > limits.maxNodes) { truncated = true; break; }
+    if (depth > limits.maxDepth) { truncated = true; continue; }
     if (Array.isArray(value)) { for (const item of value) stack.push({ value: item, depth: depth + 1 }); continue; }
     const node = value as Record<string, unknown>;
     if (typeof node.__module__ === "string" && typeof node.__class__ === "string") classify(node.__module__, node.__class__);

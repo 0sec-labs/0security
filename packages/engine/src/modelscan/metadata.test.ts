@@ -108,6 +108,17 @@ describe("skops schema", () => {
   it("finds nothing in a plain scikit-learn schema", () => {
     expect(scanSkopsSchema(schema([{ __class__: "LogisticRegression", __module__: "sklearn.linear_model._logistic", __loader__: "ObjectNode", content: {} }])).findings).toEqual([]);
   });
+  it("continues scanning sibling subtrees when one branch exceeds maxDepth", () => {
+    let deep: Record<string, unknown> = { x: 1 };
+    for (let i = 0; i < 10; i++) deep = { nested: deep };
+    const scan = scanSkopsSchema({
+      _skops_version: "0.11.0",
+      evil: { __module__: "os", __class__: "system" },
+      deep,
+    }, { maxDepth: 4 });
+    expect(scan.truncated).toBe(true);
+    expect(scan.findings.map(item => item.qualified)).toEqual(["os.system"]);
+  });
 });
 
 describe("model folder scan with metadata", () => {
