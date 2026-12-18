@@ -88,6 +88,20 @@ function isSafeHop(target: URL, from: URL): boolean {
   return !isInternalHost(target) || isInternalHost(from);
 }
 
+/**
+ * Check an http(s) remote named by a scanned project (a DVC remote url) before the first request. Metadata and link-local
+ * targets are always refused, as for redirects. Internal hosts and plain http stay allowed: DVC remotes on a company
+ * server (http://dvc.corp:8080, an address on the private network) are the normal setup.
+ */
+export function assertSafeHttpRemoteUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try { parsed = new URL(rawUrl); } catch (error) { throw new RemoteSourceError(`Invalid remote URL '${rawUrl}': ${(error as Error).message}`); }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new RemoteSourceError(`Refused unsupported remote protocol ${parsed.protocol}`);
+  const host = bareHost(parsed);
+  if (METADATA_HOSTS.has(host) || (isIP(host) && classifyAddress(host) === "blocked")) throw new RemoteSourceError(`Refused unsafe remote destination ${parsed.origin}: metadata and link-local addresses are never fetched.`);
+  return parsed;
+}
+
 /** Registries whose token service lives on another domain. */
 const REGISTRY_REALMS: Record<string, string> = { "nvcr.io": "authn.nvidia.com", "registry.redhat.io": "sso.redhat.com" };
 
@@ -195,7 +209,12 @@ export class DownloadSession {
   /** Fail before any byte moves when the listed sizes already pass a cap. */
   plan(files: Array<{ size?: number }>): void {
     if (files.length > this.maxFiles) throw new RemoteSizeLimitError(`The source has ${files.length} files to scan, more than the limit of ${this.maxFiles}. Point at a smaller folder.`);
-    const listed = files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+    let listed = 0;
+    for (const file of files) {
+      if (file.size === undefined) continue;
+      if (!Number.isSafeInteger(file.size) || file.size < 0) throw new RemoteSourceError(`The source declares an invalid file size (${String(file.size)}).`);
+      listed += file.size;
+    }
     if (this.bytes + listed > this.maxBytes) throw new RemoteSizeLimitError(`The files to scan add up to ${megabytes(listed)} MB, more than the download limit of ${megabytes(this.maxBytes)} MB. Raise --max-download or point at fewer files.`);
   }
 

@@ -9,7 +9,7 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { parse as parseYaml } from "yaml";
-import { DownloadSession, gcsStore, RemoteSourceError, s3Store, safeRelativePath, type BucketStore, type RemoteDownload, type RemoteOptions } from "./remote.js";
+import { assertSafeHttpRemoteUrl, DownloadSession, gcsStore, RemoteSourceError, s3Store, safeRelativePath, type BucketStore, type RemoteDownload, type RemoteOptions } from "./remote.js";
 
 export interface DvcOut {
   /** Path of the data, relative to the pointer file's folder. */
@@ -46,7 +46,12 @@ export function readDvcPointer(path: string): DvcOut[] {
     const out = item as { path?: unknown; md5?: unknown; size?: unknown; hash?: unknown };
     const md5 = typeof out.md5 === "string" ? out.md5.toLowerCase() : "";
     if (typeof out.path !== "string" || !safeRelativePath(out.path) || !MD5.test(md5)) throw new RemoteSourceError(`${path} has an out without a plain relative path and an md5 hash.`);
-    return { path: out.path, md5, ...(typeof out.size === "number" ? { size: out.size } : {}), directory: md5.endsWith(".dir"), v3: out.hash === "md5" };
+    let size: number | undefined;
+    if (out.size !== undefined && out.size !== null) {
+      if (typeof out.size !== "number" || !Number.isSafeInteger(out.size) || out.size < 0) throw new RemoteSourceError(`${path} has an out with an invalid size.`);
+      size = out.size;
+    }
+    return { path: out.path, md5, ...(size !== undefined ? { size } : {}), directory: md5.endsWith(".dir"), v3: out.hash === "md5" };
   });
 }
 
@@ -115,7 +120,10 @@ function remoteReader(remote: DvcRemote, session: DownloadSession, allowNetwork:
       return response;
     };
   }
-  if (scheme === "http" || scheme === "https") return objectPath => session.request(`${url}/${objectPath}`, {}, true);
+  if (scheme === "http" || scheme === "https") {
+    assertSafeHttpRemoteUrl(url);
+    return objectPath => session.request(`${url}/${objectPath}`, {}, true);
+  }
   if (scheme && scheme !== "file") throw new RemoteSourceError(`DVC remotes of type ${scheme}:// are not supported; supported are s3://, gs://, http(s):// and local folders.`);
   const folder = scheme === "file" ? url.slice("file://".length) : isAbsolute(url) ? url : resolve(remote.base, url);
   return async objectPath => {
@@ -145,15 +153,16 @@ export async function resolveDvcPointer(pointerPath: string, options: DvcOptions
   try {
     const read = remoteReader(remote, session, options.allowNetwork === true);
     const plan: Array<{ name: string; md5: string; v3: boolean; size?: number }> = [];
+    session.plan(outs.filter(out => out.size !== undefined).map(out => ({ size: out.size! })));
     for (const out of outs) {
-      if (!out.directory) { if (session.wants(out.path)) plan.push({ name: out.path, md5: out.md5, v3: out.v3, ...(out.size !== undefined ? { size: out.size } : {}) }); continue; }
+      if (!out.directory) { if (session.wants(out.path)) { plan.push({ name: out.path, md5: out.md5, v3: out.v3, ...(out.size !== undefined ? { size: out.size } : {}) }); session.plan(plan); } continue; }
       let listing: unknown;
       try { listing = JSON.parse(await session.text(await openObject(read, out, `The listing of ${out.path}`))); } catch (error) { if (error instanceof RemoteSourceError) throw error; throw new RemoteSourceError(`The DVC listing of ${out.path} is not JSON.`); }
       for (const entry of Array.isArray(listing) ? listing : []) {
         const { md5, relpath } = (entry ?? {}) as { md5?: unknown; relpath?: unknown };
         if (typeof md5 !== "string" || !/^[a-f0-9]{32}$/.test(md5) || typeof relpath !== "string" || !safeRelativePath(relpath)) throw new RemoteSourceError(`The DVC listing of ${out.path} has an entry without a plain relative path and an md5 hash.`);
         const name = `${out.path.replace(/\/+$/, "")}/${relpath}`;
-        if (session.wants(name)) plan.push({ name, md5, v3: out.v3 });
+        if (session.wants(name)) { plan.push({ name, md5, v3: out.v3 }); session.plan(plan); }
       }
     }
     session.plan(plan);
