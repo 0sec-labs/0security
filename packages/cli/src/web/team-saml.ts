@@ -1,3 +1,4 @@
+import { MemoryAuthStateStore, type AuthStateStore } from "@0/engine/storage";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { z } from "zod";
@@ -50,6 +51,8 @@ export interface TeamSamlDeps {
   roleRank?: (role: Role) => number;
   /** Test seam for the provider; production builds it from the metadata. */
   createProvider?: (config: SamlConfig) => Promise<SamlServiceProvider>;
+  /** Shared sign-in state. Memory when absent. */
+  state?: AuthStateStore;
 }
 
 function parseCookie(header: string | undefined, name: string): string | undefined {
@@ -81,9 +84,9 @@ export function roleFromGroups(groups: readonly string[], map: Readonly<Record<s
  */
 export class TeamSaml {
   private provider?: { value: Promise<SamlServiceProvider>; loaded: number };
-  private readonly tickets = new Map<string, { userId: string; role: Role; binding: string; expires: number; groups?: string[] }>();
+  private readonly tickets: AuthStateStore;
 
-  constructor(readonly config: SamlConfig, private readonly deps: TeamSamlDeps) {}
+  constructor(readonly config: SamlConfig, private readonly deps: TeamSamlDeps) { this.tickets = deps.state ?? new MemoryAuthStateStore(); }
 
   private requireLicense(): void {
     const denial = samlLicenseDenial();
@@ -97,7 +100,7 @@ export class TeamSaml {
       const value = (this.deps.createProvider ?? (async (config: SamlConfig) => new SamlServiceProvider({
         entityId: config.entityId, acsUrl: config.acsUrl, idp: parseIdpMetadata(await readIdpMetadataXml(config)),
         requireSignature: config.requireSignature, ...(config.clockSkewSeconds !== undefined ? { clockSkewMs: config.clockSkewSeconds * 1000 } : {}),
-      })))(this.config);
+      }, this.deps.state ? { state: this.deps.state } : {})))(this.config);
       this.provider = { value, loaded: t };
       value.catch(() => { if (this.provider?.value === value) this.provider = undefined; }); // retry after a failed load
     }
@@ -135,20 +138,19 @@ export class TeamSaml {
       role = mapped;
     }
     const t = this.deps.now();
-    for (const [id, ticket] of this.tickets) if (ticket.expires <= t) this.tickets.delete(id);
-    if (this.tickets.size >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429, "pending_full");
+    await this.tickets.deleteExpired("saml-ticket", t);
+    if (await this.tickets.count("saml-ticket", t) >= 1000) throw new TeamAuthError("Too many pending sign-ins", 429, "pending_full");
     const ticket = randomBytes(32).toString("base64url");
     const groups = this.config.groupAttribute ? (identity.attributes[this.config.groupAttribute] ?? []).slice(0, 1000) : [];
-    this.tickets.set(ticket, { userId: member.id, role, binding, expires: t + TICKET_MS, ...(groups.length ? { groups } : {}) });
+    await this.tickets.put("saml-ticket", ticket, { userId: member.id, role, binding, ...(groups.length ? { groups } : {}) }, t + TICKET_MS, t);
     return { redirect: `${new URL(this.config.acsUrl).pathname.replace(/acs$/, "complete")}?ticket=${ticket}` };
   }
 
   /** Spend the ticket. The browser must be the one that began the sign-in. */
-  complete(ticket: string | null, req: Pick<IncomingMessage, "headers">): { userId: string; role: Role; clearCookie: string; groups?: string[] } {
-    const entry = ticket ? this.tickets.get(ticket) : undefined;
-    if (ticket) this.tickets.delete(ticket);
+  async complete(ticket: string | null, req: Pick<IncomingMessage, "headers">): Promise<{ userId: string; role: Role; clearCookie: string; groups?: string[] }> {
+    const entry = (ticket ? (await this.tickets.take("saml-ticket", ticket, this.deps.now()))?.value : undefined) as { userId: string; role: Role; binding: string; groups?: string[] } | undefined;
     const cookie = parseCookie(req.headers.cookie, SAML_COOKIE);
-    if (!entry || entry.expires <= this.deps.now() || cookie !== entry.binding) throw new TeamAuthError("Invalid or expired SSO sign-in", 401, "browser_mismatch");
+    if (!entry || cookie !== entry.binding) throw new TeamAuthError("Invalid or expired SSO sign-in", 401, "browser_mismatch");
     return { userId: entry.userId, role: entry.role, clearCookie: this.deps.cookie(SAML_COOKIE, "", 0), ...(entry.groups ? { groups: entry.groups } : {}) };
   }
 

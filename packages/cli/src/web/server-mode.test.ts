@@ -135,15 +135,15 @@ describe("server mode sign-in", () => {
     expect((await login(g, TOKEN, { ...ctx, clientIp: "2001:db8:1:3::1" })).status).toBe(200);
   });
 
-  it("backoff grows exponentially and caps, and the clock unlocks it", () => {
+  it("backoff grows exponentially and caps, and the clock unlocks it", async () => {
     let now = 1_000_000; const t = new LoginThrottle(() => now);
-    for (let i = 0; i < 5; i++) t.fail("a");
-    expect(t.retryAfter("a")).toBe(0);
-    t.fail("a"); expect(t.retryAfter("a")).toBe(2);
-    t.fail("a"); expect(t.retryAfter("a")).toBe(4);
-    for (let i = 0; i < 30; i++) t.fail("a");
-    expect(t.retryAfter("a")).toBeLessThanOrEqual(900);
-    now += 16 * 60_000; expect(t.retryAfter("a")).toBe(0);
+    for (let i = 0; i < 5; i++) await t.fail("a");
+    expect(await t.retryAfter("a")).toBe(0);
+    await t.fail("a"); expect(await t.retryAfter("a")).toBe(2);
+    await t.fail("a"); expect(await t.retryAfter("a")).toBe(4);
+    for (let i = 0; i < 30; i++) await t.fail("a");
+    expect(await t.retryAfter("a")).toBeLessThanOrEqual(900);
+    now += 16 * 60_000; expect(await t.retryAfter("a")).toBe(0);
   });
 
   it("refuses login or logout without an Origin or same-origin fetch metadata (login CSRF)", async () => {

@@ -146,6 +146,8 @@ vi.mock("@0/engine/storage", async () => {
   return {
     // Sessions stay real: the team sign-in code keeps them in this in-memory store.
     MemorySessionStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemorySessionStore,
+    MemoryAuthStateStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemoryAuthStateStore,
+    MemoryCounterStore: (await vi.importActual<typeof import("@0/engine/storage")>("@0/engine/storage")).MemoryCounterStore,
     osecDB: FakeOsecDB,
     repairOsecDatabase: repairOsecDatabaseMock,
     resetOsecDatabase: resetOsecDatabaseMock,

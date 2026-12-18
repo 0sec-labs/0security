@@ -17,7 +17,8 @@
 //     and has explicit validity bounds (Profiles 4.1.4.3, Core 2.5.1).
 import { randomBytes } from "node:crypto";
 import { SAML, ValidateInResponseTo, generateServiceProviderMetadata } from "@node-saml/node-saml";
-import { BoundedCache } from "./cache.js";
+import { BoundedCache, SharedBoundedCache, type SharedStateCache } from "./cache.js";
+import type { CacheProvider } from "@node-saml/node-saml";
 import { SamlError } from "./errors.js";
 import type { IdpMetadata } from "./metadata.js";
 import { assertSafeResponseXml, assertStrongSignatureAlgorithms } from "./xml-guard.js";
@@ -72,14 +73,27 @@ function instant(value: string | undefined): number | null {
 
 function fail(message: string): never { throw new SamlError("assertion-invalid", message); }
 
+/** Pending SAML sign-ins (RelayState) in a shared store. */
+export interface SamlPendingState {
+  put(kind: "saml-pending", key: string, value: unknown, expiresAt: number, now: number, options?: { ifAbsent?: boolean }): Promise<boolean>;
+  take(kind: "saml-pending", key: string, now: number): Promise<{ value: unknown } | null>;
+  delete(kind: "saml-pending", key: string): Promise<boolean>;
+  count(kind: "saml-pending", now: number): Promise<number>;
+  countWhere(kind: "saml-pending", field: string, match: string, now: number): Promise<number>;
+  deleteExpired(kind: "saml-pending", now: number): Promise<number>;
+}
+
 export class SamlServiceProvider {
-  private readonly cache = new BoundedCache(4096);
+  private readonly cache: CacheProvider;
+  private readonly shared?: SharedStateCache & SamlPendingState;
   private readonly pending = new Map<string, { requestId: string; binding: string; client: string; expires: number }>();
   private readonly skew: number;
   private readonly requirement: SignatureRequirement;
   private readonly now: () => number;
 
-  constructor(readonly settings: SamlSettings, options: { now?: () => number } = {}) {
+  constructor(readonly settings: SamlSettings, options: { now?: () => number; state?: SharedStateCache & SamlPendingState } = {}) {
+    this.shared = options.state;
+    this.cache = options.state ? new SharedBoundedCache(options.state, 4096, options.now ?? Date.now) : new BoundedCache(4096);
     this.now = options.now ?? Date.now;
     this.skew = Math.min(Math.max(settings.clockSkewMs ?? 60_000, 0), 300_000);
     this.requirement = settings.requireSignature ?? "assertion";
@@ -126,6 +140,19 @@ export class SamlServiceProvider {
     for (const [key, entry] of this.pending) if (entry.expires <= t) this.pending.delete(key);
   }
 
+  private async pendingCount(client?: string): Promise<number> {
+    if (!this.shared) {
+      this.sweep();
+      if (client === undefined) return this.pending.size;
+      let held = 0;
+      for (const entry of this.pending.values()) if (entry.client === client) held++;
+      return held;
+    }
+    const t = this.now();
+    await this.shared.deleteExpired("saml-pending", t);
+    return client === undefined ? this.shared.count("saml-pending", t) : this.shared.countWhere("saml-pending", "client", client, t);
+  }
+
   /**
    * Start a sign-in. `binding` is an opaque value the caller ties to the browser (a cookie secret);
    * it is handed back with the identity so the caller can check the same browser finishes the flow.
@@ -134,19 +161,31 @@ export class SamlServiceProvider {
    * a few pending requests, and the slot is taken before any await so parallel starts cannot pass the caps.
    */
   async begin(binding: string, client = ""): Promise<SamlStart> {
-    this.sweep();
-    if (this.pending.size >= MAX_PENDING) throw new SamlError("pending-full", "Too many pending sign-ins.", 429);
+    let total: number;
     let held = 0;
-    for (const entry of this.pending.values()) if (entry.client === client) held++;
+    if (this.shared) {
+      total = await this.pendingCount();
+      held = await this.pendingCount(client);
+    } else {
+      // Counted and reserved without an await, so parallel starts on one process cannot pass the caps.
+      this.sweep();
+      total = this.pending.size;
+      for (const entry of this.pending.values()) if (entry.client === client) held++;
+    }
+    if (total >= MAX_PENDING) throw new SamlError("pending-full", "Too many pending sign-ins.", 429);
     if (held >= MAX_PENDING_PER_CLIENT) throw new SamlError("pending-full", "Too many pending sign-ins from this address.", 429);
     const relayState = randomBytes(24).toString("base64url");
     const requestId = `_${randomBytes(20).toString("hex")}`;
-    this.pending.set(relayState, { requestId, binding, client, expires: this.now() + REQUEST_TTL_MS }); // reserved synchronously
+    // Reserved before the next await on one process. On the shared store the write is awaited, so parallel starts can pass the caps by the starts in flight.
+    const reserved = { requestId, binding, client, expires: this.now() + REQUEST_TTL_MS };
+    if (this.shared) await this.shared.put("saml-pending", relayState, reserved, reserved.expires, this.now());
+    else this.pending.set(relayState, reserved);
     try {
       const url = await this.saml(() => requestId).getAuthorizeUrlAsync(relayState, undefined, {});
       return { url, relayState };
     } catch (error) {
-      this.pending.delete(relayState);
+      if (this.shared) await this.shared.delete("saml-pending", relayState);
+      else this.pending.delete(relayState);
       throw error;
     }
   }
@@ -158,8 +197,10 @@ export class SamlServiceProvider {
       throw new SamlError("bad-request", "The SAML response is not a valid form post.", 400);
     }
     // Used once, whether or not the response turns out to be good.
-    const pending = this.pending.get(RelayState);
-    this.pending.delete(RelayState);
+    const pending = this.shared
+      ? (await this.shared.take("saml-pending", RelayState, this.now()))?.value as { requestId: string; binding: string; client: string; expires: number } | undefined
+      : this.pending.get(RelayState);
+    if (!this.shared) this.pending.delete(RelayState);
     if (!pending || pending.expires <= this.now()) throw new SamlError("unknown-relay-state", "This sign-in was not started here, has expired or was already used.");
 
     if (SAMLResponse.length > MAX_RESPONSE_B64 || !/^[A-Za-z0-9+/=\s]+$/.test(SAMLResponse)) throw new SamlError("bad-request", "The SAML response is not valid base64.", 400);

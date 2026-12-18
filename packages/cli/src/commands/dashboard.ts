@@ -41,7 +41,7 @@ import { findTeamConfigPath, handleTeamSetupRequest, TeamSetupService } from "..
 import { TeamAuth, TeamAuthError } from "../web/team-auth.js";
 import { CollaborationService } from "../web/collaboration.js";
 import { scopeFilterFor, scopedRouteDenied } from "../web/findings-scope.js";
-import { SCIM_BASE, handleScimRequest } from "../web/scim-routes.js";
+import { SCIM_BASE, handleScimRequest, useSharedScimCounters } from "../web/scim-routes.js";
 import { authorizeTeamApi, handleTeamRequest, assertTeamConsoleMutation } from "../web/team-web.js";
 import { isTeamSsoRoute } from "../web/team-sso-routes.js";
 import { handleTeamPresenceStream } from "../web/team-presence-stream.js";
@@ -200,8 +200,9 @@ export function registerDashboardCommand(program: Command): void {
       const publicOrigin = serverMode && publicUrl ? new URL(publicUrl).origin : origin;
       // Sessions live in memory on one server. With a shared database they live there, so any replica can read them.
       const haSessions = serverMode ? await openHaSessionStore(process.env) : null;
-      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store } : {}) });
-      if (haSessions) teamAuth.sessionStoreFactory = () => haSessions.store;
+      let teamAuth = new TeamAuth({ configPath: teamConfigPath, origin: publicOrigin, ...(haSessions ? { sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters } : {}) });
+      if (haSessions) teamAuth.sessionStoreFactory = () => ({ sessions: haSessions.store, state: haSessions.state, counters: haSessions.counters });
+      if (haSessions) useSharedScimCounters(teamAuth, haSessions.counters);
       let serverGuard: ServerModeGuard | undefined;
       let generatedAccess: { path?: string; token: string } | undefined;
       if (serverMode) {
@@ -214,7 +215,7 @@ export function registerDashboardCommand(program: Command): void {
           accessToken = secret.token;
           if (secret.generated) generatedAccess = secret;
         } else if (configured) console.error(chalk.yellow("  Team sign-in is configured, so the access token is ignored."));
-        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore } : {}) });
+        serverGuard = new ServerModeGuard({ allowedHosts, trustedProxies, publicUrl, accessToken, ...(haSessions ? { sessions: haSessions.accessStore, counters: haSessions.counters } : {}) });
       }
       // The GitHub webhook receiver exists only in server mode; without it the route is not mounted at all.
       let webhookSentinels: () => WebSentinelService | undefined = () => undefined;
@@ -380,6 +381,7 @@ export function registerDashboardCommand(program: Command): void {
           activate: async prepared => {
             if (consoleGateway.hasActiveTurns() || workflows.hasActiveWork()) throw new TeamAuthError("Finish active work before creating a team workspace.", 409);
             const nextHandshake = createBackendHandshake(prepared.dbPath, capabilities);
+            if (haSessions) useSharedScimCounters(prepared.auth, haSessions.counters);
             const next = await buildServices(prepared.auth, prepared.dbPath, prepared.stateDir, nextHandshake.serverInstanceId);
             let nextBackends: BackendConnectionRegistry | undefined;
             let nextUnregister: (() => void) | undefined;
