@@ -308,6 +308,16 @@ describe("model files", () => {
       const result = scanModelFile(file("m.pt", zip));
       expect(result.verdict).toBe("not-scanned");
     });
+    it("scans trailing central-directory entries even when EOCD under-reports total entries", () => {
+      const zip = makeZip([{ name: "benign.txt", data: Buffer.from("ok") }, { name: "archive/data.pkl", data: protocol0System }]);
+      const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      zip.writeUInt16LE(1, eocd + 8);
+      zip.writeUInt16LE(1, eocd + 10);
+      const result = scanModelFile(file("spoofed-eocd.pt", zip));
+      expect(result.verdict).toBe("dangerous");
+      expect(result.findings[0]).toMatchObject({ qualified: "os.system", member: "archive/data.pkl" });
+      expect(result.warnings.some(w => w.includes("EOCD declares 1 entries"))).toBe(true);
+    });
   });
 
   describe("tar and nested archives", () => {

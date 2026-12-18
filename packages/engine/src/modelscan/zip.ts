@@ -54,11 +54,11 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
   }
   if (directorySize > limits.maxDirectoryBytes) throw new ScanError("limit", `zip directory is ${directorySize} bytes (limit ${limits.maxDirectoryBytes})`, directoryOffset);
   if (directoryOffset + directorySize > backing.size) throw new ScanError("malformed", "zip directory lies outside the file", directoryOffset);
-  if (total > limits.maxEntries) warnings.push(`archive lists ${total} entries; only the first ${limits.maxEntries} were read`);
   const directory = readExact(backing, directoryOffset, directorySize);
   const entries: ZipEntry[] = [];
   let at = 0;
-  while (at + 46 <= directory.length && entries.length < Math.min(total, limits.maxEntries)) {
+  let parsed = 0;
+  while (at + 46 <= directory.length && entries.length < limits.maxEntries) {
     if (directory.readUInt32LE(at) !== 0x02014b50) throw new ScanError("malformed", "bad zip central directory entry", directoryOffset + at);
     const madeBy = directory.readUInt16LE(at + 4) >> 8;
     const flags = directory.readUInt16LE(at + 8);
@@ -72,6 +72,7 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
     let localOffset = directory.readUInt32LE(at + 42);
     const next = at + 46 + nameLength + extraLength + commentLength;
     if (next > directory.length) throw new ScanError("malformed", "zip entry runs past the directory", directoryOffset + at);
+    parsed++;
     if (nameLength > limits.maxNameBytes) { warnings.push(`an entry name is ${nameLength} bytes long; skipped`); at = next; continue; }
     const name = directory.toString("utf8", at + 46, at + 46 + nameLength);
     const extra = directory.subarray(at + 46 + nameLength, at + 46 + nameLength + extraLength);
@@ -94,6 +95,11 @@ export function listZip(backing: Backing, overrides: Partial<ZipLimits> = {}): Z
     }
     entries.push({ name, method, encrypted: (flags & 1) !== 0, compressedSize, uncompressedSize, localOffset, ...(madeBy === 3 ? { unixMode: external >>> 16 } : {}) });
     at = next;
+  }
+  if (at + 46 <= directory.length && entries.length >= limits.maxEntries) {
+    warnings.push(`archive lists ${Math.max(total, entries.length)} entries; only the first ${limits.maxEntries} were read`);
+  } else if (parsed !== total) {
+    warnings.push(`archive EOCD declares ${total} entries, but central directory holds ${parsed}`);
   }
   return { entries, warnings };
 }
