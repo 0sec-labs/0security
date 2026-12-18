@@ -530,7 +530,8 @@
         "S3: <bucket>.s3.<region>.amazonaws.com (or AWS_ENDPOINT_URL_S3)",
         "storage.googleapis.com (or STORAGE_EMULATOR_HOST)",
         "The OCI registry named in oci:// and the token service it points to",
-        "The s3, gs or http(s) DVC remote in .dvc/config"
+        "The s3, gs or http(s) DVC remote in .dvc/config",
+        "The HTTPS_PROXY/HTTP_PROXY proxy when set, which forwards these requests (hosts NO_PROXY names are reached directly)"
       ],
       "files": [
         "packages/engine/src/modelscan/remote.ts"

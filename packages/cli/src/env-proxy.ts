@@ -11,8 +11,9 @@
  * corporate proxy variable cannot reroute the console's own calls to localhost.
  */
 import * as http from "node:http";
+import { proxySettingsFromEnv, redactProxyUrl, type EnvProxySettings } from "@0/engine";
 
-export interface EnvProxySettings { httpProxy?: string; httpsProxy?: string; noProxy?: string }
+export { proxySettingsFromEnv, redactProxyUrl, type EnvProxySettings };
 
 /** What `installEnvProxy` did, for a one-line notice. Secrets never appear: proxy URLs are shown without credentials. */
 export type EnvProxyOutcome =
@@ -22,29 +23,6 @@ export type EnvProxyOutcome =
   | { kind: "unsupported"; settings: EnvProxySettings };
 
 type SetGlobalProxy = (env: NodeJS.ProcessEnv) => () => void;
-
-const pick = (env: NodeJS.ProcessEnv, lower: string, upper: string): string | undefined => {
-  const value = (env[lower] ?? env[upper])?.trim();
-  return value ? value : undefined;
-};
-
-/** The proxy variables in `env` (lower case wins, as in curl), or undefined when no proxy is set. NO_PROXY alone changes nothing. */
-export function proxySettingsFromEnv(env: NodeJS.ProcessEnv): EnvProxySettings | undefined {
-  const httpProxy = pick(env, "http_proxy", "HTTP_PROXY");
-  const httpsProxy = pick(env, "https_proxy", "HTTPS_PROXY");
-  if (!httpProxy && !httpsProxy) return undefined;
-  const noProxy = pick(env, "no_proxy", "NO_PROXY");
-  return { ...(httpProxy ? { httpProxy } : {}), ...(httpsProxy ? { httpsProxy } : {}), ...(noProxy ? { noProxy } : {}) };
-}
-
-/** A proxy URL with any user name and password removed, for messages. */
-export function redactProxyUrl(raw: string): string {
-  try {
-    const url = new URL(raw);
-    if (url.username || url.password) { url.username = ""; url.password = ""; }
-    return url.toString().replace(/\/$/, "");
-  } catch { return "(invalid proxy URL)"; }
-}
 
 /** The env subset handed to Node: only the proxy variables, so nothing else in the environment is read. */
 function proxyEnv(settings: EnvProxySettings): NodeJS.ProcessEnv {
