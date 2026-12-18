@@ -90,6 +90,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- SBOM: in an npm workspace, a workspace whose folder has the same name as the package (npm then leaves `name` out of `package-lock.json`) was reported under its folder path, as `pkg:npm/packages/api`, and a workspace's dependency on another workspace was missing from the dependency graph. Workspaces now keep their package name and their links to each other.
 - SBOM: a yarn.lock npm alias (`"string-width-cjs@npm:string-width@^4.2.0"`, common through `@isaacs/cliui`) was reported under a made-up name such as `string-width-cjs@npm:string-width`, and because Yarn merges the plain specs into the same entry, the real package was missing from the SBOM and from advisory and license checks. Alias entries are now named after the package they install, in classic and Berry lockfiles.
 - SBOM: a pnpm lockfile package whose name contains an underscore (`string_decoder`, `@scope/snake_case`) was dropped from the SBOM and its dependency edges, because the v5 peer-suffix strip cut the key at the first `_` in the name. Only an underscore after the version is treated as a peer suffix now.
 - Foxguard's bash taint keeps the resolved path when a `realpath` or `readlink -f` substitution only discards stderr to `/dev/null` (`p=$(realpath -- "$1" 2>/dev/null)`), so a following fixed-prefix check clears `bash/taint-path-traversal`. Stdout redirects, `&>`, `2>&1`, `2>&-`, other targets (`/dev/stdout`, process substitution, files) and a trailing operand still report (refs #1045, #1154).

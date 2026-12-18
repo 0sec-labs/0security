@@ -84,13 +84,18 @@ export function parseNpmLock(source: string): Component[] {
   const found: Component[] = [];
   if (isObject(lock.packages)) {
     const packages = lock.packages;
+    // A link (a workspace or a local folder) points at the entry of the folder it installs.
+    const linked = (entry: unknown): unknown => isObject(entry) && entry.link === true ? (text(entry.resolved) ? packages[text(entry.resolved)] : undefined) : entry;
+    // npm leaves out `name` when a workspace's folder has the same name; the link to it still says it.
+    const linkNames = new Map<string, string>();
+    for (const [path, entry] of Object.entries(packages)) if (isObject(entry) && entry.link === true && text(entry.resolved)) linkNames.set(text(entry.resolved), npmNameOf(path, {}));
     // Node resolves a dependency from the package's own node_modules, then each parent's.
     const resolve = (from: string, dep: string): { name: string; version: string } | undefined => {
       let base = from;
       for (;;) {
         const path = `${base}${base ? "/" : ""}node_modules/${dep}`;
-        const target = packages[path];
-        if (isObject(target) && target.link !== true && text(target.version)) return { name: npmNameOf(path, target), version: text(target.version) };
+        const target = linked(packages[path]);
+        if (isObject(target) && text(target.version)) return { name: npmNameOf(path, target), version: text(target.version) };
         if (!base) return undefined;
         const cut = base.lastIndexOf("/node_modules/");
         base = cut >= 0 ? base.slice(0, cut) : "";
@@ -98,7 +103,7 @@ export function parseNpmLock(source: string): Component[] {
     };
     for (const [path, entry] of Object.entries(packages)) {
       if (!path || !isObject(entry) || entry.link === true) continue;
-      const name = npmNameOf(path, entry);
+      const name = text(entry.name) || linkNames.get(path) || npmNameOf(path, entry);
       const version = text(entry.version);
       if (!name || !version) continue;
       const dependsOn: Array<{ name: string; version: string }> = [];
