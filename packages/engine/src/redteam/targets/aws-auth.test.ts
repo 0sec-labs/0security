@@ -100,4 +100,23 @@ describe("credential chain", () => {
     const sdk: AwsSdkModule = { fromNodeProviderChain: () => async () => { throw new Error("Could not load credentials from any providers"); } };
     await expect(awsCredentialsFor({}, HOME, { ...files({}), loadSdk: async () => sdk }).credentials()).rejects.toThrow(/found no usable credentials.*Could not load credentials/);
   });
+  it("does not repopulate cache from a stale in-flight resolution after invalidate()", async () => {
+    let release!: () => void;
+    let calls = 0;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const sdk: AwsSdkModule = {
+      fromNodeProviderChain: () => async () => {
+        calls++;
+        if (calls === 1) await gate;
+        return { accessKeyId: `AKIA${calls}`, secretAccessKey: `SEC${calls}` };
+      },
+    };
+    const source = awsCredentialsFor({}, HOME, { ...files({}), loadSdk: async () => sdk });
+    const first = source.credentials();
+    source.invalidate();
+    release();
+    await first;
+    const refreshed = await source.credentials();
+    expect(refreshed).toEqual({ accessKeyId: "AKIA2", secretAccessKey: "SEC2" });
+  });
 });

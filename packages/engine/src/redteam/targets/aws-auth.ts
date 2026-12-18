@@ -204,6 +204,7 @@ export function awsCredentialsFor(spec: { profile?: string }, env: Env, options:
   let provider: SdkProvider | undefined;
   let cached: AwsCredentials | undefined;
   let inFlight: Promise<AwsCredentials> | undefined;
+  let generation = 0;
   const missing = () => new AwsAuthError(profile.sdkSource
     ? `profile "${profile.name}" gets credentials through ${profile.sdkSource}, which needs the optional package ${AWS_SDK_CREDENTIALS_MODULE}. Install it where 0security runs (npm install -g ${AWS_SDK_CREDENTIALS_MODULE}), or export keys first: eval "$(aws configure export-credentials --profile ${profile.name} --format env)"`
     : `no AWS credentials found: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, add keys to profile "${profile.name}" in ~/.aws/credentials, or set apiKeyEnv to a Bedrock API key. For SSO, assume-role, container or instance roles install ${AWS_SDK_CREDENTIALS_MODULE} where 0security runs.`);
@@ -226,9 +227,24 @@ export function awsCredentialsFor(spec: { profile?: string }, env: Env, options:
     source: `the AWS credential chain (profile "${profile.name}")`,
     credentials() {
       if (cached && (!cached.expiration || cached.expiration.getTime() - now() > REFRESH_MARGIN_MS)) return Promise.resolve(cached);
-      inFlight ??= resolveOnce().then(fresh => { cached = fresh; return fresh; }).finally(() => { inFlight = undefined; });
+      if (!inFlight) {
+        const currentGen = generation;
+        const pending = resolveOnce()
+          .then(fresh => {
+            if (currentGen === generation) cached = fresh;
+            return fresh;
+          })
+          .finally(() => {
+            if (inFlight === pending) inFlight = undefined;
+          });
+        inFlight = pending;
+      }
       return inFlight;
     },
-    invalidate() { cached = undefined; },
+    invalidate() {
+      generation++;
+      cached = undefined;
+      inFlight = undefined;
+    },
   };
 }
